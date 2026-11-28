@@ -41,4 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- Email diagnostics (#20): timed lookup, each address in turn, 30 s limit, failures logged, clearer 502; Look up a name in Settings.
