@@ -45,7 +45,7 @@ SECTIONS = [
     ("printers", "limits", "Printers", "When toner, ink and other supplies count as low."),
     ("hints", "hints", "Hints from AI", "Optional suggestions for errors the built-in hints don't cover."),
     ("display", "access", "Display", "What the dashboard shows under each device's name, and which address ranges are yours."),
-    ("logging", "access", "Rollcall's own log", "How much Rollcall writes to its log."),
+    ("logging", "access", "Rollcall's own log and troubleshooting", "How much Rollcall writes to its log, and a test of how it looks names up."),
     ("access", "access", "Who can make changes", "Who can change things in the dashboard, beyond Home Assistant's administrators."),
 ]
 _TAB = {key: tab for key, tab, _t, _i in SECTIONS}

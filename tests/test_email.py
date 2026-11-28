@@ -42,7 +42,7 @@ def auth_ok(server, session, envelope, mechanism, data):
     return AuthResult(success=ok, handled=False)
 
 
-def self_signed(tmp_path):
+def self_signed(tmp_path, san=False):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -51,7 +51,10 @@ def self_signed(tmp_path):
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mail.example.local")])
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-            .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1)).sign(key, hashes.SHA256()))
+            .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1)))
+    if san:
+        cert = cert.add_extension(x509.SubjectAlternativeName([x509.DNSName("mail.example.local")]), critical=False)
+    cert = cert.sign(key, hashes.SHA256())
     (tmp_path / "c.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     (tmp_path / "k.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     import ssl
@@ -215,3 +218,91 @@ def test_ticked_choices_decide_what_is_emailed(monkeypatch):
         assert E.describe(opts) == "You'll get amber warnings and events as they happen, about devices not responding, " \
             "service checks, SNMP and syslog, agent checks and security."
     asyncio.run(run())
+
+
+def _names(monkeypatch, table, delay=0.0):
+    """Stand-in DNS for the emailer: name -> addresses (made-up names only)."""
+    real = socket.getaddrinfo
+
+    def fake(host, *a, **k):
+        if host in table:
+            import time as _t
+            _t.sleep(delay)
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in table[host]]
+        return real(host, *a, **k)
+    monkeypatch.setattr(E.socket, "getaddrinfo", fake)
+
+
+def test_name_with_two_addresses_tries_the_next_one(monkeypatch):
+    """A name with an address at each site: the first one not answering doesn't stop it using the second."""
+    inbox, port = Inbox(), free_port()
+    c = Controller(inbox, hostname="127.0.0.1", port=port)
+    c.start()
+    try:
+        _names(monkeypatch, {"mail.example.local": ["127.0.0.2", "127.0.0.1"]})  # nothing listens on .2
+        opts = {**BASE, "smtp_host": "mail.example.local", "smtp_port": port}
+        asyncio.run(mailer(opts).send("t", "t", "<p>t</p>"))
+        assert inbox.got
+    finally:
+        c.stop()
+
+
+def test_silent_server_and_slow_lookup_say_what_happened(monkeypatch, caplog):
+    import threading
+    import time
+    monkeypatch.setattr(E, "SMTP_CONNECT", 1)
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    silent.listen(5)                                      # connects, then never says hello
+    port = silent.getsockname()[1]
+    try:
+        _names(monkeypatch, {"mail.example.local": ["127.0.0.1"]})
+        t0 = time.monotonic()
+        with pytest.raises(E.EmailError) as e:
+            asyncio.run(mailer({**BASE, "smtp_host": "mail.example.local", "smtp_port": port}).send("t", "t", "<p>t</p>"))
+        msg = str(e.value)
+        assert msg.startswith(f"couldn't reach mail.example.local:{port}: looked up mail.example.local: 127.0.0.1 (")
+        assert f"127.0.0.1:{port} no answer after 1 s" in msg and time.monotonic() - t0 < 5
+        assert "Email to it@example.local, oncall@example.local not sent" in caplog.text   # logged, not just shown
+    finally:
+        silent.close()
+    monkeypatch.setattr(E, "LOOKUP_WAIT", 0.5)
+    _names(monkeypatch, {"slow.example.local": ["127.0.0.1"]}, delay=2)
+    with pytest.raises(E.EmailError, match=r"couldn't look up slow\.example\.local \(no answer after 0\.5 seconds"):
+        asyncio.run(mailer({**BASE, "smtp_host": "slow.example.local", "smtp_port": 25}).send("t", "t", "<p>t</p>"))
+    _names(monkeypatch, {})
+    with pytest.raises(E.EmailError, match=r"couldn't look up nothere\.invalid \("):
+        asyncio.run(mailer({**BASE, "smtp_host": "nothere.invalid", "smtp_port": 25}).send("t", "t", "<p>t</p>"))
+    del threading
+
+
+def test_ssl_by_name_checks_the_certificate_against_the_name(monkeypatch, tmp_path):
+    """Connecting to an address still checks the certificate (and sends SNI) for the server's name."""
+    inbox, port = Inbox(), free_port()
+    c = Controller(inbox, hostname="127.0.0.1", port=port, ssl_context=self_signed(tmp_path, san=True))
+    c.start()
+    try:
+        _names(monkeypatch, {"mail.example.local": ["127.0.0.1"]})
+        opts = {**BASE, "smtp_host": "mail.example.local", "smtp_port": port, "smtp_security": "ssl"}
+        with pytest.raises(E.EmailError, match="turn off Check the server's certificate"):
+            asyncio.run(mailer(opts).send("t", "t", "<p>t</p>"))
+        import ssl
+        trust = ssl.create_default_context()
+        trust.load_verify_locations(tmp_path / "c.pem")       # trusted: the name on it matches
+        trust.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)  # a bare test certificate, not a real CA's
+        monkeypatch.setattr(E.ssl, "create_default_context", lambda *a, **k: trust)
+        asyncio.run(mailer(opts).send("Rollcall test email", "t", "<p>t</p>"))
+        assert inbox.got
+    finally:
+        c.stop()
+
+
+def test_lookup_and_resolver_settings(monkeypatch, tmp_path):
+    _names(monkeypatch, {"two.example.local": ["10.0.1.52", "10.0.1.53", "10.0.1.52"]})
+    r = E.lookup("two.example.local")
+    assert r["addresses"] == ["10.0.1.52", "10.0.1.53"] and not r["error"]
+    assert E.lookup("192.168.1.10") == {"addresses": ["192.168.1.10"], "error": "", "seconds": 0.0}
+    rc = tmp_path / "resolv.conf"
+    rc.write_text("# made by Docker\nnameserver 127.0.0.11\nsearch example.local\noptions ndots:0\n")
+    assert E.resolver_settings(str(rc)) == ["nameserver 127.0.0.11", "search example.local", "options ndots:0"]
+    assert E.resolver_settings(str(tmp_path / "none")) == []

@@ -1575,7 +1575,7 @@ Set up under **Manage → Settings → Alerts → Email**. One list of addresses
 
 These also decide what's in the daily summary.
 
-**Pauses, schedules and "never alert"** apply to email the same as to notifications. **Send a test email** tries the settings on the screen before you save them; it says what you'll get with the ticks as they are, or shows the mail server's answer if it fails.
+**Pauses, schedules and "never alert"** apply to email the same as to notifications. **Send a test email** tries the settings on the screen before you save them; it says what you'll get with the ticks as they are, or shows the mail server's answer if it fails. A send gives up after 30 seconds and says which step failed: looking up the server's name (and how long that took), each of its addresses in turn (a name with an address at each site doesn't get stuck on one that doesn't answer), TLS or signing in. Failed sends are also written to Rollcall's log.
 
 Choose how Rollcall sends with **Send email with**:
 
@@ -1968,7 +1968,11 @@ Anything that looks like a password, token, key or SNMP community is masked befo
 Checks come from the Home Assistant machine, so remote sites must be routable from it, and firewalls must allow ICMP echo and the ports you check. For a device that can't be pinged, use an agent with **Tell it's up by: Automatic** or **Agent only**.
 
 **A hostname doesn't resolve.**
-Home Assistant's DNS treats `.local` as mDNS, so Active Directory names like `server.example.local` may not resolve from the add-on. Use the IP address instead.
+Rollcall looks names up in its own container, through Home Assistant's DNS, which can differ from what a terminal on Home Assistant shows. **Settings → Dashboard and access → Look up a name** shows what Rollcall makes of a name, the DNS settings it uses and how long the lookup took. Common causes:
+- Home Assistant's DNS treats `.local` as mDNS, so Active Directory names like `server.example.local` may not resolve from the add-on.
+- Home Assistant's DNS falls back to Cloudflare if your own DNS servers don't answer quickly (at start-up, say), and Cloudflare says internal names don't exist. Turn that off with `ha dns options --fallback=false`, then `ha dns restart`.
+
+If it still doesn't resolve, use the IP address instead.
 
 **"No SNMP reply".**
 Check that SNMP is on, the community (or v3 user) is right, and the device allows Home Assistant's address. Older kit may only speak v1: if `snmpwalk -v1` answers but `-v2c` doesn't, choose v1. The SNMP tab shows how long each part of the last poll took and how many requests it needed. A slow or overloaded switch adapts by asking for fewer rows at a time.

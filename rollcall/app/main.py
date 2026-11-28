@@ -6815,6 +6815,19 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": str(e)}, status=502)
         return web.json_response({"ok": True, "to": opts["email_to"]})
 
+    async def name_lookup(req):
+        """Settings > Troubleshooting: what Rollcall's own container makes of a name, and how long it took."""
+        try:
+            body = await req.json()
+        except (json.JSONDecodeError, ValueError):
+            body = {}
+        name = str((body or {}).get("name") or "").strip().rstrip(".")
+        if not name or len(name) > 253 or any(c.isspace() or c in "/:@" for c in name):
+            return web.json_response({"error": "Enter a name, e.g. mail.example.local (no http://, port or spaces)"}, status=400)
+        r = await asyncio.to_thread(emaillib.lookup, name)
+        log.info("Looked up %s: %s (%s s)", name, ", ".join(r["addresses"]) or r["error"], r["seconds"])
+        return web.json_response({"name": name, **r, "resolver": emaillib.resolver_settings()})
+
     async def export_data(_req):
         data = await asyncio.to_thread(make_backup, os.environ.get("PM_VERSION"))
         name = time.strftime("rollcall-export-%Y%m%d-%H%M.zip")
@@ -8418,6 +8431,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/agents/servers", editor_only(agents_servers))
     app.router.add_post("/api/agents/networks", editor_only(agents_networks))
     app.router.add_post("/api/email/test", editor_only(email_test))
+    app.router.add_post("/api/lookup", editor_only(name_lookup))
     app.router.add_get("/api/log", editor_only(addon_log))
     app.router.add_get("/api/database", editor_only(database_info))
     app.router.add_post("/api/hints/ask", editor_only(hints_ask))

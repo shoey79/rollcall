@@ -2316,6 +2316,9 @@ function stNote(group) {  // a section's own note, under its heading
     return `<p class="st-note">Tick what you want emailed. Alerts that arrive within a minute of each other come in one email. Phone notifications carry on as before.</p>` + how +
       (mode !== "off" ? `<div class="st-note" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="mini primary" id="stEmailTest">Send a test email</button><span id="stEmailTestNote" class="hint" style="margin:0">Uses the settings as they are here, even before you save them.</span></div>` : "");
   }
+  if (group === "logging") return `<div class="st-note"><b>Look up a name</b>: what Rollcall makes of a name (a device, or your mail server), with the DNS settings it uses and how long the lookup took. Rollcall runs in its own container, so this can differ from what Home Assistant's terminal shows.
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><input id="stLookupName" placeholder="mail.example.local" style="flex:1;min-width:180px" autocomplete="off" spellcheck="false"><button type="button" class="mini primary" id="stLookup">Look up</button></div>
+      <div id="stLookupOut" class="hint" style="margin:6px 0 0"></div></div>`;
   if (group === "access" && !ST.meta.can_admin) return `<p class="st-note">Only Home Assistant administrators can change who can make changes.</p>`;
   if (group === "hints") return `<p class="st-note">Every amber or red check with a well-known error code shows 💡 <b>What this usually means</b>, from a table built into Rollcall: free, and nothing leaves your network.</p>` +
     `<p class="st-note"><b>Hints from AI</b> are optional and off unless turned on here. They add an <b>Ask</b> button for errors the table doesn't cover, answered by the provider you choose: <b>Claude</b> (Anthropic), <b>ChatGPT</b> (OpenAI) or <b>Gemini</b> (Google), with your own API key for it. Only the check and its error are sent, with computer, account and domain names and addresses replaced by stand-ins (each hint shows exactly what was sent). Security events, account lists and anything from password scanning are never sent. It only asks when someone clicks, and the same error is only asked about once.</p>` +
@@ -2464,7 +2467,30 @@ function closeSettings() {
 document.getElementById("settingsBtn").addEventListener("click", openSettings);
 document.getElementById("stBody").addEventListener("input", stInput);
 document.getElementById("stBody").addEventListener("change", stInput);
+// A failed request with no reason from Rollcall: something between the browser and Rollcall answered instead
+const noAnswer = r => [502, 503, 504].includes(r.status)
+  ? `Rollcall didn't answer (HTTP ${r.status} from Home Assistant, or a proxy in front of it). Check Rollcall's log; if it's still starting, try again in a minute`
+  : `HTTP ${r.status}`;
+async function stLookup() {
+  const inp = document.getElementById("stLookupName"), out = document.getElementById("stLookupOut"), btn = document.getElementById("stLookup");
+  if (!inp || !inp.value.trim()) return;
+  btn.disabled = true; out.className = "hint"; out.textContent = "Looking up…";
+  try {
+    const r = await fetch("api/lookup", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: inp.value})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { out.className = "hint bad"; out.textContent = j.error || noAnswer(r); }
+    else {
+      const res = (j.resolver || []).length ? `<div style="margin-top:4px">Rollcall's DNS settings (/etc/resolv.conf): <code>${j.resolver.map(esc).join("</code> <code>")}</code></div>` : "";
+      out.className = "hint " + (j.error ? "bad" : "ok");
+      out.innerHTML = (j.error ? `✗ ${esc(j.name)}: ${esc(j.error)}` : `✓ ${esc(j.name)}: ${j.addresses.map(esc).join(", ")}`) +
+        ` <span class="muted">(${j.seconds} s${j.seconds >= 2 ? ": slow, which can make checks and email time out" : ""})</span>` + res;
+    }
+  } catch (err) { out.className = "hint bad"; out.textContent = err.message; }
+  btn.disabled = false;
+}
+document.getElementById("stBody").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "stLookupName") { e.preventDefault(); stLookup(); } });
 document.getElementById("stBody").addEventListener("click", async e => {
+  if (e.target.closest("#stLookup")) return stLookup();
   const tb = e.target.closest("#stEmailTest");
   if (tb) {
     const note = document.getElementById("stEmailTestNote");
@@ -2474,7 +2500,7 @@ document.getElementById("stBody").addEventListener("click", async e => {
       const r = await fetch("api/email/test", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({values})});
       const j = await r.json().catch(() => ({}));
       note.className = "hint " + (r.ok ? "ok" : "bad");
-      note.textContent = r.ok ? `✓ Sent to ${(j.to || []).join(", ")}. If it doesn't arrive, check junk mail and the mail server's log.` : "Not sent: " + (j.error || r.status);
+      note.textContent = r.ok ? `✓ Sent to ${(j.to || []).join(", ")}. If it doesn't arrive, check junk mail and the mail server's log.` : "Not sent: " + (j.error || noAnswer(r));
     } catch (err) { note.className = "hint bad"; note.textContent = "Not sent: " + err.message; }
     tb.disabled = false;
     return;

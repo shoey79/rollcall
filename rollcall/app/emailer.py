@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import html
+import ipaddress
 import logging
 import os
 import smtplib
+import socket
 import ssl
+import threading
 import time
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
@@ -28,6 +31,9 @@ GROUP_SECONDS = 60      # alerts arriving within this long of the first go in on
 MASK = "••••••••"       # a saved password, as the Settings dialog shows it
 LOGIN = os.environ.get("PM_M365_LOGIN", "https://login.microsoftonline.com")   # overridable for testing
 GRAPH = os.environ.get("PM_M365_GRAPH", "https://graph.microsoft.com")
+SMTP_TOTAL = 30          # seconds for one SMTP send, all of it: well before a proxy in front of the page gives up
+SMTP_CONNECT = 10        # seconds to wait for each of the server's addresses to answer
+LOOKUP_WAIT = 12         # seconds to wait for its name to look up
 
 
 CAT_LABELS = {"devices": "devices not responding", "services": "service checks", "network": "SNMP and syslog",
@@ -164,9 +170,13 @@ class Emailer:
             if opts["email_send"] == "microsoft365":
                 await self._graph(opts, subject, html_body)
             else:
-                await asyncio.to_thread(self._smtp, opts, subject, text, html_body)
+                try:
+                    await asyncio.wait_for(asyncio.to_thread(self._smtp, opts, subject, text, html_body), SMTP_TOTAL + 5)
+                except asyncio.TimeoutError:
+                    raise EmailError(f"no answer from {opts['smtp_host']} within {SMTP_TOTAL} seconds") from None
         except EmailError as e:
             self.last_error = str(e)
+            log.warning("Email to %s not sent: %s", ", ".join(opts.get("email_to") or []), e)
             raise
         self.last_error = ""
         log.info("Emailed %s: %s", ", ".join(opts["email_to"]), subject)
@@ -182,11 +192,10 @@ class Emailer:
         ctx = ssl.create_default_context()
         if not opts.get("smtp_check_certificate", True):
             ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # an internal server's own certificate
+        start = time.monotonic()
+        addrs, steps = _smtp_addresses(host, port)  # looked up here, so a slow lookup is timed and reported
         try:
-            if sec == "ssl":
-                s = smtplib.SMTP_SSL(host, port, timeout=20, context=ctx)
-            else:
-                s = smtplib.SMTP(host, port, timeout=20)
+            s = _smtp_connect(host, port, addrs, steps, ctx if sec == "ssl" else None, start)
             with s:
                 s.ehlo()
                 if sec == "starttls":
@@ -212,7 +221,7 @@ class Emailer:
                     if "CERTIFICATE_VERIFY_FAILED" in str(e) else "; check the port and security setting")
             raise EmailError(f"TLS failed ({e.reason or e}){hint}") from None
         except (OSError, smtplib.SMTPException) as e:
-            raise EmailError(f"couldn't reach {host}:{port} ({e})") from None
+            raise EmailError(f"{host}:{port} stopped answering ({e})") from None
 
     async def _graph(self, opts: dict, subject: str, html_body: str) -> None:
         timeout = aiohttp.ClientTimeout(total=30)
@@ -262,3 +271,107 @@ def _page(heading: str, body: str, link: str) -> str:
             f'<h2 style="margin:0 0 12px;font-size:18px">{html.escape(heading)}</h2>{body}{btn}'
             f'<p style="margin:18px 0 0;font-size:12px;color:#9ca3af">Sent by Rollcall. Change what\'s emailed under Manage &gt; Settings &gt; Email alerts.</p>'
             f'</div></body></html>')
+
+
+def lookup(name: str, wait: float | None = None) -> dict:
+    """Look a name up the way everything in Rollcall does (the container's own resolver), timed:
+    {"addresses": [...], "seconds": n, "error": "..."}. Gives up waiting after `wait` seconds."""
+    wait = LOOKUP_WAIT if wait is None else wait
+    start, out = time.monotonic(), {"addresses": [], "error": ""}
+    try:
+        out["addresses"] = [str(ipaddress.ip_address(name))]
+        out["seconds"] = 0.0
+        return out
+    except ValueError:
+        pass
+    box: dict = {}
+
+    def run():
+        try:
+            box["infos"] = socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)
+        except OSError as e:
+            box["error"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(wait)
+    out["seconds"] = round(time.monotonic() - start, 1)
+    if t.is_alive():
+        out["error"] = f"no answer after {wait:g} seconds"
+    elif "error" in box:
+        e = box["error"]
+        out["error"] = getattr(e, "strerror", None) or str(e)
+    else:
+        seen = []
+        for fam, *_rest, sa in box.get("infos") or []:
+            if sa[0] not in seen:
+                seen.append(sa[0])
+        out["addresses"] = seen
+    return out
+
+
+def resolver_settings(path: str = "/etc/resolv.conf") -> list[str]:
+    """The nameserver, search and options lines the container looks names up with."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return [ln.strip() for ln in f if ln.strip().startswith(("nameserver", "search", "domain", "options"))][:20]
+    except OSError:
+        return []
+
+
+class _PinTo:
+    """Connects to one chosen address while smtplib keeps the server's name (connect() stores it for the
+    certificate check and SNI, with SSL straight away or after STARTTLS)."""
+    pin = ""
+
+    def _get_socket(self, host, port, timeout):
+        return super()._get_socket(self.pin or host, port, timeout)
+
+
+class _Pinned(_PinTo, smtplib.SMTP):
+    pass
+
+
+class _PinnedSSL(_PinTo, smtplib.SMTP_SSL):
+    pass
+
+
+def _smtp_addresses(host: str, port: int) -> tuple[list[str], list[str]]:
+    r = lookup(host)
+    if r["error"] or not r["addresses"]:
+        raise EmailError(f"couldn't look up {host} ({r['error'] or 'no addresses'}, {r['seconds']:g} s)")
+    if r["addresses"] == [host]:
+        return r["addresses"], []
+    return r["addresses"], [f"looked up {host}: {', '.join(r['addresses'])} ({r['seconds']:g} s)"]
+
+
+def _smtp_connect(host: str, port: int, addrs: list[str], steps: list[str], ssl_ctx, start: float):
+    """Try each of the server's addresses in turn (an address at another site that doesn't answer shouldn't
+    hold up the one that does), keeping the server's name for TLS. Says what happened to each if none answers."""
+    for ip in addrs:
+        left = SMTP_TOTAL - (time.monotonic() - start)
+        if left <= 1:
+            steps.append(f"{ip}:{port} not tried (out of time)")
+            continue
+        wait = min(SMTP_CONNECT, left)
+        t0 = time.monotonic()
+        # local_hostname avoids a reverse lookup of our own name, which can be as slow as the forward one.
+        s = (_PinnedSSL(timeout=wait, context=ssl_ctx, local_hostname=socket.gethostname()) if ssl_ctx
+             else _Pinned(timeout=wait, local_hostname=socket.gethostname()))
+        s.pin = ip
+        try:
+            s.connect(host, port)
+            s.timeout = max(5, SMTP_TOTAL - (time.monotonic() - start))
+            if s.sock:
+                s.sock.settimeout(s.timeout)
+            return s
+        except ssl.SSLError:
+            s.close()
+            raise
+        except (OSError, smtplib.SMTPException) as e:
+            s.close()
+            took = time.monotonic() - t0
+            timed_out = isinstance(e, (socket.timeout, TimeoutError)) or "timed out" in str(e)  # or in the greeting
+            why = f"no answer after {took:.0f} s" if timed_out else (
+                getattr(e, "strerror", None) or str(e) or type(e).__name__)
+            steps.append(f"{ip}:{port} {why}")
+    raise EmailError(f"couldn't reach {host}:{port}: " + "; ".join(steps))
