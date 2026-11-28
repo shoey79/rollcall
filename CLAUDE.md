@@ -41,4 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- Agent 1.0.64: Programs and Features shows the running agent version (DisplayVersion only; MSI Version left alone).
