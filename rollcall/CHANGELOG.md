@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.105.4 - 2026-11-28
+
+- **Email that can't get through now says why, instead of a shrug and a 502.** A mail server whose name has an address at each site, with a slow lookup and a first address that didn't answer, could keep Rollcall's test email busy for the best part of a minute, long enough for Home Assistant or a proxy in front of it to give up with a bare "Not sent: 502". Nothing was logged either, so the trail went cold. Now ([#20](https://github.com/shoey79/rollcall/issues/20), thanks to [tomvining](https://github.com/tomvining) for the report and the thorough DNS tests):
+  - Rollcall looks the name up itself, timed, and tries each address in turn, 10 seconds each, all within 30 seconds. The certificate is still checked against the server's name.
+  - When it fails it says which step: *couldn't look up …*, or each address with what happened (*no answer after 10 s*, *Connection refused*), TLS or signing in.
+  - Failed sends, test or real, are written to Rollcall's log.
+  - If the browser still gets a 502 or 504 with no reason, it says Rollcall didn't answer, rather than just "502".
+
+- **Look up a name.** Settings → Dashboard and access now has a test that shows what Rollcall's own container makes of a name: its addresses, how long the lookup took, and the DNS settings it uses. Rollcall runs in its own container, so that can differ from Home Assistant's terminal, and now you can see it without `docker exec`.
+
 ## 1.105.3 - 2026-11-28
 
 - **Starting up doesn't fix your vulnerabilities after all.** A computer switching on gets its start-up allowance, and any check failing during it showed *starting up* instead, including ones that were already red before it was switched off. Leaving red counted as a recovery, so you got a cheerful "Vulnerabilities no longer critical" just because the PC booted, and the same alert again 15 minutes later. A check that's already red now stays red through the allowance: no false recovery, no repeat alert. The allowance still holds back new problems, as before, and port and service checks get the same fix.
