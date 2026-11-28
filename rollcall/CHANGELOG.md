@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.105.5 - 2026-11-28
+
+- **Programs and Features now admits the agent has been updated.** An agent installed from the MSI updates itself, but Programs and Features went on showing the version the MSI installed, which is exactly the kind of fib we've just caught Chrome telling. From Windows agent 1.0.64, the agent sets the version shown for its own entry to the one that's running, both in the Uninstall key and in Windows Installer's own copy, so Programs and Features, Rollcall's Software tab and anything else that reads it agree. Only the version shown changes: the MSI's own version number is left alone, so installing a newer MSI or reinstalling works as before. Rollcall's entry only, and only written when it's wrong.
+
 ## 1.105.4 - 2026-11-28
 
 - **Email that can't get through now says why, instead of a shrug and a 502.** A mail server whose name has an address at each site, with a slow lookup and a first address that didn't answer, could keep Rollcall's test email busy for the best part of a minute, long enough for Home Assistant or a proxy in front of it to give up with a bare "Not sent: 502". Nothing was logged either, so the trail went cold. Now ([#20](https://github.com/shoey79/rollcall/issues/20), thanks to [tomvining](https://github.com/tomvining) for the report and the thorough DNS tests):
