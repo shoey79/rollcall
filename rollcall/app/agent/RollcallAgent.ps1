@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.63'
+$AgentVersion = '1.0.64'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -999,6 +999,28 @@ function Get-PackedGuid([string]$Guid) {
     $r = (-join $h.Substring(0, 8)[7..0]) + (-join $h.Substring(8, 4)[3..0]) + (-join $h.Substring(12, 4)[3..0])
     for ($i = 16; $i -lt 32; $i += 2) { $r += "$($h[$i + 1])$($h[$i])" }
     $r.ToUpperInvariant()
+}
+
+function Sync-ProgramsVersion([string]$Root = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+                             [string]$Installer = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products') {
+    # The agent updates itself, but Programs and Features shows the version the MSI installed, like a browser
+    # still claiming to be the version it was installed as. So its own entry is given the version that's running:
+    # the version shown (DisplayVersion), in the Uninstall key and in Windows Installer's copy. The MSI's own
+    # version number (Version) is left alone, so installing, repairing or upgrading with an MSI still works as before.
+    # Changed only when it differs. Returns the number of places changed.
+    $n = 0
+    foreach ($k in @(Get-ChildItem $Root -ErrorAction SilentlyContinue)) {
+        $p = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
+        if (-not $p -or [string]$p.DisplayName -ne 'Rollcall agent' -or [string]$p.Publisher -ne 'Rollcall') { continue }
+        if ([string]$p.DisplayVersion -ne $AgentVersion) { Set-ItemProperty -Path $k.PSPath -Name DisplayVersion -Value $AgentVersion; $n++ }
+        $packed = Get-PackedGuid $k.PSChildName
+        $ip = if ($packed) { Join-Path (Join-Path $Installer $packed) 'InstallProperties' }
+        if ($ip -and (Test-Path $ip)) {
+            $q = Get-ItemProperty -Path $ip -ErrorAction SilentlyContinue
+            if ($q -and [string]$q.DisplayVersion -ne $AgentVersion) { Set-ItemProperty -Path $ip -Name DisplayVersion -Value $AgentVersion; $n++ }
+        }
+    }
+    $n
 }
 
 function Get-InstalledApps {
@@ -3408,6 +3430,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     # @() keeps a single disk as a list: PowerShell unwraps one-item arrays returned from functions
     try { $report.disks = @(Measure-Step 'disks' { Get-Disks }) } catch { Add-CollectorError 'disks' $_ }
     try { $report.sessions = @(Measure-Step 'signed-in users' { Get-SignedInUsers }) } catch { Add-CollectorError 'signed-in users' $_ }
+    try { [void](Sync-ProgramsVersion) } catch { }  # before the list below, so it shows the right version too
     try {
         $apps = @(Measure-Step 'installed software' { Get-InstalledApps })
         $report.apps_hash = Get-AppsHash $apps

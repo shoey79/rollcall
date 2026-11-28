@@ -1523,7 +1523,7 @@ An agent only installs an update if all of these pass; otherwise it keeps its cu
 
 The addresses Rollcall tells agents to report to (under **Agents → Where the agents report to**) are signed the same way, so a changed reply can't send an agent somewhere else. An agent that gets addresses without a good signature keeps the ones it has, and says so in its log. A failed check never stops an agent reporting.
 
-The previous copy is kept next to it (`RollcallAgent.ps1.old`, `rollcall-agent.py.old`). Only installed agents update themselves; a copy run by hand from a share doesn't. A Group Policy startup script pointing at an older copy won't undo an update, because `-Install` never replaces a newer installed copy with an older one.
+The previous copy is kept next to it (`RollcallAgent.ps1.old`, `rollcall-agent.py.old`). Only installed agents update themselves; a copy run by hand from a share doesn't. A Group Policy startup script pointing at an older copy won't undo an update, because `-Install` never replaces a newer installed copy with an older one. From Windows agent 1.0.64, an agent installed with the MSI also updates the version Programs and Features shows for it, so it shows the version that's running rather than the one the MSI installed. Only the version shown changes: the MSI's own version number is left alone, so installing a newer MSI, or reinstalling, works as before.
 
 ### Messages to users' screens
 
