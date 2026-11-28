@@ -357,7 +357,7 @@ def _smtp_connect(host: str, port: int, addrs: list[str], steps: list[str], ssl_
         # local_hostname avoids a reverse lookup of our own name, which can be as slow as the forward one.
         s = (_PinnedSSL(timeout=wait, context=ssl_ctx, local_hostname=socket.gethostname()) if ssl_ctx
              else _Pinned(timeout=wait, local_hostname=socket.gethostname()))
-        s.pin = ip
+        s.pin, s._host = ip, host   # the name for TLS: Python 3.13's connect() sets it too, 3.12's doesn't
         try:
             s.connect(host, port)
             s.timeout = max(5, SMTP_TOTAL - (time.monotonic() - start))
