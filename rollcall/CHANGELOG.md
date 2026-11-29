@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.108.0 - 2026-11-29
+
+- **Search logs: tick boxes, saved searches, hide rules and asking an AI.** The first version found things; this one helps you stop finding the same thing every day.
+  - **Filters** down the side: the devices, sources and logs, event IDs, levels and users in what was found, with counts. Untick what you don't want, or pick **only** one. Columns can be hidden too.
+  - **Saved searches**, by name, words, time, buttons and tick boxes included, one click away above the search box. No more retyping `id:8004 -svc_backup log:applocker` every morning.
+  - **Hide rules:** **Hide events like this…** on any event, for one device or all of them, by source, log, event ID or text, with a note saying why. They're hidden on each device's own pages too, always counted, with **Show hidden** to see them. Alerts aren't affected. Admins can also choose not to keep them at all, for the truly chatty.
+  - **Ask Claude, ChatGPT or Gemini** about one event, or to sum up a whole search: what stands out, what to check first and what's just noise. You see what would be sent before anything goes. Names, domains, users (even in `C:\Users\…` paths) and addresses become stand-ins, and are put back in the answer here only. Security events, failed logons and passwords are never sent.
+
 ## 1.107.0 - 2026-11-29
 
 - **Search logs: every device's logs in one search.** Rollcall kept logs from all over the place, and the only way to look through them was one device at a time, which is fine if you already know which device. **Manage → Search logs** searches them all at once:
