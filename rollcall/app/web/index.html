@@ -241,6 +241,14 @@ p.asked{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:color-mix(
 .st-f input:not([type=checkbox]),.st-f select{box-sizing:border-box;height:36px}
 .st-f input:not([type=checkbox]),.st-f select,.st-f textarea{font:inherit;font-size:14px;font-weight:400;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text)}
 details.fold.elmsg{margin:0}details.fold.elmsg summary{white-space:normal;overflow-wrap:anywhere;width:auto;color:var(--text)}.elmsg .msg{margin:6px 0}
+.lgchips{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;margin:10px 0 4px;font-size:13px}.lgchips label{display:flex;gap:6px;align-items:center;font-weight:400}
+.lgchips .segbtns{flex-wrap:wrap}.lgchips .segbtns .mini[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.lghelp{margin:4px 0 8px}.lghelp .hint{line-height:1.7}
+.lgsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:8px 0 12px}.lgsum b.h{font-size:12.5px;display:block;margin-bottom:4px}
+.lgsum ol{margin:0;padding-left:20px;font-size:12.5px}.lgsum li{margin:1px 0;overflow-wrap:anywhere}.lgsum li a{cursor:pointer}
+.lgbars{display:flex;align-items:flex-end;gap:1px;height:56px;margin:4px 0 2px}.lgbars i{flex:1;background:var(--accent);min-height:1px;border-radius:2px 2px 0 0;opacity:.85}
+.lgbarlbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+#lgOut td.when,#lgOut td.dev,#lgOut td.lvl,#lgOut table.small td:first-child{white-space:nowrap}#lgOut a[data-lgdev]{cursor:pointer;color:var(--accent)}#lgQ{flex:1;min-width:0}
 .el-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}.el-tools input:not([type=checkbox]){flex:1;min-width:180px}.el-opts label{display:flex;flex-direction:column;gap:2px;font-weight:400}
 .el-list{display:flex;flex-direction:column;gap:2px;margin:0 0 8px;font-weight:400}
 .el-row{border:1px solid var(--line);border-radius:8px;padding:7px 10px}.el-row.on{border-color:var(--accent)}.el-row[hidden]{display:none}
@@ -626,6 +634,7 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
         <button type="button" id="discBtn" role="menuitem" title="Scan the network for devices that could be added"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="1.2"/><path d="M3.6 12.4a6.2 6.2 0 0 1 0-8.8M12.4 3.6a6.2 6.2 0 0 1 0 8.8M5.7 10.3a3.3 3.3 0 0 1 0-4.6M10.3 5.7a3.3 3.3 0 0 1 0 4.6"/></svg>Discover devices</button>
         <button type="button" id="agentsBtn" role="menuitem" title="Install, approve and manage the Windows and Linux agents"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.5 1.5v2.5M9.5 1.5v2.5M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>Agents<span class="badge" id="pendBadge" hidden></span></button>
         <button type="button" id="swBtn" role="menuitem" title="Which devices have a program installed, and which version"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5 8 2.5 13.5 5v6L8 13.5 2.5 11zM2.5 5 8 7.5 13.5 5M8 7.5v6"/></svg>Find software</button>
+        <button type="button" id="lgBtn" role="menuitem" title="Search the logs of every device at once: Windows events, security events, syslog, firewall"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.2"/><path d="M10 10l3.8 3.8M4.8 5.6h4M4.8 8h2.6"/></svg>Search logs</button>
         <div class="menuhead" role="presentation">Activity</div>
         <button type="button" id="msgBtn" role="menuitem" hidden title="Send a short message to the screens of agent devices (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Messages</button>
         <button type="button" id="logBtn" role="menuitem" title="Rollcall's own log, as in Home Assistant's Settings > Apps > Rollcall > Log"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="1.8" width="10" height="12.4" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>Log</button>
@@ -698,6 +707,25 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
     <div class="dlg-head"><h2>Messages</h2><div class="sub">A short message on the screens of agent devices you include, under the heading <b>Message from the Rollcall Administrator</b>. It's shown at each device's next report, within about 5 minutes.</div></div>
     <div class="dlg-body" id="msgBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
+<dialog id="lgDlg" class="wide lgdlg">
+  <form method="dialog">
+    <div class="dlg-head"><h2>Search logs</h2><div class="sub">Every device's logs at once: Windows events, other event logs (AppLocker and the like), security events, Defender, syslog and the firewall. Newest first.</div></div>
+    <div class="dlg-body" id="lgBody">
+      <div class="swsearch"><input type="search" id="lgQ" placeholder='e.g. id:4625 user:jbloggs, "was prevented", -svc_backup' autocomplete="off" spellcheck="false" aria-label="Search"><button type="button" class="primary" id="lgGo">Search</button></div>
+      <div class="lgchips">
+        <label>When <select id="lgTime" aria-label="When"><option value="3600">Last hour</option><option value="86400" selected>Last 24 hours</option><option value="604800">Last 7 days</option><option value="all">Everything kept</option><option value="custom">Between…</option></select></label>
+        <span id="lgCustom" hidden><input type="datetime-local" id="lgFrom" aria-label="From"> to <input type="datetime-local" id="lgTo" aria-label="To"></span>
+        <span class="segbtns" id="lgLevels" role="group" aria-label="Level"><button type="button" class="mini" data-lglevel="error" aria-pressed="false">Errors</button><button type="button" class="mini" data-lglevel="warning" aria-pressed="false">Warnings</button><button type="button" class="mini" data-lglevel="information" aria-pressed="false">Information</button></span>
+        <span class="segbtns" id="lgSources" role="group" aria-label="Sources"></span>
+      </div>
+      <details class="fold lghelp"><summary>How to search</summary><div class="hint">Words must all appear (any order, any case); <code>"quoted words"</code> as a phrase; <code>-word</code> leaves out anything with it.
+        <code>id:4625</code> or <code>id:8003,8004</code> event IDs; <code>device:PC01</code> (part of a name works: <code>device:SRV</code>); <code>user:jbloggs</code>; <code>level:error</code>; <code>log:applocker</code>; <code>source:syslog</code>.
+        Click a device, event or user in the summary to search for it. Only what Rollcall keeps is searched: other event logs you've brought in, syslog, firewall events and what agents report, for History in Settings.</div></details>
+      <div id="lgOut"></div>
+    </div>
+    <div class="dlg-foot"><div><button type="button" id="lgCsv" disabled>Export CSV</button></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="swDlg" class="wide">
@@ -6539,6 +6567,130 @@ document.getElementById("alSave").addEventListener("click", () => {
 document.getElementById("swBtn").addEventListener("click", () => {
   document.getElementById("mainMenu").hidden = true;
   document.getElementById("swOut").innerHTML = ""; document.getElementById("swDlg").showModal(); document.getElementById("swQ").focus();
+});
+// Search logs: one search over every device's logs (logsearch.py)
+const LG = {sources: new Set(), levels: new Set(), last: null};
+const LG_TAB = {events: ["events"], eventlogs: ["events"], defender: ["events"], security: ["security"]};
+function lgRange() {
+  const v = document.getElementById("lgTime").value, now = Date.now() / 1000;
+  if (v === "custom") {
+    const a = Date.parse(document.getElementById("lgFrom").value), b = Date.parse(document.getElementById("lgTo").value);
+    return [isNaN(a) ? now - 86400 : a / 1000, isNaN(b) ? now : b / 1000];
+  }
+  return [v === "all" ? 1 : now - Number(v), now];
+}
+function lgParams(extra) {
+  const [since, until] = lgRange(), p = new URLSearchParams({q: document.getElementById("lgQ").value.trim(), since: Math.floor(since), until: Math.ceil(until)});
+  if (LG.sources.size) p.set("sources", [...LG.sources].join(","));
+  if (LG.levels.size) p.set("levels", [...LG.levels].join(","));
+  for (const [k, v] of Object.entries(extra || {})) p.set(k, v);
+  return p;
+}
+function lgSaveState() { try { localStorage.setItem("rollcall.lg", JSON.stringify({q: document.getElementById("lgQ").value, t: document.getElementById("lgTime").value, s: [...LG.sources], l: [...LG.levels]})); } catch (e) { /* fine */ } }
+async function lgSearch() {
+  const out = document.getElementById("lgOut"), btn = document.getElementById("lgGo");
+  btn.disabled = true; out.innerHTML = `<p class="empty-note">Searching…</p>`; lgSaveState();
+  try {
+    const r = await fetch("api/logs/search?" + lgParams(), {cache: "no-store"});
+    const x = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(x.error || noAnswer(r));
+    LG.last = x;
+    lgRenderSources(x);
+    out.innerHTML = lgHtml(x);
+    document.getElementById("lgCsv").disabled = !x.total;
+  } catch (err) { out.innerHTML = `<p class="failtxt">Couldn't search: ${esc(err.message)}</p>`; }
+  btn.disabled = false;
+}
+function lgRenderSources(x) {
+  const names = x.source_names || {}, box = document.getElementById("lgSources");
+  box.innerHTML = Object.entries(names).filter(([k]) => x.admin || !(x.hidden || []).includes(k))
+    .map(([k, n]) => `<button type="button" class="mini" data-lgsrc="${k}" aria-pressed="${LG.sources.has(k)}">${esc(n)}</button>`).join("");
+}
+function lgHtml(x) {
+  const t = ts => new Date(ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  const warn = (x.bad || []).map(b => `<p class="hint bad">${esc(b)}</p>`).join("");
+  if (!x.total) return warn + `<p class="empty-note">Nothing found${document.getElementById("lgQ").value.trim() ? " for that search" : ""} in ${esc(document.getElementById("lgTime").selectedOptions[0].text.toLowerCase())}.${x.hidden && x.hidden.length && !x.admin ? " Security events are only searched for Home Assistant admins." : ""}</p>`;
+  // events over time, with the first and last label
+  const per = x.per, step = x.bucket, max = Math.max(1, ...per.map(p => p[1]));
+  let bars = "";
+  if (per.length) {
+    const start = per[0][0], end = per[per.length - 1][0], n = Math.min(240, Math.round((end - start) / step) + 1), by = new Map(per);
+    const cells = Array.from({length: n}, (_, i) => by.get(start + i * step) || 0);
+    const lbl = ts => step >= 86400 ? new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short"}) : new Date(ts * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+    bars = `<div><b class="h">${step >= 86400 ? "Per day" : "Per hour"}</b><div class="lgbars">${cells.map((c, i) => `<i style="height:${c ? Math.max(4, 100 * c / max) : 0}%" title="${esc(lbl(start + i * step))}: ${c.toLocaleString()}"></i>`).join("")}</div><div class="lgbarlbl"><span>${esc(lbl(start))}</span><span>${esc(lbl(end))}</span></div></div>`;
+  }
+  const list = (title, items, attr) => items.length ? `<div><b class="h">${title}</b><ol>${items.map(([label, val, n]) => `<li><a ${attr}="${esc(val)}" title="Search for this">${esc(label)}</a> <small class="muted">${n.toLocaleString()}</small></li>`).join("")}</ol></div>` : "";
+  const sum = `<div class="lgsum">${bars}${list("Devices", x.devices.map(([n, k, c]) => [n, n, c]), "data-lgadd-device")}${list("Events", x.ids.map(([k, c]) => [k, k.split(" ").pop(), c]), "data-lgadd-id")}${list("Users", x.users.map(([u, c]) => [u, u, c]), "data-lgadd-user")}</div>`;
+  const lvl = l => l === "critical" || l === "error" ? `<span class="dot red"></span> ${l === "critical" ? "Critical" : "Error"}` : l === "warning" ? `<span class="dot amber"></span> Warning` : l === "verbose" ? "Verbose" : "Info";
+  const rows = tbl(["Time", "Device", "Source", "ID", "Level", "User", "Message"], x.rows.map((r, i) => {
+    const f = Object.entries(r.fields || {}).filter(([, v]) => v && v !== r.log);  // not what the Source column says already
+    const first = r.message.split(/\r?\n/)[0], rest = r.message.split(/\r?\n/).slice(1).join("\n").trim();
+    return `<tr><td class="when">${esc(t(r.ts))}</td><td class="dev"><a data-lgdev="${esc(r.host)}" data-lgsrcof="${r.src}" title="Open ${esc(r.device)}">${esc(r.device)}</a></td>
+      <td>${esc(x.source_names[r.src] || r.src)}${r.log && r.log !== x.source_names[r.src] ? `<br><small class="muted">${esc(r.log.replace(/^Microsoft-Windows-/, ""))}</small>` : ""}</td><td>${r.id || ""}</td><td class="lvl">${lvl(r.level)}</td><td>${esc(r.user)}</td>
+      <td class="fwmsg">${f.length || rest ? `<details class="fold elmsg"><summary>${esc(first)}</summary>${rest ? `<div class="msg" style="white-space:pre-wrap">${esc(rest)}</div>` : ""}${f.length ? `<table class="small">${f.map(([k, v]) => `<tr><td><small class="muted">${esc(k)}</small></td><td class="fwmsg">${esc(v)}</td></tr>`).join("")}</table>` : ""}</details>` : esc(first)}</td></tr>`;
+  }));
+  const head = `<p class="hint"><b>${x.total.toLocaleString()}</b> found${x.total > x.rows.length ? `, showing the newest ${x.rows.length.toLocaleString()} (Export CSV has up to 10,000)` : ""}.${x.capped ? " Only the newest 20,000 of each kind were searched: narrow the time or add words to see further back." : ""}${!x.admin && (x.hidden || []).length ? " Security events are only searched for Home Assistant admins." : ""}</p>`;
+  return warn + head + sum + rows;
+}
+function lgAdd(term) {
+  const q = document.getElementById("lgQ"), v = q.value.trim();
+  if (!v.split(/\s+/).includes(term)) q.value = (v ? v + " " : "") + term;
+  lgSearch();
+}
+document.getElementById("lgBtn").addEventListener("click", () => {
+  document.getElementById("mainMenu").hidden = true;
+  try { const st = JSON.parse(localStorage.getItem("rollcall.lg") || "null"); if (st && !document.getElementById("lgDlg").dataset.loaded) {
+    document.getElementById("lgQ").value = st.q || ""; if (st.t && st.t !== "custom") document.getElementById("lgTime").value = st.t;
+    LG.sources = new Set(st.s || []); LG.levels = new Set(st.l || []);
+  } } catch (e) { /* fine */ }
+  document.getElementById("lgDlg").dataset.loaded = "1";
+  for (const b of document.querySelectorAll("[data-lglevel]")) b.setAttribute("aria-pressed", LG.levels.has(b.dataset.lglevel));
+  document.getElementById("lgDlg").showModal(); document.getElementById("lgQ").focus();
+  lgSearch();
+});
+document.getElementById("lgGo").addEventListener("click", lgSearch);
+document.getElementById("lgQ").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); lgSearch(); } });
+document.getElementById("lgTime").addEventListener("change", e => {
+  const custom = e.target.value === "custom";
+  document.getElementById("lgCustom").hidden = !custom;
+  if (custom && !document.getElementById("lgFrom").value) {
+    const iso = d => new Date(d - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    document.getElementById("lgFrom").value = iso(Date.now() - 86400000); document.getElementById("lgTo").value = iso(Date.now());
+  }
+  lgSearch();
+});
+for (const id of ["lgFrom", "lgTo"]) document.getElementById(id).addEventListener("change", lgSearch);
+document.getElementById("lgBody").addEventListener("click", e => {
+  const lv = e.target.closest("[data-lglevel]"), sr = e.target.closest("[data-lgsrc]");
+  if (lv || sr) {
+    const set = lv ? LG.levels : LG.sources, k = lv ? lv.dataset.lglevel : sr.dataset.lgsrc, b = lv || sr;
+    set.has(k) ? set.delete(k) : set.add(k); b.setAttribute("aria-pressed", set.has(k)); return lgSearch();
+  }
+  const add = e.target.closest("[data-lgadd-device],[data-lgadd-id],[data-lgadd-user]");
+  if (add) {
+    const [k, v] = add.dataset.lgaddDevice !== undefined ? ["device", add.dataset.lgaddDevice] : add.dataset.lgaddId !== undefined ? ["id", add.dataset.lgaddId] : ["user", add.dataset.lgaddUser];
+    return lgAdd(`${k}:${/\s/.test(v) ? `"${v}"` : v}`);
+  }
+  const dv = e.target.closest("[data-lgdev]");
+  if (dv) {
+    document.getElementById("lgDlg").close();
+    const tab = LG_TAB[dv.dataset.lgsrcof];
+    if (tab) return openDetails(dv.dataset.lgdev, tab);
+    const h = data && data.hosts.find(x => x.key === dv.dataset.lgdev);
+    return h && h.syslog ? openLogs(dv.dataset.lgdev) : openDevice(dv.dataset.lgdev);
+  }
+});
+document.getElementById("lgCsv").addEventListener("click", async () => {
+  const b = document.getElementById("lgCsv"); b.disabled = true;
+  try {
+    const r = await fetch("api/logs/search?" + lgParams({format: "csv"}), {cache: "no-store"});
+    if (!r.ok) throw new Error(noAnswer(r));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = "rollcall-logs-" + new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-") + ".csv";
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (err) { document.getElementById("lgOut").insertAdjacentHTML("afterbegin", `<p class="failtxt">Couldn't export: ${esc(err.message)}</p>`); }
+  b.disabled = false;
 });
 async function findSoftware() {
   const q = document.getElementById("swQ").value.trim(), out = document.getElementById("swOut");

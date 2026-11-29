@@ -70,7 +70,7 @@ Rollcall opens on the **Overview**:
   - **Nothing**: all the tiles together.
 
   Each section shows how many are down, need attention, paused or up. Click its heading to collapse it. Your choices are remembered in this browser.
-- **Manage** (top right) holds everything else, grouped: **Devices** (Add device, Discover devices, Agents, Find software), **Activity** (Messages, Log), **Data** (Export / import, Offline data, Database), then **Settings**, and **Reset all uptime** on its own at the bottom. The admin-only ones (Messages, Export / import, Offline data) are hidden from editors.
+- **Manage** (top right) holds everything else, grouped: **Devices** (Add device, Discover devices, Agents, Find software, Search logs), **Activity** (Messages, Log), **Data** (Export / import, Offline data, Database), then **Settings**, and **Reset all uptime** on its own at the bottom. The admin-only ones (Messages, Export / import, Offline data) are hidden from editors.
 - **Syslog from unknown devices** appears when something sends syslog that isn't set up in Rollcall (see [Syslog](#syslog)).
 
 ### Tabs
@@ -964,6 +964,25 @@ Other hardware RAID controllers aren't covered; use the vendor's own alerting.
 **Details** shows system info, CPU and memory, roles, disk bars, role services, other stopped services, IIS app pools, AD replication partners, DHCP scopes, Hyper-V VMs, printers, RDS sessions, Defender status, the last 24 hours of System and Application errors, and how long each agent run takes (**Agent run**: total time, CPU, peak memory and a breakdown by step). Hyper-V VMs show their uptime, CPU, memory and checkpoints (agent 1.0.58 on; checkpoints older than a week are highlighted). Failed logons and security events are at the top of the **Security** tab, with BitLocker, certificates and the Administrators group; LAPS is on the **Domain** tab, and known vulnerabilities on the **Vulnerabilities** tab. Security events and the Administrators group are shown to admins only.
 
 In Details, **Group Policy** and **Time** are on their own **Domain** tab (and, from 1.94.2, **Domain security** on the PDC emulator). **Microsoft Defender** (Security tab) shows when the last quick and full scans finished (agent 1.0.52 or later). While a device is down, off schedule or its agent has stopped reporting, **Signed in** says nobody (it's off) or not known (no recent report), rather than showing who was signed in at its last report; the same goes for the **Signed-in user** line under the name.
+
+### Search logs
+
+**Manage → Search logs** searches every device's logs at once, newest first: the events and errors agents report, other event logs you've brought in (AppLocker and the like), security events and failed logons, Defender detections, syslog, and the Sophos firewall's mail and attacks. Admins and editors only; security events and failed logons for Home Assistant admins only, as on each device's page.
+
+- **The search box:** words must all appear, in any order and any case; `"quoted words"` as a phrase; `-word` leaves out anything with it. And:
+  - `id:4625`, or several: `id:8003,8004`
+  - `device:PC01` (part of a name works: `device:SRV` for every SRV device)
+  - `user:jbloggs` (`CONTOSO\jbloggs` works too)
+  - `level:error` (errors include critical), `level:warning`, `level:information`
+  - `log:applocker`, `log:security`, `log:mail`
+  - `source:syslog`, `source:firewall`, `source:security` and so on
+- **Buttons** for when (last hour, 24 hours, 7 days, everything kept, or between two times), level, and which sources.
+- **Summaries** over everything found: events per hour or day, the devices, event IDs and users with the most. Click one to add it to the search.
+- **Each row:** time, device, source and log, event ID, level, user and message. Click the message for the rest of it and the event's details; click the device to open it on the right tab.
+- **Export CSV**: everything found, up to 10,000 rows (times in UTC).
+- **What it searches** is what Rollcall keeps, for `history_days`: from 1.107.0 that includes what agents report about their events and security (before, those were only kept for 24 hours, for each device's page). Each search reads up to the newest 20,000 of each kind; it says so if there were more, so narrow the time or add words. Searches by `id:`, `user:`, `device:` or words go through everything kept. A Sophos mail or attack line appears once, under Firewall, rather than as syslog too.
+
+Not a replacement for a SIEM or log archive: it searches what Rollcall keeps for its own pages, across devices.
 
 ### Other event logs (AppLocker and more)
 

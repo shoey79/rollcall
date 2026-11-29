@@ -50,6 +50,7 @@ import wingetidx
 import snmp as snmplib
 import syslogrx as sysloglib
 import eventlogs
+import logsearch
 import sophoslog
 import metrics as metricslib
 import emailer as emaillib
@@ -1991,6 +1992,7 @@ class Monitor:
         self.logs = sysloglib.LogStore(store.db)
         self.fw = sophoslog.EventStore(store.db)  # Sophos firewall mail and attack events, from its syslog
         self.elogs = eventlogs.LogStore(store.db)  # other Windows event logs chosen in Settings, and each computer's list
+        self.agentlog = logsearch.AgentLog(store.db)  # agents' events and security events, for the Logs search
         self.metrics = metricslib.Metrics(store.db)
         self.dbh = dblib.Health(DB_HEALTH_PATH)  # Manage > Database (dbhealth.py)
         self.claude = hintlib.ClaudeHints(CLAUDE_HINTS_PATH)  # hints for errors (hints.py)
@@ -2456,6 +2458,7 @@ class Monitor:
         self.logs.clear(h.key)
         self.fw.clear(h.key)
         self.elogs.clear(h.key)
+        self.agentlog.clear(h.key)
         self.metrics.clear(h.key)
         await self.dismiss(f"ping_monitor_{h.key}")
         await self.ha.delete_state(h.entity_id)
@@ -2715,6 +2718,7 @@ class Monitor:
             self.logs.prune(now - int(self.opts["history_days"]) * DAY)
             self.fw.prune(now - int(self.opts["history_days"]) * DAY)
             self.elogs.prune(now - int(self.opts["history_days"]) * DAY)
+            self.agentlog.prune(now - int(self.opts["history_days"]) * DAY)
             notes.append("older history has been removed")
         for keys, attr, loop in (({"wordpress_checks", "wordfence_api_key"}, "_wp_task", self.wp_loop),
                                  ({"vuln_third_party", "vuln_software_extra", "vuln_checks"}, "_tp_task", self.tp_loop)):
@@ -2792,6 +2796,7 @@ class Monitor:
                 self.logs.prune(now - int(self.opts["history_days"]) * DAY)
                 self.fw.prune(now - int(self.opts["history_days"]) * DAY)
                 self.elogs.prune(now - int(self.opts["history_days"]) * DAY)
+                self.agentlog.prune(now - int(self.opts["history_days"]) * DAY)
                 try:
                     self.metrics.rollup(now, int(self.opts.get("metrics_days") or 365))
                 except sqlite3.Error as e:
@@ -5891,6 +5896,10 @@ class Monitor:
             self._history_add(h, "detections", notable["detections"], received)
             if notable["failed_logons"]:
                 self._history_add(h, "failed_logons", [notable["failed_logons"]], received)
+            for kind in ("events", "security", "detections"):  # kept for history_days too, for the Logs search
+                self.agentlog.add(h.key, kind, notable[kind], received)
+            if notable["failed_logons"]:
+                self.agentlog.add(h.key, "failed_logons", [notable["failed_logons"]], received)
 
         existing = {s.key: s for s in h.agent_checks}
         run_s = (report.get("run_ms") or 0) / 1000
@@ -8199,6 +8208,34 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         got = await asyncio.to_thread(monitor.fw.query, h.key, kind, now - days * DAY, (req.query.get("q") or "")[:100], 500, now)
         return web.json_response({**got, "days": days, "history_days": int(monitor.opts.get("history_days", 7))})
 
+    async def logs_search(req):
+        """Manage > Logs: one search over every device's logs. ?q=&since=&until=&sources=a,b&levels=a,b&format=csv
+        Admins and editors; security events and failed logons for admins only, as on each device's page."""
+        now = time.time()
+        qs = req.query
+        try:
+            since = float(qs.get("since") or now - DAY)
+            until = float(qs.get("until") or now)
+        except ValueError:
+            return web.json_response({"error": "since and until are times in seconds"}, status=400)
+        q = (qs.get("q") or "")[:500]
+        split = lambda k: {x for x in (qs.get(k) or "").lower().split(",") if x}  # noqa: E731
+        names = {k: h.name for k, h in monitor.hosts.items()}
+        admin = await access.is_admin(req)
+        for st in (monitor.agentlog, monitor.elogs, monitor.logs, monitor.fw):
+            st.flush()
+        csvout = qs.get("format") == "csv"
+        res = await asyncio.to_thread(logsearch.search, monitor.store.db, names, q, since, until, split("sources") or None,
+                                      split("levels") or None, admin, 10000 if csvout else 500, now)
+        if csvout:
+            stamp = time.strftime("%Y%m%d-%H%M", time.localtime(now))
+            return web.Response(text=logsearch.to_csv(res["rows"]), content_type="text/csv", charset="utf-8",
+                                headers={"Content-Disposition": f'attachment; filename="rollcall-logs-{stamp}.csv"'})
+        res["history_days"] = int(monitor.opts.get("history_days", 7))
+        res["source_names"] = {k: v[0] for k, v in logsearch.SOURCES.items()}
+        res["admin"] = admin
+        return web.json_response(res)
+
     async def host_event_logs(req):
         """Other event logs from a Windows device (?log=&q=): the chosen ones with events kept, the logs it has, and
         one log's events. Admins and editors only: event text can name users, files and commands."""
@@ -8405,6 +8442,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/syslog", host_syslog)
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
     app.router.add_get("/api/hosts/{key}/event-logs", editor_only(host_event_logs))
+    app.router.add_get("/api/logs/search", editor_only(logs_search))
     app.router.add_post("/api/hosts/{key}/syslog/ack", editor_only(host_syslog_ack))
     app.router.add_post("/api/syslog/forget", editor_only(syslog_forget))
     app.router.add_get("/api/discovery", editor_only(discovery_get))
@@ -9355,6 +9393,7 @@ async def main() -> None:
                         monitor.logs.flush()
                         monitor.fw.flush()
                         monitor.elogs.flush()
+                        monitor.agentlog.flush()
                     except Exception as err:  # noqa: BLE001
                         log.warning("Syslog: couldn't save messages: %s", err)
             monitor._syslog_flusher = asyncio.create_task(flusher())
