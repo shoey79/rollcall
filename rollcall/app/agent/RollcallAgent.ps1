@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.65'
+$AgentVersion = '1.0.66'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1995,7 +1995,7 @@ function Start-SystemFileCheck([bool]$Dism) {
     $ErrorActionPreference = 'Continue'
     $null = & schtasks.exe /Create /TN $SfcTaskName /TR $cmd /SC ONCE /SD 01/01/2000 /ST 00:00 /RU SYSTEM /RL HIGHEST /F 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Couldn't create the system file check task (schtasks exit code $LASTEXITCODE)" }
-    try { Set-TaskTimeLimit @($SfcTaskName) 'PT3H' } catch { }
+    try { Set-TaskTimeLimit @($SfcTaskName) 'PT3H' $false } catch { }  # on mains power only, as Windows has it
     $null = & schtasks.exe /Run /TN $SfcTaskName 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Couldn't start the system file check (schtasks exit code $LASTEXITCODE)" }
 }
@@ -4436,22 +4436,36 @@ function Install-Agent {
 # Called after the report is sent, and can never fail a run: in Windows PowerShell 5.1 with
 # $ErrorActionPreference = 'Stop', anything a program writes to stderr would otherwise end the run.
 $TaskTimeLimit = 'PT30M'
-# Stop each of the agent's scheduled tasks after 30 minutes. schtasks leaves Windows' default of 72 hours,
-# and Windows doesn't start a task again while it's still running, so one stuck run (a check that never
-# answers) kept a device from reporting for days. Runs take seconds, a few minutes at most. Checked after
-# every report, so agents installed before this fix themselves; it can never fail a run.
-function Set-TaskTimeLimit([string[]]$Names = @($TaskName, "$TaskName (start-up)"), [string]$Limit = $TaskTimeLimit) {
+# The agent's scheduled tasks, put right after every report, so agents installed before a fix get it too
+# (it can never fail a run):
+# - Stop a run after 30 minutes. schtasks leaves Windows' default of 72 hours, and Windows doesn't start a task
+#   again while it's still running, so one stuck run (a check that never answers) kept a device from reporting
+#   for days. Runs take seconds, a few minutes at most.
+# - Run on battery too (1.0.66). schtasks leaves Windows' default of mains power only, so a laptop off its
+#   charger didn't report (or update) at all, and one unplugged mid-run was stopped. -Battery $false keeps the
+#   default, for the system file check: heavy, and only run when asked.
+function Set-TaskTimeLimit([string[]]$Names = @($TaskName, "$TaskName (start-up)"), [string]$Limit = $TaskTimeLimit, [bool]$Battery = $true) {
     $ErrorActionPreference = 'Continue'
     try {
         if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) { return }  # before Windows 8 / Server 2012
         foreach ($n in $Names) {
             $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
-            if (-not $t -or [string]$t.Settings.ExecutionTimeLimit -eq $Limit) { continue }
-            $t.Settings.ExecutionTimeLimit = $Limit
+            if (-not $t) { continue }
+            $did = @()
+            if ([string]$t.Settings.ExecutionTimeLimit -ne $Limit) {
+                $t.Settings.ExecutionTimeLimit = $Limit
+                $did += "stops a run after $($Limit -replace '^PT', '' -replace 'M$', ' minutes' -replace 'H$', ' hours')"
+            }
+            if ($Battery -and ($t.Settings.DisallowStartIfOnBatteries -or $t.Settings.StopIfGoingOnBatteries)) {
+                $t.Settings.DisallowStartIfOnBatteries = $false
+                $t.Settings.StopIfGoingOnBatteries = $false
+                $did += 'runs on battery too'
+            }
+            if (-not $did.Count) { continue }
             $null = Set-ScheduledTask -InputObject $t -ErrorAction Stop
-            Write-AgentLog "The scheduled task '$n' now stops a run after $($Limit -replace '^PT', '' -replace 'M$', ' minutes' -replace 'H$', ' hours')"
+            Write-AgentLog "The scheduled task '$n' now $($did -join ' and ')"
         }
-    } catch { Write-AgentLog "WARN Couldn't set the scheduled task's time limit: $($_.Exception.Message)" }
+    } catch { Write-AgentLog "WARN Couldn't set the scheduled task's settings: $($_.Exception.Message)" }
 }
 
 function Register-StartupTask {
