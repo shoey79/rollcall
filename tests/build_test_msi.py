@@ -12,3 +12,7 @@ script = main.build_agent_script("windows", "http://127.0.0.1:9", "testkey", Fal
 Path(sys.argv[1]).parent.mkdir(parents=True, exist_ok=True)
 Path(sys.argv[1]).write_bytes(asyncio.run(msi.build(script, main._script_version() or "1.0.0")))
 print("built", sys.argv[1])
+# and one built as installers were before 1.106.1, to put right a machine installed from one (msi_check.ps1)
+old = Path(sys.argv[1]).with_name("agent-before.msi")
+old.write_bytes(asyncio.run(msi.build(script, main._script_version() or "1.0.0", place=False)))
+print("built", old)

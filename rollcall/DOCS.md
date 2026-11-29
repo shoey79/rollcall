@@ -833,6 +833,15 @@ For devices looked after by people who aren't in IT, use **Download installer (.
 - lets a newer .msi replace an older one, keeping the device's approval;
 - rolls back and shows an error if the agent couldn't be installed.
 
+**Installed from an .msi before Rollcall 1.106.1?** Those installers couldn't uninstall: removing them failed with *error 2762*, and Windows keeps and uses the installer a device was installed from. Either install a new .msi over it (it replaces the old one cleanly) and then remove it as usual, or, to remove it there and then, as an administrator:
+
+```
+& "C:\Program Files\Rollcall\RollcallAgent.ps1" -Uninstall
+msiexec /x {product code} UPGRADINGPRODUCTCODE=1
+```
+
+The first removes the agent's tasks and data; the second removes the installer's own entry, skipping its broken step. The product code is in `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, under the key whose *DisplayName* is *Rollcall agent*.
+
 When installed by double-clicking, it ends on a **Rollcall agent installed** screen saying the device will appear in Rollcall within a minute or two (or, if something went wrong, a screen saying how to get an install log). The device then appears under Agents for approval as usual. For silent installs (Intune, MECM, Group Policy software installation), which show no screens: `msiexec /i RollcallAgent-<version>.msi /qn`.
 
 The installer isn't code-signed, so Windows SmartScreen may say "Windows protected your PC" (choose **More info → Run anyway**). You can sign it yourself after downloading, with `signtool`. Many email systems block .msi attachments, so share it with a link instead.

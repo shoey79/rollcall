@@ -84,7 +84,8 @@ _UI = {
                      [("RcDone", "Finish", "EndDialog", "Return", "1", "1"),
                       ("RcFailed", "Finish", "EndDialog", "Exit", "1", "1")]),
 }
-_UI_SEQUENCE = [("RcDone", "", "-1"), ("RcFailed", "", "-3")]
+# Installs only: removing it (Programs and Features) has Windows' own screens, and "installed and running" would be wrong
+_UI_SEQUENCE = [("RcDone", "NOT REMOVE", "-1"), ("RcFailed", "NOT REMOVE", "-3")]
 
 
 def _idt(header: str, rows: list) -> str:
@@ -105,8 +106,9 @@ async def _run(*args: str, cwd: str) -> bytes:
     return out
 
 
-async def build(script: bytes, version: str) -> bytes:
-    """script: the agent .ps1 (with BOM and CRLFs) to put in the installer."""
+async def build(script: bytes, version: str, place: bool = True) -> bytes:
+    """script: the agent .ps1 (with BOM and CRLFs) to put in the installer. place=False leaves the steps where wixl
+    puts them, as installers before 1.106.1 had them (for the tests that put right a machine installed from one)."""
     ver = ".".join((re.findall(r"\d+", version) + ["0", "0", "0"])[:3])
     with tempfile.TemporaryDirectory(prefix="rollcall-msi-") as d:
         Path(d, "RollcallAgent.ps1").write_bytes(script)
@@ -124,4 +126,52 @@ async def build(script: bytes, version: str) -> bytes:
             text = (await _run("msiinfo", "export", "agent.msi", table, cwd=d)).decode("cp1252", errors="replace").rstrip("\r\n")
             Path(d, f"{table}.idt").write_text(text + "\r\n" + "\r\n".join(extra) + "\r\n", encoding="cp1252", newline="")
             await _run("msibuild", "agent.msi", "-i", f"{table}.idt", cwd=d)
+        # Where the agent's two steps run, set outright: some wixl versions put "Before RemoveFiles" ahead of
+        # InstallInitialize, outside the installer's transaction, and every uninstall failed with error 2762.
+        if place:
+            text = (await _run("msiinfo", "export", "agent.msi", "InstallExecuteSequence", cwd=d)).decode("cp1252", errors="replace")
+            Path(d, "InstallExecuteSequence.idt").write_text(place_steps(text), encoding="cp1252", newline="")
+            await _run("msibuild", "agent.msi", "-i", "InstallExecuteSequence.idt", cwd=d)
+            check_steps((await _run("msiinfo", "export", "agent.msi", "InstallExecuteSequence", cwd=d)).decode("cp1252", errors="replace"))
         return Path(d, "agent.msi").read_bytes()
+
+
+# The agent's -Uninstall runs just before the files go, -Install just after they arrive: both inside the transaction
+# (InstallInitialize to InstallFinalize), as deferred actions must be
+_PLACE = {"UnregisterAgent": ("RemoveFiles", -10), "RegisterAgent": ("InstallFiles", 10)}
+
+
+def _rows(idt: str) -> tuple[list[str], dict]:
+    lines = idt.replace("\r\n", "\n").rstrip("\n").split("\n")
+    seq = {}
+    for ln in lines[3:]:
+        parts = ln.split("\t")
+        if len(parts) >= 3 and parts[2].lstrip("-").isdigit():
+            seq[parts[0]] = int(parts[2])
+    return lines, seq
+
+
+def place_steps(idt: str) -> str:
+    """The InstallExecuteSequence table (as msiinfo exports it) with the agent's steps at fixed places."""
+    lines, seq = _rows(idt)
+    out = lines[:3]
+    for ln in lines[3:]:
+        parts = ln.split("\t")
+        if parts and parts[0] in _PLACE:
+            anchor, off = _PLACE[parts[0]]
+            parts[2] = str(seq[anchor] + off)
+            ln = "\t".join(parts)
+        out.append(ln)
+    return "\r\n".join(out) + "\r\n"
+
+
+def check_steps(idt: str) -> None:
+    """Refuses an installer whose steps would run outside the transaction (error 2762) or in the wrong order."""
+    _, seq = _rows(idt)
+    first, last = seq.get("InstallInitialize"), seq.get("InstallFinalize")
+    for step, (anchor, off) in _PLACE.items():
+        n = seq.get(step)
+        if None in (n, first, last, seq.get(anchor)) or not first < n < last or (n > seq[anchor]) != (off > 0) \
+                or list(seq.values()).count(n) != 1:
+            raise RuntimeError(f"the installer's {step} step is in the wrong place ({n}; {anchor} {seq.get(anchor)}, "
+                               f"InstallInitialize {first}, InstallFinalize {last})")
