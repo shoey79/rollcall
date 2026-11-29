@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.106.0 - 2026-11-29
+
+- **Other event logs, AppLocker and friends.** Windows keeps hundreds of logs Rollcall never looked at. From Windows agent 1.0.65:
+  - Each agent sends the list of logs its computer has with something in them (names and sizes, never contents), daily. **Settings → Agents → Event and security logs** lists them across all your devices to tick, with useful ones **Suggested** and explained: AppLocker, App Control, Defender, NTLM auditing, Remote Desktop sign-ins, Task Scheduler, firewall rule changes, Sysmon.
+  - For each, bring in errors and warnings, everything, or only the event IDs you list, and choose IDs that alert (like AppLocker's 8004, blocked).
+  - Each device's **Events** tab gains **Other event logs**: a button per log, search, events per day, and each event with its details. AppLocker also gets a summary of what it blocked, or would have in audit mode, grouped by program, publisher and user. That's the list of everything that would break if you switched AppLocker to enforce, so you can find out before the phones start ringing.
+  - Admins and editors only. PowerShell's script contents are never collected, whatever's ticked, and `password=…` or `-Password …` in event text is hidden.
+  - The list of logs to read is signed with Rollcall's own key, so a reply changed on the way can't make agents send logs nobody chose.
+
 ## 1.105.5 - 2026-11-28
 
 - **Programs and Features now admits the agent has been updated.** An agent installed from the MSI updates itself, but Programs and Features went on showing the version the MSI installed, which is exactly the kind of fib we've just caught Chrome telling. From Windows agent 1.0.64, the agent sets the version shown for its own entry to the one that's running, both in the Uninstall key and in Windows Installer's own copy, so Programs and Features, Rollcall's Software tab and anything else that reads it agree. Only the version shown changes: the MSI's own version number is left alone, so installing a newer MSI or reinstalling works as before. Rollcall's entry only, and only written when it's wrong.
