@@ -132,6 +132,7 @@ function Get-DataFolderWriters([string]$Path) { @() }
 function Set-TaskTimeLimit($Names, $Limit) { }
 function Get-AgentProcess { @() }
 function Stop-AgentProcess($P) { }
+function Get-TaskNames { if ($global:NoTaskScheduler) { return $null }; @($global:Existing.Keys) }
 function schtasks.exe {
     $null = $global:Tasks.Add(($args -join ' '))
     $i = [array]::IndexOf($args, '/TN'); $n = if ($i -ge 0) { $args[$i + 1] } else { '' }
@@ -188,6 +189,7 @@ Remove-OldName ([pscustomobject]@{ token = '""" + "t" * 64 + r"""' })
 """, "new", existing=["Ping Monitor Agent", "Ping Monitor Agent (start-up)", "Rollcall Agent"])
     j = json.loads(out)
     assert "/Delete /TN Ping Monitor Agent /F" in j["tasks"] and "/Delete /TN Ping Monitor Agent (start-up) /F" in j["tasks"]
+    assert not any(t.startswith("/Query") for t in j["tasks"])   # asked Task Scheduler, not schtasks (event 4100)
     assert not any("Delete /TN Rollcall Agent" in t for t in j["tasks"])
     assert j["left"] == "PingMonitorAgent.ps1" or j["left"] == ["PingMonitorAgent.ps1"]
     stub = (tmp_path / "PingMonitor" / "PingMonitorAgent.ps1").read_text()
@@ -223,3 +225,45 @@ def test_names_served_and_in_the_installer():
     assert main.AGENT_SCRIPT.name == "RollcallAgent.ps1" and main.LINUX_AGENT_SCRIPT.name == "rollcall-agent.py"
     assert 'Name="RollcallAgent.ps1"' in msi.WXS and "RollcallAgent.ps1" in msi._PS
     assert "PingMonitor" not in msi.WXS
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_windows_old_tasks_found_without_task_scheduler(tmp_path):
+    """If Task Scheduler can't be asked directly, schtasks still finds the old tasks to remove."""
+    (tmp_path / "PingMonitor").mkdir()
+    out = run_win(tmp_path, r"""
+$global:NoTaskScheduler = $true
+Remove-OldName ([pscustomobject]@{ token = 'mine' })
+@{ tasks = @($global:Tasks) } | ConvertTo-Json -Compress
+""", "new", existing=["Ping Monitor Agent"])
+    t = json.loads(out)["tasks"]
+    assert "/Query /TN Ping Monitor Agent" in t and "/Delete /TN Ping Monitor Agent /F" in t
+
+
+def test_windows_quiet_runs_source():
+    """What made Windows log PowerShell warnings (event 4100) every run: schtasks asked about tasks long gone."""
+    src = WIN.read_text(encoding="utf-8-sig")
+    body = src.split("function Remove-OldName", 1)[1].split("\nfunction ", 1)[0]
+    assert "$have = Get-TaskNames" in body and body.count("schtasks.exe /Query") == 1   # only when Task Scheduler can't be asked
+    assert "Get-Command omreport.exe -ErrorAction Ignore" in src and "'Veeam.Archiver.Service' -ErrorAction Ignore" in src
+
+
+WIN_PS = shutil.which("powershell.exe") if sys.platform == "win32" else None
+
+
+@pytest.mark.skipif(not WIN_PS, reason="needs Windows PowerShell")
+def test_windows_quiet_runs(tmp_path):
+    """On Windows: the local admins' SIDs are read (they never were before 1.0.67), and the old tasks are looked for
+    without an error."""
+    import re
+    src = WIN.read_text(encoding="utf-8-sig")
+    line = re.search(r"\$sid = \(New-Object Security\.Principal\.SecurityIdentifier.*?\)\.Value", src).group(0)
+    fn = re.search(r"function Get-TaskNames \{.*?\n\}", src, re.S).group(0)
+    script = tmp_path / "quiet.ps1"
+    # objectSid as ADSI hands it over: a list of numbers, not a byte[]
+    script.write_text("$b = New-Object byte[] 16; (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').GetBinaryForm($b, 0)\n"
+                      "$bytes = [object[]]@($b | ForEach-Object { [int]$_ })\n" + line + "\n" + fn + "\n$Error.Clear()\n"
+                      "$n = Get-TaskNames\n'{0}|{1}|{2}' -f $sid, ($null -ne $n), $Error.Count", encoding="utf-8")
+    p = subprocess.run([WIN_PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                       capture_output=True, text=True, timeout=60)
+    assert p.stdout.strip().splitlines()[-1] == "S-1-5-32-544|True|0", p.stderr + p.stdout

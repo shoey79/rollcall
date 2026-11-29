@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.66'
+$AgentVersion = '1.0.67'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1030,7 +1030,8 @@ function Get-AdminGroupMembers([string]$Machine) {
     foreach ($m in @($group.psbase.Invoke('Members'))) {
         $sid = ''
         $bytes = Get-AdsProperty $m 'objectSid'
-        if ($bytes) { try { $sid = (New-Object Security.Principal.SecurityIdentifier($bytes, 0)).Value } catch { } }
+        # objectSid comes back as a list of numbers, not bytes: cast, or the SID was never read (before 1.0.67)
+        if ($bytes) { try { $sid = (New-Object Security.Principal.SecurityIdentifier -ArgumentList ([byte[]]$bytes), 0).Value } catch { } }
         [pscustomobject]@{ path = [string](Get-AdsProperty $m 'ADsPath'); class = [string](Get-AdsProperty $m 'Class'); sid = $sid
             flags = Get-AdsProperty $m 'UserFlags' }
     }
@@ -1456,6 +1457,7 @@ function Get-TpmInfo {
 }
 
 function Get-StoreCerts([string]$Store) {
+    if (-not (Test-Path -LiteralPath "Cert:\LocalMachine\$Store")) { return @() }  # e.g. WebHosting, only with IIS
     @(Get-ChildItem -Path "Cert:\LocalMachine\$Store" -ErrorAction Stop)
 }
 
@@ -2066,13 +2068,16 @@ function Get-LapsStatus($State, [bool]$IsDc, [bool]$Domain) {
         @('HKLM:\Software\Microsoft\Windows\CurrentVersion\LAPS\Config', 'Local configuration'))
     $policy = $null; $source = ''
     foreach ($r in $roots) {
+        if (-not (Test-Path -LiteralPath $r[0])) { continue }
         try {
             $p = Get-ItemProperty -Path $r[0] -ErrorAction Stop
             if (@($p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }).Count) { $policy = $p; $source = $r[1]; break }
         } catch { }
     }
     $legacy = $null
-    try { $legacy = Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft Services\AdmPwd' -ErrorAction Stop } catch { }
+    if (Test-Path -LiteralPath 'HKLM:\Software\Policies\Microsoft Services\AdmPwd') {
+        try { $legacy = Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft Services\AdmPwd' -ErrorAction Stop } catch { }
+    }
     $winLaps = Test-Path "$env:SystemRoot\System32\laps.dll"
     $legacyCse = Test-Path "$env:ProgramFiles\LAPS\CSE\AdmPwd.dll"
     $out = [ordered]@{ product = ''; source = ''; enabled = $false; backup = ''; age_days = 30; account = ''; legacy = $false; dc = $IsDc }
@@ -2433,7 +2438,7 @@ function Get-AmdRaidHealth($State) {
 }
 
 function Find-OmReport {
-    $c = Get-Command omreport.exe -ErrorAction SilentlyContinue
+    $c = Get-Command omreport.exe -ErrorAction Ignore
     if ($c) { return $c.Source }
     foreach ($p in @("$env:ProgramFiles\Dell\SysMgt\oma\bin\omreport.exe", "${env:ProgramFiles(x86)}\Dell\SysMgt\oma\bin\omreport.exe")) {
         if ($p -and (Test-Path $p)) { return $p }
@@ -2920,10 +2925,10 @@ function ConvertFrom-DpSessions([string[]]$Lines) {
 function Get-BackupProducts {
     return @(
         @{ name = 'NetBackup'; key = 'nbu'
-           find = { foreach ($c in @("$env:ProgramFiles\Veritas\NetBackup\bin\admincmd\bpdbjobs.exe", (Get-Command bpdbjobs.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source))) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }
+           find = { foreach ($c in @("$env:ProgramFiles\Veritas\NetBackup\bin\admincmd\bpdbjobs.exe", (Get-Command bpdbjobs.exe -ErrorAction Ignore | Select-Object -First 1 -ExpandProperty Source))) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }
            read = { param($exe) ConvertFrom-NbuJobs @(& $exe -report -all_columns 2>$null) } },
         @{ name = 'Data Protector'; key = 'dp'
-           find = { foreach ($c in @("$env:ProgramFiles\OmniBack\bin\omnirpt.exe", (Get-Command omnirpt.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source))) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }
+           find = { foreach ($c in @("$env:ProgramFiles\OmniBack\bin\omnirpt.exe", (Get-Command omnirpt.exe -ErrorAction Ignore | Select-Object -First 1 -ExpandProperty Source))) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }
            read = { param($exe) ConvertFrom-DpSessions @(& $exe -report list_sessions -timeframe 168 168 -tab 2>$null) } }
     )
 }
@@ -2971,7 +2976,7 @@ function Get-BackupProductJobs($State, $Products = (Get-BackupProducts)) {
 function Get-VboJobs($State) {
     # Veeam Backup for Microsoft 365, through its PowerShell module. Loading the module
     # is slow, so this runs every 30 minutes and the last answer is reused in between.
-    if (-not (Get-Service -Name 'Veeam.Archiver.Service' -ErrorAction SilentlyContinue)) { return $null }
+    if (-not (Get-Service -Name 'Veeam.Archiver.Service' -ErrorAction Ignore)) { return $null }
     $nowSecs = [int64]([DateTime]::UtcNow - [DateTime]'1970-01-01').TotalSeconds
     if ($State.vbo -and $State.vbo_checked -and ($nowSecs - [int64]$State.vbo_checked) -lt 1800) {
         # Windows PowerShell 5.1's ConvertFrom-Json returns a JSON array as one object rather
@@ -3364,7 +3369,7 @@ function Get-SecretRoots($Conf) {
         }
     }
     try {
-        $sv = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters' -Name SysVol -ErrorAction Stop).SysVol
+        $sv = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters' -ErrorAction Stop).SysVol  # only on a DC
         if ($sv) { $cands += $sv }
     } catch { }
     foreach ($p in @($Conf.paths)) { if ([string]$p -match '^([A-Za-z]:\\|\\\\)') { $cands += [string]$p } }
@@ -4171,7 +4176,9 @@ function Remove-OldName($State) {
     # Run by the agent in its new place, after a report has gone: the old task and folder are no longer needed
     if ($script:LegacyLayout -or $DataPath -ne $NewDataPath) { return }
     $ErrorActionPreference = 'Continue'
-    $tasks = @($OldTaskName, "$OldTaskName (start-up)", "$OldTaskName (system file check)") | Where-Object { $null = & schtasks.exe /Query /TN $_ 2>&1; $LASTEXITCODE -eq 0 }
+    $have = Get-TaskNames
+    $tasks = @($OldTaskName, "$OldTaskName (start-up)", "$OldTaskName (system file check)") | Where-Object {
+        if ($null -ne $have) { $have -contains $_ } else { $null = & schtasks.exe /Query /TN $_ 2>&1; $LASTEXITCODE -eq 0 } }
     $oldScript = Join-Path $OldDataPath $OldScriptName
     $oldState = Join-Path $OldDataPath 'state.json'
     if (-not @($tasks).Count -and -not (Test-Path $oldState)) { return }
@@ -4444,6 +4451,18 @@ $TaskTimeLimit = 'PT30M'
 # - Run on battery too (1.0.66). schtasks leaves Windows' default of mains power only, so a laptop off its
 #   charger didn't report (or update) at all, and one unplugged mid-run was stopped. -Battery $false keeps the
 #   default, for the system file check: heavy, and only run when asked.
+# The scheduled tasks in the root folder, by name ($null if Task Scheduler can't be asked). Not schtasks /Query: for a
+# task that isn't there it writes an error, and Windows PowerShell turns each line of that into an error record, which
+# Windows logs as PowerShell event 4100 (Error Message = System error). Before 1.0.67 that was six warnings every run,
+# on every computer, for the old Ping Monitor tasks, long since gone.
+function Get-TaskNames {
+    try {
+        $s = New-Object -ComObject Schedule.Service
+        $s.Connect()
+        return @($s.GetFolder('\').GetTasks(1) | ForEach-Object { $_.Name })
+    } catch { return $null }
+}
+
 function Set-TaskTimeLimit([string[]]$Names = @($TaskName, "$TaskName (start-up)"), [string]$Limit = $TaskTimeLimit, [bool]$Battery = $true) {
     $ErrorActionPreference = 'Continue'
     try {
