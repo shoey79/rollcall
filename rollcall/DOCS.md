@@ -982,6 +982,20 @@ In Details, **Group Policy** and **Time** are on their own **Domain** tab (and, 
 - **Export CSV**: everything found, up to 10,000 rows (times in UTC).
 - **What it searches** is what Rollcall keeps, for `history_days`: from 1.107.0 that includes what agents report about their events and security (before, those were only kept for 24 hours, for each device's page). Each search reads up to the newest 20,000 of each kind; it says so if there were more, so narrow the time or add words. Searches by `id:`, `user:`, `device:` or words go through everything kept. A Sophos mail or attack line appears once, under Firewall, rather than as syslog too.
 
+- **Filters** (left, from 1.108.0): tick boxes for the devices, sources and logs, event IDs, levels and users in what the search found, each with how many. Untick one to leave it out, or **only** to see just that one. They stay listed while unticked, so you can tick them back, and **Clear all filters** resets them.
+- **Columns:** hide Source, ID, Level or User when you don't need them (remembered in this browser).
+- **Saved searches:** **Save this search…** keeps the words, time, buttons and tick boxes under a name, shown as a chip above the search box for everyone who can use Search logs. Saving under a name already used replaces it; up to 50.
+- **Hide rules:** open an event and choose **Hide events like this…** to hide the noise you've already looked at, such as an allowed program AppLocker reports every few minutes. A rule says which devices (one, or every device), and any of source, log, event ID and text it contains (in the message or the event's details), with a note saying why. **Hide rules** lists them, with who added each, when, and how many it hid in the current search.
+  - Hidden events are left out of Search logs and of each device's Events, Other event logs, firewall and syslog views, with a count of how many, and **Show … hidden by rules** to see them anyway (greyed, with the rule's note).
+  - They don't change alerts: use **Ignore**, or a security filter, for that.
+  - Admins can also tick **Don't keep them at all**: matching events that arrive while the rule is on aren't stored, which saves space for really chatty ones. What arrived before is kept until it ages out; what arrives while it's on can't be got back. Only admins can add or remove such a rule.
+  - Rules and saved searches are kept with the agent settings, so they're in Export.
+- **Ask Claude, ChatGPT or Gemini** (when AI hints are on, in Settings → AI hints): open an event and choose **Ask …** about that event, or **Sum up** next to Export CSV for a summary of what the whole search found: what stands out, what to check first, and what's routine noise. The summary sends each distinct event once with how many times, on how many devices and when, at most 40 of them, not every row.
+  - You see exactly what would be sent first, and nothing goes until you press **Send**.
+  - Device names, domains, user names (including the ones in paths like `C:\Users\jbloggs`), addresses and the like are replaced with stand-ins such as `PC01` and `user1`. The answer is shown with the real names put back, here only; **What was sent** shows what the AI actually saw.
+  - Security events and failed logons are never sent, and neither are passwords: event text with `password=…` is already hidden when it arrives.
+  - Each question counts towards the daily limit for AI hints.
+
 Not a replacement for a SIEM or log archive: it searches what Rollcall keeps for its own pages, across devices.
 
 ### Other event logs (AppLocker and more)

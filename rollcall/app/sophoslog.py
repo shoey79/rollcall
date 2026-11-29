@@ -121,20 +121,24 @@ class EventStore:
         self.flush()
         return dict(self.db.execute("SELECT kind, COUNT(*) FROM fw_events WHERE host = ? GROUP BY kind", (host,)).fetchall())
 
-    def query(self, host: str, kind: str, since: float = 0, q: str = "", limit: int = 500, now: float | None = None) -> dict:
+    def query(self, host: str, kind: str, since: float = 0, q: str = "", limit: int = 500, now: float | None = None,
+              skip=None) -> dict:
         """The newest events of one kind (filtered by q, any column), with counts per day and the top sources."""
         self.flush()
         now = now or time.time()
         rows = self.db.execute("SELECT ts, data FROM fw_events WHERE host = ? AND kind = ? AND ts >= ? ORDER BY id DESC",
                                (host, kind, since)).fetchall()
         ql = q.strip().lower()
-        out, per_day, top, top2, n = [], Counter(), Counter(), Counter(), 0
+        out, per_day, top, top2, n, hidden = [], Counter(), Counter(), Counter(), 0, 0
         for ts, data in rows:
             try:
                 d = json.loads(data)
             except ValueError:
                 continue
             if ql and not any(ql in str(v).lower() for v in d.values()):
+                continue
+            if skip and skip(ts, d):  # a hide rule (Search logs)
+                hidden += 1
                 continue
             n += 1
             per_day[time.strftime("%Y-%m-%d", time.localtime(ts))] += 1
@@ -147,7 +151,7 @@ class EventStore:
             if len(out) < limit:
                 out.append({"ts": ts, **d})
         days = sorted(per_day.items())
-        return {"rows": out, "total": n, "per_day": days, "top": top.most_common(10), "top2": top2.most_common(10)}
+        return {"rows": out, "total": n, "per_day": days, "top": top.most_common(10), "top2": top2.most_common(10), "hidden": hidden}
 
     def rename(self, old: str, new: str) -> None:
         self.flush()

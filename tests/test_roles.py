@@ -36,7 +36,7 @@ EDITOR_GETS = {"/api/database", "/api/log", "/api/agents", "/api/agents/msi", "/
                "/api/ha/devices", "/api/ha/entities", "/api/settings",
                "/api/hosts/{key}/firewall-events",  # Sophos mail details are personal data
                "/api/hosts/{key}/event-logs",  # event text can name users, files and commands
-               "/api/logs/search"}  # every device's logs
+               "/api/logs/search", "/api/logs/setup"}  # every device's logs, saved searches and hide rules
 ADMIN_GETS = {"/api/messages", "/api/changelog", "/api/offline", "/api/offline/export"}  # What's new and its changelog: admins only
 # Routes anyone viewing the panel may use, though they're not GETs (they change nothing)
 OPEN = {("POST", "/api/check/{key}")}   # Check now: only asks for a fresh check

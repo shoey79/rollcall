@@ -276,17 +276,21 @@ def _fw_rows(db, since, until, hosts, f):
             d = json.loads(data)
         except ValueError:
             continue
-        if kind == "mail":
-            msg = f"{d.get('kind') or 'Mail'} {d.get('action') or ''}: {d.get('subject') or '(no subject)'} from {d.get('sender') or '?'} to {d.get('recipient') or '?'}"
-            if d.get("reason"):
-                msg += f" ({d['reason']})"
-            yield _row(ts, host, "firewall", "Mail", 0, "information", d.get("recipient"), msg, {k: str(v) for k, v in d.items() if v})
-        else:
-            where = f"{d.get('src_ip') or '?'}{' (' + d['src_country'] + ')' if d.get('src_country') else ''}"
-            to = f"{d.get('dst_ip') or ''}{':' + d['dst_port'] if d.get('dst_port') else ''}"
-            yield _row(ts, host, "firewall", f"Attacks ({d.get('kind') or 'IPS'})", 0, "warning",
-                       "", f"{d.get('message') or 'Attack'} from {where}{' to ' + to if to else ''} ({d.get('action') or ''})",
-                       {k: str(v) for k, v in d.items() if v})
+        yield fw_row(ts, host, kind, d)
+
+
+def fw_row(ts, host, kind: str, d: dict) -> dict:
+    """A Sophos mail or attack event as a row (also for hide rules, on the device's own Logs tab)."""
+    if kind == "mail":
+        msg = f"{d.get('kind') or 'Mail'} {d.get('action') or ''}: {d.get('subject') or '(no subject)'} from {d.get('sender') or '?'} to {d.get('recipient') or '?'}"
+        if d.get("reason"):
+            msg += f" ({d['reason']})"
+        return _row(ts, host, "firewall", "Mail", 0, "information", d.get("recipient"), msg, {k: str(v) for k, v in d.items() if v})
+    where = f"{d.get('src_ip') or '?'}{' (' + d['src_country'] + ')' if d.get('src_country') else ''}"
+    to = f"{d.get('dst_ip') or ''}{':' + d['dst_port'] if d.get('dst_port') else ''}"
+    return _row(ts, host, "firewall", f"Attacks ({d.get('kind') or 'IPS'})", 0, "warning",
+                "", f"{d.get('message') or 'Attack'} from {where}{' to ' + to if to else ''} ({d.get('action') or ''})",
+                {k: str(v) for k, v in d.items() if v})
 
 
 def _common(sql, args, hosts, f, idcol, datacol, logcol=None):
@@ -314,9 +318,10 @@ def _text(r: dict, name: str) -> str:
 
 def search(db: sqlite3.Connection, names: dict, q: str = "", since: float = 0, until: float | None = None,
            sources: set | None = None, levels: set | None = None, admin: bool = False, limit: int = 500,
-           now: float | None = None) -> dict:
+           now: float | None = None, rules: list | None = None, show_hidden: bool = False, pick: dict | None = None) -> dict:
     """names: host key -> device name, for the devices that exist. Returns the newest rows (up to limit), how many
-    matched, and summaries over all that matched."""
+    matched, and summaries over all that matched. rules: hide rules (hidden unless show_hidden, and counted).
+    pick: the tick boxes, {"inc": {facet: [values]}, "exc": {facet: [values]}} (facets: see FACETS)."""
     now = now or time.time()
     until = until or now
     f = parse(q)
@@ -369,6 +374,26 @@ def search(db: sqlite3.Connection, names: dict, q: str = "", since: float = 0, u
             continue  # a table that isn't there yet
         capped = capped or n >= SCAN
     matched.sort(key=lambda r: r["ts"], reverse=True)
+    # hide rules: out of the way (counted), unless shown
+    hidden_n, by_rule = 0, Counter()
+    if rules:
+        keep = []
+        for r in matched:
+            hit = next((ru for ru in rules if rule_hits(ru, r)), None)
+            if hit:
+                hidden_n += 1
+                by_rule[hit["id"]] += 1
+                if not show_hidden:
+                    continue
+                r = {**r, "hidden_by": hit.get("note") or "a hide rule", "rule": hit["id"]}
+            keep.append(r)
+        matched = keep
+    # the tick boxes: what's there to tick comes from everything the search found, before they're applied
+    facets = {k: Counter() for k in FACETS}
+    for r in matched:
+        for k, v in facet_values(r).items():
+            facets[k][v] += 1
+    matched = [r for r in matched if picked(r, pick)]
     span = until - since if since else 7 * DAY
     bucket = 3600 if span <= 2 * DAY else DAY
     per, devs, ids, users, srcs = Counter(), Counter(), Counter(), Counter(), Counter()
@@ -381,15 +406,152 @@ def search(db: sqlite3.Connection, names: dict, q: str = "", since: float = 0, u
         if r["user"]:
             users[r["user"]] += 1
     rows = [{**r, "device": names[r["host"]]} for r in matched[:limit]]
+    facet_out = {k: [(v, facet_label(k, v, names), n) for v, n in c.most_common(40)] for k, c in facets.items()}
     return {"rows": rows, "total": len(matched), "capped": capped, "bucket": bucket,
             "per": sorted(per.items()), "devices": [(names[k], k, n) for k, n in devs.most_common(8)],
             "ids": ids.most_common(8), "users": users.most_common(8), "sources": dict(srcs),
-            "searched": sorted(want), "hidden": sorted(hidden), "bad": f["bad"]}
+            "searched": sorted(want), "hidden": sorted(hidden), "bad": f["bad"],
+            "facets": facet_out, "hidden_by_rules": hidden_n, "by_rule": dict(by_rule)}
 
 
 def _empty(f, want, hidden, why):
     return {"rows": [], "total": 0, "capped": False, "bucket": 3600, "per": [], "devices": [], "ids": [], "users": [],
-            "sources": {}, "searched": sorted(want), "hidden": sorted(hidden), "bad": f["bad"] + [why]}
+            "sources": {}, "searched": sorted(want), "hidden": sorted(hidden), "bad": f["bad"] + [why],
+            "facets": {k: [] for k in FACETS}, "hidden_by_rules": 0, "by_rule": {}}
+
+
+# -- tick boxes --------------------------------------------------------------------------------------------------
+
+FACETS = ("devices", "logs", "ids", "levels", "users")
+
+
+def facet_values(r: dict) -> dict:
+    out = {"devices": r["host"], "logs": f"{r['src']}|{r['log']}", "levels": r["level"]}
+    if r["id"]:
+        out["ids"] = str(r["id"])
+    if r["user"]:
+        out["users"] = r["user"]
+    return out
+
+
+def facet_label(k: str, v: str, names: dict) -> str:
+    if k == "devices":
+        return names.get(v, v)
+    if k == "logs":
+        src, _, log = v.partition("|")
+        label = SOURCES.get(src, (src,))[0]
+        log = eventlogs.short(log)
+        return label if not log or log == label else f"{label}: {log}"
+    if k == "levels":
+        return {"critical": "Critical", "error": "Error", "warning": "Warning", "information": "Information", "verbose": "Verbose"}.get(v, v)
+    return v
+
+
+def picked(r: dict, pick: dict | None) -> bool:
+    """Whether a row passes the tick boxes: only what's in an "inc" list (if any), and nothing in an "exc" one."""
+    if not pick:
+        return True
+    vals = facet_values(r)
+    for k, want in (pick.get("inc") or {}).items():
+        if want and vals.get(k) not in set(map(str, want)):
+            return False
+    for k, drop in (pick.get("exc") or {}).items():
+        if drop and vals.get(k) in set(map(str, drop)):
+            return False
+    return True
+
+
+def clean_pick(raw) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for side in ("inc", "exc"):
+        d = raw.get(side) if isinstance(raw.get(side), dict) else {}
+        out[side] = {k: [str(v)[:300] for v in (d.get(k) or [])][:200] for k in FACETS if isinstance(d.get(k), list) and d.get(k)}
+    return out if out["inc"] or out["exc"] else None
+
+
+# -- hide rules --------------------------------------------------------------------------------------------------
+
+def clean_rule(raw: dict, names: dict) -> dict:
+    """A hide rule as typed in: {hosts: [keys] (none: every device), src, log, ids, text, note, drop}. ValueError if
+    it would hide everything, or says something that can't be."""
+    if not isinstance(raw, dict):
+        raise ValueError("A rule is a set of conditions")
+    hosts = [str(h) for h in (raw.get("hosts") or []) if str(h) in names][:50]
+    src = str(raw.get("src") or "")
+    if src and src not in SOURCES:
+        raise ValueError("Unknown source")
+    ids = []
+    for v in raw.get("ids") or []:
+        try:
+            ids.append(int(v))
+        except (TypeError, ValueError):
+            raise ValueError(f"{str(v)[:20]} isn't an event ID") from None
+    log = str(raw.get("log") or "").strip()[:200]
+    text = str(raw.get("text") or "").strip()[:300]
+    if not (src or log or ids or text):
+        raise ValueError("Say what to hide: a source, log, event ID or some text (on its own, a device would hide all its logs)")
+    return {"hosts": hosts, "src": src, "log": log, "ids": sorted(set(ids))[:30], "text": text,
+            "note": str(raw.get("note") or "").strip()[:120], "drop": bool(raw.get("drop"))}
+
+
+def rule_hits(rule: dict, r: dict) -> bool:
+    """r: a row (host, src, log, id, message, fields)."""
+    if rule.get("hosts") and r["host"] not in rule["hosts"]:
+        return False
+    if rule.get("src") and r["src"] != rule["src"]:
+        return False
+    if rule.get("ids") and int(r.get("id") or 0) not in rule["ids"]:
+        return False
+    if rule.get("log") and rule["log"].lower() not in (r.get("log") or "").lower():
+        return False
+    if rule.get("text"):
+        t = rule["text"].lower()
+        if t not in (r.get("message") or "").lower() and not any(t in str(v).lower() for v in (r.get("fields") or {}).values()):
+            return False
+    return True
+
+
+def rule_text(rule: dict, names: dict) -> str:
+    """In words, for the list of rules."""
+    bits = []
+    if rule.get("src"):
+        bits.append(SOURCES[rule["src"]][0])
+    if rule.get("log"):
+        bits.append(f"log containing \"{rule['log']}\"")
+    if rule.get("ids"):
+        bits.append("event " + ", ".join(map(str, rule["ids"])))
+    if rule.get("text"):
+        bits.append(f"containing \"{rule['text']}\"")
+    where = ", ".join(names.get(h, h) for h in rule.get("hosts") or []) or "every device"
+    return f"{', '.join(bits)} on {where}"
+
+
+def row_for(src: str, host: str, log: str = "", eid: int = 0, message: str = "", fields: dict | None = None) -> dict:
+    """Enough of a row to check against hide rules, for what isn't from a search (a device's own page, or arriving)."""
+    return {"host": host, "src": src, "log": log or "", "id": eid or 0, "message": message or "", "fields": fields or {}}
+
+
+# -- for the AI: what was found, each distinct event once ----------------------------------------------------------
+
+def digest(rows: list, names: dict, most: int = 40) -> list[dict]:
+    """Rows grouped by source, log, event ID and message (numbers aside), with how many, on how many devices, and
+    when first and last: a summary that fits a question, not thousands of lines."""
+    groups: dict = {}
+    for r in rows:
+        if r["src"] == "security":
+            continue  # never sent to an AI
+        key = (r["src"], r["log"], r["id"], re.sub(r"\d+", "#", (r["message"] or "").split("\n")[0][:160]))
+        g = groups.get(key)
+        if not g:
+            g = groups[key] = {"source": SOURCES[r["src"]][0], "log": eventlogs.short(r["log"]), "id": r["id"], "level": r["level"],
+                               "message": (r["message"] or "")[:400], "count": 0, "devices": set(), "first": r["ts"], "last": r["ts"]}
+        g["count"] += 1
+        g["devices"].add(names.get(r["host"], r["host"]))
+        g["first"], g["last"] = min(g["first"], r["ts"]), max(g["last"], r["ts"])
+    out = sorted(groups.values(), key=lambda g: (-{"critical": 3, "error": 2, "warning": 1}.get(g["level"], 0), -g["count"]))
+    return out[:most]
 
 
 def to_csv(rows: list) -> str:

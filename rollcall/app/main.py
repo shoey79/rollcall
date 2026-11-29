@@ -2369,8 +2369,7 @@ class Monitor:
         h = self._syslog_target(ip)
         if h and any(s.kind == "syslog" for s in h.services):
             self._syslog_claim(ip, h)
-            self.logs.add(h.key, now, m)
-            self.fw.add(h.key, now, m["msg"])
+            self._file_syslog(h, now, m)
             lvl = sysloglib.alert_level(m, h.syslog_alert, h.syslog_keywords, h.syslog_ignore)
             svc = next(s for s in h.services if s.kind == "syslog")
             if lvl and (svc.status == GREEN or (lvl == "red" and svc.status != RED)):
@@ -2389,6 +2388,29 @@ class Monitor:
         u.update(count=u["count"] + 1, last=now, msg=m["msg"][:200], app=m["app"], sev=m["sev"], name=m["host"],
                  host_key=h.key if h else None)
 
+    def _file_syslog(self, h: Host, ts: float, m: dict) -> None:
+        """Keeps one syslog message (and a Sophos event in it), unless a hide rule says not to keep it."""
+        drops = self.log_drop_rules()
+        if drops:
+            if any(logsearch.rule_hits(r, logsearch.row_for("syslog", h.key, m.get("app") or "", 0, m.get("msg") or "")) for r in drops):
+                return
+            e = sophoslog.event(m.get("msg") or "") if "log_type=" in (m.get("msg") or "") else None
+            if e and any(logsearch.rule_hits(r, logsearch.fw_row(ts, h.key, e[0], e[1])) for r in drops):
+                return
+        self.logs.add(h.key, ts, m)
+        self.fw.add(h.key, ts, m["msg"])
+
+    # -- Search logs: saved searches and hide rules (kept with the agent settings, so they're exported) --
+    def log_rules(self) -> list:
+        return [r for r in self.agent_settings.get("log_hide") or [] if isinstance(r, dict) and r.get("id")]
+
+    def log_drop_rules(self) -> list:
+        return [r for r in self.log_rules() if r.get("drop")]
+
+    def log_hidden(self, row: dict) -> dict | None:
+        """The first hide rule that covers this row, if any."""
+        return next((r for r in self.log_rules() if logsearch.rule_hits(r, row)), None)
+
     def _syslog_claim(self, ip: str, h: Host) -> None:
         """This sender turned out to be a known device: file what was held and stop listing it as unknown."""
         u = self.syslog_unknown.pop(ip, None)
@@ -2396,8 +2418,7 @@ class Monitor:
             return
         held = [(ts, m) for ts, m in u.get("held", []) if ts > time.time() - 3600]
         for ts, m in held:
-            self.logs.add(h.key, ts, m)
-            self.fw.add(h.key, ts, m["msg"])
+            self._file_syslog(h, ts, m)
         log.info("Syslog from %s is %s: %d held message(s) filed", ip, h.name, len(held))
 
     def syslog_sweep(self) -> None:
@@ -4073,7 +4094,11 @@ class Monitor:
             self.want_elog_list.discard(h.key)
             log.debug("%s has %d event logs with something in them", h.name, n)
         if isinstance(elog.get("events"), list):
-            elog["_kept"] = self.elogs.add(h.key, elog["events"])
+            drops = self.log_drop_rules()
+            evs = [e for e in elog["events"] if not (drops and isinstance(e, dict) and any(logsearch.rule_hits(r, logsearch.row_for(
+                "eventlogs", h.key, str(e.get("log") or ""), int(e.get("id") or 0) if str(e.get("id") or "0").isdigit() else 0,
+                str(e.get("message") or ""), e.get("fields") if isinstance(e.get("fields"), dict) else {})) for r in drops))]
+            elog["_kept"] = self.elogs.add(h.key, evs)
             self.elogs.flush()
         if isinstance(elog.get("more"), dict) and elog["more"]:
             log.info("%s: more events than one report carries from %s; only the newest were kept", h.name,
@@ -4871,6 +4896,20 @@ class Monitor:
                 out.append({"key": h.key, "name": h.name, "updated": sw.get("updated"), "apps": hits[:50]})
         return sorted(out, key=lambda x: x["name"].lower())
 
+    @staticmethod
+    def _agent_row(h: Host, kind: str, i: dict) -> dict:
+        """One of an agent's events, security events or detections, enough to check against hide rules."""
+        try:
+            eid = int(i.get("id") or 0)
+        except (TypeError, ValueError):
+            eid = 0
+        if kind == "events":
+            return logsearch.row_for("events", h.key, str(i.get("log") or ""), eid, str(i.get("message") or ""), {"Source": str(i.get("source") or "")})
+        if kind == "detections":
+            return logsearch.row_for("defender", h.key, "Defender", 0, f"{i.get('threat') or ''}: {i.get('resource') or ''}")
+        return logsearch.row_for("security", h.key, "Security", eid, str(i.get("what") or ""),
+                                 {k: str(i.get(k) or "") for k in ("account", "group", "by", "source")})
+
     def _history_add(self, h: Host, kind: str, items: list, received: float) -> None:
         cutoff = received - DAY
         # Security alerts stay until someone acknowledges them, however long ago they arrived (owner's request,
@@ -5050,17 +5089,8 @@ class Monitor:
         """Hints from AI are on, with a key for the chosen provider."""
         return bool(self.opts.get("claude_hints") and self.ai_settings()[1])
 
-    def claude_question(self, h: Host, key: str) -> tuple[dict, str]:
-        """(the check, what would be sent to Claude) for one amber or red check, with every name and address that
-        Rollcall knows of replaced, and the generic patterns (addresses, accounts, domain names) caught as well."""
-        s = next((x for x in h.services + h.agent_checks if x.key == key), None)
-        short = key.removeprefix("agent_")
-        if not s:
-            raise ValueError("That check doesn't exist")
-        if short in hintlib.NEVER or key in SECURITY_KEYS:
-            raise ValueError("Security checks are never sent to an AI")
-        if s.status not in (RED, AMBER) or not s.detail:
-            raise ValueError("Only amber and red checks with an error can be asked about")
+    def redactor(self) -> "hintlib.Redactor":
+        """Stand-ins for every name and address Rollcall knows: devices, domains and people signed in to agents."""
         names, domains, users = [], [], []
         for o in self.hosts.values():
             names += [o.name, str(o.host or "")]
@@ -5077,7 +5107,20 @@ class Monitor:
                 u = str(x.get("user") or "")
                 users.append(u.split("\\")[-1].split("@")[0])
         names = [n for n in names if n and not re.fullmatch(r"[\d.:]+", n)]
-        red = hintlib.Redactor(names, domains, users)
+        return hintlib.Redactor(names, domains, users)
+
+    def claude_question(self, h: Host, key: str) -> tuple[dict, str]:
+        """(the check, what would be sent to Claude) for one amber or red check, with every name and address that
+        Rollcall knows of replaced, and the generic patterns (addresses, accounts, domain names) caught as well."""
+        s = next((x for x in h.services + h.agent_checks if x.key == key), None)
+        short = key.removeprefix("agent_")
+        if not s:
+            raise ValueError("That check doesn't exist")
+        if short in hintlib.NEVER or key in SECURITY_KEYS:
+            raise ValueError("Security checks are never sent to an AI")
+        if s.status not in (RED, AMBER) or not s.detail:
+            raise ValueError("Only amber and red checks with an error can be asked about")
+        red = self.redactor()
         r = h.agent_report or {}
         roles = r.get("roles") or []
         kind = "domain controller" if "Domain controller" in roles else "server" if re.search(r"(?i)server", str(r.get("os") or "")) else \
@@ -5896,8 +5939,12 @@ class Monitor:
             self._history_add(h, "detections", notable["detections"], received)
             if notable["failed_logons"]:
                 self._history_add(h, "failed_logons", [notable["failed_logons"]], received)
+            drops = self.log_drop_rules()
             for kind in ("events", "security", "detections"):  # kept for history_days too, for the Logs search
-                self.agentlog.add(h.key, kind, notable[kind], received)
+                items = notable[kind]
+                if drops:
+                    items = [i for i in items if not any(logsearch.rule_hits(r, self._agent_row(h, kind, i)) for r in drops)]
+                self.agentlog.add(h.key, kind, items, received)
             if notable["failed_logons"]:
                 self.agentlog.add(h.key, "failed_logons", [notable["failed_logons"]], received)
 
@@ -6245,6 +6292,14 @@ class Monitor:
             r.pop("secrets", None)
         hist = {k: [{**{kk: vv for kk, vv in i.items() if kk != "_rx"}, "received": i.get("_rx")} for i in v[-100:]]
                 for k, v in h.agent_history.items() if include_security or k in ("events", "detections")}
+        if self.log_rules():  # hide rules (Search logs): off the Events tab too, counted
+            hidden = 0
+            for k in ("events", "detections"):
+                keep = [i for i in hist.get(k) or [] if not self.log_hidden(self._agent_row(h, k, i))]
+                hidden += len(hist.get(k) or []) - len(keep)
+                hist[k] = keep
+            if hidden:
+                hist["hidden_by_rules"] = hidden
         hs = self.agent_settings["hosts"].get(h.key) or {}
         settings = {"ignore": hs.get("ignore") or [], "global_ignore": self.agent_settings.get("global_ignore") or [],
                     "ack": hs.get("ack") or {},
@@ -8171,6 +8226,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             raise web.HTTPBadRequest(text="bad filter")
         now = time.time()
         rows = monitor.logs.query(h.key, 0, max_sev, (req.query.get("q") or "").strip()[:100], limit)
+        hidden = 0
+        if monitor.log_rules() and req.query.get("hidden") != "1":  # hide rules (Search logs)
+            keep = [r for r in rows if not monitor.log_hidden(logsearch.row_for("syslog", h.key, r.get("app") or "", 0, r.get("msg") or ""))]
+            hidden, rows = len(rows) - len(keep), keep
         since = max(now - DAY, h.syslog_ack)
         for r in rows:
             r["alert"] = sysloglib.alert_level(r, h.syslog_alert, h.syslog_keywords, h.syslog_ignore) if r["ts"] >= since else None
@@ -8186,6 +8245,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             log.exception("%s: couldn't work out readings from syslog", h.name)
             found = {"sensors": [], "status": []}
         return web.json_response({"name": h.name, "pending": pending, "ip": h.ip, "host": h.host, "rows": rows, "count_24h": n, "last": last,
+                                  "hidden_by_rules": hidden,
                                   "readings": found, "fw_events": monitor.fw.has(h.key),
                                   "alert": h.syslog_alert, "keywords": h.syslog_keywords, "ignore": h.syslog_ignore,
                                   "ack": h.syslog_ack, "status": svc.status if svc else None,
@@ -8205,7 +8265,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         except ValueError:
             raise web.HTTPBadRequest(text="bad filter")
         now = time.time()
-        got = await asyncio.to_thread(monitor.fw.query, h.key, kind, now - days * DAY, (req.query.get("q") or "")[:100], 500, now)
+        skip = (lambda ts, d: bool(monitor.log_hidden(logsearch.fw_row(ts, h.key, kind, d)))) if monitor.log_rules() else None
+        got = await asyncio.to_thread(monitor.fw.query, h.key, kind, now - days * DAY, (req.query.get("q") or "")[:100], 500, now, skip)
         return web.json_response({**got, "days": days, "history_days": int(monitor.opts.get("history_days", 7))})
 
     async def logs_search(req):
@@ -8225,8 +8286,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         for st in (monitor.agentlog, monitor.elogs, monitor.logs, monitor.fw):
             st.flush()
         csvout = qs.get("format") == "csv"
+        try:
+            pick = logsearch.clean_pick(json.loads(qs.get("pick") or "null"))
+        except ValueError:
+            return web.json_response({"error": "bad tick boxes"}, status=400)
         res = await asyncio.to_thread(logsearch.search, monitor.store.db, names, q, since, until, split("sources") or None,
-                                      split("levels") or None, admin, 10000 if csvout else 500, now)
+                                      split("levels") or None, admin, 10000 if csvout else 500, now, monitor.log_rules(),
+                                      qs.get("hidden") == "1", pick)
         if csvout:
             stamp = time.strftime("%Y%m%d-%H%M", time.localtime(now))
             return web.Response(text=logsearch.to_csv(res["rows"]), content_type="text/csv", charset="utf-8",
@@ -8235,6 +8301,163 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         res["source_names"] = {k: v[0] for k, v in logsearch.SOURCES.items()}
         res["admin"] = admin
         return web.json_response(res)
+
+    def logs_setup_data(admin: bool) -> dict:
+        names = {k: h.name for k, h in monitor.hosts.items()}
+        prov = monitor.ai_settings()[0]
+        return {"saved": monitor.agent_settings.get("log_saved") or [],
+                "rules": [{**r, "said": logsearch.rule_text(r, names)} for r in monitor.log_rules()],
+                "ai": {"on": monitor.claude_on(), "name": hintlib.PROVIDERS[prov]["name"]}, "admin": admin,
+                "devices": sorted(([k, h.name] for k, h in monitor.hosts.items()), key=lambda x: x[1].lower())}
+
+    async def logs_setup(req):
+        """Search logs: the saved searches, hide rules, and whether asking an AI is on."""
+        return web.json_response(logs_setup_data(await access.is_admin(req)))
+
+    async def logs_saved(req):
+        """Save a search (by name: the same name replaces it), or delete one ({"delete": id})."""
+        body = await req.json()
+        saved = list(monitor.agent_settings.get("log_saved") or [])
+        user = await access.who(req)
+        if body.get("delete"):
+            saved = [x for x in saved if x.get("id") != body["delete"]]
+        else:
+            name = str(body.get("name") or "").strip()[:60]
+            if not name:
+                return web.json_response({"error": "Give the search a name"}, status=400)
+            qy = body.get("query") if isinstance(body.get("query"), dict) else {}
+            t = str(qy.get("t") or "86400")
+            if t not in ("3600", "86400", "604800", "all"):
+                t = "86400"
+            entry = {"id": secrets.token_hex(4), "name": name, "q": str(qy.get("q") or "")[:500], "t": t,
+                     "sources": [x for x in qy.get("sources") or [] if x in logsearch.SOURCES],
+                     "levels": [x for x in qy.get("levels") or [] if x in logsearch.LEVELS],
+                     "pick": logsearch.clean_pick(qy.get("pick")), "by": user["display"] or "", "at": time.time()}
+            saved = [x for x in saved if x.get("name", "").lower() != name.lower()] + [entry]
+            if len(saved) > 50:
+                return web.json_response({"error": "Up to 50 saved searches"}, status=400)
+            log.info("%s saved the log search \"%s\"", user["display"] or "someone", name)
+        monitor.agent_settings["log_saved"] = saved
+        monitor._save_agent_settings()
+        return web.json_response(logs_setup_data(await access.is_admin(req)))
+
+    async def logs_rules(req):
+        """Add a hide rule, or delete one ({"delete": id}). One that also stops events being kept: admins only."""
+        body = await req.json()
+        rules = monitor.log_rules()
+        user = await access.who(req)
+        admin = await access.is_admin(req)
+        names = {k: h.name for k, h in monitor.hosts.items()}
+        if body.get("delete"):
+            gone = next((r for r in rules if r["id"] == body["delete"]), None)
+            if gone and gone.get("drop") and not admin:
+                return web.json_response({"error": "Only Home Assistant admins can remove a rule that stops events being kept"}, status=403)
+            rules = [r for r in rules if r["id"] != body["delete"]]
+            if gone:
+                log.info("%s removed the log hide rule: %s", user["display"] or "someone", logsearch.rule_text(gone, names))
+        else:
+            try:
+                rule = logsearch.clean_rule(body.get("rule") or {}, names)
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+            if rule["drop"] and not admin:
+                return web.json_response({"error": "Only Home Assistant admins can stop events being kept"}, status=403)
+            if len(rules) >= 100:
+                return web.json_response({"error": "Up to 100 hide rules"}, status=400)
+            rule.update(id=secrets.token_hex(4), by=user["display"] or "", at=time.time())
+            rules.append(rule)
+            log.info("%s added a log hide rule%s: %s", user["display"] or "someone", " (not kept)" if rule["drop"] else "",
+                     logsearch.rule_text(rule, names))
+        monitor.agent_settings["log_hide"] = rules
+        monitor._save_agent_settings()
+        return web.json_response(logs_setup_data(admin))
+
+    def _ai_day():
+        local = datetime.fromtimestamp(time.time(), TZ) if TZ else datetime.now()
+        return local.strftime("%Y-%m-%d")
+
+    async def _ai_answer(req, label: str, sent: str, preview: bool, what: str, red=None):
+        opts = monitor.opts
+        limit = int(opts.get("claude_hints_per_day") or 30)
+        day = _ai_day()
+        base = {"sent": sent, "left": monitor.claude.left_today(day, limit), "limit": limit}
+        if preview:
+            return web.json_response(base)
+        if not monitor.claude_on():
+            return web.json_response({**base, "error": "Hints from AI are off. An admin can turn them on under Settings → AI hints."}, status=409)
+        prov, key, model = monitor.ai_settings()
+        name = hintlib.PROVIDERS[prov]["name"]
+        try:
+            out = await monitor.claude.ask(monitor.ha.session, key, model, label, sent, day, limit, time.time(), prov,
+                                           hintlib.LOGS_SYSTEM, 1600)
+        except ValueError as e:
+            log.warning("Asking %s about %s: %s", name, what, e)
+            return web.json_response({**base, "left": monitor.claude.left_today(day, limit), "error": str(e)}, status=502)
+        if not out["cached"]:
+            user = await access.who(req)
+            log.info("%s asked %s about %s", user["display"] or "someone", name, what)
+        if red is not None:  # real names back in, for showing here; "What was sent" keeps the stand-ins
+            out = {**out, "text": hintlib.unredact(out["text"], red), "names_back": True}
+        return web.json_response({**base, **out, "left": monitor.claude.left_today(day, limit)})
+
+    async def logs_ask(req):
+        """Ask the AI about one event from Search logs (with preview, just show what would be sent). Never a
+        security event or failed logon."""
+        body = await req.json()
+        r = body.get("row") if isinstance(body.get("row"), dict) else {}
+        src = str(r.get("src") or "")
+        if src not in logsearch.SOURCES:
+            return web.json_response({"error": "Unknown source"}, status=400)
+        if src == "security" or str(r.get("log") or "").lower() in ("security", "failed logons"):
+            return web.json_response({"error": "Security events are never sent to an AI"}, status=400)
+        h = monitor.hosts.get(str(r.get("host") or ""))
+        red = monitor.redactor()
+        rep_ = (h.agent_report or {}) if h else {}
+        lines = [f"Source: {logsearch.SOURCES[src][0]}" + (f" ({red(str(r.get('log')))})" if r.get("log") else ""),
+                 f"Event ID: {int(r.get('id') or 0)}" if r.get("id") else "", f"Level: {str(r.get('level') or '')[:20]}",
+                 f"Device: {red(str(rep_.get('os') or (h.model if h else '') or ''))}" if h else "",
+                 f"Message: {red(str(r.get('message') or ''))[:1500]}"]
+        fields = r.get("fields") if isinstance(r.get("fields"), dict) else {}
+        if fields:
+            lines.append("Details: " + "; ".join(f"{str(k)[:40]}={red(str(v))[:200]}" for k, v in list(fields.items())[:14]))
+        sent = "What does this log entry mean, and does it need doing anything about?\n" + "\n".join(x for x in lines if x)
+        return await _ai_answer(req, "log entry", sent, bool(body.get("preview")), "a log entry", red)
+
+    async def logs_summary(req):
+        """Ask the AI to sum up what a search found: each distinct event once, with counts, never security events."""
+        body = await req.json()
+        now = time.time()
+        try:
+            since, until = float(body.get("since") or now - DAY), float(body.get("until") or now)
+        except (TypeError, ValueError):
+            return web.json_response({"error": "since and until are times in seconds"}, status=400)
+        names = {k: h.name for k, h in monitor.hosts.items()}
+        for st in (monitor.agentlog, monitor.elogs, monitor.logs, monitor.fw):
+            st.flush()
+        srcs = {x for x in body.get("sources") or [] if x in logsearch.SOURCES} or set(logsearch.SOURCES)
+        srcs.discard("security")  # never sent
+        if not srcs:
+            return web.json_response({"error": "Nothing to sum up (security events are never sent)."}, status=400)
+        res = await asyncio.to_thread(logsearch.search, monitor.store.db, names, str(body.get("q") or "")[:500], since, until,
+                                      srcs, {x for x in body.get("levels") or [] if x in logsearch.LEVELS} or None, False,
+                                      20000, now, monitor.log_rules(), False, logsearch.clean_pick(body.get("pick")))
+        groups = logsearch.digest(res["rows"], names)
+        if not groups:
+            return web.json_response({"error": "Nothing to sum up (security events are never sent)."}, status=400)
+        red = monitor.redactor()
+        when = lambda t: datetime.fromtimestamp(t, TZ).strftime('%d %b %H:%M') if TZ else datetime.fromtimestamp(t).strftime('%d %b %H:%M')  # noqa: E731
+        span = f"{when(since)} to {when(until)}"
+        ndev = len({d for g in groups for d in g["devices"]})
+        lines = [f"Search: {red(str(body.get('q') or '(everything)'))}", f"Time: {span}",
+                 f"Found: {res['total']} entries from {ndev} device(s); each distinct one below, most serious and most frequent first:"]
+        for g in groups:
+            lines.append(f"- {g['count']}x {g['source']}{' / ' + red(g['log']) if g['log'] and g['log'] != g['source'] else ''}"
+                         f"{' event ' + str(g['id']) if g['id'] else ''} [{g['level']}] on {len(g['devices'])} device(s), "
+                         f"{when(g['first'])} to {when(g['last'])}: "
+                         f"{red(g['message'])[:300]}")
+        sent = ("Sum up what these logs show: what's going on, what stands out or needs attention, and what to check "
+                "first. Say what looks like routine noise.\n" + "\n".join(lines))
+        return await _ai_answer(req, "log summary", sent, bool(body.get("preview")), f"{res['total']} log entries", red)
 
     async def host_event_logs(req):
         """Other event logs from a Windows device (?log=&q=): the chosen ones with events kept, the logs it has, and
@@ -8251,8 +8474,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                "can_admin": await access.is_admin(req)}
         want = (req.query.get("log") or "")[:200]
         if want:
+            skip = (lambda d: bool(monitor.log_hidden(logsearch.row_for("eventlogs", h.key, want, int(d.get("id") or 0),
+                                                                         d.get("message") or "", d.get("fields") or {})))) if monitor.log_rules() else None
             out["view"] = {"log": want, "short": eventlogs.short(want),
-                           **await asyncio.to_thread(monitor.elogs.query, h.key, want, (req.query.get("q") or "")[:100], now - hd * DAY, 300, now)}
+                           **await asyncio.to_thread(monitor.elogs.query, h.key, want, (req.query.get("q") or "")[:100], now - hd * DAY, 300, now, skip)}
         return web.json_response(out)
 
     async def host_reading_set(req):
@@ -8443,6 +8668,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
     app.router.add_get("/api/hosts/{key}/event-logs", editor_only(host_event_logs))
     app.router.add_get("/api/logs/search", editor_only(logs_search))
+    app.router.add_get("/api/logs/setup", editor_only(logs_setup))
+    app.router.add_post("/api/logs/saved", editor_only(logs_saved))
+    app.router.add_post("/api/logs/rules", editor_only(logs_rules))
+    app.router.add_post("/api/logs/ask", editor_only(logs_ask))
+    app.router.add_post("/api/logs/summary", editor_only(logs_summary))
     app.router.add_post("/api/hosts/{key}/syslog/ack", editor_only(host_syslog_ack))
     app.router.add_post("/api/syslog/forget", editor_only(syslog_forget))
     app.router.add_get("/api/discovery", editor_only(discovery_get))

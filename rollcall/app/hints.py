@@ -271,7 +271,7 @@ _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
 _UNC = re.compile(r"\\\\[^\\\s]+")
 _ACCOUNT = re.compile(r"(?<![\\:/\w.-])((?:NT |IIS )?[A-Za-z0-9][\w.-]{0,30})\\([\w.$-]{1,64})(?![\\\w])")
 _SID = re.compile(r"\bS-1-5-21(?:-\d+){1,5}\b")
-_PROFILE = re.compile(r"(?i)\b([A-Z]:\\Users\\)([^\\\s]+)")
+_PROFILE = re.compile(r"(?i)((?:(?<![A-Za-z])[A-Z]:|%[A-Za-z_]+%)\\Users\\)([^\\\s]+)")  # C:\Users\name, %OSDRIVE%\USERS\name (AppLocker)
 _HOME = re.compile(r"(/home/|/Users/)([^/\s]+)")
 _MAC = re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b")
 _FQDN = re.compile(r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:local|lan|corp|internal|home|intranet|localdomain|arpa|com|net|org|edu|gov|mil|int|info|biz|io|co|uk|"
@@ -289,6 +289,7 @@ class Redactor:
 
     def __init__(self, names: list[str] = (), domains: list[str] = (), users: list[str] = ()):
         self.map: dict[str, str] = {}
+        self.real: dict[str, str] = {}  # stand-in -> the real one as first seen, to put names back in an answer
         self.users = sorted({u for u in users if u and len(u) > 2}, key=len, reverse=True)
         self.count: dict[str, int] = {}
         self.names = sorted({n for n in names if n and len(n) > 1}, key=len, reverse=True)
@@ -302,6 +303,7 @@ class Redactor:
                              "fqdn": f"host{n}.contoso.local", "user": f"user{n}", "ip4": f"192.0.2.{n}",
                              "ip6": f"2001:db8::{n}", "mail": f"user{n}@contoso.local", "unc": f"\\\\SRV{n:02d}",
                              "sid": f"S-1-5-21-0-0-0-{1000 + n}", "mac": f"00-00-5E-00-53-{n:02X}"}[kind]
+            self.real[self.map[key]] = real
         return self.map[key]
 
     def __call__(self, text: str) -> str:
@@ -317,7 +319,8 @@ class Redactor:
                 return m.group(0)
             return self._stand_in("dom", dom) + "\\" + self._stand_in("user", user)
         t = _ACCOUNT.sub(acct, t)
-        t = _PROFILE.sub(lambda m: m.group(1) + self._stand_in("user", m.group(2)), t)
+        t = _PROFILE.sub(lambda m: m.group(0) if m.group(2).lower() in ("public", "default", "all users", "default user")
+                         else m.group(1) + self._stand_in("user", m.group(2)), t)  # Windows' own shared profiles stay
         t = _HOME.sub(lambda m: m.group(1) + self._stand_in("user", m.group(2)), t)
         t = _MAC.sub(lambda m: self._stand_in("mac", m.group(0)), t)
 
@@ -344,6 +347,23 @@ class Redactor:
         for n in self.names:    # every device Rollcall knows, by name
             t = re.sub(r"(?i)(?<![\w-])" + re.escape(n) + r"(?![\w-])", lambda m: self._stand_in("pc", m.group(0)), t)
         return t
+
+
+LOGS_SYSTEM = ("You help IT administrators make sense of logs collected by Rollcall, a Home Assistant add-on that monitors "
+               "Windows and Linux computers, network devices and firewalls. Names and addresses have been replaced with "
+               "stand-ins (PC01, user1, 192.0.2.x, CONTOSO): use them as given. Be practical and brief: what it means, "
+               "whether it matters, and what to check or do, most important first. Plain text, short paragraphs or a few "
+               "bullets, no headings. If something is routine noise, say so plainly.")
+
+
+def unredact(text: str, red: "Redactor") -> str:
+    """An answer with the stand-ins put back to the real names, for showing here only (never sent anywhere)."""
+    back = dict(red.real)
+    if not back:
+        return text
+    pat = re.compile(r"(?<![\w.-])(" + "|".join(re.escape(x) for x in sorted(back, key=len, reverse=True)) + r")(?![\w-])", re.I)
+    low = {k.lower(): v for k, v in back.items()}
+    return pat.sub(lambda m: low.get(m.group(0).lower(), m.group(0)), text)
 
 
 def prompt(check_label: str, level: str, detail: str, context: dict) -> str:
@@ -393,7 +413,8 @@ class ClaudeHints:
         return max(0, limit - (self.state["used"] if self.state.get("day") == day else 0))
 
     async def ask(self, session: aiohttp.ClientSession, api_key: str, model: str, check: str, sent: str,
-                  day: str, limit: int, now: float, provider: str = "anthropic") -> dict:
+                  day: str, limit: int, now: float, provider: str = "anthropic", system: str = "",
+                  max_tokens: int = 1000) -> dict:
         """{"text", "model", "provider", "at", "cached"}; raises ValueError with something to show if it can't."""
         p = PROVIDERS.get(provider) or PROVIDERS["anthropic"]
         k = self.key(check, sent, provider)
@@ -408,8 +429,8 @@ class ClaudeHints:
             self.state["day"], self.state["used"] = day, 0
         self.state["used"] += 1  # counted when asked, so failures can't run up a bill unnoticed either
         self._save()
-        text, used_model = await call(session, provider, api_key, model or p["model"], SYSTEM, sent)
-        entry = {"text": text[:2000], "model": used_model[:80], "provider": p["name"], "at": now}
+        text, used_model = await call(session, provider, api_key, model or p["model"], system or SYSTEM, sent, max_tokens)
+        entry = {"text": text[:4000], "model": used_model[:80], "provider": p["name"], "at": now}
         cache = self.state["cache"]
         cache[k] = entry
         if len(cache) > self.MAX_CACHE:

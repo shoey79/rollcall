@@ -243,12 +243,32 @@ p.asked{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:color-mix(
 details.fold.elmsg{margin:0}details.fold.elmsg summary{white-space:normal;overflow-wrap:anywhere;width:auto;color:var(--text)}.elmsg .msg{margin:6px 0}
 .lgchips{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;margin:10px 0 4px;font-size:13px}.lgchips label{display:flex;gap:6px;align-items:center;font-weight:400}
 .lgchips .segbtns{flex-wrap:wrap}.lgchips .segbtns .mini[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
-.lghelp{margin:4px 0 8px}.lghelp .hint{line-height:1.7}
+.lghelp .hint{line-height:1.7}
+.lgtools{display:flex;gap:6px 16px;align-items:flex-start;flex-wrap:wrap;margin:4px 0 8px}.lgtools>details{margin:0}.lgtools>details[open]{flex-basis:100%}
+.lgsave{margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.lgsave input{min-width:220px}
+.lgcols{display:flex;gap:14px;flex-wrap:wrap;margin:6px 0;font-size:13px}.lgcols label{display:flex;gap:5px;align-items:center;font-weight:400}
+.lgsaved{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px}.lgsaved:empty{display:none}.lgsaved .chip{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:999px;padding:0 4px 0 10px;font-size:12.5px;background:var(--card)}
+.lgsaved .chip button{border:0;background:none;padding:3px 4px;font:inherit;color:var(--accent);cursor:pointer}.lgsaved .chip button.x{color:var(--muted);padding:3px 6px}
+.lgmain{display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;align-items:start}.lgmain>aside:empty{display:none}.lgmain:has(>aside:empty){grid-template-columns:minmax(0,1fr)}
+@media (max-width:760px){.lgmain{grid-template-columns:minmax(0,1fr)}}
+.lgfacets{font-size:12.5px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-height:none}
+.lgfacets details{border-bottom:1px solid var(--line);padding:4px 0}.lgfacets details:last-child{border-bottom:0}.lgfacets summary{font-weight:650;cursor:pointer;padding:2px 0}
+.lgfacets label{display:flex;gap:6px;align-items:baseline;font-weight:400;margin:2px 0;line-height:1.3}.lgfacets label span{flex:1;min-width:0;overflow-wrap:anywhere}.lgfacets label small{color:var(--muted)}
+.lgfacets .only{font-size:11px;visibility:hidden;color:var(--accent);cursor:pointer;background:none;border:0;padding:0 2px}.lgfacets label:hover .only,.lgfacets label:focus-within .only{visibility:visible}
+.lgfacets .reset{font-size:11.5px;color:var(--accent);cursor:pointer;background:none;border:0;padding:0;margin:2px 0 0}
+#lgOut.no-src .c-src,#lgOut.no-id .c-id,#lgOut.no-lvl .c-lvl,#lgOut.no-user .c-user{display:none}
+.lgrule{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:5px 0;font-size:12.5px}.lgrule:last-child{border-bottom:0}
+.lgform{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:6px 10px;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px}
+.lgform label{display:flex;flex-direction:column;gap:2px;font-weight:400}.lgform .wide{grid-column:1/-1}.lgform .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+tr.lghid{opacity:.55}
+#lgOut td.fwmsg{max-width:none;overflow-wrap:anywhere}
+#lgOut{min-width:0;overflow-x:auto}#lgOut td.when{min-width:96px}#lgOut td.c-user{overflow-wrap:anywhere;min-width:80px}#lgOut>table>tbody>tr>td.fwmsg{min-width:200px}#lgOut td.fwmsg td.fwmsg{min-width:0}#lgOut>table{width:100%}#lgOut .lgform input,#lgOut .lgform select{min-width:0;max-width:100%}
+#lgOut tr.lgx>td{padding:4px 8px 10px;border-top:0}#lgOut tr.lgx>td:empty{display:none}#lgOut td.c-src small{white-space:nowrap}
 .lgsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:8px 0 12px}.lgsum b.h{font-size:12.5px;display:block;margin-bottom:4px}
 .lgsum ol{margin:0;padding-left:20px;font-size:12.5px}.lgsum li{margin:1px 0;overflow-wrap:anywhere}.lgsum li a{cursor:pointer}
 .lgbars{display:flex;align-items:flex-end;gap:1px;height:56px;margin:4px 0 2px}.lgbars i{flex:1;background:var(--accent);min-height:1px;border-radius:2px 2px 0 0;opacity:.85}
 .lgbarlbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
-#lgOut td.when,#lgOut td.dev,#lgOut td.lvl,#lgOut table.small td:first-child{white-space:nowrap}#lgOut a[data-lgdev]{cursor:pointer;color:var(--accent)}#lgQ{flex:1;min-width:0}
+#lgOut td.dev,#lgOut td.lvl,#lgOut td.fwmsg table.small td:first-child{white-space:nowrap}#lgOut a[data-lgdev]{cursor:pointer;color:var(--accent)}#lgQ{flex:1;min-width:0}
 .el-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}.el-tools input:not([type=checkbox]){flex:1;min-width:180px}.el-opts label{display:flex;flex-direction:column;gap:2px;font-weight:400}
 .el-list{display:flex;flex-direction:column;gap:2px;margin:0 0 8px;font-weight:400}
 .el-row{border:1px solid var(--line);border-radius:8px;padding:7px 10px}.el-row.on{border-color:var(--accent)}.el-row[hidden]{display:none}
@@ -713,6 +733,7 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
   <form method="dialog">
     <div class="dlg-head"><h2>Search logs</h2><div class="sub">Every device's logs at once: Windows events, other event logs (AppLocker and the like), security events, Defender, syslog and the firewall. Newest first.</div></div>
     <div class="dlg-body" id="lgBody">
+      <div id="lgSaved" class="lgsaved"></div>
       <div class="swsearch"><input type="search" id="lgQ" placeholder='e.g. id:4625 user:jbloggs, "was prevented", -svc_backup' autocomplete="off" spellcheck="false" aria-label="Search"><button type="button" class="primary" id="lgGo">Search</button></div>
       <div class="lgchips">
         <label>When <select id="lgTime" aria-label="When"><option value="3600">Last hour</option><option value="86400" selected>Last 24 hours</option><option value="604800">Last 7 days</option><option value="all">Everything kept</option><option value="custom">Between…</option></select></label>
@@ -720,12 +741,19 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
         <span class="segbtns" id="lgLevels" role="group" aria-label="Level"><button type="button" class="mini" data-lglevel="error" aria-pressed="false">Errors</button><button type="button" class="mini" data-lglevel="warning" aria-pressed="false">Warnings</button><button type="button" class="mini" data-lglevel="information" aria-pressed="false">Information</button></span>
         <span class="segbtns" id="lgSources" role="group" aria-label="Sources"></span>
       </div>
-      <details class="fold lghelp"><summary>How to search</summary><div class="hint">Words must all appear (any order, any case); <code>"quoted words"</code> as a phrase; <code>-word</code> leaves out anything with it.
-        <code>id:4625</code> or <code>id:8003,8004</code> event IDs; <code>device:PC01</code> (part of a name works: <code>device:SRV</code>); <code>user:jbloggs</code>; <code>level:error</code>; <code>log:applocker</code>; <code>source:syslog</code>.
-        Click a device, event or user in the summary to search for it. Only what Rollcall keeps is searched: other event logs you've brought in, syslog, firewall events and what agents report, for History in Settings.</div></details>
-      <div id="lgOut"></div>
+      <div class="lgtools">
+        <details class="fold lghelp"><summary>How to search</summary><div class="hint">Words must all appear (any order, any case); <code>"quoted words"</code> as a phrase; <code>-word</code> leaves out anything with it.
+          <code>id:4625</code> or <code>id:8003,8004</code> event IDs; <code>device:PC01</code> (part of a name works: <code>device:SRV</code>); <code>user:jbloggs</code>; <code>level:error</code>; <code>log:applocker</code>; <code>source:syslog</code>.
+          Tick or untick in <b>Filters</b> to narrow it down without typing, and <b>Save</b> a search you'll use again. Only what Rollcall keeps is searched, for History in Settings.</div></details>
+        <details class="fold" id="lgColsBox"><summary>Columns</summary><div class="lgcols">
+          <label><input type="checkbox" data-lgcol="src" checked> Source</label><label><input type="checkbox" data-lgcol="id" checked> ID</label><label><input type="checkbox" data-lgcol="lvl" checked> Level</label><label><input type="checkbox" data-lgcol="user" checked> User</label></div></details>
+        <details class="fold" id="lgRulesBox"><summary>Hide rules <span id="lgRulesN"></span></summary><div id="lgRules"></div></details>
+        <span class="lgsave"><button type="button" class="mini" id="lgSaveBtn">Save this search…</button><span id="lgSaveForm" hidden><input id="lgSaveName" placeholder="Name, e.g. AppLocker blocks this week" maxlength="60" autocomplete="off"> <button type="button" class="mini primary" id="lgSaveOk">Save</button> <button type="button" class="mini" id="lgSaveNo">Cancel</button></span></span>
+      </div>
+      <div id="lgAi"></div>
+      <div class="lgmain"><aside id="lgFacets" class="lgfacets" aria-label="Filters"></aside><div id="lgOut"></div></div>
     </div>
-    <div class="dlg-foot"><div><button type="button" id="lgCsv" disabled>Export CSV</button></div><div><button class="primary">Close</button></div></div>
+    <div class="dlg-foot"><div><button type="button" id="lgCsv" disabled>Export CSV</button> <button type="button" id="lgSum" hidden disabled>Sum up</button></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="swDlg" class="wide">
@@ -3570,6 +3598,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     `<tr class="${findIgnore("event", x.id) ? "dim" : alertCls(x, "events")}"><td>${when(x.time)}</td><td>${esc(x.log)}</td><td>${esc(x.level)}</td><td>${esc(x.source)}</td><td>${x.id || ""}</td><td class="msg">${esc(x.message)}</td>
      <td>${x.id ? ignBtn("event", String(x.id), "event ID " + x.id) : ""}</td></tr>`)) ||
     `<p class="empty-note">No new errors in the last 24 hours.</p>`);
+  html += hiddenNote(hist.hidden_by_rules);
   if (!linux && !sh && data && data.can_edit) html += `<div id="elogBox" data-host="${esc(detKey)}">${elogCache[detKey] || ""}</div>`;  // filled by fillElog
   flush("security");
   if (r.agent_integrity && r.agent_integrity.at && d.security_visible) {
@@ -3872,6 +3901,7 @@ function mWhen(ts, rng, full) {
   return d.toLocaleDateString([], {day: "numeric", month: "short", ...(rng === "1y" || full ? {year: rng === "1y" ? "2-digit" : undefined} : {})})
     + (full && rng !== "1y" && rng !== "90d" ? " " + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "");
 }
+const hiddenNote = n => n ? `<p class="hint">${n.toLocaleString()} hidden by rules (Manage → Search logs → Hide rules).</p>` : "";
 // Other event logs chosen in Settings (e.g. AppLocker), on the Events tab. Admins and editors only.
 const elogCache = {}, elogSel = {};
 let elogQ = "", elogTimer = null;
@@ -3922,7 +3952,7 @@ function elogHtml(x) {
   const chosen = x.logs.find(l => l.log === v.log);
   const list = al && v.rows.length ? `<details class="fold"${elogQ ? " open" : ""}><summary>Each event (${v.total.toLocaleString()})</summary>${rows}</details>` : rows;  // the summary says it; the list is there to check
   return sect("Other event logs", tabs + `<div class="logbar"><input type="search" id="elogQ" placeholder="Search messages, users, files, IDs…" value="${esc(elogQ)}" autocomplete="off" spellcheck="false"></div>`
-    + summary + al + list + `<p class="hint">${v.total > v.rows.length ? `Showing the newest ${v.rows.length} of ${v.total.toLocaleString()}. ` : ""}${chosen && !chosen.chosen ? "No longer brought in; what was kept stays until it's older than History. " : ""}Kept for ${x.history_days} day${x.history_days === 1 ? "" : "s"} (History in Settings). Choose logs, and IDs that alert, under ${where}. Event text can name users, files and commands, so only admins and editors see this.</p>`);
+    + summary + al + list + hiddenNote(v.hidden) + `<p class="hint">${v.total > v.rows.length ? `Showing the newest ${v.rows.length} of ${v.total.toLocaleString()}. ` : ""}${chosen && !chosen.chosen ? "No longer brought in; what was kept stays until it's older than History. " : ""}Kept for ${x.history_days} day${x.history_days === 1 ? "" : "s"} (History in Settings). Choose logs, and IDs that alert, under ${where}. Event text can name users, files and commands, so only admins and editors see this.</p>`);
 }
 document.getElementById("detBody").addEventListener("click", e => {
   const b = e.target.closest("[data-elogpick]");
@@ -5642,7 +5672,7 @@ function fwTables(x, fw) {
         `<tr><td>${t(r.ts)}</td><td class="fwmsg">${esc(r.message)}${r.classification ? `<br><small class="muted">${esc(r.classification)}</small>` : ""}${r.url ? `<br><small class="muted">${esc(r.url)}</small>` : ""} <small class="muted">${esc(r.kind)}</small></td>
          <td>${esc(r.priority)}</td><td>${esc(r.fw_rule)}</td><td>${from(r.src_ip, r.src_country)}</td>
          <td>${esc(r.dst_ip)}${r.dst_port ? ":" + esc(r.dst_port) : ""}${r.victim ? `<br><small class="muted">${esc(r.victim)}</small>` : ""}</td><td>${esc(r.action)}</td></tr>`));
-  return summary + rows + `<p class="hint">${fw.total > fw.rows.length ? `Showing the newest ${fw.rows.length} of ${fw.total.toLocaleString()}. ` : ""}${mail
+  return summary + rows + hiddenNote(fw.hidden) + `<p class="hint">${fw.total > fw.rows.length ? `Showing the newest ${fw.rows.length} of ${fw.total.toLocaleString()}. ` : ""}${mail
     ? "Mail the firewall's email protection logged (Anti-Spam and Anti-Virus, SMTP). Senders, recipients and subjects are personal data, so only admins and editors see this"
     : "Attacks the firewall's intrusion prevention (IPS) and web server protection (WAF) logged"}; kept for ${fw.history_days} day${fw.history_days === 1 ? "" : "s"} (History in Settings). Nothing here alerts: the Messages view's alert settings still apply to the lines themselves.</p>`;
 }
@@ -5681,6 +5711,7 @@ function renderLogs(x, fw) {
         <td><span class="dot ${SEV_DOT(r.sev)}"></span> ${SEV[r.sev]}</td><td>${esc(r.app || "—")}</td><td class="msg">${esc(r.msg)}</td></tr>`).join("") + `</tbody></table>` +
       (x.rows.length >= 500 ? `<p class="hint">Showing the newest 500. Search or filter to find older messages.</p>` : "");
   }
+  html += hiddenNote(x.hidden_by_rules);
   body.innerHTML = html;
   const q = document.getElementById("logQ");
   if (hadFocus) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
@@ -6568,9 +6599,11 @@ document.getElementById("swBtn").addEventListener("click", () => {
   document.getElementById("mainMenu").hidden = true;
   document.getElementById("swOut").innerHTML = ""; document.getElementById("swDlg").showModal(); document.getElementById("swQ").focus();
 });
-// Search logs: one search over every device's logs (logsearch.py)
-const LG = {sources: new Set(), levels: new Set(), last: null};
+// Search logs: one search over every device's logs (logsearch.py), tick-box filters, saved searches, hide rules, AI
+const LG = {sources: new Set(), levels: new Set(), last: null, setup: null, pick: {inc: {}, exc: {}}, showHidden: false,
+            open: new Set(["devices", "logs", "levels"]), ai: null, rows: [], hideForm: null};
 const LG_TAB = {events: ["events"], eventlogs: ["events"], defender: ["events"], security: ["security"]};
+const LG_FACETS = [["devices", "Devices"], ["logs", "Sources and logs"], ["ids", "Event IDs"], ["levels", "Levels"], ["users", "Users"]];
 function lgRange() {
   const v = document.getElementById("lgTime").value, now = Date.now() / 1000;
   if (v === "custom") {
@@ -6579,14 +6612,42 @@ function lgRange() {
   }
   return [v === "all" ? 1 : now - Number(v), now];
 }
+const lgPickOn = () => Object.values(LG.pick.inc).some(v => v.length) || Object.values(LG.pick.exc).some(v => v.length);
 function lgParams(extra) {
   const [since, until] = lgRange(), p = new URLSearchParams({q: document.getElementById("lgQ").value.trim(), since: Math.floor(since), until: Math.ceil(until)});
   if (LG.sources.size) p.set("sources", [...LG.sources].join(","));
   if (LG.levels.size) p.set("levels", [...LG.levels].join(","));
+  if (lgPickOn()) p.set("pick", JSON.stringify(LG.pick));
+  if (LG.showHidden) p.set("hidden", "1");
   for (const [k, v] of Object.entries(extra || {})) p.set(k, v);
   return p;
 }
-function lgSaveState() { try { localStorage.setItem("rollcall.lg", JSON.stringify({q: document.getElementById("lgQ").value, t: document.getElementById("lgTime").value, s: [...LG.sources], l: [...LG.levels]})); } catch (e) { /* fine */ } }
+function lgQueryNow() {
+  return {q: document.getElementById("lgQ").value.trim(), t: document.getElementById("lgTime").value === "custom" ? "86400" : document.getElementById("lgTime").value,
+          sources: [...LG.sources], levels: [...LG.levels], pick: lgPickOn() ? LG.pick : null};
+}
+function lgSaveState() { try { localStorage.setItem("rollcall.lg", JSON.stringify(lgQueryNow())); } catch (e) { /* fine */ } }
+function lgLoad(st) {
+  document.getElementById("lgQ").value = st.q || "";
+  if (st.t) document.getElementById("lgTime").value = st.t;
+  document.getElementById("lgCustom").hidden = true;
+  LG.sources = new Set(st.sources || st.s || []); LG.levels = new Set(st.levels || st.l || []);
+  LG.pick = {inc: {...((st.pick || {}).inc || {})}, exc: {...((st.pick || {}).exc || {})}};
+  for (const b of document.querySelectorAll("[data-lglevel]")) b.setAttribute("aria-pressed", LG.levels.has(b.dataset.lglevel));
+}
+async function lgSetup(x) {
+  if (!x) { try { const r = await fetch("api/logs/setup", {cache: "no-store"}); x = r.ok ? await r.json() : null; } catch (e) { x = null; } }
+  if (!x) return;
+  LG.setup = x;
+  document.getElementById("lgSaved").innerHTML = (x.saved || []).map(v => `<span class="chip"><button type="button" data-lgsaved="${esc(v.id)}" title="${esc([v.q, v.by && "saved by " + v.by].filter(Boolean).join(" · "))}">${esc(v.name)}</button><button type="button" class="x" data-lgunsave="${esc(v.id)}" title="Delete this saved search" aria-label="Delete ${esc(v.name)}">×</button></span>`).join("");
+  const rules = x.rules || [];
+  document.getElementById("lgRulesN").textContent = rules.length ? `(${rules.length})` : "";
+  document.getElementById("lgRules").innerHTML = (rules.length ? rules.map(r => `<div class="lgrule"><span>${esc(r.note ? r.note + ": " : "")}${esc(r.said)}${r.drop ? ` <b class="old">not kept</b>` : ""}<br><small class="muted">${esc(r.by || "")}${r.at ? " · " + esc(ago(r.at, Date.now() / 1000)) : ""}${(LG.last && LG.last.by_rule && LG.last.by_rule[r.id]) ? ` · hid ${LG.last.by_rule[r.id]} here` : ""}</small></span><button type="button" class="mini" data-lgunrule="${esc(r.id)}"${r.drop && !x.admin ? " disabled title=\"Only admins can remove a rule that stops events being kept\"" : ""}>Remove</button></div>`).join("")
+    : `<p class="hint">None yet. Open an event and choose <b>Hide events like this</b>.</p>`) +
+    `<p class="hint">Hidden events are left out here and on each device's Events, Other event logs and syslog views, counted so you can see them with <b>Show hidden</b>. They still alert as before: use Ignore, or a security filter, for that. A rule that also stops events being kept (admins only) can't be undone for what arrives while it's on.</p>`;
+  const sum = document.getElementById("lgSum");
+  sum.hidden = !(x.ai && x.ai.on); sum.textContent = `Sum up with ${x.ai ? x.ai.name : "AI"}`;
+}
 async function lgSearch() {
   const out = document.getElementById("lgOut"), btn = document.getElementById("lgGo");
   btn.disabled = true; out.innerHTML = `<p class="empty-note">Searching…</p>`; lgSaveState();
@@ -6594,10 +6655,14 @@ async function lgSearch() {
     const r = await fetch("api/logs/search?" + lgParams(), {cache: "no-store"});
     const x = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(x.error || noAnswer(r));
-    LG.last = x;
+    LG.last = x; LG.rows = x.rows;
     lgRenderSources(x);
+    document.getElementById("lgFacets").innerHTML = lgFacets(x);
     out.innerHTML = lgHtml(x);
+    lgCols();
     document.getElementById("lgCsv").disabled = !x.total;
+    document.getElementById("lgSum").disabled = !x.total;
+    if (LG.setup) lgSetup(LG.setup);
   } catch (err) { out.innerHTML = `<p class="failtxt">Couldn't search: ${esc(err.message)}</p>`; }
   btn.disabled = false;
 }
@@ -6606,11 +6671,36 @@ function lgRenderSources(x) {
   box.innerHTML = Object.entries(names).filter(([k]) => x.admin || !(x.hidden || []).includes(k))
     .map(([k, n]) => `<button type="button" class="mini" data-lgsrc="${k}" aria-pressed="${LG.sources.has(k)}">${esc(n)}</button>`).join("");
 }
+function lgFacets(x) {
+  const f = x.facets || {};
+  if (!x.total && !lgPickOn()) return "";
+  return `<b style="display:block;margin:2px 0 4px">Filters</b>` + LG_FACETS.map(([k, title]) => {
+    const items = f[k] || [], inc = LG.pick.inc[k] || [], exc = LG.pick.exc[k] || [];
+    if (!items.length && !inc.length && !exc.length) return "";
+    const on = v => inc.length ? inc.includes(v) : !exc.includes(v);
+    const shown = items.slice(0, 15), more = items.length - shown.length;
+    const extra = [...new Set([...inc, ...exc])].filter(v => !items.some(i => i[0] === v));  // ticked off, so not in the counts
+    const row = ([v, label, n]) => `<label><input type="checkbox" data-lgfacet="${k}" value="${esc(v)}"${on(v) ? " checked" : ""}><span>${esc(label)}</span>${n != null ? `<small>${n.toLocaleString()}</small>` : ""}<button type="button" class="only" data-lgonly="${k}" data-v="${esc(v)}" title="Only this">only</button></label>`;
+    return `<details${LG.open.has(k) || inc.length || exc.length ? " open" : ""} data-lgfold="${k}"><summary>${title}${inc.length || exc.length ? " •" : ""}</summary>` +
+      shown.map(row).join("") + extra.map(v => row([v, k === "devices" ? ((LG.setup && (LG.setup.devices || []).find(d => d[0] === v)) || [v, v])[1] : v.replace(/^[a-z]+\|/, ""), null])).join("") +
+      (more > 0 ? `<small class="muted">and ${more} more: search to narrow</small>` : "") +
+      (inc.length || exc.length ? `<button type="button" class="reset" data-lgreset="${k}">Show all</button>` : "") + `</details>`;
+  }).join("") + (lgPickOn() ? `<button type="button" class="reset" data-lgreset="*" style="margin-top:6px">Clear all filters</button>` : "");
+}
+function lgCols() {
+  let off = [];
+  try { off = JSON.parse(localStorage.getItem("rollcall.lgcols") || "[]"); } catch (e) { /* fine */ }
+  const out = document.getElementById("lgOut");
+  for (const c of ["src", "id", "lvl", "user"]) {
+    out.classList.toggle("no-" + c, off.includes(c));
+    const box = document.querySelector(`[data-lgcol="${c}"]`); if (box) box.checked = !off.includes(c);
+  }
+}
 function lgHtml(x) {
   const t = ts => new Date(ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
   const warn = (x.bad || []).map(b => `<p class="hint bad">${esc(b)}</p>`).join("");
-  if (!x.total) return warn + `<p class="empty-note">Nothing found${document.getElementById("lgQ").value.trim() ? " for that search" : ""} in ${esc(document.getElementById("lgTime").selectedOptions[0].text.toLowerCase())}.${x.hidden && x.hidden.length && !x.admin ? " Security events are only searched for Home Assistant admins." : ""}</p>`;
-  // events over time, with the first and last label
+  const hid = x.hidden_by_rules ? ` <label style="font-weight:400;margin-left:6px"><input type="checkbox" id="lgShowHidden"${LG.showHidden ? " checked" : ""}> Show ${x.hidden_by_rules.toLocaleString()} hidden by rules</label>` : "";
+  if (!x.total) return warn + `<p class="empty-note">Nothing found${document.getElementById("lgQ").value.trim() || lgPickOn() ? " for that search" : ""} in ${esc(document.getElementById("lgTime").selectedOptions[0].text.toLowerCase())}.${x.hidden && x.hidden.length && !x.admin ? " Security events are only searched for Home Assistant admins." : ""}</p>${hid}`;
   const per = x.per, step = x.bucket, max = Math.max(1, ...per.map(p => p[1]));
   let bars = "";
   if (per.length) {
@@ -6622,14 +6712,16 @@ function lgHtml(x) {
   const list = (title, items, attr) => items.length ? `<div><b class="h">${title}</b><ol>${items.map(([label, val, n]) => `<li><a ${attr}="${esc(val)}" title="Search for this">${esc(label)}</a> <small class="muted">${n.toLocaleString()}</small></li>`).join("")}</ol></div>` : "";
   const sum = `<div class="lgsum">${bars}${list("Devices", x.devices.map(([n, k, c]) => [n, n, c]), "data-lgadd-device")}${list("Events", x.ids.map(([k, c]) => [k, k.split(" ").pop(), c]), "data-lgadd-id")}${list("Users", x.users.map(([u, c]) => [u, u, c]), "data-lgadd-user")}</div>`;
   const lvl = l => l === "critical" || l === "error" ? `<span class="dot red"></span> ${l === "critical" ? "Critical" : "Error"}` : l === "warning" ? `<span class="dot amber"></span> Warning` : l === "verbose" ? "Verbose" : "Info";
-  const rows = tbl(["Time", "Device", "Source", "ID", "Level", "User", "Message"], x.rows.map((r, i) => {
-    const f = Object.entries(r.fields || {}).filter(([, v]) => v && v !== r.log);  // not what the Source column says already
+  const ai = LG.setup && LG.setup.ai && LG.setup.ai.on;
+  const rows = tbl(["Time", "Device", `<span class="c-src">Source</span>`, `<span class="c-id">ID</span>`, `<span class="c-lvl">Level</span>`, `<span class="c-user">User</span>`, "Message"], x.rows.map((r, i) => {
+    const f = Object.entries(r.fields || {}).filter(([, v]) => v && v !== r.log);
     const first = r.message.split(/\r?\n/)[0], rest = r.message.split(/\r?\n/).slice(1).join("\n").trim();
-    return `<tr><td class="when">${esc(t(r.ts))}</td><td class="dev"><a data-lgdev="${esc(r.host)}" data-lgsrcof="${r.src}" title="Open ${esc(r.device)}">${esc(r.device)}</a></td>
-      <td>${esc(x.source_names[r.src] || r.src)}${r.log && r.log !== x.source_names[r.src] ? `<br><small class="muted">${esc(r.log.replace(/^Microsoft-Windows-/, ""))}</small>` : ""}</td><td>${r.id || ""}</td><td class="lvl">${lvl(r.level)}</td><td>${esc(r.user)}</td>
-      <td class="fwmsg">${f.length || rest ? `<details class="fold elmsg"><summary>${esc(first)}</summary>${rest ? `<div class="msg" style="white-space:pre-wrap">${esc(rest)}</div>` : ""}${f.length ? `<table class="small">${f.map(([k, v]) => `<tr><td><small class="muted">${esc(k)}</small></td><td class="fwmsg">${esc(v)}</td></tr>`).join("")}</table>` : ""}</details>` : esc(first)}</td></tr>`;
+    const tools = `<div class="row" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="mini" data-lghide="${i}">Hide events like this…</button>${ai && r.src !== "security" ? `<button type="button" class="mini" data-lgask="${i}">Ask ${esc(LG.setup.ai.name)}</button>` : ""}</div>`;
+    return `<tr${r.hidden_by ? ` class="lghid" title="Hidden by: ${esc(r.hidden_by)}"` : ""}><td class="when">${esc(t(r.ts))}</td><td class="dev"><a data-lgdev="${esc(r.host)}" data-lgsrcof="${r.src}" title="Open ${esc(r.device)}">${esc(r.device)}</a></td>
+      <td class="c-src">${esc(x.source_names[r.src] || r.src)}${r.log && r.log !== x.source_names[r.src] ? `<br><small class="muted">${esc(r.log.replace(/^Microsoft-Windows-/, ""))}</small>` : ""}</td><td class="c-id">${r.id || ""}</td><td class="lvl c-lvl">${lvl(r.level)}</td><td class="c-user">${esc(r.user)}</td>
+      <td class="fwmsg"><details class="fold elmsg"><summary>${esc(first)}${r.hidden_by ? ` <small class="muted">(hidden: ${esc(r.hidden_by)})</small>` : ""}</summary>${rest ? `<div class="msg" style="white-space:pre-wrap">${esc(rest)}</div>` : ""}${f.length ? `<table class="small">${f.map(([k, v]) => `<tr><td><small class="muted">${esc(k)}</small></td><td class="fwmsg">${esc(v)}</td></tr>`).join("")}</table>` : ""}${tools}</details></td></tr><tr class="lgx"><td colspan="7" data-lgaskout="${i}"></td></tr>`;
   }));
-  const head = `<p class="hint"><b>${x.total.toLocaleString()}</b> found${x.total > x.rows.length ? `, showing the newest ${x.rows.length.toLocaleString()} (Export CSV has up to 10,000)` : ""}.${x.capped ? " Only the newest 20,000 of each kind were searched: narrow the time or add words to see further back." : ""}${!x.admin && (x.hidden || []).length ? " Security events are only searched for Home Assistant admins." : ""}</p>`;
+  const head = `<p class="hint"><b>${x.total.toLocaleString()}</b> found${x.total > x.rows.length ? `, showing the newest ${x.rows.length.toLocaleString()} (Export CSV has up to 10,000)` : ""}.${x.capped ? " Only the newest 20,000 of each kind were searched: narrow the time or add words to see further back." : ""}${!x.admin && (x.hidden || []).length ? " Security events are only searched for Home Assistant admins." : ""}${hid}</p>`;
   return warn + head + sum + rows;
 }
 function lgAdd(term) {
@@ -6637,16 +6729,65 @@ function lgAdd(term) {
   if (!v.split(/\s+/).includes(term)) q.value = (v ? v + " " : "") + term;
   lgSearch();
 }
+// Hide rules: a form under the event, filled in from it
+function lgHideForm(i) {
+  const r = LG.rows[i], admin = LG.setup && LG.setup.admin, box = document.querySelector(`[data-lgaskout="${i}"]`);
+  if (!r || !box) return;
+  const words = (r.message.split(/\r?\n/)[0] || "").replace(/\d{3,}/g, " ").trim().slice(0, 60);
+  box.innerHTML = `<div class="lgform" data-lgform="${i}">
+    <label>Which devices<select data-f="hosts"><option value="${esc(r.host)}">Only ${esc(r.device)}</option><option value="">Every device</option></select></label>
+    <label>Source<select data-f="src"><option value="${r.src}">${esc(LG.last.source_names[r.src])}</option><option value="">Any</option></select></label>
+    <label>Log containing<input data-f="log" value="${esc(r.log)}" placeholder="any"></label>
+    <label>Event ID<input data-f="ids" value="${r.id || ""}" placeholder="any"></label>
+    <label class="wide">Containing this text (optional)<input data-f="text" value="${r.id ? "" : esc(words)}" placeholder="e.g. a program, a file, part of the message"></label>
+    <label class="wide">Why (optional)<input data-f="note" placeholder="e.g. Zoom is allowed for everyone" maxlength="120"></label>
+    <div class="row wide">${admin ? `<label style="flex-direction:row;gap:6px"><input type="checkbox" data-f="drop"> Don't keep them at all (saves space; can't be undone for what arrives meanwhile)</label>` : ""}
+      <button type="button" class="mini primary" data-lghidego="${i}">Hide</button><button type="button" class="mini" data-lghideno="${i}">Cancel</button><span class="failtxt" data-lghideerr></span></div></div>`;
+}
+async function lgHideSave(i) {
+  const form = document.querySelector(`[data-lgform="${i}"]`), v = k => form.querySelector(`[data-f="${k}"]`);
+  const rule = {hosts: v("hosts").value ? [v("hosts").value] : [], src: v("src").value, log: v("log").value.trim(),
+    ids: v("ids").value.split(/[\s,]+/).filter(Boolean), text: v("text").value.trim(), note: v("note").value.trim(), drop: !!(v("drop") && v("drop").checked)};
+  try {
+    const r = await fetch("api/logs/rules", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({rule})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || noAnswer(r));
+    await lgSetup(j); lgSearch();
+  } catch (err) { form.querySelector("[data-lghideerr]").textContent = err.message; }
+}
+// Ask the AI: first what would be sent, then the answer
+function lgAiBox(a, place) {
+  const ai = LG.setup && LG.setup.ai ? LG.setup.ai.name : "AI";
+  if (a.text) return `<span class="hintbox"><span class="who">From ${esc(a.provider || ai)}${a.model ? ` (${esc(a.model)})` : ""}${a.cached ? ", asked before" : ""} · advice only, check before acting${a.names_back ? " · real names put back here; it only saw stand-ins" : ""}${a.left != null ? ` · ${a.left} left today` : ""}</span><p style="white-space:pre-wrap">${esc(a.text)}</p><details><summary><small>What was sent</small></summary><pre>${esc(a.sent || "")}</pre></details></span>`;
+  return `<span class="hintbox">${a.loading ? `<p>Asking ${esc(ai)}…</p>` : `<button type="button" class="mini" data-lgaigo="${place}">Send to ${esc(ai)}</button> <small>Names and addresses are replaced with stand-ins; security events are never sent.${a.left != null ? ` ${a.left} left today.` : ""}</small>`}
+    ${a.error ? `<p class="failtxt" style="margin-top:6px">${esc(a.error)}</p>` : ""}${a.sent ? `<details${a.text ? "" : " open"}><summary><small>What would be sent</small></summary><pre>${esc(a.sent)}</pre></details>` : ""}</span>`;
+}
+async function lgAiCall(place, preview) {
+  const sum = place === "sum", i = sum ? null : Number(place);
+  const target = sum ? document.getElementById("lgAi") : document.querySelector(`[data-lgaskout="${i}"]`);
+  if (!target) return;
+  const [since, until] = lgRange();
+  const body = sum ? {...lgQueryNow(), since, until, preview} : {row: LG.rows[i], preview};
+  const cur = (LG.ai && LG.ai.place === place) ? LG.ai : {place};
+  LG.ai = {...cur, loading: !preview, error: ""};
+  target.innerHTML = lgAiBox(LG.ai, place);
+  try {
+    const r = await fetch(sum ? "api/logs/summary" : "api/logs/ask", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json().catch(() => ({}));
+    LG.ai = {...LG.ai, loading: false, sent: j.sent || LG.ai.sent, left: j.left, error: r.ok ? "" : (j.error || noAnswer(r)),
+      ...(r.ok && !preview ? {text: j.text, cached: j.cached, provider: j.provider, model: j.model, names_back: j.names_back} : {})};
+  } catch (err) { LG.ai = {...LG.ai, loading: false, error: err.message}; }
+  target.innerHTML = lgAiBox(LG.ai, place);
+}
 document.getElementById("lgBtn").addEventListener("click", () => {
   document.getElementById("mainMenu").hidden = true;
-  try { const st = JSON.parse(localStorage.getItem("rollcall.lg") || "null"); if (st && !document.getElementById("lgDlg").dataset.loaded) {
-    document.getElementById("lgQ").value = st.q || ""; if (st.t && st.t !== "custom") document.getElementById("lgTime").value = st.t;
-    LG.sources = new Set(st.s || []); LG.levels = new Set(st.l || []);
-  } } catch (e) { /* fine */ }
+  if (!document.getElementById("lgDlg").dataset.loaded) {
+    try { const st = JSON.parse(localStorage.getItem("rollcall.lg") || "null"); if (st) lgLoad(st); } catch (e) { /* fine */ }
+  }
   document.getElementById("lgDlg").dataset.loaded = "1";
-  for (const b of document.querySelectorAll("[data-lglevel]")) b.setAttribute("aria-pressed", LG.levels.has(b.dataset.lglevel));
+  document.getElementById("lgAi").innerHTML = "";
   document.getElementById("lgDlg").showModal(); document.getElementById("lgQ").focus();
-  lgSearch();
+  lgSetup().then(lgSearch);
 });
 document.getElementById("lgGo").addEventListener("click", lgSearch);
 document.getElementById("lgQ").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); lgSearch(); } });
@@ -6660,17 +6801,59 @@ document.getElementById("lgTime").addEventListener("change", e => {
   lgSearch();
 });
 for (const id of ["lgFrom", "lgTo"]) document.getElementById(id).addEventListener("change", lgSearch);
-document.getElementById("lgBody").addEventListener("click", e => {
+document.getElementById("lgBody").addEventListener("change", e => {
+  const fb = e.target.closest("[data-lgfacet]");
+  if (fb) {
+    const k = fb.dataset.lgfacet, v = fb.value, inc = LG.pick.inc[k] || [], exc = LG.pick.exc[k] || [];
+    if (inc.length) LG.pick.inc[k] = fb.checked ? [...new Set([...inc, v])] : inc.filter(x => x !== v);
+    else LG.pick.exc[k] = fb.checked ? exc.filter(x => x !== v) : [...new Set([...exc, v])];
+    if (LG.pick.inc[k] && !LG.pick.inc[k].length) delete LG.pick.inc[k];
+    return lgSearch();
+  }
+  const col = e.target.closest("[data-lgcol]");
+  if (col) {
+    const off = [...document.querySelectorAll("[data-lgcol]")].filter(b => !b.checked).map(b => b.dataset.lgcol);
+    try { localStorage.setItem("rollcall.lgcols", JSON.stringify(off)); } catch (err) { /* fine */ }
+    return lgCols();
+  }
+  if (e.target.id === "lgShowHidden") { LG.showHidden = e.target.checked; return lgSearch(); }
+});
+document.getElementById("lgBody").addEventListener("toggle", e => {
+  const d = e.target.closest && e.target.closest("[data-lgfold]");
+  if (d) d.open ? LG.open.add(d.dataset.lgfold) : LG.open.delete(d.dataset.lgfold);
+}, true);
+document.getElementById("lgBody").addEventListener("click", async e => {
   const lv = e.target.closest("[data-lglevel]"), sr = e.target.closest("[data-lgsrc]");
   if (lv || sr) {
     const set = lv ? LG.levels : LG.sources, k = lv ? lv.dataset.lglevel : sr.dataset.lgsrc, b = lv || sr;
     set.has(k) ? set.delete(k) : set.add(k); b.setAttribute("aria-pressed", set.has(k)); return lgSearch();
   }
+  const only = e.target.closest("[data-lgonly]");
+  if (only) { e.preventDefault(); LG.pick.inc[only.dataset.lgonly] = [only.dataset.v]; delete LG.pick.exc[only.dataset.lgonly]; return lgSearch(); }
+  const rs = e.target.closest("[data-lgreset]");
+  if (rs) { if (rs.dataset.lgreset === "*") LG.pick = {inc: {}, exc: {}}; else { delete LG.pick.inc[rs.dataset.lgreset]; delete LG.pick.exc[rs.dataset.lgreset]; } return lgSearch(); }
   const add = e.target.closest("[data-lgadd-device],[data-lgadd-id],[data-lgadd-user]");
   if (add) {
     const [k, v] = add.dataset.lgaddDevice !== undefined ? ["device", add.dataset.lgaddDevice] : add.dataset.lgaddId !== undefined ? ["id", add.dataset.lgaddId] : ["user", add.dataset.lgaddUser];
     return lgAdd(`${k}:${/\s/.test(v) ? `"${v}"` : v}`);
   }
+  const sv = e.target.closest("[data-lgsaved]");
+  if (sv) { const v = (LG.setup.saved || []).find(x => x.id === sv.dataset.lgsaved); if (v) { lgLoad(v); lgSearch(); } return; }
+  const us = e.target.closest("[data-lgunsave]");
+  if (us) {
+    const r = await fetch("api/logs/saved", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({delete: us.dataset.lgunsave})});
+    if (r.ok) lgSetup(await r.json()); return;
+  }
+  const ur = e.target.closest("[data-lgunrule]");
+  if (ur) {
+    const r = await fetch("api/logs/rules", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({delete: ur.dataset.lgunrule})});
+    if (r.ok) { await lgSetup(await r.json()); lgSearch(); } return;
+  }
+  const hb = e.target.closest("[data-lghide]"); if (hb) return lgHideForm(Number(hb.dataset.lghide));
+  const hg = e.target.closest("[data-lghidego]"); if (hg) return lgHideSave(Number(hg.dataset.lghidego));
+  const hn = e.target.closest("[data-lghideno]"); if (hn) { document.querySelector(`[data-lgaskout="${hn.dataset.lghideno}"]`).innerHTML = ""; return; }
+  const ak = e.target.closest("[data-lgask]"); if (ak) { LG.ai = null; return lgAiCall(ak.dataset.lgask, true); }
+  const ag = e.target.closest("[data-lgaigo]"); if (ag) return lgAiCall(ag.dataset.lgaigo, false);
   const dv = e.target.closest("[data-lgdev]");
   if (dv) {
     document.getElementById("lgDlg").close();
@@ -6680,6 +6863,22 @@ document.getElementById("lgBody").addEventListener("click", e => {
     return h && h.syslog ? openLogs(dv.dataset.lgdev) : openDevice(dv.dataset.lgdev);
   }
 });
+document.getElementById("lgSaveBtn").addEventListener("click", () => {
+  document.getElementById("lgSaveForm").hidden = false; document.getElementById("lgSaveBtn").hidden = true;
+  const n = document.getElementById("lgSaveName"); n.value = ""; n.focus();
+});
+document.getElementById("lgSaveNo").addEventListener("click", () => { document.getElementById("lgSaveForm").hidden = true; document.getElementById("lgSaveBtn").hidden = false; });
+async function lgSaveGo() {
+  const name = document.getElementById("lgSaveName").value.trim();
+  if (!name) return document.getElementById("lgSaveName").focus();
+  const r = await fetch("api/logs/saved", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name, query: lgQueryNow()})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { document.getElementById("lgOut").insertAdjacentHTML("afterbegin", `<p class="failtxt">Couldn't save: ${esc(j.error || noAnswer(r))}</p>`); return; }
+  lgSetup(j); document.getElementById("lgSaveForm").hidden = true; document.getElementById("lgSaveBtn").hidden = false;
+}
+document.getElementById("lgSaveOk").addEventListener("click", lgSaveGo);
+document.getElementById("lgSaveName").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); lgSaveGo(); } });
+document.getElementById("lgSum").addEventListener("click", () => { LG.ai = null; lgAiCall("sum", true); });
 document.getElementById("lgCsv").addEventListener("click", async () => {
   const b = document.getElementById("lgCsv"); b.disabled = true;
   try {

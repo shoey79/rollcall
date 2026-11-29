@@ -287,14 +287,15 @@ class LogStore:
         self.flush()
         return dict(self.db.execute("SELECT log, COUNT(*) FROM elog_events WHERE host = ? GROUP BY log", (host,)).fetchall())
 
-    def query(self, host: str, log: str, q: str = "", since: float = 0, limit: int = 300, now: float | None = None) -> dict:
+    def query(self, host: str, log: str, q: str = "", since: float = 0, limit: int = 300, now: float | None = None,
+              skip=None) -> dict:
         """The newest events from one log, filtered by q, with counts per day, the commonest events and, for
         AppLocker, what it blocked grouped by program and user."""
         self.flush()
         rows = self.db.execute("SELECT ts, data FROM elog_events WHERE host = ? AND log = ? AND ts >= ? ORDER BY ts DESC, id DESC",
                                (host, log, since)).fetchall()
         ql = q.strip().lower()
-        out, per_day, top, n = [], Counter(), Counter(), 0
+        out, per_day, top, n, hidden = [], Counter(), Counter(), 0, 0
         groups: dict = {}
         al = bool(APPLOCKER.match(log))
         for ts, data in rows:
@@ -304,6 +305,9 @@ class LogStore:
                 continue
             if ql and not any(ql in str(v).lower() for v in (d.get("message"), d.get("source"), d.get("user"), d.get("id"),
                                                                *(d.get("fields") or {}).values())):
+                continue
+            if skip and skip(d):  # a hide rule (Search logs)
+                hidden += 1
                 continue
             n += 1
             per_day[time.strftime("%Y-%m-%d", time.localtime(ts))] += 1
@@ -316,7 +320,7 @@ class LogStore:
                 g["last"] = max(g["last"], ts)
             if len(out) < limit:
                 out.append({"ts": ts, **d})
-        res = {"rows": out, "total": n, "per_day": sorted(per_day.items()), "top": top.most_common(8)}
+        res = {"rows": out, "total": n, "per_day": sorted(per_day.items()), "top": top.most_common(8), "hidden": hidden}
         if al:
             res["applocker"] = sorted(groups.values(), key=lambda g: (g["action"] != "Blocked", -g["count"]))[:200]
         return res
