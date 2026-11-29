@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.106.1 - 2026-11-29
+
+- **Laptops report on battery.** The agent's scheduled task kept Windows' default of *Start the task only if the computer is on AC power*, so a laptop off its charger didn't report, or update, at all, and one unplugged mid-run was stopped. Rollcall would only hear from it once it found a socket. From Windows agent 1.0.66 its tasks run on battery too. Agents already installed change their own tasks after their next report, which, being the problem, is the next time they're plugged in. The system file check, being 10 to 30 minutes of disk work you start by hand, still waits for mains power.
+
+- **The agent's installer can be uninstalled.** Removing the Rollcall agent from *Installed apps* failed with *error 2762*, silently from MECM too. Its step that removes the agent's task was sequenced "before the files go", and the tool that builds it can take that to mean before Windows Installer has even started its transaction, a detail it didn't share with the tests, which uninstalled without checking it had worked. Rollcall now puts its steps in exact places and refuses to build an installer with them anywhere else. The tests uninstall three ways on real Windows and check each. Also, removing it with the installer's screens no longer ends by announcing the agent is "installed and running".
+  - Devices installed from an older .msi still have the old one, which Windows uses to uninstall. Install a new .msi over it, then remove it as usual. Or, to remove it there and then, see [the Windows installer](https://github.com/shoey79/rollcall/blob/main/rollcall/DOCS.md#windows-installer-msi) in the docs. Both are tested on Windows against an installer built the old way.
+
 ## 1.106.0 - 2026-11-29
 
 - **Other event logs, AppLocker and friends.** Windows keeps hundreds of logs Rollcall never looked at. From Windows agent 1.0.65:
