@@ -41,4 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Search logs: tick-box filters, saved searches, hide rules (also on device pages; admins can choose not to keep), Ask AI per event and Sum up (owner asked 29 Nov). For 1.108.0.
+(none)
