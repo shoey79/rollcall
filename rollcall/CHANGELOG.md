@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.107.0 - 2026-11-29
+
+- **Search logs: every device's logs in one search.** Rollcall kept logs from all over the place, and the only way to look through them was one device at a time, which is fine if you already know which device. **Manage → Search logs** searches them all at once:
+  - what agents report (events and errors, security events, failed logons, Defender), other event logs you've brought in (AppLocker and friends), syslog, and the Sophos firewall's mail and attacks;
+  - plain words, `"phrases"`, `-exclusions`, and `id:4625`, `device:PC01`, `user:jbloggs`, `level:error`, `log:applocker`, `source:syslog`;
+  - buttons for when, level and source; summaries of events over time and the devices, event IDs and users with the most, each clickable to narrow the search; each row opens its device on the right tab;
+  - Export CSV, up to 10,000 rows.
+
+  What agents report about their events and security is now kept for `history_days`, not just 24 hours, so "who's been locked out since Friday?" has an answer. Admins and editors only, with security events for admins only, as everywhere else. Searching 300,000 stored events takes well under a second, so there's no time to make a coffee.
+
 ## 1.106.1 - 2026-11-29
 
 - **Laptops report on battery.** The agent's scheduled task kept Windows' default of *Start the task only if the computer is on AC power*, so a laptop off its charger didn't report, or update, at all, and one unplugged mid-run was stopped. Rollcall would only hear from it once it found a socket. From Windows agent 1.0.66 its tasks run on battery too. Agents already installed change their own tasks after their next report, which, being the problem, is the next time they're plugged in. The system file check, being 10 to 30 minutes of disk work you start by hand, still waits for mains power.
