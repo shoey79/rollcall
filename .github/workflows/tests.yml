@@ -151,7 +151,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: test-msi
-          path: out/agent.msi
+          path: |
+            out/agent.msi
+            out/agent-before.msi
 
   msi-windows:
     name: Agent installer on Windows (silent and interactive)

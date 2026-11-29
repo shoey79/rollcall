@@ -107,6 +107,7 @@ if ((Get-Content "$Out\uninstall-with-screens.log" -Raw) -match 'Dialog created.
 # installer and uses it to uninstall. Both ways out must work: installing the new one over it, then uninstalling;
 # or, to remove it there and then, the agent's own -Uninstall and msiexec told to skip the broken step.
 $Before = Join-Path (Split-Path $Msi) 'agent-before.msi'
+if (-not (Test-Path $Before)) { Fail "no $Before to check putting right an old install with" }
 if (Test-Path $Before) {
     function Install-Before { $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$Before`"", '/qn', '/l*v', "`"$Out\before.log`"") -PassThru; $p.WaitForExit(); if ($p.ExitCode -ne 0) { Fail "installing the old installer: exit code $($p.ExitCode)" } }
     Install-Before
