@@ -255,6 +255,9 @@ details.fold.elmsg{margin:0}details.fold.elmsg summary{white-space:normal;overfl
 .lgfacets details{border-bottom:1px solid var(--line);padding:4px 0}.lgfacets details:last-child{border-bottom:0}.lgfacets summary{font-weight:650;cursor:pointer;padding:2px 0}
 .lgfacets label{display:flex;gap:6px;align-items:baseline;font-weight:400;margin:2px 0;line-height:1.3}.lgfacets label span{flex:1;min-width:0;overflow-wrap:anywhere}.lgfacets label small{color:var(--muted)}
 .lgfacets .only{font-size:11px;visibility:hidden;color:var(--accent);cursor:pointer;background:none;border:0;padding:0 2px}.lgfacets label:hover .only,.lgfacets label:focus-within .only{visibility:visible}
+.lgfacets details.lgfall{border:0;padding:0}.lgfacets details.lgfall>summary{list-style:none;padding:2px 0 4px}.lgfacets details.lgfall>summary::-webkit-details-marker{display:none}
+@media (min-width:761px){.lgfacets details.lgfall>summary{pointer-events:none}}
+@media (max-width:760px){.lgfacets details.lgfall>summary{list-style:revert}.lgfacets details.lgfall>summary::-webkit-details-marker{display:revert}}
 .lgfacets .reset{font-size:11.5px;color:var(--accent);cursor:pointer;background:none;border:0;padding:0;margin:2px 0 0}
 #lgOut.no-src .c-src,#lgOut.no-id .c-id,#lgOut.no-lvl .c-lvl,#lgOut.no-user .c-user{display:none}
 .lgrule{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:5px 0;font-size:12.5px}.lgrule:last-child{border-bottom:0}
@@ -264,6 +267,24 @@ tr.lghid{opacity:.55}
 #lgOut td.fwmsg{max-width:none;overflow-wrap:anywhere}
 #lgOut{min-width:0;overflow-x:auto}#lgOut td.when{min-width:96px}#lgOut td.c-user{overflow-wrap:anywhere;min-width:80px}#lgOut>table>tbody>tr>td.fwmsg{min-width:200px}#lgOut td.fwmsg td.fwmsg{min-width:0}#lgOut>table{width:100%}#lgOut .lgform input,#lgOut .lgform select{min-width:0;max-width:100%}
 #lgOut tr.lgx>td{padding:4px 8px 10px;border-top:0}#lgOut tr.lgx>td:empty{display:none}#lgOut td.c-src small{white-space:nowrap}
+/* Search logs uses the whole window; when the results are narrow (a phone, a small window), each event becomes a
+   block: time, device, source, ID, level and user on a line or two, then the whole message underneath */
+dialog.lgdlg{width:calc(100vw - 24px);max-width:none}
+#lgOut{container:lgout/inline-size}
+@container lgout (max-width:760px){
+  #lgOut>table>thead{display:none}
+  #lgOut>table,#lgOut>table>tbody{display:block;width:100%}
+  #lgOut>table>tbody>tr:not(.lgx){display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;padding:8px 2px;border-top:1px solid var(--line)}
+  #lgOut>table>tbody>tr>td{display:block;width:auto;border:0;padding:0;min-width:0!important;white-space:normal}
+  #lgOut>table>tbody>tr>td::before{content:none}
+  #lgOut>table>tbody>tr>td.c-src br{display:none}#lgOut>table>tbody>tr>td.c-src small{white-space:normal;margin-left:4px}
+  #lgOut>table>tbody>tr>td.c-id:not(:empty)::before{content:"ID ";color:var(--muted)}
+  #lgOut>table>tbody>tr>td.fwmsg{flex:1 1 100%}
+  #lgOut>table>tbody>tr.lgx{display:block}#lgOut>table>tbody>tr.lgx>td{display:block}
+  #lgOut td.fwmsg table.small tr{display:grid;grid-template-columns:88px minmax(0,1fr);gap:0 10px;padding:3px 0}
+  #lgOut td.fwmsg table.small td{display:block;width:auto;padding:0;overflow-wrap:anywhere;white-space:normal}
+  #lgOut td.fwmsg table.small td::before{content:none}
+}
 .lgsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:8px 0 12px}.lgsum b.h{font-size:12.5px;display:block;margin-bottom:4px}
 .lgsum ol{margin:0;padding-left:20px;font-size:12.5px}.lgsum li{margin:1px 0;overflow-wrap:anywhere}.lgsum li a{cursor:pointer}
 .lgbars{display:flex;align-items:flex-end;gap:1px;height:56px;margin:4px 0 2px}.lgbars i{flex:1;background:var(--accent);min-height:1px;border-radius:2px 2px 0 0;opacity:.85}
@@ -6674,7 +6695,9 @@ function lgRenderSources(x) {
 function lgFacets(x) {
   const f = x.facets || {};
   if (!x.total && !lgPickOn()) return "";
-  return `<b style="display:block;margin:2px 0 4px">Filters</b>` + LG_FACETS.map(([k, title]) => {
+  // On a phone the filters fold away under one heading, so the results aren't a long scroll down
+  const narrow = window.matchMedia("(max-width:760px)").matches, open = !narrow || LG.filtersOpen;
+  return `<details class="lgfall"${open ? " open" : ""}><summary${narrow ? "" : ' tabindex="-1"'}><b>Filters</b>${narrow && lgPickOn() ? " •" : ""}</summary>` + LG_FACETS.map(([k, title]) => {
     const items = f[k] || [], inc = LG.pick.inc[k] || [], exc = LG.pick.exc[k] || [];
     if (!items.length && !inc.length && !exc.length) return "";
     const on = v => inc.length ? inc.includes(v) : !exc.includes(v);
@@ -6685,7 +6708,7 @@ function lgFacets(x) {
       shown.map(row).join("") + extra.map(v => row([v, k === "devices" ? ((LG.setup && (LG.setup.devices || []).find(d => d[0] === v)) || [v, v])[1] : v.replace(/^[a-z]+\|/, ""), null])).join("") +
       (more > 0 ? `<small class="muted">and ${more} more: search to narrow</small>` : "") +
       (inc.length || exc.length ? `<button type="button" class="reset" data-lgreset="${k}">Show all</button>` : "") + `</details>`;
-  }).join("") + (lgPickOn() ? `<button type="button" class="reset" data-lgreset="*" style="margin-top:6px">Clear all filters</button>` : "");
+  }).join("") + (lgPickOn() ? `<button type="button" class="reset" data-lgreset="*" style="margin-top:6px">Clear all filters</button>` : "") + `</details>`;
 }
 function lgCols() {
   let off = [];
@@ -6819,6 +6842,7 @@ document.getElementById("lgBody").addEventListener("change", e => {
   if (e.target.id === "lgShowHidden") { LG.showHidden = e.target.checked; return lgSearch(); }
 });
 document.getElementById("lgBody").addEventListener("toggle", e => {
+  if (e.target.classList && e.target.classList.contains("lgfall")) { if (window.matchMedia("(max-width:760px)").matches) LG.filtersOpen = e.target.open; return; }
   const d = e.target.closest && e.target.closest("[data-lgfold]");
   if (d) d.open ? LG.open.add(d.dataset.lgfold) : LG.open.delete(d.dataset.lgfold);
 }, true);
