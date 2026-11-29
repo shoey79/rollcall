@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.108.1 - 2026-11-29
+
+- **The agent stops filling the PowerShell log with warnings.** Each run of the Windows agent left six *Error Message = System error* warnings (event 4100) in Windows PowerShell's log, on every computer, every few minutes. It was checking whether the old *Ping Monitor Agent* tasks were still there, by asking `schtasks`, which answers "not there" with an error, which Windows PowerShell faithfully logged as a warning about Rollcall, rather than about the tasks being gone since the rename. From Windows agent 1.0.67 it asks Task Scheduler directly, which answers with a list. A few checks for things that aren't installed (Dell OpenManage, NetBackup, Data Protector, Veeam, LAPS, an IIS certificate store) now look before asking too, so the leftover noise in `$Error` is gone.
+
+- **Local admins' SIDs are read.** The agent read each member of Administrators' SID as a list of numbers rather than bytes, and quietly gave up, so no SID was reported and the *built-in Administrator* note never appeared. Fixed in Windows agent 1.0.67.
+
 ## 1.108.0 - 2026-11-29
 
 - **Search logs: tick boxes, saved searches, hide rules and asking an AI.** The first version found things; this one helps you stop finding the same thing every day.
