@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.108.2 - 2026-11-29
+
+- **Search logs uses the whole screen.** It opened at a polite 980 pixels wide whatever the screen, so on a desktop the messages were squeezed and on anything smaller the table ran off the right-hand side with no way to read the end of a message. It now fills the window, and the message gets the room. When there isn't room for columns (a phone, a narrow window), each event is a block instead: time and device, source, ID, level and user, then the whole message and its details underneath, nothing cut off. On a phone the filters fold away under one **Filters** heading, so the results aren't a long scroll down.
+
 ## 1.108.1 - 2026-11-29
 
 - **The agent stops filling the PowerShell log with warnings.** Each run of the Windows agent left six *Error Message = System error* warnings (event 4100) in Windows PowerShell's log, on every computer, every few minutes. It was checking whether the old *Ping Monitor Agent* tasks were still there, by asking `schtasks`, which answers "not there" with an error, which Windows PowerShell faithfully logged as a warning about Rollcall, rather than about the tasks being gone since the rename. From Windows agent 1.0.67 it asks Task Scheduler directly, which answers with a list. A few checks for things that aren't installed (Dell OpenManage, NetBackup, Data Protector, Veeam, LAPS, an IIS certificate store) now look before asking too, so the leftover noise in `$Error` is gone.
