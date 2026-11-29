@@ -41,4 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Other event logs (agent 1.0.65): daily list of populated logs, chosen logs read (signed list), Events tab view, AppLocker summary, alerts.
+(none)
