@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+import eventlogs
 import iprange
 
 # The dialog's tabs, then the titled sections within each, in order: (key, tab, title, a line on what it's for).
@@ -134,6 +135,7 @@ _SPEC: dict[str, tuple] = {
     "agent_ignore": ("services", "strs", None),
     "agent_event_alerts": ("events", "bool", None),
     "agent_event_watch": ("events", "strs", None),
+    "agent_event_logs": ("events", "strs", None),
     "agent_security_alerts": ("events", "bool", None),
     "agent_security_alert_ids": ("events", "ints", (1, 65535)),
     "agent_failed_logons": ("events", "int", (1, 100000)),
@@ -242,6 +244,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "agent_patch_days": ("Windows updates overdue (days)", "The Updates check goes amber when nothing has been installed for this long. 0 turns it off."),
     "agent_event_alerts": ("Alert on System log events", "Alert when one of the watched System log events below appears (unexpected shutdowns, crashes, disk errors and so on)."),
     "agent_security_alerts": ("Alert on Security log events", "Alert when one of the watched Security log events below appears (lockouts, new accounts, group changes, cleared logs)."),
+    "agent_event_logs": ("Other event logs to bring in", "Other Windows event logs the agents read, e.g. AppLocker, shown on each device's Events tab, with an alert for any event IDs you choose. Tick them in Rollcall's Settings, from the logs your computers have; written out, one per line: \"Log name|problems, all or ids|IDs|IDs that alert\"."),
     "agent_event_watch": ("Watched System log events", "System log events that alert, written as \"Source:ID\" or just an ID, e.g. Kernel-Power:41."),
     "agent_security_alert_ids": ("Watched Security log event IDs", "Security log event IDs that alert, e.g. 4740 for an account lockout."),
     "agent_watch_services": ("Extra services to watch", "Windows or Linux services to watch on every server, as well as the ones Rollcall picks automatically."),
@@ -385,8 +388,9 @@ def clean(changes: dict) -> tuple[dict, dict]:
                             item = item[7:]
                         if not item:
                             continue
-                        if len(item) > MAX_ITEM_LEN or not item.isprintable():
-                            raise ValueError(f"Entries must be up to {MAX_ITEM_LEN} ordinary characters")
+                        most = 450 if key == "agent_event_logs" else MAX_ITEM_LEN  # a long log name and 30 event IDs twice
+                        if len(item) > most or not item.isprintable():
+                            raise ValueError(f"Entries must be up to {most} ordinary characters")
                         if key == "email_to" and not EMAIL_RE.match(item):
                             raise ValueError(f"{item[:60]} isn't an email address")
                         if key == "ip_ranges":
@@ -395,6 +399,8 @@ def clean(changes: dict) -> tuple[dict, dict]:
                     if item not in seen:
                         seen.add(item)
                         items.append(item)
+                if key == "agent_event_logs":
+                    items = eventlogs.clean(items)  # raises with what's wrong
                 out[key] = items
         except ValueError as err:
             errors[key] = str(err)

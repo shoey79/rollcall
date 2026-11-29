@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.64'
+$AgentVersion = '1.0.65'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -190,6 +190,8 @@ function Read-State {
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
             if ($raw.wp_cache) { $state.wp_cache = [string]$raw.wp_cache; try { $state.wp_at = [int64]$raw.wp_at } catch { } }
             if ($raw.secrets_sent) { $state.secrets_sent = [string]$raw.secrets_sent }
+            if ($raw.elog_conf) { $state.elog_conf = [string]$raw.elog_conf }
+            if ($raw.elog_listed) { try { $state.elog_listed = [int64]$raw.elog_listed } catch { } }
             if ($raw.secret_scan) { $state.secret_scan = @{ on = [bool]$raw.secret_scan.on; paths = @($raw.secret_scan.paths | Where-Object { $_ } | ForEach-Object { [string]$_ }); hours = [int]$raw.secret_scan.hours } }
             if ($raw.vbo_checked) { try { $state.vbo_checked = [int64]$raw.vbo_checked } catch { } }
             if ($raw.exch_dbs) { $state.exch_dbs = [string]$raw.exch_dbs }
@@ -769,6 +771,126 @@ function Get-ServiceReport($AllServices, $Discovery) {
         if ($stopped.Count -ge 50) { break }
     }
     return [ordered]@{ watched = @($watched | Sort-Object { $_.name }); stopped_auto = $stopped }
+}
+
+# ---------------------------------------------------------------------------
+# Other event logs: which ones this computer has (names and sizes, daily), and events from the ones chosen in
+# Rollcall's Settings. The choice only counts with Rollcall's signature (see the reply below), and PowerShell's
+# script logging is never read, whatever is chosen.
+# ---------------------------------------------------------------------------
+$ElogNever = @{ 'microsoft-windows-powershell/operational' = @(4103, 4104, 4105, 4106); 'powershellcore/operational' = @(4103, 4104, 4105, 4106); 'windows powershell' = @(800) }
+$ElogOwn = @('security', 'system', 'application')   # read already, in their own sections
+$ElogPerRun = 100       # most events sent from one log per report
+$ElogScan = 20000       # most records read from one log per report
+
+function Get-EventLogList {
+    $out = New-Object System.Collections.ArrayList
+    foreach ($l in @(Get-WinEvent -ListLog * -ErrorAction SilentlyContinue)) {
+        try {
+            if (-not $l.IsEnabled -or -not $l.RecordCount) { continue }
+            if ($ElogOwn -contains ([string]$l.LogName).ToLower()) { continue }
+            $w = $null; if ($l.LastWriteTime) { $w = ConvertTo-UtcString $l.LastWriteTime }
+            [void]$out.Add([ordered]@{ n = Limit-Text ([string]$l.LogName) 200; r = [int64]$l.RecordCount; kb = [int64]([int64]$l.FileSize / 1024); w = $w })
+        } catch { }
+        if ($out.Count -ge 800) { break }
+    }
+    return $out.ToArray()
+}
+
+function Get-ElogConfText($Conf) {
+    # The logs to read as the exact text Rollcall signed (see eventlogs.py in the add-on)
+    $lines = @('rollcall-agent-logs/1')
+    foreach ($c in @($Conf)) {
+        if ($null -eq $c) { continue }
+        $ids = (@(@($c.ids) | Where-Object { $null -ne $_ } | ForEach-Object { [string][int]$_ })) -join ','
+        $lines += "log=$([string]$c.log)|$([string]$c.what)|$ids"
+    }
+    return (($lines -join "`n") + "`n")
+}
+
+function ConvertTo-ElogConf($Conf) {
+    # Only what makes sense: up to 20 logs, a known choice, never the logs read elsewhere
+    $out = @()
+    foreach ($c in @($Conf)) {
+        if ($null -eq $c) { continue }
+        $log = [string]$c.log; $what = [string]$c.what
+        if (-not $log -or $log.Length -gt 200 -or $log -match '[\r\n]' -or $ElogOwn -contains $log.ToLower()) { continue }
+        if (@('problems', 'all', 'ids') -notcontains $what) { continue }
+        $ids = @(@($c.ids) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ } | Where-Object { $_ -gt 0 -and $_ -le 65535 } | Select-Object -First 30)
+        if ($what -eq 'ids' -and -not $ids.Count) { continue }
+        $out += [ordered]@{ log = $log; what = $what; ids = $ids }
+        if ($out.Count -ge 20) { break }
+    }
+    return $out
+}
+
+function Hide-Secrets([string]$Text) {
+    # Anything written like password=..., in case a program logs one
+    $Text = [regex]::Replace($Text, '(?i)(?<![\w-])(-(?:password|passwd|pwd|secret|token|apikey|api-key|credential)\b)(\s+)("[^"]*"|''[^'']*''|\S+)', '$1$2(hidden)')
+    return [regex]::Replace($Text, '(?i)\b(password|passwd|pwd|secret|token|api[_-]?key)\b(\s*[:=]\s*)("[^"]*"|''[^'']*''|\S+)', '$1$2(hidden)')
+}
+
+function Get-SidName([string]$Sid, [hashtable]$Cache) {
+    if (-not $Sid -or $Sid -notmatch '^S-1-') { return $Sid }
+    if ($Cache.ContainsKey($Sid)) { return $Cache[$Sid] }
+    $n = $Sid
+    try { $n = ([System.Security.Principal.SecurityIdentifier]$Sid).Translate([System.Security.Principal.NTAccount]).Value } catch { }
+    $Cache[$Sid] = $n
+    return $n
+}
+
+function Get-ChosenLogEvents($State, [DateTime]$Since) {
+    $conf = @()
+    try { if ($State.elog_conf) { $conf = @(ConvertTo-ElogConf ($State.elog_conf | ConvertFrom-Json)) } } catch { }
+    $events = New-Object System.Collections.ArrayList
+    $more = [ordered]@{}
+    $sids = @{}
+    $levelName = @{ 1 = 'Critical'; 2 = 'Error'; 3 = 'Warning'; 4 = 'Information'; 0 = 'Information'; 5 = 'Verbose' }
+    foreach ($c in $conf) {
+        $log = $c.log
+        $cursor = "elog:$log"
+        $since = $Since
+        if (-not $State.cursors.ContainsKey($cursor)) { $since = (Get-Date).AddHours(-24) }  # newly chosen: the last day
+        $levels = $null; if ($c.what -eq 'problems') { $levels = @(1, 2, 3) }
+        $ids = $null; if ($c.what -eq 'ids') { $ids = @($c.ids) }
+        $never = $ElogNever[$log.ToLower()]
+        $got = @()
+        $old = $script:ScanLimit
+        try {
+            $script:ScanLimit = $ElogScan
+            $got = @(Get-NewEvents $log $since $ids $levels $cursor $State)
+        } catch {
+            # A log this computer doesn't have isn't a problem: not every computer has every log
+            if ($_.Exception.GetType().Name -notmatch 'NotFound' -and $_.Exception.Message -notmatch 'could not be found|does not exist|not found') { Add-CollectorError "event log $log" $_ }
+            continue
+        } finally { $script:ScanLimit = $old }
+        $n = 0
+        foreach ($e in $got) {
+            try {
+                if ($never -and ($never -contains [int]$e.Id)) { continue }
+                if ($n -ge $ElogPerRun) { $n++; continue }
+                $f = Get-EventFields $e
+                $fields = [ordered]@{}
+                foreach ($k in @($f.Keys | Select-Object -First 14)) {
+                    $v = [string]$f[$k]
+                    if ($k -match '(?i)password|passwd|secret|token') { $v = '(hidden)' }
+                    elseif ($k -eq 'TargetUser' -or $k -eq 'UserSid' -or $k -eq 'SubjectUserSid') { $v = Get-SidName $v $sids }
+                    $fields[[string]$k] = Limit-Text (Hide-Secrets $v) 240
+                }
+                $user = ''
+                try { if ($e.UserId) { $user = Get-SidName ([string]$e.UserId.Value) $sids } } catch { }
+                if (-not $user -and $fields.Contains('TargetUser')) { $user = $fields['TargetUser'] }
+                [void]$events.Add([ordered]@{
+                        log = $log; time = ConvertTo-UtcString $e.TimeCreated; id = [int]$e.Id
+                        level = $levelName[[int]$e.Level]; source = [string]$e.ProviderName
+                        message = Limit-Text (Hide-Secrets (Get-EventMessage $e)) 600; user = [string]$user; fields = $fields
+                    })
+                $n++
+            } finally { $e.Dispose() }
+        }
+        if ($n -gt $ElogPerRun) { $more[$log] = $n - $ElogPerRun }
+    }
+    return [ordered]@{ events = $events.ToArray(); more = $more }
 }
 
 function Get-EventReport($State, [DateTime]$Since) {
@@ -3441,6 +3563,17 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
     try { $report.services = Measure-Step 'services' { Get-ServiceReport $allServices $discovery } } catch { Add-CollectorError 'services' $_ }
     $report.events = Measure-Step 'event logs' { Get-EventReport $State $since }
+    try {
+        $el = [ordered]@{}
+        $nowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if (-not $State.elog_listed -or ($nowUnix - [int64]$State.elog_listed) -ge 86400) { $el.list = @(Measure-Step 'event log list' { Get-EventLogList }) }
+        if ($State.elog_conf) {
+            $ce = Measure-Step 'chosen event logs' { Get-ChosenLogEvents $State $since }
+            $el.events = @($ce.events)
+            if ($ce.more.Count) { $el.more = $ce.more }
+        }
+        if ($el.Count) { $report.event_logs = $el }
+    } catch { Add-CollectorError 'other event logs' $_ }
     $report.security = Measure-Step 'security log' { Get-SecurityReport $State $since }
     try { $report.security.admins = @(Measure-Step 'administrators' { Get-LocalAdmins }) } catch { Add-CollectorError 'administrators' $_ }
     $report.checks = Get-RoleChecks $discovery.roles $since $State
@@ -4149,6 +4282,8 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body -and $res.body.send_wordpress) { $state.wp_sent = $null }
     if ($report.secrets -and $report.secrets.Contains('findings')) { $state.secrets_sent = $report.secrets.hash }
     if ($res.body -and $res.body.send_secrets) { $state.secrets_sent = $null }
+    if ($report.Contains('event_logs') -and $report.event_logs.Contains('list')) { $state.elog_listed = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+    if ($res.body -and $res.body.send_log_list) { $state.elog_listed = $null }
     $sc = if ($res.body) { $res.body.secret_scan } else { $null }
     if ($sc) {
         $state.secret_scan = @{ on = [bool]$sc.on; paths = @(@($sc.paths) | Where-Object { $_ } | ForEach-Object { ([string]$_).Substring(0, [Math]::Min(260, ([string]$_).Length)) } | Select-Object -First 20)
@@ -4192,6 +4327,21 @@ function Invoke-AgentRun([switch]$ReportOnly) {
         Write-AgentLog "Rollcall's HTTPS was turned off; reports go over the address this agent has"
         $state.tls = @{ port = 0; pin = ''; off = $true }
     } elseif ($signed -and -not $state.tls -and $TlsPin -notlike '__PM_*') { $state.tls = @{ port = 0; pin = ''; off = $true } }
+    # The other event logs to read: only with Rollcall's signature and a serial, so a reply changed on the way can't
+    # make this agent send logs nobody chose (1.0.65 on)
+    if ($res.body -and $null -ne $res.body.event_logs -and $null -ne $serial) {
+        $elc = @(ConvertTo-ElogConf @($res.body.event_logs))
+        if (Test-RollcallSignature ([Text.Encoding]::UTF8.GetBytes((Get-ElogConfText @($res.body.event_logs)) + $tail)) ([string]$res.body.event_logs_sig)) {
+            $newConf = $null; if ($elc.Count) { $newConf = ConvertTo-Json -InputObject @($elc) -Compress -Depth 4 }
+            if ($newConf -ne $state.elog_conf) {
+                Write-AgentLog ("Other event logs to read: " + $(if ($elc.Count) { ($elc | ForEach-Object { $_.log }) -join ', ' } else { 'none' }))
+                foreach ($k in @($state.cursors.Keys | Where-Object { $_ -like 'elog:*' })) {
+                    if (-not ($elc | Where-Object { "elog:$($_.log)" -eq $k })) { $state.cursors.Remove($k) }  # no longer read: start afresh if chosen again
+                }
+            }
+            $state.elog_conf = $newConf
+        } else { Write-AgentLog "WARN Rollcall's list of event logs to read didn't have a good signature; kept the one this agent has" }
+    }
     if ($signed -and $res.body.servers) {
         $pushed = @($res.body.servers | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^https?://[^\s,;]+$' } | Select-Object -First 4)
         if ($pushed.Count -and (($pushed -join ',') -ne (@($state.servers) -join ','))) {

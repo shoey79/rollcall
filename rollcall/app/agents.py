@@ -2388,6 +2388,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         e = dict(e)
         e["alert"] = e.get("level") == "Critical" or _watch_match(watch, e.get("source"), int(e.get("id") or 0))
         notable["events"].append(e)
+    for e in report.get("elog_alerts") or []:  # other event logs chosen in Settings: their IDs set to alert
+        if not ign.has("event", e.get("id")):
+            notable["events"].append({**e, "alert": True})
 
     sec = report.get("security") or {}
     alert_ids = set(int(i) for i in opts.get("agent_security_alert_ids", DEFAULT_SECURITY_ALERT_IDS))

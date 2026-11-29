@@ -110,6 +110,7 @@ options:
   agent_patch_days: 60
   agent_event_alerts: true
   agent_security_alerts: true
+  agent_event_logs: []
   agent_event_watch:
     - "Kernel-Power:41"
     - "EventLog:6008"
@@ -229,6 +230,8 @@ schema:
   agent_patch_days: int(0,3650)
   agent_event_alerts: bool
   agent_security_alerts: bool
+  agent_event_logs:
+    - str
   agent_event_watch:
     - str
   agent_security_alert_ids:

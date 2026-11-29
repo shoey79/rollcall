@@ -254,6 +254,9 @@ configuration:
   agent_security_alerts:
     name: Alert on Security log events
     description: Alert when one of the watched Security log events below appears (lockouts, new accounts, group changes, cleared logs).
+  agent_event_logs:
+    name: Other event logs to bring in
+    description: 'Other Windows event logs the agents read, e.g. AppLocker, shown on each device''s Events tab, with an alert for any event IDs you choose. Tick them in Rollcall''s Settings, from the logs your computers have; written out, one per line: "Log name|problems, all or ids|IDs|IDs that alert".'
   agent_event_watch:
     name: Watched System log events
     description: System log events that alert, written as "Source:ID" or just an ID, e.g. Kernel-Power:41.

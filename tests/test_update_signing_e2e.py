@@ -216,6 +216,8 @@ class Proxy:
         elif self.mode == "redirect_unsigned":
             body["servers"] = ["http://127.0.0.1:9"]
             body.pop("config_sig", None)
+        elif self.mode == "elogs_forged" and "event_logs" in body:  # asks for PowerShell's logs, keeping Rollcall's signature
+            body["event_logs"] = [{"log": "Microsoft-Windows-PowerShell/Operational", "what": "all", "ids": []}]
         return json.dumps(body).encode()
 
     def forged_update(self):
@@ -441,6 +443,20 @@ def scenario(agent, tmp: Path, made: list):
     before = len(agent.log())
     run_and_check_report(agent, addon, proxy, "after replays")
     assert "signed earlier" not in agent.log()[before:] and "no serial" not in agent.log()[before:]
+
+    # 5. Other event logs (Windows agent 1.0.65 on): it takes Rollcall's signed list, and not one changed on the way
+    if agent.kind == "windows":
+        al = "Microsoft-Windows-AppLocker/EXE and DLL"
+        addon.api("/api/settings", {"values": {"agent_event_logs": [f"{al}|ids|8003,8004|8004"]}}, "POST")
+        before = len(agent.log())
+        run_and_check_report(agent, addon, proxy, "event logs chosen")
+        assert f"Other event logs to read: {al}" in agent.log()[before:], agent.log()[before:][-2000:]
+        proxy.mode = "elogs_forged"
+        before = len(agent.log())
+        run_and_check_report(agent, addon, proxy, "event logs forged")
+        assert "list of event logs to read didn't have a good signature" in agent.log()[before:], agent.log()[before:][-2000:]
+        assert "PowerShell" not in agent.log()[before:]
+        proxy.mode = "pass"
 
 
 @pytest.mark.skipif(not HAVE_ADDON_DEPS, reason="needs the add-on's packages (aiohttp, cryptography)")

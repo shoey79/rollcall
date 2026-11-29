@@ -956,6 +956,21 @@ Other hardware RAID controllers aren't covered; use the vendor's own alerting.
 
 In Details, **Group Policy** and **Time** are on their own **Domain** tab (and, from 1.94.2, **Domain security** on the PDC emulator). **Microsoft Defender** (Security tab) shows when the last quick and full scans finished (agent 1.0.52 or later). While a device is down, off schedule or its agent has stopped reporting, **Signed in** says nobody (it's off) or not known (no recent report), rather than showing who was signed in at its last report; the same goes for the **Signed-in user** line under the name.
 
+### Other event logs (AppLocker and more)
+
+Windows keeps hundreds of logs under *Applications and Services Logs* in Event Viewer. From Windows agent 1.0.65, you can bring in the ones you want, e.g. AppLocker:
+
+- **Choosing:** each agent sends the list of logs its computer has, with something in them (names, sizes and when they were last written, never their contents), at its first report and then daily. **Settings → Agents → Event and security logs → Other event logs to bring in** lists them across all your devices. Useful ones are marked **Suggested**, with what they're for, and come first: AppLocker, App Control (CodeIntegrity), Defender, NTLM auditing, Remote Desktop sign-ins, Task Scheduler, firewall rule changes, Sysmon and others. Find any other by name, or add one by its *Log Name* in Event Viewer.
+- **What to bring in**, for each: **Errors and warnings** (the default), **Everything**, or **Only these event IDs**. AppLocker's suggestion is 8003 and 8004: what audit mode would have blocked, and what was blocked, not 8002, which logs every program allowed to run.
+- **Alerts:** list any event IDs that should alert, e.g. 8004 for AppLocker blocking something. They alert like the System log's watched events: on the device's Events check, with a notification, and **Ignore** works the same way.
+- **Where it shows:** each device's **Events** tab, under **Other event logs**: a button per log, a search box, events per day and the commonest events, and each event with its details (click the message). For AppLocker there's also a summary of **what AppLocker stopped, or would have in audit mode**, grouped by program, publisher and user, with how many times and when last. With AppLocker in audit mode, that's the list of what would break if you switched it to enforce.
+- **Limits:** up to 20 logs; each report brings up to 100 events per log (anything more is counted and logged), reading back up to a day when a log is first chosen. Events are kept for `history_days`.
+- **Who sees it:** admins and editors only, as event text can name users, files and commands.
+- **Never collected:** PowerShell's script contents (events 4103 and 4104, and the classic Windows PowerShell log's 800), whatever is chosen, as they can hold whole scripts, passwords included. Anything written like `password=…` or `-Password …` in other events is replaced with *(hidden)*, by the agent and again by Rollcall. The Security, System and Application logs aren't offered here, as they have their own sections.
+- **Signed:** the list of logs to read is signed with Rollcall's own key, like the addresses agents report to. A reply changed on the way can't make an agent send logs nobody chose; the agent keeps its list and says so in its log.
+
+Not a replacement for a SIEM or a log archive: it's for recent, filtered events you want to see beside the device, and alerts on the few that matter.
+
 ### LAPS
 
 On devices where a LAPS policy applies (agent 1.0.18 or later), Rollcall checks that the managed local admin password is being rotated on the schedule the policy sets. It covers Windows LAPS (from Group Policy, Intune or local configuration, backing up to AD or Entra ID) and legacy Microsoft LAPS (AdmPwd), including Windows LAPS' legacy emulation mode.
@@ -1815,6 +1830,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `agent_sfc_dism` | false | Also run DISM `/ScanHealth` (read only) on the component store |
 | `agent_event_alerts` | true | Alert on watched System-log events |
 | `agent_security_alerts` | true | Alert on watched Security-log events |
+| `agent_event_logs` | (none) | Other event logs to bring in, one per line: `Log name\|problems, all or ids\|IDs\|IDs that alert`. Easier to choose in Settings |
 | `agent_event_watch` | Kernel-Power:41, EventLog:6008, BugCheck:1001, disk:7/51/153, Ntfs:55/98 | System-log events that alert, as `Source:ID` or an ID |
 | `agent_security_alert_ids` | 4740, 4720, 4726, 4728, 4732, 4756, 1102, 4719 | Security-log event IDs that alert |
 | `agent_watch_services` | `[]` | Extra services to watch on every server |

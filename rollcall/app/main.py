@@ -49,6 +49,7 @@ import agenttls
 import wingetidx
 import snmp as snmplib
 import syslogrx as sysloglib
+import eventlogs
 import sophoslog
 import metrics as metricslib
 import emailer as emaillib
@@ -275,6 +276,7 @@ DEFAULTS = {
     "agent_security_alerts": True,
     "agent_event_alerts": True,
     "agent_event_watch": list(agentlib.DEFAULT_EVENT_WATCH),
+    "agent_event_logs": [],
     "agent_security_alert_ids": list(agentlib.DEFAULT_SECURITY_ALERT_IDS),
     "agent_watch_services": [],
     "agent_ignore": [],
@@ -1962,6 +1964,7 @@ class Monitor:
         self.winget_info: dict = {}
         self._newer: dict = {}       # (agent id, list hash, catalogue) -> {program index: newer version}
         self.want_apps: set = set()  # agents whose software list Rollcall is missing
+        self.want_elog_list: set = set()  # host keys asked for their list of event logs
         self.vulnfeeds = vulnlib.Feeds(VULN_DIR, log)  # known vulnerabilities: Microsoft, OSV.dev, CISA (vulns.py)
         try:
             self.vulnfeeds.load()
@@ -1987,6 +1990,7 @@ class Monitor:
         self.store = store
         self.logs = sysloglib.LogStore(store.db)
         self.fw = sophoslog.EventStore(store.db)  # Sophos firewall mail and attack events, from its syslog
+        self.elogs = eventlogs.LogStore(store.db)  # other Windows event logs chosen in Settings, and each computer's list
         self.metrics = metricslib.Metrics(store.db)
         self.dbh = dblib.Health(DB_HEALTH_PATH)  # Manage > Database (dbhealth.py)
         self.claude = hintlib.ClaudeHints(CLAUDE_HINTS_PATH)  # hints for errors (hints.py)
@@ -2451,6 +2455,7 @@ class Monitor:
         self.store.clear(h.key)
         self.logs.clear(h.key)
         self.fw.clear(h.key)
+        self.elogs.clear(h.key)
         self.metrics.clear(h.key)
         await self.dismiss(f"ping_monitor_{h.key}")
         await self.ha.delete_state(h.entity_id)
@@ -2709,6 +2714,7 @@ class Monitor:
             self.store.prune(now - int(self.opts["history_days"]) * DAY)
             self.logs.prune(now - int(self.opts["history_days"]) * DAY)
             self.fw.prune(now - int(self.opts["history_days"]) * DAY)
+            self.elogs.prune(now - int(self.opts["history_days"]) * DAY)
             notes.append("older history has been removed")
         for keys, attr, loop in (({"wordpress_checks", "wordfence_api_key"}, "_wp_task", self.wp_loop),
                                  ({"vuln_third_party", "vuln_software_extra", "vuln_checks"}, "_tp_task", self.tp_loop)):
@@ -2746,7 +2752,7 @@ class Monitor:
                 self._winget_task = asyncio.create_task(self.winget_loop())
         thresholds = {"cert_warn_days", "cert_crit_days", "agent_disk_warn", "agent_disk_crit", "agent_memory_warn", "agent_memory_crit", "agent_cpu_warn", "agent_cpu_reports", "agent_patch_days",
                       "agent_laps_overdue_days", "agent_bitlocker_require", "agent_sql_backup_hours",
-                      "agent_exchange_queue_warn", "agent_time_warn_seconds", "agent_time_crit_seconds", "agent_failed_logons", "agent_event_watch", "agent_security_alert_ids",
+                      "agent_exchange_queue_warn", "agent_time_warn_seconds", "agent_time_crit_seconds", "agent_failed_logons", "agent_event_watch", "agent_event_logs", "agent_security_alert_ids",
                       "agent_watch_services", "agent_ignore", "ups_runtime_warn_minutes", "ups_runtime_crit_minutes",
                       "ups_load_warn", "printer_supply_warn", "agent_secret_scan"}
         if thresholds & changed.keys():
@@ -2785,6 +2791,7 @@ class Monitor:
                 self.store.prune(now - int(self.opts["history_days"]) * DAY)
                 self.logs.prune(now - int(self.opts["history_days"]) * DAY)
                 self.fw.prune(now - int(self.opts["history_days"]) * DAY)
+                self.elogs.prune(now - int(self.opts["history_days"]) * DAY)
                 try:
                     self.metrics.rollup(now, int(self.opts.get("metrics_days") or 365))
                 except sqlite3.Error as e:
@@ -4006,6 +4013,7 @@ class Monitor:
         acks = report.pop("messages_shown", None) if isinstance(report, dict) else None  # which messages it showed
         if acks is not None and agent.get("host_key"):
             self.messages.record(agent["host_key"], acks, now)
+        elog = report.pop("event_logs", None) if isinstance(report, dict) else None  # other event logs: kept apart
         raw_sec = report.get("secrets") if isinstance(report, dict) else None
         findings = raw_sec.get("findings") if isinstance(raw_sec, dict) else None  # kept apart: the tidy-up below drops them
         report = agentlib.normalize_report(report)
@@ -4045,10 +4053,38 @@ class Monitor:
         if not h:
             self.agents.save_report(agent["id"], {"report": report, "received": now})
             return
+        if isinstance(elog, dict):
+            self._store_event_logs(h, elog)
+            report["elog_alerts"] = eventlogs.alerting(elog.get("_kept") or [], self.opts)  # shown and alerted like watched events
         await self._apply(h, agent, report, now)
         await self.ip_change_notice(h)
         self.agents.save_report(agent["id"], {"report": report, "received": now, "history": h.agent_history,
                                               "failures": {c.key: c.failures for c in h.agent_checks if c.failures}})
+
+    def _store_event_logs(self, h: Host, elog: dict) -> None:
+        """The logs a Windows computer has (daily), and events from the ones chosen in Settings."""
+        if isinstance(elog.get("list"), list):
+            n = self.elogs.set_list(h.key, elog["list"])
+            self.want_elog_list.discard(h.key)
+            log.debug("%s has %d event logs with something in them", h.name, n)
+        if isinstance(elog.get("events"), list):
+            elog["_kept"] = self.elogs.add(h.key, elog["events"])
+            self.elogs.flush()
+        if isinstance(elog.get("more"), dict) and elog["more"]:
+            log.info("%s: more events than one report carries from %s; only the newest were kept", h.name,
+                     ", ".join(f"{eventlogs.short(str(k))} (+{v})" for k, v in list(elog["more"].items())[:5]))
+
+    def event_logs_reply(self, agent: dict, serial: int | None) -> dict:
+        """For a Windows agent's reply: the logs to read, signed with the serial; and whether to list its logs."""
+        if agent.get("os_family") not in (None, "windows") or agent.get("agent_kind") == "sh" or serial is None:
+            return {}
+        conf = eventlogs.agent_conf(self.opts)
+        out = {"event_logs": conf, "event_logs_sig": SIGNER.sign(eventlogs.sign_text(conf) + f"serial={serial}\n".encode())}
+        hk = agent.get("host_key")
+        if hk and not self.elogs.has_list(hk) and hk not in self.want_elog_list:
+            self.want_elog_list.add(hk)
+            out["send_log_list"] = True
+        return out
 
     # -- password exposure scan -------------------------------------------
     # Agents send only where a password is (file, line, setting name, length), never the password;
@@ -6746,6 +6782,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "can_admin": await access.is_admin(req),
             "notify_services": notify,
             "os_releases": monitor.os_releases(),
+            "event_logs": monitor.elogs.catalog(set(monitor.hosts)),  # the logs the agents' computers have
             "ssl_files": live.ssl_files() if live else [],
             "agent_port": "HTTPS" if live and live.agent_listener and live.agent_listener.https else "HTTP",
             "agent_tls": _tls_info(),  # Rollcall's own HTTPS (Manage → Agents), so the Agent port note tells the whole story
@@ -8162,6 +8199,25 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         got = await asyncio.to_thread(monitor.fw.query, h.key, kind, now - days * DAY, (req.query.get("q") or "")[:100], 500, now)
         return web.json_response({**got, "days": days, "history_days": int(monitor.opts.get("history_days", 7))})
 
+    async def host_event_logs(req):
+        """Other event logs from a Windows device (?log=&q=): the chosen ones with events kept, the logs it has, and
+        one log's events. Admins and editors only: event text can name users, files and commands."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        now, hd = time.time(), int(monitor.opts.get("history_days", 7))
+        counts = await asyncio.to_thread(monitor.elogs.counts, h.key)
+        chosen = [c["log"] for c in eventlogs.chosen(monitor.opts)]
+        logs = [{"log": n, "short": eventlogs.short(n), "count": counts.get(n, 0), "chosen": n in chosen}
+                for n in chosen + sorted(k for k in counts if k not in chosen)]
+        out = {"logs": logs, "history_days": hd, "has": len(await asyncio.to_thread(monitor.elogs.host_list, h.key)),
+               "can_admin": await access.is_admin(req)}
+        want = (req.query.get("log") or "")[:200]
+        if want:
+            out["view"] = {"log": want, "short": eventlogs.short(want),
+                           **await asyncio.to_thread(monitor.elogs.query, h.key, want, (req.query.get("q") or "")[:100], now - hd * DAY, 300, now)}
+        return web.json_response(out)
+
     async def host_reading_set(req):
         """Name a log reading and set its alert limits (blank clears them)."""
         h = monitor.hosts.get(req.match_info["key"])
@@ -8348,6 +8404,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/icons/{file}", icon_file)
     app.router.add_get("/api/hosts/{key}/syslog", host_syslog)
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
+    app.router.add_get("/api/hosts/{key}/event-logs", editor_only(host_event_logs))
     app.router.add_post("/api/hosts/{key}/syslog/ack", editor_only(host_syslog_ack))
     app.router.add_post("/api/syslog/forget", editor_only(syslog_forget))
     app.router.add_get("/api/discovery", editor_only(discovery_get))
@@ -8917,6 +8974,10 @@ def build_agent_app(monitor: Monitor) -> web.Application:
                 resp["tls_sig2"] = SIGNER.sign(agenttls.tls_text(int(resp["tls"]["port"]), resp["tls"]["pin"]) + f"serial={serial}\n".encode())
         except Exception as err:  # noqa: BLE001
             log.warning("Couldn't sign the agent addresses with a serial: %s", err)
+        try:
+            resp.update(monitor.event_logs_reply(agent, resp.get("sig_serial")))  # Windows agent 1.0.65 on
+        except Exception as err:  # noqa: BLE001
+            log.warning("Couldn't sign the event logs for agents to read: %s", err)
         shown = monitor.messages_for(agent)
         if shown:
             resp["messages"] = shown  # Windows 1.0.54, Linux 1.0.22 on show them; each is signed
@@ -9293,6 +9354,7 @@ async def main() -> None:
                     try:
                         monitor.logs.flush()
                         monitor.fw.flush()
+                        monitor.elogs.flush()
                     except Exception as err:  # noqa: BLE001
                         log.warning("Syslog: couldn't save messages: %s", err)
             monitor._syslog_flusher = asyncio.create_task(flusher())

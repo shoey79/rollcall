@@ -240,6 +240,15 @@ p.asked{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:color-mix(
 .st-f:not(.bool)>small:first-of-type{flex:1 0 auto}
 .st-f input:not([type=checkbox]),.st-f select{box-sizing:border-box;height:36px}
 .st-f input:not([type=checkbox]),.st-f select,.st-f textarea{font:inherit;font-size:14px;font-weight:400;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text)}
+details.fold.elmsg{margin:0}details.fold.elmsg summary{white-space:normal;overflow-wrap:anywhere;width:auto;color:var(--text)}.elmsg .msg{margin:6px 0}
+.el-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}.el-tools input:not([type=checkbox]){flex:1;min-width:180px}.el-opts label{display:flex;flex-direction:column;gap:2px;font-weight:400}
+.el-list{display:flex;flex-direction:column;gap:2px;margin:0 0 8px;font-weight:400}
+.el-row{border:1px solid var(--line);border-radius:8px;padding:7px 10px}.el-row.on{border-color:var(--accent)}.el-row[hidden]{display:none}
+.el-row>label{display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-size:13.5px}.el-row>label input{margin-top:3px}
+.el-row small{display:block;color:var(--muted);font-size:12px}.el-row .el-why{color:var(--text)}
+.el-opts{display:grid;grid-template-columns:minmax(170px,auto) 1fr 1fr;gap:6px 8px;margin:6px 0 2px 24px}
+@media (max-width:640px){.el-opts{grid-template-columns:1fr;margin-left:0}}
+.el-badge{font-size:11px;padding:1px 6px;border-radius:9px;background:var(--accent-soft,rgba(80,130,255,.15));color:var(--accent);margin-left:6px;font-weight:600}
 .st-oslist{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px 18px;margin:8px 0 10px;font-weight:400}
 .st-oslist label{display:flex;align-items:flex-start;gap:8px;font-size:13.5px;cursor:pointer}
 .st-oslist label input{margin-top:2px}
@@ -2265,6 +2274,10 @@ function stLocked(f) { return ((f.section === "access" || ST_ADMIN_KEYS.includes
 function stCheck(f, v) {
   if (f.type === "int" && (typeof v !== "number" || v < f.min || v > f.max)) return `Must be a whole number from ${f.min} to ${f.max}`;
   if (f.type === "ints" && v.some(x => typeof x !== "number" || x < f.min || x > f.max)) return `Each must be a whole number from ${f.min} to ${f.max}`;
+  if (f.key === "agent_event_logs") {
+    const bad = (v || []).map(elogParse).find(c => c.what === "ids" && !c.ids);
+    if (bad) return `${bad.log}: list the event IDs to bring in`;
+  }
   return "";
 }
 function stField(f) {
@@ -2283,6 +2296,8 @@ function stField(f) {
     input = `<input id="${id}" type="number" inputmode="numeric" min="${f.min}" max="${f.max}" step="1" value="${esc(v)}"${dis}>`;
   else if (OS_TICKS.includes(f.key) && (ST.meta.os_releases || []).length)
     input = osSkipField(v, id, dis);
+  else if (f.key === "agent_event_logs")
+    input = elogField(v, id, dis);
   else if (LIST_TYPES.includes(f.type))
     input = `<textarea id="${id}" rows="${Math.min(8, Math.max(3, (v || []).length + 1))}" spellcheck="false" placeholder="One per line"${dis}>${esc(stText(f, v))}</textarea>`;
   else if (f.type === "password")
@@ -2294,7 +2309,7 @@ function stField(f) {
     const have = new Set(v || []), more = (ST.meta.notify_services || []).filter(s => !have.has(s));
     if (more.length) sugg = `<div class="st-sugg">${more.slice(0, 12).map(s => `<button type="button" data-add="${esc(s)}" title="Add ${esc(s)}">+ ${esc(s)}</button>`).join("")}</div>`;
   }
-  if (OS_TICKS.includes(f.key) && input.includes("st-oslist"))  // holds labels of its own
+  if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs")  // holds labels of its own
     return `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}"><span>${esc(f.label)}</span>${help}${input}${err}</div>`;
   return `<label class="${cls}" data-f="${f.key}" for="${id}">${esc(f.label)}${help}${input}${sugg}${err}</label>`;
 }
@@ -2386,6 +2401,70 @@ function osSkipField(v, id, dis) {
     <small>Others, one per line, for releases no agent reports yet:</small>
     <textarea id="${id}" rows="${Math.min(6, Math.max(2, others.length + 1))}" spellcheck="false" placeholder="e.g. Windows Server 2012 R2"${dis}>${esc(others.join("\n"))}</textarea>`;
 }
+// Other event logs: the logs the agents' computers have, to tick. Saved as "Log|what|IDs|alert IDs" lines.
+const EL_WHAT = [["problems", "Errors and warnings"], ["all", "Everything"], ["ids", "Only these event IDs"]];
+let elogShowAll = false, elogFilterText = "";
+function elogParse(e) { const [log, what, ids, alert] = String(e).split("|"); return {log: log.trim(), what: (what || "problems").trim(), ids: (ids || "").trim(), alert: (alert || "").trim()}; }
+function elogField(v, id, dis) {
+  const cur = new Map((v || []).map(e => { const c = elogParse(e); return [c.log.toLowerCase(), c]; }));
+  const cat = ST.meta.event_logs || [], byName = new Map(cat.map(c => [c.name.toLowerCase(), c]));
+  const names = [...cur.values()].map(c => c.log).concat(cat.map(c => c.name).filter(n => !cur.has(n.toLowerCase())));
+  const lastW = w => w ? ago(Date.parse(w) / 1000, Date.now() / 1000) : "";
+  let shown = 0;
+  const rows = names.map((name, i) => {
+    const c = cur.get(name.toLowerCase()), k = byName.get(name.toLowerCase()) || {name, short: name, devices: 0, records: 0}, sg = k.suggest;
+    const on = !!c, conf = c || (sg ? {what: sg.what, ids: sg.ids.join(", "), alert: (sg.alert || []).join(", ")} : {what: "problems", ids: "", alert: ""});
+    const vis = on || sg || elogShowAll || i < 12 ? (shown++, true) : false;
+    return `<div class="el-row${on ? " on" : ""}" data-elog="${esc(name)}"${vis ? "" : " hidden data-more"}>
+      <label><input type="checkbox" id="${id}_${i}" data-elpick${on ? " checked" : ""}${dis}><span><b>${esc(k.short || name)}</b>${sg ? `<span class="el-badge">Suggested</span>` : ""}
+        <small>${k.devices ? `${k.devices} device${k.devices === 1 ? "" : "s"} · ${k.records.toLocaleString()} event${k.records === 1 ? "" : "s"}${k.last ? " · last written " + lastW(k.last) : ""}` : "No agent has reported this log yet"}${k.short && k.short !== name ? ` · <code>${esc(name)}</code>` : ""}</small>
+        ${sg ? `<small class="el-why">${esc(sg.why)}</small>` : ""}${k.never ? `<small>Script contents (events ${k.never.join(", ")}) are never collected.</small>` : ""}</span></label>
+      <div class="el-opts"${on ? "" : " hidden"}>
+        <label><small>Bring in</small><select id="${id}_${i}_w" data-elwhat${dis}>${EL_WHAT.map(([val, n]) => `<option value="${val}"${conf.what === val ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label><small>Event IDs</small><input id="${id}_${i}_i" data-elids placeholder="${conf.what === "ids" ? "e.g. 8003, 8004" : "only with Only these event IDs"}" value="${esc(conf.ids)}" autocomplete="off" spellcheck="false"${conf.what === "ids" ? "" : " disabled"}${dis}></label>
+        <label><small>Alert on these IDs</small><input id="${id}_${i}_a" data-elalert placeholder="none" value="${esc(conf.alert)}" autocomplete="off" spellcheck="false"${dis}></label>
+      </div></div>`;
+  });
+  const hiddenN = names.length - shown;
+  const none = !cat.length ? `<p class="hint">No lists from the agents yet. Windows agents from 1.0.65 send the logs their computer has at their first report, then daily.</p>` : "";
+  return `${none}<div class="el-tools"><input type="search" id="elogFilter" placeholder="Find a log, e.g. AppLocker" value="${esc(elogFilterText)}" autocomplete="off" spellcheck="false">
+      ${hiddenN > 0 || elogShowAll ? `<label style="font-weight:400;font-size:13px"><input type="checkbox" id="elogAll"${elogShowAll ? " checked" : ""}> Show all ${names.length} logs</label>` : ""}</div>
+    <div class="el-list">${rows.join("")}</div>
+    <div class="el-tools"><input id="elogAdd" placeholder="Another log, by its name in Event Viewer (Log Name)" autocomplete="off" spellcheck="false"${dis}><button type="button" class="mini" data-eladd${dis}>Add</button></div>`;
+}
+function elogValue(wrap, el) {
+  const row = el && el.closest(".el-row");
+  if (row && el.matches("[data-elpick]")) {  // ticked or unticked: show its choices
+    row.classList.toggle("on", el.checked);
+    row.querySelector(".el-opts").hidden = !el.checked;
+  }
+  if (row && el.matches("[data-elwhat]")) row.querySelector("[data-elids]").disabled = el.value !== "ids";
+  const ids = s => s.split(/[\s,;]+/).filter(Boolean).join(",");
+  const want = [...wrap.querySelectorAll(".el-row")].filter(r => r.querySelector("[data-elpick]").checked).map(r => {
+    const what = r.querySelector("[data-elwhat]").value;
+    return [r.dataset.elog, what, what === "ids" ? ids(r.querySelector("[data-elids]").value) : "", ids(r.querySelector("[data-elalert]").value)].join("|");
+  });
+  const key = x => String(x).split("|")[0].toLowerCase(), wanted = new Map(want.map(x => [key(x), x]));
+  const kept = (ST.orig.agent_event_logs || []).filter(x => wanted.has(key(x))).map(x => wanted.get(key(x))), have = new Set(kept.map(key));
+  return kept.concat(want.filter(x => !have.has(key(x))));
+}
+function elogFilter() {
+  const q = elogFilterText.toLowerCase();
+  for (const r of document.querySelectorAll("#stBody .el-row")) {
+    const on = r.querySelector("[data-elpick]").checked;
+    r.hidden = q ? !(r.dataset.elog.toLowerCase().includes(q) || r.textContent.toLowerCase().includes(q)) : !(on || elogShowAll || !r.hasAttribute("data-more"));
+  }
+}
+document.getElementById("stBody").addEventListener("input", e => { if (e.target.id === "elogFilter") { elogFilterText = e.target.value.trim(); elogFilter(); } });
+document.getElementById("stBody").addEventListener("change", e => { if (e.target.id === "elogAll") { elogShowAll = e.target.checked; elogFilter(); } });
+document.getElementById("stBody").addEventListener("click", e => {
+  if (!e.target.closest("[data-eladd]")) return;
+  const inp = document.getElementById("elogAdd"), name = inp.value.trim();
+  if (!name) return;
+  const cur = ST.vals.agent_event_logs || [];
+  if (!cur.some(x => elogParse(x).log.toLowerCase() === name.toLowerCase())) ST.vals.agent_event_logs = cur.concat([name + "|problems||"]);
+  stRender(); stTotals();
+});
 function osSkipValue(wrap, key0) {
   // Keep the saved order (so nothing looks changed that wasn't), then anything newly ticked or typed.
   const want = [...wrap.querySelectorAll("[data-osrel]")].filter(c => c.checked).map(c => c.dataset.osrel)
@@ -2398,7 +2477,8 @@ function stInput(e) {
   const el = e.target, wrap = el.closest("[data-f]");
   if (!wrap || !el.id || !el.id.startsWith("st_")) return;
   const f = ST.meta.fields.find(x => x.key === wrap.dataset.f);
-  const v = OS_TICKS.includes(f.key) && wrap.querySelector(".st-oslist") ? osSkipValue(wrap, f.key) : stParse(f, f.type === "bool" ? el.checked : el.value);
+  const v = OS_TICKS.includes(f.key) && wrap.querySelector(".st-oslist") ? osSkipValue(wrap, f.key)
+    : f.key === "agent_event_logs" ? elogValue(wrap, el) : stParse(f, f.type === "bool" ? el.checked : el.value);
   ST.vals[f.key] = v;
   if ((f.key === "email_send" || f.key === "email_digest") && e.type === "change") { delete ST.errors[f.key]; stRender(); return; }
   const problem = stCheck(f, v);
@@ -2418,7 +2498,7 @@ function stTotals() {
   st.className = "st-status" + (errs ? " bad" : "");
   st.textContent = errs ? (errs === 1 ? "One setting needs changing" : `${errs} settings need changing`) : n ? (n === 1 ? "1 unsaved change" : `${n} unsaved changes`) : "";
 }
-async function openSettings() {
+async function openSettings(jump) {
   ST.meta = null; ST.errors = {}; ST.q = ""; document.getElementById("stQ").value = "";
   document.getElementById("stBody").innerHTML = `<p class="hint">Loading…</p>`;
   document.getElementById("stTabs").innerHTML = "";
@@ -2430,7 +2510,10 @@ async function openSettings() {
     if (!r.ok) throw new Error(d.error || r.status);
     ST.meta = d; ST.orig = structuredClone(d.values); ST.vals = structuredClone(d.values);
     if (!d.groups.some(g => g.key === ST.tab)) ST.tab = d.groups[0].key;
+    const to = typeof jump === "string" && d.fields.find(f => f.key === jump);  // straight to one setting
+    if (to) ST.tab = to.group;
     stRender();
+    if (to) { const el = document.querySelector(`#stBody [data-f="${CSS.escape(jump)}"]`); if (el) el.scrollIntoView({block: "start"}); }
   } catch (err) { document.getElementById("stBody").innerHTML = `<p class="failtxt">Couldn't load the settings (${esc(err.message)}).</p>`; }
 }
 async function saveSettings() {
@@ -3459,6 +3542,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     `<tr class="${findIgnore("event", x.id) ? "dim" : alertCls(x, "events")}"><td>${when(x.time)}</td><td>${esc(x.log)}</td><td>${esc(x.level)}</td><td>${esc(x.source)}</td><td>${x.id || ""}</td><td class="msg">${esc(x.message)}</td>
      <td>${x.id ? ignBtn("event", String(x.id), "event ID " + x.id) : ""}</td></tr>`)) ||
     `<p class="empty-note">No new errors in the last 24 hours.</p>`);
+  if (!linux && !sh && data && data.can_edit) html += `<div id="elogBox" data-host="${esc(detKey)}">${elogCache[detKey] || ""}</div>`;  // filled by fillElog
   flush("security");
   if (r.agent_integrity && r.agent_integrity.at && d.security_visible) {
     // The agent found its own folder's permissions changed and put them back
@@ -3696,6 +3780,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   body.innerHTML = order.map(k => `<div class="dpane" data-pane="${k}"${k === detTab ? "" : " hidden"}>${T[k]}</div>`).join("");
   body.scrollTop = top;
   fillMetrics();
+  fillElog();
 }
 // Metrics graphs (disk space, network traffic, CPU and memory) in a device's details.
 // mCfg: what each graph shows, filled while the details are built; mOpen: which are open, and their range.
@@ -3759,6 +3844,68 @@ function mWhen(ts, rng, full) {
   return d.toLocaleDateString([], {day: "numeric", month: "short", ...(rng === "1y" || full ? {year: rng === "1y" ? "2-digit" : undefined} : {})})
     + (full && rng !== "1y" && rng !== "90d" ? " " + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "");
 }
+// Other event logs chosen in Settings (e.g. AppLocker), on the Events tab. Admins and editors only.
+const elogCache = {}, elogSel = {};
+let elogQ = "", elogTimer = null;
+async function fillElog() {
+  const box = document.getElementById("elogBox");
+  if (!box) return;
+  const key = box.dataset.host, log = elogSel[key] || "";
+  try {
+    const r = await fetch(`api/hosts/${encodeURIComponent(key)}/event-logs?log=${encodeURIComponent(log)}&q=${encodeURIComponent(elogQ)}`, {cache: "no-store"});
+    if (!r.ok) return;
+    let x = await r.json();
+    const pick = x.logs.find(l => l.log === log) || x.logs.find(l => l.count) || x.logs[0];
+    if (pick && pick.log !== log) {  // nothing picked yet: the first with events
+      elogSel[key] = pick.log;
+      const r2 = await fetch(`api/hosts/${encodeURIComponent(key)}/event-logs?log=${encodeURIComponent(pick.log)}&q=${encodeURIComponent(elogQ)}`, {cache: "no-store"});
+      if (r2.ok) x = await r2.json();
+    }
+    const now = document.getElementById("elogBox");
+    if (!now || now.dataset.host !== key) return;
+    const hadFocus = document.activeElement && document.activeElement.id === "elogQ";
+    now.innerHTML = elogCache[key] = elogHtml(x);
+    if (hadFocus) { const q = document.getElementById("elogQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+  } catch (e) { /* leave what's there */ }
+}
+function elogHtml(x) {
+  const t = ts => esc(new Date(ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}));
+  const where = x.can_admin ? `<a data-elogsettings style="cursor:pointer">Settings → Agents → Event and security logs</a>` : "Settings → Agents → Event and security logs (admins)";
+  if (!x.logs.length) return sect("Other event logs", `<p class="empty-note">${x.has ? `This device has ${x.has} other event logs with something in them.` : "Not listed yet (Windows agent 1.0.65 or later)."}
+    Bring in the ones you want, e.g. AppLocker, under ${where}.</p>`);
+  const v = x.view || {rows: [], total: 0, per_day: [], top: []};
+  const tabs = `<div class="segbtns" role="group" aria-label="Log" style="flex-wrap:wrap">${x.logs.map(l => `<button type="button" class="mini${v.log === l.log ? " on" : ""}" data-elogpick="${esc(l.log)}" aria-pressed="${v.log === l.log}" title="${esc(l.log)}">${esc(l.short)} <small>${l.count.toLocaleString()}</small></button>`).join("")}</div>`;
+  const max = Math.max(1, ...v.per_day.map(d => d[1]));
+  const day = d => new Date(d + "T12:00:00").toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"});
+  const perDay = v.per_day.length ? `<div><b style="font-size:12.5px">Per day</b><div class="fwdays">${v.per_day.map(([d, n]) => `<div class="diskrow" title="${esc(day(d))}: ${n}"><b style="font-weight:500;font-size:12px">${esc(day(d))}</b><div class="bar"><i style="width:${Math.max(1, 100 * n / max)}%"></i></div><span>${n.toLocaleString()}</span></div>`).join("")}</div></div>` : "";
+  const top = v.top.length ? `<div><b style="font-size:12.5px">Commonest</b><ol class="fwtop">${v.top.map(([k, n]) => `<li><span>${esc(k)}</span> <small class="muted">${n.toLocaleString()}</small></li>`).join("")}</ol></div>` : "";
+  const summary = v.total ? `<div class="fwsum">${perDay}${top}</div>` : "";
+  const al = (v.applocker || []).length ? `<h4 style="margin:4px 0 6px;font-size:13px">What AppLocker stopped, or would have in audit mode</h4>` + tbl(["Program", "Publisher", "User", "", "Times", "Last"], v.applocker.map(g =>
+    `<tr${g.action === "Blocked" ? ` class="hl"` : ""}><td class="fwmsg">${esc(g.file)}</td><td>${esc(g.publisher) || `<small class="muted">not signed</small>`}</td><td>${esc(g.user)}</td>
+     <td>${g.action === "Blocked" ? `<b class="failtxt">Blocked</b>` : g.action === "Would be blocked" ? `<b class="old">Would be blocked</b>` : esc(g.action)}</td><td class="num">${g.count.toLocaleString()}</td><td>${t(g.last)}</td></tr>`))
+    + `<p class="hint">Grouped by program and user. <b>Would be blocked</b> is audit mode: these would stop working if the rules were enforced, so it's the list to check before switching AppLocker to enforce.</p>` : "";
+  const lvl = l => l === "Critical" || l === "Error" ? `<span class="dot red"></span> ${esc(l)}` : l === "Warning" ? `<span class="dot amber"></span> ${esc(l)}` : esc(l || "");
+  const rows = !v.rows.length ? `<p class="empty-note">${elogQ ? "Nothing matches." : `None kept from this log in the last ${x.history_days} day${x.history_days === 1 ? "" : "s"}.`}</p>`
+    : tbl(["Time", "Level", "ID", "Source", "User", "Message"], v.rows.map(r => {
+        const f = Object.entries(r.fields || {});
+        return `<tr><td>${t(r.ts)}</td><td>${lvl(r.level)}</td><td>${r.id}</td><td>${esc((r.source || "").replace(/^Microsoft-Windows-/, ""))}</td><td>${esc(r.user)}</td>
+          <td class="fwmsg">${f.length ? `<details class="fold elmsg"><summary>${esc(r.message.split(/\r?\n/)[0])}</summary>${r.message.includes("\n") ? `<div class="msg" style="white-space:pre-wrap">${esc(r.message.split(/\r?\n/).slice(1).join("\n").trim())}</div>` : ""}<table class="small">${f.map(([k, val]) => `<tr><td><small class="muted">${esc(k)}</small></td><td class="fwmsg">${esc(val)}</td></tr>`).join("")}</table></details>` : esc(r.message)}</td></tr>`;
+      }));
+  const chosen = x.logs.find(l => l.log === v.log);
+  const list = al && v.rows.length ? `<details class="fold"${elogQ ? " open" : ""}><summary>Each event (${v.total.toLocaleString()})</summary>${rows}</details>` : rows;  // the summary says it; the list is there to check
+  return sect("Other event logs", tabs + `<div class="logbar"><input type="search" id="elogQ" placeholder="Search messages, users, files, IDs…" value="${esc(elogQ)}" autocomplete="off" spellcheck="false"></div>`
+    + summary + al + list + `<p class="hint">${v.total > v.rows.length ? `Showing the newest ${v.rows.length} of ${v.total.toLocaleString()}. ` : ""}${chosen && !chosen.chosen ? "No longer brought in; what was kept stays until it's older than History. " : ""}Kept for ${x.history_days} day${x.history_days === 1 ? "" : "s"} (History in Settings). Choose logs, and IDs that alert, under ${where}. Event text can name users, files and commands, so only admins and editors see this.</p>`);
+}
+document.getElementById("detBody").addEventListener("click", e => {
+  const b = e.target.closest("[data-elogpick]");
+  if (b) { const box = document.getElementById("elogBox"); if (box) { elogSel[box.dataset.host] = b.dataset.elogpick; elogQ = ""; fillElog(); } return; }
+  if (e.target.closest("[data-elogsettings]")) { detDlg.close(); openSettings("agent_event_logs"); }
+});
+document.getElementById("detBody").addEventListener("input", e => {
+  if (e.target.id !== "elogQ") return;
+  elogQ = e.target.value.trim();
+  clearTimeout(elogTimer); elogTimer = setTimeout(fillElog, 300);
+});
 async function fillMetrics() {
   for (const el of document.querySelectorAll("#detBody .mpanel")) {
     const id = el.dataset.mid, cfg = mCfg[id], st = mOpen[detKey + "|" + id];
