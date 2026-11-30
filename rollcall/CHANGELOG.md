@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.109.0 - 2026-11-30
+
+- **System files: Repair.** When the weekly check finds files that don't match, or DISM finds the component store damaged, the device's **System files** section now has a **Repair** button, so you no longer have to log on to the device just to type two commands you already know. After you confirm, the agent runs `DISM /RestoreHealth`, then `sfc /scannow`, in the background, and the section follows it through: asked, repairing, then repaired (and which files) or what it couldn't fix. It doesn't restart the device; you do that, when it suits you. The check itself is still read only, and nothing is repaired unless someone presses the button (editors and admins; the add-on log says who). Needs Windows agent 1.0.68, which updates itself.
+
 ## 1.108.2 - 2026-11-29
 
 - **Search logs uses the whole screen.** It opened at a polite 980 pixels wide whatever the screen, so on a desktop the messages were squeezed and on anything smaller the table ran off the right-hand side with no way to read the end of a message. It now fills the window, and the message gets the room. When there isn't room for columns (a phone, a narrow window), each event is a block instead: time and device, source, ID, level and user, then the whole message and its details underneath, nothing cut off. On a phone the filters fold away under one **Filters** heading, so the results aren't a long scroll down.
