@@ -156,7 +156,7 @@ def test_which_devices_run_it_and_run_now(tmp_path, monkeypatch):
     nas = {"host_key": "nas", "os_family": "linux"}
     assert not m.sfc_config(srv)["on"]                                  # off by default
     m.opts.update(agent_sfc="servers", agent_sfc_day="wednesday", agent_sfc_hour=22)
-    assert m.sfc_config(srv) == {"on": True, "day": 3, "hour": 22, "dism": False, "run_now": 0}
+    assert m.sfc_config(srv) == {"on": True, "day": 3, "hour": 22, "dism": False, "run_now": 0, "repair": 0}
     assert not m.sfc_config(pc)["on"] and m.sfc_config(nas) == {"on": False}
     asyncio.run(m.set_sfc(m.hosts["pc"], "on", True, False, "admin"))
     assert m.sfc_config(pc)["on"] and m.sfc_config(pc)["dism"]
@@ -185,3 +185,115 @@ def test_details_carry_the_sfc_settings(tmp_path, monkeypatch):
     d = m.details(m.hosts["pc"], True)
     assert d["settings"]["sfc"]["on"] is False and d["settings"]["sfc"]["mode"] == "default"
     assert "sfc" not in m.details(m.hosts["nas"], True)["settings"]
+
+
+# -- Repair (owner's request, 30 Nov; agent 1.0.68) ---------------------------------------------------------
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_repair_runs_once_then_reads_what_was_repaired(tmp_path):
+    # Asked to repair (and a Run now asked before it): one task, the repair, with DISM's RestoreHealth then sfc /scannow
+    out = run_ps(tmp_path, r"""
+$State = @{ sfc_job = (@{ state = 'violations'; started = '2026-11-29T03:00:00Z'; trigger = 'schedule'; requested_now = 0; since = '2026-11-01T00:00:00Z' } | ConvertTo-Json -Compress) }
+$c = @{ on = $true; day = 0; hour = 3; dism = $false; run_now = 1764150000; repair = 1764150100 }
+$r = Get-SystemFileCheck $State $c
+$again = Get-SystemFileCheck $State $c
+$runner = Get-Content (Join-Path $DataPath 'sfc-run.ps1') -Raw
+@{ r = $r; again = $again; tasks = @($global:Tasks); job = $State.sfc_job; restore = $runner.Contains("'/RestoreHealth'"); scannow = $runner.Contains("'/scannow'") } | ConvertTo-Json -Compress -Depth 5
+""")
+    j = json.loads(out)
+    assert j["r"]["state"] == "running" and j["r"]["trigger"] == "repair" and j["again"]["state"] == "running"
+    assert j["restore"] and j["scannow"]
+    creates = [t for t in j["tasks"] if t.startswith("/Create")]
+    assert len(creates) == 1 and "-Repair" in creates[0] and "-Dism" not in creates[0] and "/RU SYSTEM" in creates[0]
+    assert len([t for t in j["tasks"] if t.startswith("/Run")]) == 1
+    job = json.loads(j["job"])
+    assert job["requested_repair"] == 1764150100 and job["requested_now"] == 1764150000   # the Run now isn't run after it
+
+    # Done: sfc fixed two files, DISM restored the store
+    (tmp_path / "data" / "sfc-result.json").write_text(json.dumps({"started": job["started"], "finished": job["started"], "sfc_exit": 0, "dism_exit": 0}))
+    (tmp_path / "data" / "sfc-output.txt").write_bytes("Windows Resource Protection found corrupt files and successfully repaired them.\r\n".encode("utf-16-le"))
+    (tmp_path / "data" / "dism-output.txt").write_text("The restore operation completed successfully.\r\nThe operation completed successfully.\r\n")
+    out = run_ps(tmp_path, r"""
+$t = (Get-Date).AddMinutes(1).ToString('yyyy-MM-dd HH:mm:ss')
+@("$t, Info CSI 00000002 Hashes for file member [l:10]'scesrv.dll' do not match.",
+  "$t, Info CSI 00000003 Hashes for file member [l:9]'tquery.dll' do not match.",
+  "$t, Info CSI 00000004 [SR] Repair complete") | Set-Content (Join-Path $env:SystemRoot 'Logs\CBS\CBS.log')
+$State = @{ sfc_job = '__JOB__' }
+$c = @{ on = $true; day = 0; hour = 3; dism = $false; run_now = 1764150000; repair = 1764150100 }
+$r = Get-SystemFileCheck $State $c
+@{ r = $r; job = $State.sfc_job; n = @($global:Tasks).Count } | ConvertTo-Json -Compress -Depth 5
+""".replace("__JOB__", j["job"].replace("'", "''")))
+    k = json.loads(out)
+    r = k["r"]
+    assert r["state"] == "repaired" and r["trigger"] == "repair" and r["files"] == ["scesrv.dll", "tquery.dll"]
+    assert r["dism"]["state"] == "restored" and k["n"] == 0                     # and it isn't started again
+    assert json.loads(k["job"])["requested_repair"] == 1764150100
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_repair_that_couldnt_fix_everything(tmp_path):
+    job = json.dumps({"state": "running", "started": "2026-11-30T10:00:00Z", "trigger": "repair", "requested_now": 0,
+                      "requested_repair": 1764150100, "since": "2026-11-01T00:00:00Z"})
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "sfc-result.json").write_text(json.dumps({"started": "2026-11-30T10:00:00Z", "finished": "2026-11-30T10:40:00Z", "sfc_exit": 0, "dism_exit": 0}))
+    (tmp_path / "data" / "sfc-output.txt").write_bytes("Windows Resource Protection found corrupt files but was unable to fix some of them.\r\n".encode("utf-16-le"))
+    (tmp_path / "data" / "dism-output.txt").write_text("Error: 0x800f081f\r\nThe source files could not be found.\r\n")
+    out = run_ps(tmp_path, r"""
+$t = ([DateTime]::Parse('2026-11-30T10:05:00Z')).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')
+@("$t, Info CSI 00000002 Hashes for file member [l:10]'scesrv.dll' do not match.",
+  "$t, Info CSI 00000003 [SR] Cannot repair member file [l:9]'tquery.dll' of Microsoft-Windows-Search",
+  "$t, Info CSI 00000004 [SR] Repair complete") | Set-Content (Join-Path $env:SystemRoot 'Logs\CBS\CBS.log')
+$State = @{ sfc_job = '__JOB__' }
+$r = Get-SystemFileCheck $State @{ on = $false; day = 0; hour = 3; dism = $false; run_now = 0; repair = 1764150100 }
+$r | ConvertTo-Json -Compress -Depth 5
+""".replace("__JOB__", job))
+    r = json.loads(out)
+    assert r["state"] == "violations" and r["files"] == ["tquery.dll"] and r["count"] == 1 and "couldn't fix" in r["detail"]
+    assert r["dism"]["state"] == "no_source"
+    c = A.sfc_check(A.clean_sfc(r))
+    assert c["level"] == A.WARN and "after a repair" in c["detail"] and "couldn't find the files" in c["detail"]
+
+
+def test_repaired_check_and_running_wording():
+    c = A.sfc_check(A.clean_sfc({"state": "repaired", "trigger": "repair", "finished": "2026-11-30T10:40:00Z", "files": ["a.dll"], "count": 1,
+                                 "dism": {"state": "restored"}}))
+    assert c["level"] == A.OK and "Repaired 1 file(s)" in c["detail"] and "restart" in c["detail"]
+    assert A.sfc_check(A.clean_sfc({"state": "running", "trigger": "repair", "started": "2026-11-30T10:00:00Z"}))["detail"].startswith("Repairing now")
+    assert "Use Repair" in A.sfc_check(A.clean_sfc({"state": "violations", "count": 1}))["detail"]
+
+
+sys.path.insert(0, str(ROOT / "tests"))
+from test_logsearch import ui  # noqa: E402,F401  (the fixture: a Monitor and its web app)
+
+
+def test_repair_over_the_web(ui):
+    """Repair is asked for once, by an editor, only on a Windows agent new enough whose last check found something."""
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    m, app, AS = ui
+    h = m.hosts["k-rds01"]
+    from types import SimpleNamespace
+    h.agent_id = "a1"
+    m.agents = SimpleNamespace(agents={}, pending={})
+    m.agents.agents["a1"] = {"host_key": "k-rds01", "os_family": "windows", "agent_version": "1.0.67"}
+    h.agent_report = {"hostname": "RDS01", "checks": {"sfc": {"state": "ok"}}}
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            ask = lambda who="editor": c.post("/api/hosts/k-rds01/agent/sfc", json={"repair": True}, headers=AS[who])  # noqa: E731
+            assert (await ask("user")).status in (401, 403)
+            r = await ask()
+            assert r.status == 400 and "1.0.68" in (await r.json())["error"]
+            m.agents.agents["a1"]["agent_version"] = "1.0.68"
+            r = await ask()
+            assert r.status == 400 and "nothing to repair" in (await r.json())["error"]
+            h.agent_report["checks"]["sfc"] = {"state": "running"}
+            assert (await ask()).status == 409
+            h.agent_report["checks"]["sfc"] = {"state": "violations", "count": 2}
+            r = await ask()
+            assert r.status == 200
+            assert m.sfc_config({**m.agents.agents["a1"]})["repair"] > 0
+            h.agent_report["checks"]["sfc"] = {"state": "ok", "dism": {"state": "repairable"}}
+            assert (await ask()).status == 200                                       # the store alone is enough
+    asyncio.run(go())
+

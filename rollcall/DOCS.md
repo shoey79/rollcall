@@ -1168,13 +1168,14 @@ The Security tab (admins only, agent 1.0.17 or later) lists every direct member 
 
 ### System file check
 
-An optional weekly `sfc /verifyonly` (agent 1.0.59 or later): Windows' own check that its system files are as they should be. It's read only, the `/verifyonly` form, which never repairs or changes anything.
+An optional weekly `sfc /verifyonly` (agent 1.0.59 or later): Windows' own check that its system files are as they should be. The check is read only, the `/verifyonly` form, which never repairs or changes anything. Repairing is a separate button, only when you ask (see **Repair** below).
 
 - **Turning it on:** `agent_sfc` chooses which devices run it (`off`, `servers`, `workstations` or `all`; off by default). Each device can also be turned on or off in its details, under **System files**, whatever the setting.
 - **When:** weekly, on `agent_sfc_day` at `agent_sfc_hour`, in each device's own time. A device that's off then runs it the next time it's on. **Run now** in its details starts one at the agent's next report; until then the section says it's been asked for and the button shows **Asked**.
 - **It takes 10 to 30 minutes of CPU and disk**, so it runs in the background at low priority, separately from the agent's 5-minute run, which carries on as usual.
-- **The result** is read from Windows' own log of the check (`CBS.log`), not sfc's screen output, which is unreliable. **System files** goes amber when files don't match what Windows expects, naming them, with what to run to repair them (`DISM /Online /Cleanup-Image /RestoreHealth`, then `sfc /scannow`). It's never red: nothing is down because of it. It says so when it couldn't run (another update or repair in progress, or a restart pending).
+- **The result** is read from Windows' own log of the check (`CBS.log`), not sfc's screen output, which is unreliable. **System files** goes amber when files don't match what Windows expects, naming them, with what to run to repair them (`DISM /Online /Cleanup-Image /RestoreHealth`, then `sfc /scannow`), or **Repair** to have the agent do it. It's never red: nothing is down because of it. It says so when it couldn't run (another update or repair in progress, or a restart pending).
 - **DISM too:** with `agent_sfc_dism` on, `DISM /Online /Cleanup-Image /ScanHealth` (also read only) follows it, which checks the component store that Windows repairs system files from.
+- **Repair** (agent 1.0.68 or later, editors and admins): when a check finds files that don't match, or DISM finds the component store damaged, **Repair** appears in the device's **System files** section. After you confirm, the agent runs `DISM /Online /Cleanup-Image /RestoreHealth` (which may download files from Windows Update), then `sfc /scannow`, in the background as SYSTEM, at the agent's next report. It takes 20 minutes to an hour or more. The section shows **Asked to repair**, then **Repairing now**, then the result: **Repaired** (with the files), or the files it couldn't fix. It never restarts the device: restart it yourself to finish the repair. The next weekly check confirms it. Nothing is ever repaired unless someone presses **Repair**, and the add-on log records who did.
 
 ### Tuning
 

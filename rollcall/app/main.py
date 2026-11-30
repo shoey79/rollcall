@@ -4221,9 +4221,11 @@ class Monitor:
         return {"on": bool(on), "day": self.SFC_DAYS.index(day) if day in self.SFC_DAYS else 0,
                 "hour": max(0, min(23, int(self.opts.get("agent_sfc_hour", 3) or 0))),
                 "dism": bool(hs["dism"]) if isinstance(hs.get("dism"), bool) else bool(self.opts.get("agent_sfc_dism")),
-                "run_now": int(hs.get("run_now") or 0)}
+                "run_now": int(hs.get("run_now") or 0), "repair": int(hs.get("repair") or 0)}
 
-    async def set_sfc(self, h: Host, mode: str | None, dism: bool | None, run_now: bool, who: str | None) -> None:
+    async def set_sfc(self, h: Host, mode: str | None, dism: bool | None, run_now: bool, who: str | None,
+                      repair: bool = False) -> None:
+        """repair (agent 1.0.68): someone asked for DISM /RestoreHealth then sfc /scannow, once, on this device."""
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
         cf = dict(hs.get("sfc") or {})
         if mode is not None:
@@ -4232,13 +4234,15 @@ class Monitor:
             cf["dism"] = dism
         if run_now:
             cf["run_now"] = int(time.time())
+        if repair:
+            cf["repair"] = int(time.time())
         cf = {k: v for k, v in cf.items() if not (k == "mode" and v == "default")}
         if cf:
             hs["sfc"] = cf
         else:
             hs.pop("sfc", None)
         self._save_agent_settings()
-        log.info("%s: system file check %s by %s", h.name, "asked to run now" if run_now else f"set to {mode or 'as before'}"
+        log.info("%s: system file check %s by %s", h.name, "asked to repair" if repair else "asked to run now" if run_now else f"set to {mode or 'as before'}"
                  + ("" if dism is None else f", DISM {'on' if dism else 'off'}"), who or "someone")
 
     async def set_secret_scan(self, h: Host, mode: str, paths: list, hours: int, who: str | None) -> None:
@@ -7251,8 +7255,22 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if mode is not None and mode not in ("default", "on", "off"):
             return web.json_response({"error": "mode is default, on or off"}, status=400)
         dism = body.get("dism") if isinstance(body.get("dism"), bool) else None
+        repair = body.get("repair") is True
+        if repair:
+            # Only for a Windows agent new enough, and only when its last check found something to repair
+            ag = monitor.agents.agents.get(h.agent_id) if h.agent_id else None
+            sf = (((h.agent_report or {}).get("checks") or {}).get("sfc")) or {}
+            dm = (sf.get("dism") or {}).get("state")
+            if not ag or ag.get("os_family") not in (None, "windows") or ag.get("agent_kind") == "sh":
+                return web.json_response({"error": "only a Windows agent can repair system files"}, status=400)
+            if _vt(ag.get("agent_version")) < (1, 0, 68):
+                return web.json_response({"error": "repair needs Windows agent 1.0.68 or later; it updates itself"}, status=400)
+            if sf.get("state") == "running":
+                return web.json_response({"error": "a check or repair is already running"}, status=409)
+            if sf.get("state") != "violations" and dm not in ("repairable", "not_repairable", "no_source"):
+                return web.json_response({"error": "the last check found nothing to repair"}, status=400)
         user = await access.who(req)
-        await monitor.set_sfc(h, mode, dism, body.get("run_now") is True, user.get("display"))
+        await monitor.set_sfc(h, mode, dism, body.get("run_now") is True, user.get("display"), repair=repair)
         return web.json_response({"ok": True})
 
     async def whats_new_seen(req):

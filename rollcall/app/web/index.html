@@ -97,6 +97,7 @@ button.danger:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}
 .menu .menuhead{padding:8px 12px 2px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .menu .menuhead:first-child{padding-top:4px}
 .sfcset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px 0 0}.sfcset label{font-size:13px}
+.sfcfix{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0 4px}.sfcfix .muted{font-size:12.5px}
 .btnlink{display:inline-flex;align-items:center;padding:7px 12px;font-size:13.5px;color:var(--accent);text-decoration:none;border-radius:8px}.btnlink:hover{text-decoration:underline}
 .menuver{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 12px 2px;font-size:12px;color:var(--muted)}
 .menu .menuver button{padding:2px 6px;font-size:12px;color:var(--accent)}
@@ -5474,38 +5475,53 @@ function sfcSection(sf, cf, chk, ver) {
   const since = cf.run_now ? Date.now() / 1000 - cf.run_now : 1e9, running = sf && sf.state === "running";
   const pending = !old && cf.run_now && !running && !(sf && sf.started && Date.parse(sf.started) / 1000 >= cf.run_now - 60) && since < 86400;
   const hm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-  let inner = pending ? (since < 900
+  // Repair (agent 1.0.68): asked for and not started yet
+  const canFix = ver && cmpVer("1.0.68", ver) <= 0, rsince = cf.repair ? Date.now() / 1000 - cf.repair : 1e9;
+  const fixPending = canFix && cf.repair && !running && !(sf && sf.started && Date.parse(sf.started) / 1000 >= cf.repair - 60) && rsince < 86400;
+  let inner = fixPending ? (rsince < 900
+    ? `<p class="asked">⏳ <b>Asked to repair</b> at ${hm(cf.repair)}: it starts at the agent's next report, within 5 minutes, then takes 20 minutes to an hour or more.</p>`
+    : `<p class="asked">⏳ <b>Asked to repair</b> at ${hm(cf.repair)}, but it hasn't started: the agent hasn't picked it up. Is the device on and its agent reporting?</p>`)
+    : pending ? (since < 900
     ? `<p class="asked">⏳ <b>Asked to run</b> at ${hm(cf.run_now)}: it starts at the agent's next report, within 5 minutes, then takes 10 to 30 minutes.</p>`
     : `<p class="asked">⏳ <b>Asked to run</b> at ${hm(cf.run_now)}, but it hasn't started: the agent hasn't picked it up. Is the device on and its agent reporting?</p>`) : "";
   if (old) inner += `<p class="empty-note">Needs Windows agent 1.0.59 or later (this one is ${esc(ver)}); it updates itself.</p>`;
-  else if ((!sf || sf.state === "never") && pending) {}
+  else if ((!sf || sf.state === "never") && (pending || fixPending)) {}
   else if (!sf || sf.state === "never") inner += `<p class="empty-note">${cf.on ? `Not run yet. It runs next ${DAYS[cf.day]} at ${String(cf.hour).padStart(2, "0")}:00, or use <b>Run now</b>.` : "Off for this device."}</p>`;
   else {
-    const dm = sf.dism, DM = {healthy: "No corruption", repairable: "Damaged, repairable", not_repairable: "Damaged, can't be repaired", failed: "Couldn't run"};
-    const res = sf.state === "running" ? `Checking now <small class="muted">(started ${esc(t(sf.started))}; 10 to 30 minutes)</small>`
+    const dm = sf.dism, DM = {healthy: "No corruption", repairable: "Damaged, repairable", not_repairable: "Damaged, can't be repaired", restored: "Repaired",
+      no_source: "Couldn't find the files to repair from", failed: "Couldn't run"};
+    const nf = sf.count ? ` ${sf.count} file${sf.count === 1 ? "" : "s"}` : "";
+    const res = sf.state === "running" ? (sf.trigger === "repair" ? `Repairing now <small class="muted">(started ${esc(t(sf.started))}; 20 minutes to an hour or more)</small>`
+        : `Checking now <small class="muted">(started ${esc(t(sf.started))}; 10 to 30 minutes)</small>`)
       : sf.state === "ok" ? `<span class="okc">✓ No integrity violations</span>`
-      : sf.state === "violations" ? `<b class="old">Integrity violations${sf.count ? ` in ${sf.count} file${sf.count === 1 ? "" : "s"}` : ""}</b>`
+      : sf.state === "repaired" ? `<span class="okc">✓ Repaired${nf}</span> <small class="muted">restart the device to finish</small>`
+      : sf.state === "violations" ? `<b class="old">Integrity violations${sf.count ? ` in${nf}` : ""}</b>${sf.detail ? ` <small class="muted">(${esc(sf.detail)})</small>` : ""}`
       : `<b class="old">Couldn't run</b>${sf.detail ? `: ${esc(sf.detail)}` : ""}`;
-    inner += `<div class="kv"><div><span>Result</span>${res}</div>${sf.state !== "running" ? `<div><span>Last run</span>${esc(t(sf.finished || sf.started))}${sf.trigger === "now" ? ` <small class="muted">(Run now)</small>` : ""}</div>` : ""}
-      ${dm ? `<div><span>Component store (DISM)</span>${dm.state === "healthy" ? `<span class="okc">${DM[dm.state]}</span>` : `<b class="old">${DM[dm.state]}</b>`}${dm.detail ? `<br><small class="muted">${esc(dm.detail)}</small>` : ""}</div>` : ""}
+    inner += `<div class="kv"><div><span>Result</span>${res}</div>${sf.state !== "running" ? `<div><span>Last run</span>${esc(t(sf.finished || sf.started))}${sf.trigger === "now" ? ` <small class="muted">(Run now)</small>` : sf.trigger === "repair" ? ` <small class="muted">(Repair)</small>` : ""}</div>` : ""}
+      ${dm ? `<div><span>Component store (DISM)</span>${dm.state === "healthy" || dm.state === "restored" ? `<span class="okc">${DM[dm.state]}</span>` : `<b class="old">${DM[dm.state]}</b>`}${dm.detail ? `<br><small class="muted">${esc(dm.detail)}</small>` : ""}</div>` : ""}
       <div><span>Runs</span>${cf.on ? `${DAYS[cf.day]}s at ${String(cf.hour).padStart(2, "0")}:00` : "Only when asked"}</div></div>`;
-    if ((sf.files || []).length) inner += `<p style="margin:10px 0 4px"><b>Files that don't match:</b></p><ul class="bklog">${sf.files.map(f => `<li><code>${esc(f)}</code></li>`).join("")}</ul>`;
-    if (sf.state === "violations" || (dm && /repairable/.test(dm.state)))
-      inner += `<p class="hint">💡 To repair, on the device as an administrator: first <code>DISM /Online /Cleanup-Image /RestoreHealth</code> (it fixes the store sfc repairs from), then <code>sfc /scannow</code>, then restart. Rollcall only checks; it never repairs.</p>`;
+    if ((sf.files || []).length) inner += `<p style="margin:10px 0 4px"><b>${sf.state === "repaired" ? "Files repaired" : "Files that don't match"}:</b></p><ul class="bklog">${sf.files.map(f => `<li><code>${esc(f)}</code></li>`).join("")}</ul>`;
+    const broken = sf.state === "violations" || (dm && /repairable|no_source/.test(dm.state));
+    if (broken && sf.state !== "running" && !fixPending && data && data.can_edit && canFix)
+      inner += `<div class="sfcfix"><button type="button" class="mini primary" data-sfcfix>🛠 Repair</button>
+        <span class="muted">Runs <code>DISM /RestoreHealth</code>, then <code>sfc /scannow</code>, in the background. It doesn't restart the device.</span></div>`;
+    else if (broken && sf.state !== "running" && !fixPending)
+      inner += `<p class="hint">💡 To repair, on the device as an administrator: first <code>DISM /Online /Cleanup-Image /RestoreHealth</code> (it fixes the store sfc repairs from), then <code>sfc /scannow</code>, then restart.${data && data.can_edit && !canFix ? ` <b>Repair</b> from here needs Windows agent 1.0.68 or later; it updates itself.` : ""}</p>`;
   }
   if (data && data.can_edit && !old) inner += `<div class="sfcset"><label>This device <select class="sfcmode">
       <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all Windows devices", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
       <option value="on"${cf.mode === "on" ? " selected" : ""}>Weekly</option><option value="off"${cf.mode === "off" ? " selected" : ""}>Off</option></select></label>
       <label class="row-inline"><input type="checkbox" class="sfcdism"${cf.dism ? " checked" : ""}> Also check the component store (DISM)</label>
-      <button type="button" class="mini" data-sfcsave>Save</button> ${running || (pending && since < 900) ? `<button type="button" class="mini primary" data-sfcrun disabled>${running ? "Running" : "Asked"}</button>` : `<button type="button" class="mini primary" data-sfcrun>Run now</button>`}</div>`;
-  return sect("System files", inner + `<p class="hint">A read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects.</p>`);
+      <button type="button" class="mini" data-sfcsave>Save</button> ${running || (pending && since < 900) || (fixPending && rsince < 900) ? `<button type="button" class="mini primary" data-sfcrun disabled>${running ? "Running" : "Asked"}</button>` : `<button type="button" class="mini primary" data-sfcrun>Run now</button>`}</div>`;
+  return sect("System files", inner + `<p class="hint">The check is a read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects. Only <b>Repair</b> changes anything, and only when you press it.</p>`);
 }
 document.getElementById("detBody").addEventListener("click", async e => {
-  const b = e.target.closest("[data-sfcsave], [data-sfcrun]"); if (!b || detMode === "snmp") return;
-  const s = b.closest(".sfcset");
+  const b = e.target.closest("[data-sfcsave], [data-sfcrun], [data-sfcfix]"); if (!b || detMode === "snmp") return;
+  const fix = b.dataset.sfcfix !== undefined, s = b.closest(".sfcset");
+  if (fix && !confirm("Repair this device's system files?\n\nIts agent runs DISM /Online /Cleanup-Image /RestoreHealth (which may download files from Windows Update), then sfc /scannow, as SYSTEM in the background. It takes 20 minutes to an hour or more and replaces damaged Windows files.\n\nRollcall won't restart the device: restart it yourself afterwards to finish the repair.")) return;
   b.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/sfc", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(b.dataset.sfcrun !== undefined ? {run_now: true, dism: s.querySelector(".sfcdism").checked}
+    body: JSON.stringify(fix ? {repair: true} : b.dataset.sfcrun !== undefined ? {run_now: true, dism: s.querySelector(".sfcdism").checked}
       : {mode: s.querySelector(".sfcmode").value, dism: s.querySelector(".sfcdism").checked})});
   if (!r.ok) { b.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   await openDetails(detKey, ["security", "System files"]);

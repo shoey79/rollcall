@@ -1003,8 +1003,8 @@ def pbs_check(pb: dict) -> dict:
     return _check("pbs", "Proxmox Backup Server", OK, f"{len(pb.get('datastores') or [])} datastore(s), space OK")
 
 
-SFC_STATES = ("ok", "violations", "failed", "running", "never")
-DISM_STATES = ("healthy", "repairable", "not_repairable", "failed")
+SFC_STATES = ("ok", "violations", "repaired", "failed", "running", "never")
+DISM_STATES = ("healthy", "repairable", "not_repairable", "restored", "no_source", "failed")
 
 
 def clean_sfc(raw) -> dict:
@@ -1014,7 +1014,7 @@ def clean_sfc(raw) -> dict:
     out = {"state": st, "started": str(d.get("started") or "")[:30] or None, "finished": str(d.get("finished") or "")[:30] or None,
            "files": [str(f)[:200] for f in _as_list(d.get("files")) if isinstance(f, str) and f][:30],
            "count": int(d["count"]) if isinstance(d.get("count"), int) and not isinstance(d.get("count"), bool) else None,
-           "detail": str(d.get("detail") or "")[:300] or None, "trigger": d.get("trigger") if d.get("trigger") in ("schedule", "now") else None}
+           "detail": str(d.get("detail") or "")[:300] or None, "trigger": d.get("trigger") if d.get("trigger") in ("schedule", "now", "repair") else None}
     dm = d.get("dism")
     if isinstance(dm, dict) and dm.get("state") in DISM_STATES:
         out["dism"] = {"state": dm["state"], "detail": str(dm.get("detail") or "")[:300] or None}
@@ -1029,14 +1029,20 @@ def sfc_check(sfc: dict | None) -> dict | None:
     when = (sfc.get("finished") or sfc.get("started") or "")[:10]
     dm = sfc.get("dism") or {}
     store = {"repairable": "; component store damaged (repairable)", "not_repairable": "; component store damaged and can't be repaired"}.get(dm.get("state"), "")
+    store = store or {"no_source": "; DISM couldn't find the files to repair from"}.get(dm.get("state"), "")
+    fix = "Use Repair in its details (System files), or run DISM /Online /Cleanup-Image /RestoreHealth, then sfc /scannow"
     if sfc["state"] == "running":
-        return _check("sfc", "System files", OK, f"Checking now (started {(sfc.get('started') or '')[:16].replace('T', ' ')})")
+        return _check("sfc", "System files", OK, f"{'Repairing' if sfc.get('trigger') == 'repair' else 'Checking'} now "
+                      f"(started {(sfc.get('started') or '')[:16].replace('T', ' ')})")
     if sfc["state"] == "violations":
         n = sfc.get("count") or len(sfc.get("files") or []) or None
-        return _check("sfc", "System files", WARN,
-                      f"Integrity violations found{f' in {n} file(s)' if n else ''} ({when}){store}. Run DISM /Online /Cleanup-Image /RestoreHealth, then sfc /scannow")
+        after = " after a repair" if sfc.get("trigger") == "repair" else ""
+        return _check("sfc", "System files", WARN, f"Integrity violations{after}{f' in {n} file(s)' if n else ''} ({when}){store}. {fix}")
+    if sfc["state"] == "repaired":
+        n = sfc.get("count") or len(sfc.get("files") or []) or None
+        return _check("sfc", "System files", OK, f"Repaired{f' {n} file(s)' if n else ''} ({when}); restart the device to finish")
     if store:
-        return _check("sfc", "System files", WARN, f"No integrity violations ({when}){store}. Run DISM /Online /Cleanup-Image /RestoreHealth")
+        return _check("sfc", "System files", WARN, f"No integrity violations ({when}){store}. {fix}")
     if sfc["state"] == "failed":
         return _check("sfc", "System files", OK, f"Couldn't run ({when}): {sfc.get('detail') or 'see the details'}")
     return _check("sfc", "System files", OK, f"No integrity violations ({when})")

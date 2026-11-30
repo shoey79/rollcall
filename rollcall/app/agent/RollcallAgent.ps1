@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.67'
+$AgentVersion = '1.0.68'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -184,7 +184,7 @@ function Read-State {
             foreach ($p in @($raw.PSObject.Properties | Where-Object { $_.Name -like 'bp_*' })) { $state[$p.Name] = [string]$p.Value }
             if ($raw.sig_serial) { try { $state.sig_serial = [int64]$raw.sig_serial } catch { } }
             if ($raw.sfc_job) { $state.sfc_job = [string]$raw.sfc_job }
-            if ($raw.sfc_conf) { try { $state.sfc_conf = @{ on = [bool]$raw.sfc_conf.on; day = [int]$raw.sfc_conf.day; hour = [int]$raw.sfc_conf.hour; dism = [bool]$raw.sfc_conf.dism; run_now = [int64]$raw.sfc_conf.run_now } } catch { } }
+            if ($raw.sfc_conf) { try { $state.sfc_conf = @{ on = [bool]$raw.sfc_conf.on; day = [int]$raw.sfc_conf.day; hour = [int]$raw.sfc_conf.hour; dism = [bool]$raw.sfc_conf.dism; run_now = [int64]$raw.sfc_conf.run_now; repair = [int64]$raw.sfc_conf.repair } } catch { } }
             if ($raw.vbo) { $state.vbo = [string]$raw.vbo }
             if ($raw.apps_sent) { $state.apps_sent = [string]$raw.apps_sent }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
@@ -1914,10 +1914,12 @@ function Get-DomainSecurity($State) {
 # System file check (1.0.59): sfc /verifyonly, read only, never repairs. It takes 10-30 minutes of CPU and disk,
 # so it runs as its own scheduled task in the background; each report says how it's going and, once it's done,
 # what it found (from CBS.log: sfc's own output is UTF-16 and in the device's language).
+# Repair (1.0.68): only when someone asks for it from the device's details. The same task runs
+# DISM /RestoreHealth (which may fetch files from Windows Update), then sfc /scannow. It never restarts the device.
 # ---------------------------------------------------------------------------
 $SfcTaskName = "$TaskName (system file check)"
 $SfcRunner = @'
-param([switch]$Dism)
+param([switch]$Dism, [switch]$Repair)
 $ErrorActionPreference = 'Continue'
 $out = Join-Path $PSScriptRoot 'sfc-result.json'
 $r = [ordered]@{ started = (Get-Date).ToUniversalTime().ToString('o') }
@@ -1928,8 +1930,14 @@ function Run([string]$Exe, [string[]]$Arguments, [string]$Log) {
     $p.WaitForExit()
     return $p.ExitCode
 }
-try { $r.sfc_exit = Run "$sys\sfc.exe" @('/verifyonly') (Join-Path $PSScriptRoot 'sfc-output.txt') } catch { $r.error = $_.Exception.Message }
-if ($Dism) {
+if ($Repair) {
+    # The store sfc repairs from first, then the files themselves
+    try { $r.dism_exit = Run "$sys\dism.exe" @('/Online', '/Cleanup-Image', '/RestoreHealth', '/English') (Join-Path $PSScriptRoot 'dism-output.txt') } catch { $r.dism_error = $_.Exception.Message }
+    try { $r.sfc_exit = Run "$sys\sfc.exe" @('/scannow') (Join-Path $PSScriptRoot 'sfc-output.txt') } catch { $r.error = $_.Exception.Message }
+} else {
+    try { $r.sfc_exit = Run "$sys\sfc.exe" @('/verifyonly') (Join-Path $PSScriptRoot 'sfc-output.txt') } catch { $r.error = $_.Exception.Message }
+}
+if ($Dism -and -not $Repair) {
     try { $r.dism_exit = Run "$sys\dism.exe" @('/Online', '/Cleanup-Image', '/ScanHealth', '/English') (Join-Path $PSScriptRoot 'dism-output.txt') } catch { $r.dism_error = $_.Exception.Message }
 }
 $r.finished = (Get-Date).ToUniversalTime().ToString('o')
@@ -1967,10 +1975,22 @@ function Get-SfcVerdict($Job, $Done) {
             if ($l -match $pat -and -not $files.Contains($Matches[1])) { $null = $files.Add($Matches[1]) }
         }
     }
-    $complete = [bool]($lines | Where-Object { $_ -match '\[SR\] Verify complete' } | Select-Object -First 1)
+    $complete = [bool]($lines | Where-Object { $_ -match '\[SR\] (?:Verify|Repair) complete' } | Select-Object -First 1)
     $out = Read-TextLoose (Join-Path $DataPath 'sfc-output.txt')
     $v = [ordered]@{ state = 'failed'; started = $Job.started; finished = $(if ($Done) { [string]$Done.finished } else { $null }); trigger = $Job.trigger; files = @($files | Select-Object -First 30); count = $files.Count; detail = $null }
-    if ($files.Count) { $v.state = 'violations' }
+    if ($Job.trigger -eq 'repair') {
+        # sfc /scannow: what it couldn't fix is still a violation; the rest were repaired
+        $left = New-Object System.Collections.ArrayList
+        foreach ($l in $lines) { if ($l -match "Cannot repair member file \[l:\d+\]'([^']+)'" -and -not $left.Contains($Matches[1])) { $null = $left.Add($Matches[1]) } }
+        if ($left.Count -or $out -match 'unable to fix some') {
+            $v.state = 'violations'; $v.detail = "the repair couldn't fix them all"
+            if ($left.Count) { $v.files = @($left | Select-Object -First 30); $v.count = $left.Count }
+        }
+        elseif ($out -match 'successfully repaired' -or ($complete -and $files.Count)) { $v.state = 'repaired' }
+        elseif ($out -match 'did not find any integrity violations' -or $complete) { $v.state = 'ok'; $v.files = @(); $v.count = 0 }
+    }
+    if ($Job.trigger -eq 'repair' -and $v.state -ne 'failed') { }  # decided above
+    elseif ($files.Count) { $v.state = 'violations' }
     elseif ($out -match 'did not find any integrity violations') { $v.state = 'ok' }
     elseif ($out -match 'found (?:integrity violations|corrupt files)') { $v.state = 'violations' }
     elseif ($complete) { $v.state = 'ok' }
@@ -1982,22 +2002,24 @@ function Get-SfcVerdict($Job, $Done) {
     }
     if ($Done -and $null -ne $Done.dism_exit) {
         $d = Read-TextLoose (Join-Path $DataPath 'dism-output.txt')
-        $v.dism = [ordered]@{ state = $(if ($d -match 'No component store corruption detected') { 'healthy' } elseif ($d -match 'component store is repairable') { 'repairable' }
+        $v.dism = [ordered]@{ state = $(if ($Job.trigger -eq 'repair' -and $d -match 'restore operation completed successfully') { 'restored' }
+                elseif ($d -match 'source files could not be found') { 'no_source' }
+                elseif ($d -match 'No component store corruption detected') { 'healthy' } elseif ($d -match 'component store is repairable') { 'repairable' }
                 elseif ($d -match 'cannot be repaired') { 'not_repairable' } else { 'failed' }); detail = $null }
         if ($v.dism.state -eq 'failed') { $v.dism.detail = (@($d -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Select-Object -Last 1) }
     }
     return $v
 }
 
-function Start-SystemFileCheck([bool]$Dism) {
+function Start-SystemFileCheck([bool]$Dism, [bool]$Repair = $false) {
     $runner = Join-Path $DataPath 'sfc-run.ps1'
     Set-Content -Path $runner -Value $SfcRunner -Encoding ASCII
     foreach ($f in 'sfc-result.json', 'sfc-output.txt', 'dism-output.txt') { Remove-Item (Join-Path $DataPath $f) -Force -ErrorAction SilentlyContinue }
-    $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$runner`"" + $(if ($Dism) { ' -Dism' } else { '' })
+    $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$runner`"" + $(if ($Repair) { ' -Repair' } elseif ($Dism) { ' -Dism' } else { '' })
     $ErrorActionPreference = 'Continue'
     $null = & schtasks.exe /Create /TN $SfcTaskName /TR $cmd /SC ONCE /SD 01/01/2000 /ST 00:00 /RU SYSTEM /RL HIGHEST /F 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Couldn't create the system file check task (schtasks exit code $LASTEXITCODE)" }
-    try { Set-TaskTimeLimit @($SfcTaskName) 'PT3H' $false } catch { }  # on mains power only, as Windows has it
+    try { Set-TaskTimeLimit @($SfcTaskName) $(if ($Repair) { 'PT4H' } else { 'PT3H' }) $false } catch { }  # on mains power only, as Windows has it
     $null = & schtasks.exe /Run /TN $SfcTaskName 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Couldn't start the system file check (schtasks exit code $LASTEXITCODE)" }
 }
@@ -2020,16 +2042,19 @@ function Get-SystemFileCheck($State, $Conf) {
         $started = [DateTime]::Parse([string]$job.started, [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal')
         if ($done -and $done.finished) {
             $v = Get-SfcVerdict $job $done
-            $v.requested_now = $job.requested_now; $v.since = $job.since
+            $v.requested_now = $job.requested_now; $v.requested_repair = $job.requested_repair; $v.since = $job.since
             $job = $v
             Write-AgentLog "System file check finished: $($v.state)$(if ($v.count) { " ($($v.count) file(s))" })"
-        } elseif (($nowUtc - $started).TotalHours -gt 3) {
-            $job = [ordered]@{ state = 'failed'; started = $job.started; finished = $null; trigger = $job.trigger; detail = "it didn't finish within 3 hours"; requested_now = $job.requested_now; since = $job.since }
+        } elseif (($nowUtc - $started).TotalHours -gt $(if ($job.trigger -eq 'repair') { 4 } else { 3 })) {
+            $job = [ordered]@{ state = 'failed'; started = $job.started; finished = $null; trigger = $job.trigger; detail = "it didn't finish within $(if ($job.trigger -eq 'repair') { 4 } else { 3 }) hours"
+                requested_now = $job.requested_now; requested_repair = $job.requested_repair; since = $job.since }
         }
     }
     $on = $Conf -and $Conf.on
     $now = [int64]$Conf.run_now -gt [int64]$(if ($job) { $job.requested_now } else { 0 })
-    if (-not $on -and -not $now -and -not $job) { return $null }
+    $fix = [int64]$Conf.repair -gt [int64]$(if ($job) { $job.requested_repair } else { 0 })
+    if ($fix) { $now = $false }  # a repair checks everything too
+    if (-not $on -and -not $now -and -not $fix -and -not $job) { return $null }
     if (-not $job) { $job = [ordered]@{ state = 'never'; since = ConvertTo-UtcString (Get-Date) } }
     if (-not ($job.state -eq 'running')) {
         $due = $false
@@ -2040,15 +2065,18 @@ function Get-SystemFileCheck($State, $Conf) {
             # Not straight away when it's first turned on (a weekday afternoon): from the next weekly time
             $due = $slot -gt $since -and (-not $last -or $last -lt $slot)
         }
-        if ($due -or $now) {
+        if ($due -or $now -or $fix) {
+            $trig = $(if ($fix) { 'repair' } elseif ($now) { 'now' } else { 'schedule' })
+            # A repair also counts as the Run now asked for before it
+            $rn = $(if ($now -or $fix) { [int64]$Conf.run_now } else { $job.requested_now })
+            $rr = $(if ($fix) { [int64]$Conf.repair } else { $job.requested_repair })
             try {
-                Start-SystemFileCheck ([bool]$Conf.dism)
-                $job = [ordered]@{ state = 'running'; started = ConvertTo-UtcString (Get-Date); trigger = $(if ($now) { 'now' } else { 'schedule' })
-                    requested_now = $(if ($now) { [int64]$Conf.run_now } else { $job.requested_now }); since = $job.since }
-                Write-AgentLog "System file check started ($($job.trigger))"
+                Start-SystemFileCheck ([bool]$Conf.dism) $fix
+                $job = [ordered]@{ state = 'running'; started = ConvertTo-UtcString (Get-Date); trigger = $trig; requested_now = $rn; requested_repair = $rr; since = $job.since }
+                Write-AgentLog "System file check started ($trig)"
             } catch {
-                $job = [ordered]@{ state = 'failed'; started = ConvertTo-UtcString (Get-Date); trigger = $(if ($now) { 'now' } else { 'schedule' }); detail = $_.Exception.Message
-                    requested_now = $(if ($now) { [int64]$Conf.run_now } else { $job.requested_now }); since = $job.since }
+                $job = [ordered]@{ state = 'failed'; started = ConvertTo-UtcString (Get-Date); trigger = $trig; detail = $_.Exception.Message
+                    requested_now = $rn; requested_repair = $rr; since = $job.since }
             }
         }
     }
@@ -4297,7 +4325,7 @@ function Invoke-AgentRun([switch]$ReportOnly) {
             hours = $(if ($sc.hours) { [int]$sc.hours } else { 24 }) }
     } else { $state.secret_scan = @{ on = $false } }
     $sf = if ($res.body) { $res.body.sfc } else { $null }
-    $state.sfc_conf = $(if ($sf) { @{ on = [bool]$sf.on; day = [int]$sf.day; hour = [int]$sf.hour; dism = [bool]$sf.dism; run_now = [int64]$sf.run_now } } else { $null })
+    $state.sfc_conf = $(if ($sf) { @{ on = [bool]$sf.on; day = [int]$sf.day; hour = [int]$sf.hour; dism = [bool]$sf.dism; run_now = [int64]$sf.run_now; repair = [int64]$sf.repair } } else { $null })
     $state.last_run = ConvertTo-UtcString (Get-Date)
     if ($script:ActiveServer) { $state.last_server = $script:ActiveServer }
     # New addresses only with Rollcall's signature: a reply changed on the way can't send this agent elsewhere.
