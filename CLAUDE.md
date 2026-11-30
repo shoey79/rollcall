@@ -35,7 +35,7 @@ Remove each line once it's released.
   OS-agnostic). Files only: version.php and plugin/theme headers, never wp-config.php or the database. Docker-hosted
   WordPress (files in container volumes) as a later step. Leave on the list until asked.
 - System files: files to ignore (owner asked 30 Nov). Some files always come back as violations sfc can't repair, so
-  the amber alert returns every week. A list of file names that don't count (global, maybe per device too), shown as
+  the amber alert returns every week. A list of file names that don't count, both system wide and per device (owner wants both), shown as
   "ignored" in the System files section rather than hidden, and Repair not offered for them alone. Likely defaults:
   `LServer_PKConfig.xml` and `tls_branding_config.xml` (well-known sfc false positives on Windows Server). Leave on the
   list until asked.
