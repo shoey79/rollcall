@@ -39,6 +39,15 @@ Remove each line once it's released.
   "ignored" in the System files section rather than hidden, and Repair not offered for them alone. Likely defaults:
   `LServer_PKConfig.xml` and `tls_branding_config.xml` (well-known sfc false positives on Windows Server). Leave on the
   list until asked.
+- Update sources: MECM and Action1 (owner asked 30 Nov; owner runs MECM, the person who suggested it runs Action1).
+  Where monitoring meets patching, not a copy of their consoles: (1) maintenance windows / scheduled restarts, so a
+  device that drops off inside one shows "restarting for updates" and doesn't alert unless it's not back when the window
+  ends; (2) missing updates with deadlines and failed installs (error code, with the hints), instead of only "no update
+  for N days"; (3) coverage gaps: monitored devices the tool doesn't know, or whose client hasn't checked in for weeks;
+  (4) the device timeline shows what was installed before a restart. MECM first: the Windows agent reads the local
+  client over WMI (root\ccm\ClientSDK CCM_SoftwareUpdate, CCM_ServiceWindow), no server connection or credentials.
+  Action1 after: its cloud API with an API key stored in the add-on (needs HA internet access). Leave on the list
+  until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
