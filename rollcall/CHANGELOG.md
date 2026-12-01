@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.110.1 - 2026-12-01
+
+- **Alerts, one row per device.** The Overview's Alerts list now shows each device once, with its worst alert and **+N more** to open the rest, so a device with four problems no longer takes four rows. When a device still answers ping but its agent has stopped reporting, the rest are folded under the agent's **No report** alert: what its checks say is from its last report (now marked as such), and a check that fails meanwhile is most likely the same problem. Notifications are unchanged. ([#21](https://github.com/shoey79/rollcall/issues/21), thanks to [tomvining](https://github.com/tomvining) for the request, and for the RAM-starved mind it was designed around)
+
 ## 1.110.0 - 2026-12-01
 
 - **System files: files that don't count.** Some files fail the system file check every week and never repair, so the alert came back every week too, like a smoke alarm with a low battery. Now there's a list of file names that don't count: for every device in Settings (**Agents → System files that don't count**, `*` for any part of a name), or for one device with **Ignore** next to the file in its **System files** section (**Count again** undoes it). Ignored files are still listed, marked **Ignored**, but a check that only found those is OK and doesn't offer **Repair**. `LServer_PKConfig.xml` and `tls_branding_config.xml`, two well-known examples on Windows Server, are on the list out of the box. A damaged component store still counts.
