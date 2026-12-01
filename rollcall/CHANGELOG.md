@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.110.2 - 2026-12-01
+
+- **Alerts: a device with several is now a heading.** Instead of one alert in charge with **+N more** underneath, a device with more than one alert shows its name and how many (**SRV01 4**), and opens to list them all alike. If its agent has stopped reporting, the heading says so and that alert comes first, with the rest marked as from the last report. A device with a single alert is one row, as before. ([#21](https://github.com/shoey79/rollcall/issues/21))
+
 ## 1.110.1 - 2026-12-01
 
 - **Alerts, one row per device.** The Overview's Alerts list now shows each device once, with its worst alert and **+N more** to open the rest, so a device with four problems no longer takes four rows. When a device still answers ping but its agent has stopped reporting, the rest are folded under the agent's **No report** alert: what its checks say is from its last report (now marked as such), and a check that fails meanwhile is most likely the same problem. Notifications are unchanged. ([#21](https://github.com/shoey79/rollcall/issues/21), thanks to [tomvining](https://github.com/tomvining) for the request, and for the RAM-starved mind it was designed around)
