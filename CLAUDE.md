@@ -30,15 +30,8 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- WordPress on Linux (owner asked 27 Nov): the Linux agent finds WordPress installs (Apache/nginx site configs, /var/www,
-  up to two folders down) and sends the same shape as the Windows agent (wordpress.py, WordPress tab and Wordfence already
-  OS-agnostic). Files only: version.php and plugin/theme headers, never wp-config.php or the database. Docker-hosted
-  WordPress (files in container volumes) as a later step. Leave on the list until asked.
-- System files: files to ignore (owner asked 30 Nov). Some files always come back as violations sfc can't repair, so
-  the amber alert returns every week. A list of file names that don't count, both system wide and per device (owner wants both), shown as
-  "ignored" in the System files section rather than hidden, and Repair not offered for them alone. Likely defaults:
-  `LServer_PKConfig.xml` and `tls_branding_config.xml` (well-known sfc false positives on Windows Server). Leave on the
-  list until asked.
+- WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
+  volumes. Leave on the list until asked.
 - Update sources: MECM and Action1 (owner asked 30 Nov; owner runs MECM, the person who suggested it runs Action1).
   Where monitoring meets patching, not a copy of their consoles: (1) maintenance windows / scheduled restarts, so a
   device that drops off inside one shows "restarting for updates" and doesn't alert unless it's not back when the window
@@ -55,4 +48,5 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- System files: files that don't count (Settings and per device), asked for 30 Nov.
+- WordPress on Linux (Linux agent 1.0.26), asked for 27 Nov.

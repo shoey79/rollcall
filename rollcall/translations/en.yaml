@@ -196,7 +196,7 @@ configuration:
     description: "Devices running these operating systems are kept on purpose though out of support (e.g. Windows 10 without ESU): the operating system's own vulnerabilities are still listed in the device's Vulnerabilities tab, but never alert, known-exploited ones included. In Rollcall's Settings, tick the releases your agents report; others go one per line, matched as whole words against the OS the agent reports (\"Ubuntu 20.04\" matches \"Ubuntu 20.04.6 LTS\", \"Windows 10\" doesn't match Windows 11). LTSC, LTSB and IoT editions are supported for longer, so they're only taken in when named: \"Windows 10\" leaves Windows 10 LTSC alone. A single device can be excluded from its Vulnerabilities tab too."
   wordpress_checks:
     name: "WordPress sites"
-    description: "On servers whose agent finds WordPress sites (Windows with IIS), show each site's WordPress, plugin and theme versions on a WordPress tab, and go amber when updates are waiting or a plugin has been closed on wordpress.org. Read from the site's files only: wp-config.php and the database are never opened. Only plugin and theme names are sent to wordpress.org, never site names or addresses."
+    description: "On servers whose agent finds WordPress sites (Windows with IIS, or Linux with Apache or nginx), show each site's WordPress, plugin and theme versions on a WordPress tab, and go amber when updates are waiting or a plugin has been closed on wordpress.org. Read from the site's files only: wp-config.php and the database are never opened. Only plugin and theme names are sent to wordpress.org, never site names or addresses."
   wordfence_api_key:
     name: "Wordfence API key (WordPress vulnerabilities)"
     description: "Optional. With a free key from wordfence.com (Wordfence Intelligence), the plugins, themes and WordPress versions your sites run are checked against Wordfence's list of known vulnerabilities, downloaded daily; findings show in each server's Vulnerabilities tab. Stored with the add-on's settings and never shown again."
@@ -230,6 +230,9 @@ configuration:
   agent_sfc_dism:
     name: Also check the component store (DISM)
     description: After the system file check, run DISM /ScanHealth (also read only), which checks the store Windows repairs system files from. Takes a few more minutes.
+  agent_sfc_ignore:
+    name: "System files that don't count"
+    description: "One file name per line. If the system file check flags one of these, it's still listed, marked ignored, but doesn't turn the device amber or offer Repair. * stands for any part of a name. For files Windows flags that never repair, such as LServer_PKConfig.xml and tls_branding_config.xml on Windows Server. A file can also be ignored on just one device from its details."
   ip_ranges:
     name: Named IP ranges
     description: "Names for parts of your network, shown next to each device's address, e.g. Servers=10.0.1.0/24 or IoT=192.168.20.10-200. A range can be a subnet, a span (10.0.1.10-50) or end in a wildcard (10.0.1.*); separate several with commas. Where ranges overlap, the smallest one wins."

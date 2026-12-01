@@ -297,3 +297,68 @@ def test_repair_over_the_web(ui):
             assert (await ask()).status == 200                                       # the store alone is enough
     asyncio.run(go())
 
+
+
+# -- Files that don't count (owner's request, 30 Nov) ------------------------------------------------------
+
+def test_ignored_files_dont_count():
+    v = {"state": "violations", "finished": "2026-11-29T03:20:00Z", "files": ["LServer_PKConfig.xml", "tls_branding_config.xml"], "count": 2}
+    c = A.sfc_check(A.clean_sfc(v), list(A.SFC_DEFAULT_IGNORE))
+    assert c["level"] == A.OK and c["detail"].startswith("Only ignored files don't match")
+    assert A.sfc_check(A.clean_sfc(v), [])["level"] == A.WARN                                   # the list emptied: it counts
+    # One real file among them: amber, counting only that one, and saying the rest are ignored
+    c = A.sfc_check(A.clean_sfc({**v, "files": v["files"] + ["scesrv.dll"], "count": 3}), list(A.SFC_DEFAULT_IGNORE))
+    assert c["level"] == A.WARN and "in 1 file(s)" in c["detail"] and "2 ignored" in c["detail"]
+    # This device's own list, case and * too
+    c = A.sfc_check(A.clean_sfc({**v, "files": ["scesrv.dll", "TQuery.DLL"]}), [], ["SCESRV.dll", "tq*"])
+    assert c["level"] == A.OK
+    # More files than were listed (the agent lists 30): the unlisted ones still count
+    c = A.sfc_check(A.clean_sfc({**v, "count": 40}), list(A.SFC_DEFAULT_IGNORE))
+    assert c["level"] == A.WARN and "in 38 file(s)" in c["detail"]
+    # A damaged store still counts with only ignored files
+    c = A.sfc_check(A.clean_sfc({**v, "dism": {"state": "repairable"}}), list(A.SFC_DEFAULT_IGNORE))
+    assert c["level"] == A.WARN and "component store damaged" in c["detail"]
+    assert A.sfc_ignored("C:\\Windows\\System32\\tls_branding_config.xml", A.SFC_DEFAULT_IGNORE, []) == "settings"
+    assert A.sfc_ignored("x.dll", ["x.dll"], ["X.DLL"]) == "device"
+
+
+def test_evaluate_uses_both_lists():
+    rep = {"hostname": "SRV01", "checks": {"sfc": {"state": "violations", "finished": "2026-11-29T03:20:00Z",
+                                                   "files": ["tls_branding_config.xml", "scesrv.dll"], "count": 2}}}
+    lvl = lambda opts, st=None: next(c for c in A.evaluate(rep, opts, settings=st)["checks"] if c["key"] == "sfc")["level"]  # noqa: E731
+    assert lvl({}) == A.WARN                                         # the defaults apply when the option isn't set
+    assert lvl({}, {"sfc_ignore": ["scesrv.dll"]}) == A.OK
+    assert lvl({"agent_sfc_ignore": []}, {"sfc_ignore": ["scesrv.dll"]}) == A.WARN
+
+
+def test_ignore_over_the_web(ui):
+    import asyncio
+    from types import SimpleNamespace
+    from aiohttp.test_utils import TestClient, TestServer
+    m, app, AS = ui
+    h = m.hosts["k-rds01"]
+    h.agent_id = "a1"
+    m.agents = SimpleNamespace(agents={"a1": {"host_key": "k-rds01", "os_family": "windows", "agent_version": "1.0.68"}}, pending={})
+    h.agent_report = {"hostname": "RDS01", "checks": {"sfc": {"state": "violations", "files": ["LServer_PKConfig.xml", "scesrv.dll"], "count": 2}}}
+    seen = []
+
+    async def reeval(host):
+        seen.append(host.key)
+    m.reevaluate = reeval
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            url = "/api/hosts/k-rds01/agent/sfc"
+            assert (await c.post(url, json={"ignore": "scesrv.dll"}, headers=AS["user"])).status in (401, 403)
+            assert (await c.post(url, json={"ignore": "a\nb"}, headers=AS["editor"])).status == 400
+            assert (await c.post(url, json={"ignore": "scesrv.dll"}, headers=AS["editor"])).status == 200
+            assert (await c.post(url, json={"ignore": "SCESRV.DLL"}, headers=AS["editor"])).status == 200     # not twice
+            assert m.agent_settings["hosts"]["k-rds01"]["sfc"]["ignore"] == ["SCESRV.DLL"]
+            assert m._host_settings(h)["sfc_ignore"] == ["SCESRV.DLL"] and seen == ["k-rds01", "k-rds01"]
+            # Only ignored files left: nothing to repair
+            r = await c.post(url, json={"repair": True}, headers=AS["editor"])
+            assert r.status == 400 and "nothing to repair" in (await r.json())["error"]
+            assert (await c.post(url, json={"unignore": "scesrv.dll"}, headers=AS["editor"])).status == 200
+            assert "sfc" not in m.agent_settings["hosts"]["k-rds01"]
+            assert (await c.post(url, json={"repair": True}, headers=AS["editor"])).status == 200
+    asyncio.run(go())

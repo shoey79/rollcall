@@ -102,6 +102,9 @@ options:
   agent_sfc_day: sunday
   agent_sfc_hour: 3
   agent_sfc_dism: false
+  agent_sfc_ignore:
+    - LServer_PKConfig.xml
+    - tls_branding_config.xml
   name_line: auto
   ip_ranges: []
   agent_exchange_queue_warn: 250
@@ -221,6 +224,8 @@ schema:
   agent_sfc_day: list(monday|tuesday|wednesday|thursday|friday|saturday|sunday)
   agent_sfc_hour: int(0,23)
   agent_sfc_dism: bool
+  agent_sfc_ignore:
+    - str
   name_line: list(auto|model|os|address|user|none)
   ip_ranges:
     - str

@@ -268,6 +268,7 @@ DEFAULTS = {
     "wordfence_api_key": "",
     "agent_secret_scan": "off",
     "agent_sfc": "off", "agent_sfc_day": "sunday", "agent_sfc_hour": 3, "agent_sfc_dism": False,
+    "agent_sfc_ignore": ["LServer_PKConfig.xml", "tls_branding_config.xml"],
     "name_line": "auto",
     "ip_ranges": [],
     "agent_exchange_queue_warn": 250,
@@ -2756,7 +2757,7 @@ class Monitor:
             for h in list(self.hosts.values()):  # whether each device's password findings count
                 if h.agent_id and h.agent_report:
                     asyncio.create_task(self.reevaluate(h))
-        if "vuln_skip_os_programs" in changed:
+        if "vuln_skip_os_programs" in changed or "agent_sfc_ignore" in changed:
             for h in list(self.hosts.values()):
                 if h.agent_id and h.agent_report:
                     asyncio.create_task(self.reevaluate(h))
@@ -4224,10 +4225,16 @@ class Monitor:
                 "run_now": int(hs.get("run_now") or 0), "repair": int(hs.get("repair") or 0)}
 
     async def set_sfc(self, h: Host, mode: str | None, dism: bool | None, run_now: bool, who: str | None,
-                      repair: bool = False) -> None:
-        """repair (agent 1.0.68): someone asked for DISM /RestoreHealth then sfc /scannow, once, on this device."""
+                      repair: bool = False, ignore: str | None = None, unignore: str | None = None) -> None:
+        """repair (agent 1.0.68): someone asked for DISM /RestoreHealth then sfc /scannow, once, on this device.
+        ignore / unignore: a file name that doesn't count on this device (or does again)."""
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
         cf = dict(hs.get("sfc") or {})
+        if ignore or unignore:
+            lst = [x for x in cf.get("ignore") or [] if x.lower() != (ignore or unignore).lower()]
+            cf["ignore"] = lst + ([ignore] if ignore else [])
+            if not cf["ignore"]:
+                cf.pop("ignore")
         if mode is not None:
             cf["mode"] = mode
         if dism is not None:
@@ -4242,6 +4249,10 @@ class Monitor:
         else:
             hs.pop("sfc", None)
         self._save_agent_settings()
+        if ignore or unignore:
+            log.info("%s: system file %s %s by %s", h.name, ignore or unignore, "ignored" if ignore else "counts again", who or "someone")
+            await self.reevaluate(h)
+            return
         log.info("%s: system file check %s by %s", h.name, "asked to repair" if repair else "asked to run now" if run_now else f"set to {mode or 'as before'}"
                  + ("" if dism is None else f", DISM {'on' if dism else 'off'}"), who or "someone")
 
@@ -4322,7 +4333,8 @@ class Monitor:
                 vul.setdefault(f["what"], []).append({k: f[k] for k in ("cve", "score", "exploited", "fixed", "title", "ref")})
         return {"sites": wp["sites"], "updates": upd, "updated": wp.get("updated"), "vulns": vul,
                 "on": bool(self.opts.get("wordpress_checks", True)), "offline": self.offline(),
-                "wordfence": bool(self.opts.get("wordfence_api_key")), "data": self.wpdata.status()}
+                "wordfence": bool(self.opts.get("wordfence_api_key")), "data": self.wpdata.status(),
+                "linux": ((self.agents.agents.get(h.agent_id) or {}).get("os_family") == "linux") if self.agents else False}
 
     def wp_findings(self, h: Host) -> list:
         sites = self.wordpress(h.agent_id).get("sites") if h.agent_id else None
@@ -5613,6 +5625,7 @@ class Monitor:
                 "disks": dict(hs.get("disks") or {}), "domain_changes": list(hs.get("domain_changes") or []),
                 "nic_watch": dict(hs.get("nic_watch") or {}), "backup_forgot": dict(hs.get("backup_forgot") or {}),
                 "backup_ack": dict(hs.get("backup_ack") or {}),
+                "sfc_ignore": list((hs.get("sfc") or {}).get("ignore") or []),
                 "resources": dict(hs.get("resources") or {}),
                 "secret_findings": list(self.secret_findings(h.agent_id).get("findings") or []),
                 "secret_ack": self._ack_time(h, "secrets"),
@@ -5620,6 +5633,8 @@ class Monitor:
                 "domain_ack": self._ack_time(h, "domain"),
                 "sfc": {**self.sfc_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                         "mode": ((self.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("mode") or "default",
+                        "ignore": list(((self.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("ignore") or []),
+                        "ignore_all": [str(x) for x in self.opts.get("agent_sfc_ignore") or []],
                         "default": str(self.opts.get("agent_sfc", "off"))},
                 "secret_scan_on": self.secret_scan_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key})["on"],
                 "sec_filters": list(self.agent_settings.get("global_sec_filters") or []) + list(hs.get("sec_filters") or [])}
@@ -7256,6 +7271,14 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": "mode is default, on or off"}, status=400)
         dism = body.get("dism") if isinstance(body.get("dism"), bool) else None
         repair = body.get("repair") is True
+        ign, unign = body.get("ignore"), body.get("unignore")
+        for v in (ign, unign):
+            if v is not None and (not isinstance(v, str) or not v.strip() or len(v) > 200 or "\n" in v):
+                return web.json_response({"error": "a file name, up to 200 characters"}, status=400)
+        if ign or unign:
+            user = await access.who(req)
+            await monitor.set_sfc(h, None, None, False, user.get("display"), ignore=ign and ign.strip(), unignore=unign and unign.strip())
+            return web.json_response({"ok": True})
         if repair:
             # Only for a Windows agent new enough, and only when its last check found something to repair
             ag = monitor.agents.agents.get(h.agent_id) if h.agent_id else None
@@ -7267,7 +7290,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 return web.json_response({"error": "repair needs Windows agent 1.0.68 or later; it updates itself"}, status=400)
             if sf.get("state") == "running":
                 return web.json_response({"error": "a check or repair is already running"}, status=409)
-            if sf.get("state") != "violations" and dm not in ("repairable", "not_repairable", "no_source"):
+            left = [f for f in sf.get("files") or [] if not agentlib.sfc_ignored(f, monitor.opts.get("agent_sfc_ignore"),
+                                                                                 ((monitor.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("ignore"))]
+            only_ign = sf.get("state") == "violations" and (sf.get("count") or 0) <= len(sf.get("files") or []) and not left
+            if (sf.get("state") != "violations" or only_ign) and dm not in ("repairable", "not_repairable", "no_source"):
                 return web.json_response({"error": "the last check found nothing to repair"}, status=400)
         user = await access.who(req)
         await monitor.set_sfc(h, mode, dism, body.get("run_now") is True, user.get("display"), repair=repair)

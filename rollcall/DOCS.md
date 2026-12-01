@@ -1175,6 +1175,7 @@ An optional weekly `sfc /verifyonly` (agent 1.0.59 or later): Windows' own check
 - **It takes 10 to 30 minutes of CPU and disk**, so it runs in the background at low priority, separately from the agent's 5-minute run, which carries on as usual.
 - **The result** is read from Windows' own log of the check (`CBS.log`), not sfc's screen output, which is unreliable. **System files** goes amber when files don't match what Windows expects, naming them, with what to run to repair them (`DISM /Online /Cleanup-Image /RestoreHealth`, then `sfc /scannow`), or **Repair** to have the agent do it. It's never red: nothing is down because of it. It says so when it couldn't run (another update or repair in progress, or a restart pending).
 - **DISM too:** with `agent_sfc_dism` on, `DISM /Online /Cleanup-Image /ScanHealth` (also read only) follows it, which checks the component store that Windows repairs system files from.
+- **Files that don't count:** some files are flagged every week and never repair; on Windows Server, `LServer_PKConfig.xml` (Remote Desktop licensing) and `tls_branding_config.xml` (the sign-in screen's branding) are well-known examples, and they're ignored out of the box. List others in Settings (**Agents → System files that don't count**, `agent_sfc_ignore`), one file name per line, `*` for any part of a name, for every device; or press **Ignore** next to a file in one device's **System files** section for just that device (**Count again** undoes it). Ignored files are still listed, marked **Ignored**, but a check that found only ignored files is OK, and **Repair** isn't offered for them.
 - **Repair** (agent 1.0.68 or later, editors and admins): when a check finds files that don't match, or DISM finds the component store damaged, **Repair** appears in the device's **System files** section. After you confirm, the agent runs `DISM /Online /Cleanup-Image /RestoreHealth` (which may download files from Windows Update), then `sfc /scannow`, in the background as SYSTEM, at the agent's next report. It takes 20 minutes to an hour or more. The section shows **Asked to repair**, then **Repairing now**, then the result: **Repaired** (with the files), or the files it couldn't fix. It never restarts the device: restart it yourself to finish the repair. The next weekly check confirms it. Nothing is ever repaired unless someone presses **Repair**, and the add-on log records who did.
 
 ### Tuning
@@ -1503,14 +1504,15 @@ The add-on needs to reach `api.msrc.microsoft.com`, `www.cisa.gov`, and `storage
 
 ![A WordPress tab: two sites on one IIS server, with an update waiting, a plugin closed on wordpress.org and known vulnerabilities](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/wordpress.png)
 
-On a Windows server running IIS (agent 1.0.61 or later), the agent finds every WordPress install from IIS's own list of sites and virtual directories, including installs one or two folders below a site's root, and a **WordPress** tab shows each one: its WordPress version, and each plugin's and theme's name and version (must-use plugins and child themes marked).
+On a Windows server running IIS (agent 1.0.61 or later), the agent finds every WordPress install from IIS's own list of sites and virtual directories, including installs one or two folders below a site's root. On Linux (agent 1.0.26 or later), it finds them from Apache's and nginx's site configs (each site's `DocumentRoot` or `root`, and `Alias` folders), named by `ServerName` or `server_name`, and also under `/var/www`, `/srv/www` and `/usr/share/nginx/html`, named after their folder; again including installs one or two folders down. A **WordPress** tab shows each one: its WordPress version, and each plugin's and theme's name and version (must-use plugins and child themes marked).
 
-- **Read from files only:** `wp-includes\version.php` for the version, and the header at the top of each plugin and theme. `wp-config.php` (with the database password) and the database are never opened. So which plugins are switched on isn't known: every plugin present is listed, which is the safer view, as a switched-off plugin can often still be reached from the web.
+- **Read from files only:** `wp-includes/version.php` for the version, and the header at the top of each plugin and theme. `wp-config.php` (with the database password) and the database are never opened. So which plugins are switched on isn't known: every plugin present is listed, which is the safer view, as a switched-off plugin can often still be reached from the web.
 - **Updates:** wordpress.org's public API says what's newest, asked daily about the plugin and theme names only, never site names or addresses. Plugins and themes that aren't on wordpress.org (paid ones, your own) are marked as not checked.
 - **Closed plugins:** a plugin wordpress.org has closed (often for a security problem) is marked, with the date and reason.
 - **The WordPress check** goes amber when updates are waiting or a plugin is closed. It's never red.
 - **Known vulnerabilities** with a Wordfence API key; see [Known vulnerabilities](#known-vulnerabilities).
 - Sites are looked for hourly, and the list is only sent when something changes. Turn it all off with `wordpress_checks`.
+- Not yet: WordPress running in Docker containers on Linux (its files are in the container's volumes).
 
 ## Offline use
 
@@ -1857,7 +1859,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `vuln_skip_os_programs` | `[]` | End-of-life operating systems whose other programs don't alert either |
 | `vuln_third_party` | `true` | Also check the programs on Rollcall's list against the NVD |
 | `vuln_software_extra` | `[]` | More programs to check, as `program name = vendor:product` |
-| `wordpress_checks` | `true` | WordPress sites on IIS servers: versions, updates and closed plugins (see [WordPress sites](#wordpress-sites)) |
+| `wordpress_checks` | `true` | WordPress sites on IIS, Apache and nginx servers: versions, updates and closed plugins (see [WordPress sites](#wordpress-sites)) |
 | `wordfence_api_key` | | A Wordfence Intelligence API key, for WordPress vulnerabilities |
 | `vuln_checks` | true | The **Vulnerabilities** check on devices with an agent (see [Known vulnerabilities](#known-vulnerabilities)) |
 | `vuln_min_score` | 9 | Vulnerabilities scoring this much or more (CVSS, out of 10) go amber; known-exploited ones are always red |
@@ -1871,6 +1873,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `agent_sfc_day` | sunday | The day it runs, in each device's own time |
 | `agent_sfc_hour` | 3 | The hour it starts (0–23) |
 | `agent_sfc_dism` | false | Also run DISM `/ScanHealth` (read only) on the component store |
+| `agent_sfc_ignore` | `LServer_PKConfig.xml`, `tls_branding_config.xml` | File names the system file check flags that don't count, on every device; `*` for any part of a name |
 | `agent_event_alerts` | true | Alert on watched System-log events |
 | `agent_security_alerts` | true | Alert on watched Security-log events |
 | `agent_event_logs` | (none) | Other event logs to bring in, one per line: `Log name\|problems, all or ids\|IDs\|IDs that alert`. Easier to choose in Settings |

@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import logging
+import fnmatch
 import math
 import re
 import secrets
@@ -1021,11 +1022,36 @@ def clean_sfc(raw) -> dict:
     return out
 
 
-def sfc_check(sfc: dict | None) -> dict | None:
+SFC_DEFAULT_IGNORE = ("LServer_PKConfig.xml", "tls_branding_config.xml")
+
+
+def sfc_ignored(name: str, everywhere, here) -> str | None:
+    """Whether a file sfc flagged is on an ignore list: "settings" (every device), "device" (this one), or None.
+    Matched on the file's name, ignoring case; * stands for any part of it."""
+    base = re.split(r"[\\/]", str(name or ""))[-1].lower()
+    for where, lst in (("device", here), ("settings", everywhere)):
+        for pat in lst or []:
+            p = str(pat).strip().lower()
+            if p and (fnmatch.fnmatchcase(base, p) or fnmatch.fnmatchcase(str(name).lower(), p)):
+                return where
+    return None
+
+
+def sfc_check(sfc: dict | None, everywhere=None, here=None) -> dict | None:
     """The "System files" check: amber when the read-only check found files that don't match what Windows
-    expects (or DISM says its repair store is damaged). Never red: nothing is down because of it."""
+    expects (or DISM says its repair store is damaged). Never red: nothing is down because of it.
+    everywhere / here: file names that don't count (Settings, and this device's own list). They're still
+    listed, marked ignored; only the files left over (and the store) make it amber."""
     if not sfc or sfc.get("state") == "never":
         return None
+    files = list(sfc.get("files") or [])
+    ign = [f for f in files if sfc_ignored(f, everywhere, here)]
+    if ign and sfc.get("state") == "violations":
+        left = max(0, (sfc.get("count") or len(files)) - len(ign))
+        sfc = {**sfc, "count": left, "files": [f for f in files if f not in ign]}
+        if not left:
+            sfc["state"] = "ok"
+    note = f"; {len(ign)} ignored file(s) don't match: {', '.join(ign[:3])}{'…' if len(ign) > 3 else ''}" if ign else ""
     when = (sfc.get("finished") or sfc.get("started") or "")[:10]
     dm = sfc.get("dism") or {}
     store = {"repairable": "; component store damaged (repairable)", "not_repairable": "; component store damaged and can't be repaired"}.get(dm.get("state"), "")
@@ -1037,14 +1063,16 @@ def sfc_check(sfc: dict | None) -> dict | None:
     if sfc["state"] == "violations":
         n = sfc.get("count") or len(sfc.get("files") or []) or None
         after = " after a repair" if sfc.get("trigger") == "repair" else ""
-        return _check("sfc", "System files", WARN, f"Integrity violations{after}{f' in {n} file(s)' if n else ''} ({when}){store}. {fix}")
+        return _check("sfc", "System files", WARN, f"Integrity violations{after}{f' in {n} file(s)' if n else ''} ({when}){store}{note}. {fix}")
     if sfc["state"] == "repaired":
         n = sfc.get("count") or len(sfc.get("files") or []) or None
         return _check("sfc", "System files", OK, f"Repaired{f' {n} file(s)' if n else ''} ({when}); restart the device to finish")
     if store:
-        return _check("sfc", "System files", WARN, f"No integrity violations ({when}){store}. {fix}")
+        return _check("sfc", "System files", WARN, f"No integrity violations ({when}){store}{note}. {fix}")
     if sfc["state"] == "failed":
         return _check("sfc", "System files", OK, f"Couldn't run ({when}): {sfc.get('detail') or 'see the details'}")
+    if ign and sfc["state"] == "ok":
+        return _check("sfc", "System files", OK, f"Only ignored files don't match ({when}): {', '.join(ign[:3])}{'…' if len(ign) > 3 else ''}")
     return _check("sfc", "System files", OK, f"No integrity violations ({when})")
 
 
@@ -2146,7 +2174,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         checks.append(proxmox_check(rc["proxmox"], opts))
     if isinstance(rc.get("pbs"), dict):
         checks.append(pbs_check(rc["pbs"]))
-    sc = sfc_check(rc.get("sfc"))  # off for a device in its details, not by Ignore
+    sc = sfc_check(rc.get("sfc"), opts.get("agent_sfc_ignore", SFC_DEFAULT_IGNORE), settings.get("sfc_ignore"))  # turned off in its details, not by Ignore
     if sc:
         checks.append(sc)
 

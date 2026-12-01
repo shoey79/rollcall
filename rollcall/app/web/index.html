@@ -3694,7 +3694,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   }
   if (d.wordpress) {
     flush("wordpress");
-    // WordPress sites the agent found (IIS's sites, read from their files): versions, updates, known vulnerabilities
+    // WordPress sites the agent found (IIS's, Apache's or nginx's sites, read from their files): versions, updates, known vulnerabilities
     const wp = d.wordpress, up = wp.updates || {sites: []}, vmap = wp.vulns || {}, dat = wp.data || {};
     const vbadge = key => { const v = vmap[key]; return v ? ` <span class="vuln${v.some(x => x.exploited) ? " expl" : ""}" title="${esc(v.map(x => x.cve + (x.score ? " " + x.score.toFixed(1) : "") + (x.title ? ": " + x.title : "")).join("\n"))}">${v.length} known vulnerabilit${v.length === 1 ? "y" : "ies"}</span>` : ""; };
     wp.sites.forEach((w, i) => {
@@ -3713,7 +3713,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         + (w.themes.length ? tbl([`Themes (${w.themes.length})`, "Version", ""], w.themes.map(x => row("theme", x))) : ""));
     });
     const errs = Object.entries(dat.errors || {});
-    html += `<p class="hint">Found from IIS's sites and read from their files: <code>wp-config.php</code> and the database are never opened, so every plugin present is listed, switched on or not (one that's switched off can often still be reached from the web). Looked for hourly.
+    html += `<p class="hint">Found from ${wp.linux ? "Apache's and nginx's sites (and folders such as /var/www)" : "IIS's sites"} and read from their files: <code>wp-config.php</code> and the database are never opened, so every plugin present is listed, switched on or not (one that's switched off can often still be reached from the web). Looked for hourly.
       ${wp.offline ? "📴 Offline: updates and vulnerabilities aren't checked." : `Updates from wordpress.org (asked only about the plugin and theme names, daily)${dat.core_latest ? `; the newest WordPress is ${esc(dat.core_latest)}` : ""}.`}
       ${wp.wordfence ? `Known vulnerabilities from Wordfence Intelligence${dat.wf_at ? ` (${(dat.wf_entries || 0).toLocaleString()} entries, updated daily)` : " (downloading)"}; they're also on the Vulnerabilities tab.` : `Set a free Wordfence API key in Settings (Vulnerabilities and software, WordPress) to check for known vulnerabilities too.`}
       ${errs.length ? ` ⚠ Couldn't update: ${errs.map(([k, v]) => `${esc(k)} (${esc(v)})`).join(", ")}.` : ""}</p>`;
@@ -5490,18 +5490,32 @@ function sfcSection(sf, cf, chk, ver) {
   else {
     const dm = sf.dism, DM = {healthy: "No corruption", repairable: "Damaged, repairable", not_repairable: "Damaged, can't be repaired", restored: "Repaired",
       no_source: "Couldn't find the files to repair from", failed: "Couldn't run"};
-    const nf = sf.count ? ` ${sf.count} file${sf.count === 1 ? "" : "s"}` : "";
+    // Files on an ignore list (this device's, or Settings'): still listed, marked, but they don't count
+    const globRe = p => new RegExp("^" + String(p).trim().replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$", "i");
+    const ignBy = f => { const b = String(f).split(/[\\/]/).pop();
+      return (cf.ignore || []).some(p => globRe(p).test(b) || globRe(p).test(f)) ? "device"
+        : (cf.ignore_all || []).some(p => globRe(p).test(b) || globRe(p).test(f)) ? "settings" : null; };
+    const files = sf.files || [], nIgn = sf.state === "violations" ? files.filter(ignBy).length : 0;
+    const left = sf.state === "violations" ? Math.max(0, (sf.count || files.length) - nIgn) : sf.count;
+    const nf = left ? ` ${left} file${left === 1 ? "" : "s"}` : "";
     const res = sf.state === "running" ? (sf.trigger === "repair" ? `Repairing now <small class="muted">(started ${esc(t(sf.started))}; 20 minutes to an hour or more)</small>`
         : `Checking now <small class="muted">(started ${esc(t(sf.started))}; 10 to 30 minutes)</small>`)
       : sf.state === "ok" ? `<span class="okc">✓ No integrity violations</span>`
       : sf.state === "repaired" ? `<span class="okc">✓ Repaired${nf}</span> <small class="muted">restart the device to finish</small>`
-      : sf.state === "violations" ? `<b class="old">Integrity violations${sf.count ? ` in${nf}` : ""}</b>${sf.detail ? ` <small class="muted">(${esc(sf.detail)})</small>` : ""}`
+      : sf.state === "violations" && !left && nIgn ? `<span class="okc">✓ Only ignored files don't match</span>`
+      : sf.state === "violations" ? `<b class="old">Integrity violations${left ? ` in${nf}` : ""}</b>${nIgn ? ` <small class="muted">and ${nIgn} ignored</small>` : ""}${sf.detail ? ` <small class="muted">(${esc(sf.detail)})</small>` : ""}`
       : `<b class="old">Couldn't run</b>${sf.detail ? `: ${esc(sf.detail)}` : ""}`;
     inner += `<div class="kv"><div><span>Result</span>${res}</div>${sf.state !== "running" ? `<div><span>Last run</span>${esc(t(sf.finished || sf.started))}${sf.trigger === "now" ? ` <small class="muted">(Run now)</small>` : sf.trigger === "repair" ? ` <small class="muted">(Repair)</small>` : ""}</div>` : ""}
       ${dm ? `<div><span>Component store (DISM)</span>${dm.state === "healthy" || dm.state === "restored" ? `<span class="okc">${DM[dm.state]}</span>` : `<b class="old">${DM[dm.state]}</b>`}${dm.detail ? `<br><small class="muted">${esc(dm.detail)}</small>` : ""}</div>` : ""}
       <div><span>Runs</span>${cf.on ? `${DAYS[cf.day]}s at ${String(cf.hour).padStart(2, "0")}:00` : "Only when asked"}</div></div>`;
-    if ((sf.files || []).length) inner += `<p style="margin:10px 0 4px"><b>${sf.state === "repaired" ? "Files repaired" : "Files that don't match"}:</b></p><ul class="bklog">${sf.files.map(f => `<li><code>${esc(f)}</code></li>`).join("")}</ul>`;
-    const broken = sf.state === "violations" || (dm && /repairable|no_source/.test(dm.state));
+    const ed = data && data.can_edit, rep = sf.state === "repaired";
+    if (files.length) inner += `<p style="margin:10px 0 4px"><b>${rep ? "Files repaired" : "Files that don't match"}:</b></p><ul class="bklog sfcfiles">${files.map(f => {
+      const by = rep ? null : ignBy(f);
+      return `<li><code>${esc(f)}</code>${by === "settings" ? ` <span class="ignored" title="In Settings (Agents, System files that don't count)">Ignored (Settings)</span>`
+        : by === "device" ? ` <span class="ignored" title="Ignored on this device">Ignored</span>${ed ? ` <button type="button" class="mini" data-sfcunign="${esc(f)}" title="Count this file on this device again">Count again</button>` : ""}`
+        : !rep && ed ? ` <button type="button" class="mini" data-sfcign="${esc(f)}" title="Stop counting this file on this device; it stays listed">Ignore</button>` : ""}</li>`; }).join("")}</ul>`
+      + (nIgn ? `<p class="hint" style="margin-top:2px">Ignored files are still listed but don't turn the device amber or need Repair. Every device's list is in Settings (<b>System files that don't count</b>).</p>` : "");
+    const broken = (sf.state === "violations" && left > 0) || (dm && /repairable|no_source/.test(dm.state));
     if (broken && sf.state !== "running" && !fixPending && data && data.can_edit && canFix)
       inner += `<div class="sfcfix"><button type="button" class="mini primary" data-sfcfix>🛠 Repair</button>
         <span class="muted">Runs <code>DISM /RestoreHealth</code>, then <code>sfc /scannow</code>, in the background. It doesn't restart the device.</span></div>`;
@@ -5516,6 +5530,14 @@ function sfcSection(sf, cf, chk, ver) {
   return sect("System files", inner + `<p class="hint">The check is a read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects. Only <b>Repair</b> changes anything, and only when you press it.</p>`);
 }
 document.getElementById("detBody").addEventListener("click", async e => {
+  const g = e.target.closest("[data-sfcign], [data-sfcunign]");
+  if (g && detMode !== "snmp") {
+    g.disabled = true;
+    const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/sfc", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(g.dataset.sfcign !== undefined ? {ignore: g.dataset.sfcign} : {unignore: g.dataset.sfcunign})});
+    if (!r.ok) { g.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+    return openDetails(detKey, ["security", "System files"]);
+  }
   const b = e.target.closest("[data-sfcsave], [data-sfcrun], [data-sfcfix]"); if (!b || detMode === "snmp") return;
   const fix = b.dataset.sfcfix !== undefined, s = b.closest(".sfcset");
   if (fix && !confirm("Repair this device's system files?\n\nIts agent runs DISM /Online /Cleanup-Image /RestoreHealth (which may download files from Windows Update), then sfc /scannow, as SYSTEM in the background. It takes 20 minutes to an hour or more and replaces damaged Windows files.\n\nRollcall won't restart the device: restart it yourself afterwards to finish the repair.")) return;

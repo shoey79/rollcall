@@ -15,6 +15,9 @@ timer) it reports:
   - security: failed SSH logins, sudo failures, users created or deleted,
     users added to groups
   - updates: pending and security packages, last apt run, reboot required
+  - WordPress sites served by Apache or nginx (and under /var/www): the WordPress
+    version and each plugin's and theme's version, read from their files.
+    wp-config.php and the database are never opened.
   - if turned on in the dashboard: files with passwords left in them. Only where they
     are is sent (file, line, setting name, length), never the passwords themselves.
 
@@ -50,7 +53,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.25"
+AGENT_VERSION = "1.0.26"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1125,6 +1128,12 @@ def build_report(state, conf):
             r["apps_hash"] = apps_hash(apps)
             if state.get("apps_sent") != r["apps_hash"]:  # only when it changed, or Rollcall asked
                 r["apps"] = apps
+    with step("wordpress"):
+        wps = wordpress_sites(state)
+        if wps or state.get("wp_sent"):
+            r["wp_hash"] = wp_hash(wps)
+            if state.get("wp_sent") != r["wp_hash"]:  # only when something changed, or Rollcall asked
+                r["wordpress"] = wps
     with step("password scan"):
         r["secrets"] = secret_report(state)
     if state.get("integrity"):
@@ -1549,6 +1558,164 @@ def secret_scan(state, budget=SECRET_BUDGET, roots=None):
         save_json(SECRETS_PATH, st)
     st["finished"] = not st["stack"]  # this run completed a pass
     return st
+
+
+# -- WordPress (1.0.26) -------------------------------------------------------------------------------------
+# The same as the Windows agent sends for IIS: each install's WordPress version, and each plugin's and theme's
+# name and version from the header at the top of its main file. Only those files are read; wp-config.php (the
+# database password) and the database are never opened, so which plugins are switched on isn't known.
+WP_SKIP = re.compile(r"^(wp-admin|wp-includes|wp-content|cgi-bin|\.)")
+WP_CONFIGS = ("/etc/apache2/sites-enabled/*", "/etc/apache2/conf-enabled/*.conf", "/etc/apache2/apache2.conf",
+              "/etc/httpd/conf/httpd.conf", "/etc/httpd/conf.d/*.conf", "/etc/nginx/nginx.conf",
+              "/etc/nginx/sites-enabled/*", "/etc/nginx/conf.d/*.conf")
+WP_FOLDERS = ("/var/www", "/srv/www", "/usr/share/nginx/html")
+
+
+def read_head(path, size=8192):
+    """The start of a file (where WordPress keeps plugin and theme headers), without reading the rest."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(size).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def wp_header(text, field):
+    m = re.search(r"(?mi)^[ \t/*#@]*" + re.escape(field) + r":[ \t]*(.+?)[ \t]*(\*/)?\r?$", text)
+    return m.group(1).strip()[:120] if m else ""
+
+
+def _subdirs(path, limit):
+    try:
+        with os.scandir(path) as it:
+            return sorted(e.name for e in it if e.is_dir(follow_symlinks=False))[:limit]
+    except OSError:
+        return []
+
+
+def _php_files(path, limit=40):
+    try:
+        with os.scandir(path) as it:
+            return sorted(e.name for e in it if e.name.endswith(".php") and e.is_file(follow_symlinks=False))[:limit]
+    except OSError:
+        return []
+
+
+def wordpress_install(d):
+    """One install, read from its files, or None if it isn't one."""
+    m = re.search(r"\$wp_version\s*=\s*'([^']+)'", read_head(os.path.join(d, "wp-includes", "version.php"), 16384))
+    if not m:
+        return None
+    content = os.path.join(d, "wp-content")
+    plugins, pdir = [], os.path.join(content, "plugins")
+    for sub in _subdirs(pdir, 300):
+        for f in _php_files(os.path.join(pdir, sub)):
+            h = read_head(os.path.join(pdir, sub, f))
+            name = wp_header(h, "Plugin Name")
+            if name:
+                plugins.append({"slug": sub, "name": name, "version": wp_header(h, "Version")})
+                break
+    for f in _php_files(pdir):
+        h = read_head(os.path.join(pdir, f))
+        if wp_header(h, "Plugin Name"):
+            plugins.append({"slug": f[:-4], "name": wp_header(h, "Plugin Name"), "version": wp_header(h, "Version")})
+    mdir = os.path.join(content, "mu-plugins")
+    for f in _php_files(mdir):
+        h = read_head(os.path.join(mdir, f))
+        if wp_header(h, "Plugin Name"):
+            plugins.append({"slug": f[:-4], "name": wp_header(h, "Plugin Name"), "version": wp_header(h, "Version"), "mu": True})
+    themes, tdir = [], os.path.join(content, "themes")
+    for sub in _subdirs(tdir, 100):
+        h = read_head(os.path.join(tdir, sub, "style.css"))
+        name = wp_header(h, "Theme Name")
+        if name:
+            t = {"slug": sub, "name": name, "version": wp_header(h, "Version")}
+            if wp_header(h, "Template"):
+                t["parent"] = wp_header(h, "Template")
+            themes.append(t)
+    return {"dir": d, "version": m.group(1)[:30], "plugins": plugins, "themes": themes}
+
+
+def _strip_conf(text):
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def web_roots(configs=WP_CONFIGS, folders=WP_FOLDERS):
+    """The folders Apache and nginx serve, each with the site's name and the web address it's at:
+    [(site, url path, folder)]; a site without a name has "". Then the usual web folders, for sites the configs
+    don't name, with no url path (None): there the folder's name stands in for the site's."""
+    out = []
+    files = []
+    for pat in configs:
+        files += sorted(glob.glob(pat))
+    for f in files:
+        if not os.path.isfile(f):
+            continue
+        text = _strip_conf(read_head(f, 262144))
+        if "/nginx/" in f:
+            # Each server { } block: its first server_name, its root, and any location's alias
+            for block in re.split(r"(?m)^\s*server\s*\{", text)[1:]:
+                names = re.search(r"(?m)^\s*server_name\s+([^;]+);", block)
+                site = next((n for n in (names.group(1).split() if names else []) if n not in ("_", "localhost") and not n.startswith("~")), "")
+                root = re.search(r"(?m)^\s*root\s+([^;\s]+)\s*;", block)
+                if root:
+                    out.append((site, "/", root.group(1).strip("'\"")))
+                for loc, alias in re.findall(r"location\s+(?:\^~\s+)?(/[^\s{]*)\s*\{[^}]*?\balias\s+([^;\s]+)\s*;", block):
+                    out.append((site, loc.rstrip("/") or "/", alias.strip("'\"")))
+        else:
+            parts = re.split(r"(?im)^\s*<VirtualHost\b", text)
+            for i, block in enumerate(parts):
+                name = re.search(r"(?im)^\s*ServerName\s+(\S+)", block)
+                site = re.sub(r":\d+$", "", name.group(1)) if name else ""
+                for root in re.findall(r"(?im)^\s*DocumentRoot\s+(\"[^\"]+\"|\S+)", block):
+                    out.append((site, "/", root.strip("'\"")))
+                for url, path in re.findall(r"(?im)^\s*Alias\s+(\S+)\s+(\"[^\"]+\"|\S+)", block):
+                    out.append((site, url.rstrip("/") or "/", path.strip("'\"")))
+    for d in folders:
+        if os.path.isdir(d):
+            out.append(("", None, d))
+    return out
+
+
+def wordpress_sites(state, now=None, roots=None):
+    """WordPress installs in the folders Apache and nginx serve (and the usual web folders), each folder and up to
+    two levels below it. Looked for hourly; in between the last result is reused."""
+    now = now or time.time()
+    if roots is None and state.get("wp_cache") is not None and 0 <= now - state.get("wp_at", 0) < 3600:
+        return state["wp_cache"]
+    found, seen = [], set()
+    for site, url, root in web_roots() if roots is None else roots:
+        root = root.rstrip("/") or "/"
+        if root == "/" or not os.path.isdir(root):
+            continue
+        dirs = [root]
+        level1 = [n for n in _subdirs(root, 200) if not WP_SKIP.match(n)]
+        dirs += [os.path.join(root, n) for n in level1]
+        for n in level1:
+            dirs += [os.path.join(root, n, m) for m in _subdirs(os.path.join(root, n), 50) if not WP_SKIP.match(m)]
+        for d in dirs:
+            if len(found) >= 50:
+                break
+            real = os.path.realpath(d)
+            if real in seen or not os.path.isfile(os.path.join(d, "wp-includes", "version.php")):
+                continue
+            seen.add(real)
+            wp = wordpress_install(d)
+            if wp:
+                sub = d[len(root):].strip("/")
+                if url is None:  # found under /var/www and the like: the folder's own name stands in for the site
+                    wp["site"] = sub.split("/")[0] if sub else os.path.basename(root)
+                    wp["path"] = "/" + "/".join(sub.split("/")[1:])
+                else:            # a site Apache or nginx serves (no name: this server's)
+                    wp["site"] = site or socket.gethostname()
+                    wp["path"] = (url.rstrip("/") + "/" + sub).rstrip("/") or "/"
+                found.append(wp)
+    state["wp_at"], state["wp_cache"] = now, found
+    return found
+
+
+def wp_hash(sites):
+    return hashlib.sha256(json.dumps(sites, separators=(",", ":"), sort_keys=True).encode()).hexdigest()[:32]
 
 
 def secret_report(state):
@@ -1998,6 +2165,10 @@ def agent_run(conf, report_only=False):
         state["apps_sent"] = report["apps_hash"]
     if (body or {}).get("send_apps"):
         state["apps_sent"] = None  # Rollcall hasn't got this list: send it next time
+    if "wordpress" in report:
+        state["wp_sent"] = report["wp_hash"]
+    if (body or {}).get("send_wordpress"):
+        state["wp_sent"] = None
     sec = report.get("secrets") or {}
     if "findings" in sec:
         state["secrets_sent"] = sec["hash"]
