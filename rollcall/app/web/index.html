@@ -485,6 +485,12 @@ body.home-on .wrap,body.home-on #sortMobile{display:none!important}
 .panel h2 small{text-transform:none;letter-spacing:0;font-weight:500}
 .alert{display:grid;grid-template-columns:auto 1fr auto auto;gap:4px 12px;align-items:center;width:100%;padding:10px 14px;border:none;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--text);text-align:left;font-size:13px}
 .alert:last-child{border-bottom:none}
+.alertmore{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;width:100%;padding:5px 14px 7px 36px;border:none;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--accent);font-size:12.5px;text-align:left;cursor:pointer}
+.alertmore small{color:var(--muted)}
+.alertmore:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.alertgrp>.alert,.alertgrp>.alertwrap>.alert{border-bottom:none}
+.alertsub{margin-left:22px;border-left:2px solid var(--line);border-bottom:1px solid var(--line)}
+.alertsub .alert:last-child{border-bottom:none}
 .alert:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
 .alert .what{min-width:0}
 .alert .what b{font-weight:650}
@@ -1645,14 +1651,28 @@ function alerts() {
         since: h.last_change});
       if (h.status === "red") continue;  // its checks are down with it
     }
+    // Its agent has stopped reporting (#21): what the agent's checks say is from its last report, and a check that
+    // fails meanwhile is most likely the same trouble, so they're listed under that alert rather than beside it
+    const quiet = h.services.find(s => s.agent && s.key === "agent_agent" && s.status === "red" && /^No report/.test(s.detail || ""));
+    const last = h.agent && h.agent.last_seen ? ago(h.agent.last_seen, data.now) : "";
     for (const s of h.services) {
       if (s.status !== "red" && s.status !== "amber") continue;
-      out.push({h, sev: s.status === "red" ? 1 : 3, dot: s.status === "red" ? "degraded" : "amber", check: s,
-        title: s.label, detail: s.detail || (s.agent ? "" : `${s.target}: ${SVC_LABEL[s.status]}`), since: s.last_change});
+      const lead = quiet && s === quiet, under = !!quiet && !lead;
+      out.push({h, sev: s.status === "red" ? 1 : 3, dot: s.status === "red" ? "degraded" : "amber", check: s, lead, under,
+        title: s.label, detail: (s.detail || (s.agent ? "" : `${s.target}: ${SVC_LABEL[s.status]}`)) + (under && s.agent ? ` (from the last report${last ? ", " + last : ""})` : ""),
+        since: s.last_change});
     }
   }
   return out.sort((a, b) => a.sev - b.sev || (b.since || 0) - (a.since || 0) || collator.compare(a.h.name, b.h.name));
 }
+// The Alerts list one row per device (#21, thanks to Tom): its worst alert, then "+N more" to open the rest.
+// The order is the list's own (worst device first); within a device, an alert the rest are folded under comes first.
+function alertGroups(list) {
+  const by = new Map();
+  list.forEach((a, i) => { if (!by.has(a.h.key)) by.set(a.h.key, []); by.get(a.h.key).push(i); });
+  return [...by.values()].map(ix => ix.sort((x, y) => (list[y].lead ? 1 : 0) - (list[x].lead ? 1 : 0) || list[x].sev - list[y].sev || x - y));
+}
+const alertOpen = new Set();
 // ---- Hints for errors: the built-in table (hints.py), and Claude on request when an admin has turned it on ----
 const hintOpen = new Set(), hintAns = new Map();
 const HINT_NEVER = ["security", "secrets", "domain", "integrity", "vulns", "aduser"];
@@ -1773,8 +1793,8 @@ function renderHome() {
     ${dbTile(tile)}
     ${withAgent.length ? tile(agentBad ? "warm" : "", agentBad ? "amber" : "green", "Agents", withAgent.length - agentBad + "/" + withAgent.length, agentBad ? `${agentBad} not reporting properly` : "all reporting", agentBad ? "q:agentbad" : "q:agents") : ""}
   </div>`;
-  html += `<div class="panel"><h2>Alerts${list.length ? ` (${list.length})` : ""}<small>${list.length ? "Click one to see the details" : ""}</small></h2>` +
-    (list.length ? list.map((a, i) => {
+  const groups = alertGroups(list);
+  const row = (a, i) => {
       const jump = a.check && a.check.agent && a.h.agent;
       const target = a.check && a.check.kind === "snmp" ? "Details" : a.check && a.check.kind === "syslog" ? "Logs" : jump ? (JUMP[checkKey(a.check)] ? "Details: " + (TAB_LABEL[JUMP[checkKey(a.check)][0]] || (JUMP[checkKey(a.check)][0] || "").replace(/^./, c => c.toUpperCase())) : "Details") : "Show in list";
       const ack = ackFor(a), hk = a.check && hintable(a.h, a.check) ? hintId(a.h.key, a.check.key) : "";
@@ -1784,6 +1804,15 @@ function renderHome() {
         <span class="what"><b>${esc(a.h.name)}</b>${a.h.no_alerts ? ` <span title="Never alerts: notifications are off for this device">🔕</span>` : ""} <span class="chk">· ${esc(a.title)}</span><small>${esc(a.detail)}</small></span>
         <span class="when" title="${a.since ? esc(new Date(a.since * 1000).toLocaleString()) : ""}">${a.since ? ago(a.since, now).replace(" ago", "") : ""}</span>
         <span class="go">${target} ›</span></button>${hk ? `<button type="button" class="mini hintmini" data-hintbtn="${esc(hk)}" aria-expanded="${hintOpen.has(hk)}" title="What this usually means">💡</button>` : ""}${ack ? `<button type="button" class="ackmini edit-only" ${ack.sys ? `data-sysack="${esc(a.h.key)}"` : `data-ackalert="${i}"`} title="${esc(ack.tip)}">Acknowledge</button>` : ""}${wrap ? `</div>` : ""}${hk && hintOpen.has(hk) ? `<div class="hintpanel">${hintHtml(a.h, a.check)}</div>` : ""}`;
+  };
+  html += `<div class="panel"><h2>Alerts${list.length ? ` (${list.length})` : ""}<small>${list.length ? (groups.length < list.length ? `on ${groups.length} device${groups.length === 1 ? "" : "s"} · ` : "") + "Click one to see the details" : ""}</small></h2>` +
+    (list.length ? groups.map(ix => {
+      const [first, ...rest] = ix, open = alertOpen.has(list[first].h.key);
+      if (!rest.length) return row(list[first], first);
+      const names = rest.map(i => list[i].title), why = list[first].lead ? " · folded under this: its agent isn't reporting" : "";
+      return `<div class="alertgrp${open ? " open" : ""}">${row(list[first], first)}<button type="button" class="alertmore" data-alertmore="${esc(list[first].h.key)}" aria-expanded="${open}">`
+        + `${open ? "▾ Hide" : "▸"} ${rest.length} more${open ? "" : `: ${esc(names.slice(0, 3).join(", "))}${names.length > 3 ? "…" : ""}`}<small>${why}</small></button>`
+        + (open ? `<div class="alertsub">${rest.map(i => row(list[i], i)).join("")}</div>` : "") + `</div>`;
     }).join("") : `<div class="allok"><b>✓ All clear</b>All ${hosts.length} devices and their checks are OK.</div>`) + ackedList() + `</div>`;
   const gs = GLANCE_SORT[glanceSort] ? glanceSort : "status";
   const groupOpts = Object.fromEntries(Object.entries(GLANCE_GROUP).filter(([k]) => k !== "tab" || views.length));
@@ -1865,6 +1894,8 @@ document.getElementById("home").addEventListener("change", e => {
   renderHome();
 });
 document.getElementById("home").addEventListener("click", e => {
+  const m = e.target.closest("[data-alertmore]");
+  if (m) { const k = m.dataset.alertmore; alertOpen.has(k) ? alertOpen.delete(k) : alertOpen.add(k); renderHome(); return; }
   const t = e.target.closest("[data-gtoggle]"); if (!t) return;
   const k = t.dataset.gtoggle; glanceShut.has(k) ? glanceShut.delete(k) : glanceShut.add(k);
   try { localStorage.setItem("pm_glance_shut", JSON.stringify([...glanceShut])); } catch (err) {}
