@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.110.0 - 2026-12-01
+
+- **System files: files that don't count.** Some files fail the system file check every week and never repair, so the alert came back every week too, like a smoke alarm with a low battery. Now there's a list of file names that don't count: for every device in Settings (**Agents → System files that don't count**, `*` for any part of a name), or for one device with **Ignore** next to the file in its **System files** section (**Count again** undoes it). Ignored files are still listed, marked **Ignored**, but a check that only found those is OK and doesn't offer **Repair**. `LServer_PKConfig.xml` and `tls_branding_config.xml`, two well-known examples on Windows Server, are on the list out of the box. A damaged component store still counts.
+
+- **WordPress on Linux.** The Linux agent now finds WordPress sites too, so they get the same **WordPress** tab, update checks and Wordfence vulnerability checks as sites on IIS. It finds them from Apache's and nginx's site configs (named by `ServerName` or `server_name`, with `Alias` folders), and under `/var/www`, `/srv/www` and `/usr/share/nginx/html`, up to two folders down. As on Windows, it only reads `version.php` and the plugin and theme headers; `wp-config.php` and the database are never opened. Sites in Docker containers aren't found yet. Needs Linux agent 1.0.26, which updates itself.
+
 ## 1.109.0 - 2026-11-30
 
 - **System files: Repair.** When the weekly check finds files that don't match, or DISM finds the component store damaged, the device's **System files** section now has a **Repair** button, so you no longer have to log on to the device just to type two commands you already know. After you confirm, the agent runs `DISM /RestoreHealth`, then `sfc /scannow`, in the background, and the section follows it through: asked, repairing, then repaired (and which files) or what it couldn't fix. It doesn't restart the device; you do that, when it suits you. The check itself is still read only, and nothing is repaired unless someone presses the button (editors and admins; the add-on log says who). Needs Windows agent 1.0.68, which updates itself.
