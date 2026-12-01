@@ -1,5 +1,6 @@
-"""Alerts, one row per device (#21, Tom's request): a device's worst alert, then "+N more"; and when its agent has
-stopped reporting, the rest folded under that alert, with what's from the agent's last report marked as such.
+"""Alerts, one row per device (#21, Tom's request): a device with several is a heading with how many, opening to
+all of them alike; when its agent has stopped reporting, that comes first and what's from its last report is
+marked as such.
 The add-on's own dashboard, with three made-up devices put into its data."""
 import sys
 from pathlib import Path
@@ -42,24 +43,26 @@ def test_alerts_grouped_by_device(tmp_path):
             pg.evaluate("() => { window.load = () => {}; }")
             pg.evaluate(INJECT)
             panel = "#home .panel:has(h2:has-text('Alerts'))"
-            heads = pg.eval_on_selector_all(f"{panel} .alert .what b", "els => els.map(e => e.textContent)")
+            heads = pg.eval_on_selector_all(f"{panel} .alert .what > b", "els => els.map(e => e.textContent)")
             assert heads == ["SRV01", "DC01", "PC01"]                                   # one row each, worst first
-            first = pg.inner_text(f"{panel} .alert >> nth=0")
-            assert "Agent" in first and "No report" in first                              # the alert the rest are under
-            more = pg.inner_text(f"{panel} [data-alertmore] >> nth=0")
-            assert "3 more" in more and "Remote Desktop" in more and "agent isn't reporting" in more
+            head = pg.inner_text(f"{panel} [data-alertmore] >> nth=0")
+            assert "SRV01" in head and "4" in head and "Agent: No report for 53m" in head and "out of date" in head    # a heading: no alert is picked out
             assert "on 3 devices" in pg.inner_text(f"{panel} h2") and "(7)" in pg.inner_text(f"{panel} h2")
+            assert pg.locator(f"{panel} .alertsub").count() == 0
             pg.click(f"{panel} [data-alertmore] >> nth=0")
+            subs = pg.eval_on_selector_all(f"{panel} .alertsub .alert .what > b", "els => els.map(e => e.textContent)")
+            assert subs == ["Agent", "Remote Desktop", "Updates", "Disk space"]          # all four alike, the agent first
             sub = pg.inner_text(f"{panel} .alertsub")
-            assert "Reboot pending (Windows Update) (from the last report, 53m ago)" in sub
-            assert "10.0.1.10:3389: down" in sub and "(from the last report" not in sub.split("Updates")[0]  # a port check isn't from a report
-            # Clicking a folded alert still opens it (its index in the full list)
-            assert pg.evaluate("() => homeAlerts.length") == 7
+            assert "No report for 53m" in sub and "Reboot pending (Windows Update) (from the last report, 53m ago)" in sub
+            assert "10.0.1.10:3389: down" in sub and "SRV01" not in sub                  # no name repeated under its heading
+            assert pg.evaluate("() => homeAlerts.length") == 7                            # each still opens its own details
             pg.click(f"{panel} [data-alertmore] >> nth=0")
             assert pg.locator(f"{panel} .alertsub").count() == 0
-            # DC01: two amber alerts, neither folded under the other: just "+1 more"
-            assert "1 more: SYSVOL" in pg.inner_text(f"{panel} [data-alertmore] >> nth=1")
-            assert "agent isn't reporting" not in pg.inner_text(f"{panel} [data-alertmore] >> nth=1")
+            # DC01: two alerts, neither stale: the heading lists them
+            dc = pg.inner_text(f"{panel} [data-alertmore] >> nth=1")
+            assert "DC01" in dc and "2" in dc and "Time · SYSVOL" in dc
+            # PC01: one alert, its own row as before
+            assert "PC01 · Disk space" in pg.inner_text(f"{panel} .alert >> nth=2").replace("\n", " ")
             assert not errs, errs
             b.close()
     finally:
