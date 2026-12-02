@@ -66,6 +66,14 @@ Remove each line once it's released.
   System Board Pwr Consumption in watts), PSUs (status, rated watts, input volts), fans (RPM, status), voltages,
   physical/virtual disks and controller, memory, batteries. History charts, and alerts when a reading passes its own
   threshold. No new credentials: the SNMP already set up. Leave on the list until asked.
+- Pair an iDRAC with its server (owner asked 2 Dec; goes with the iDRAC sensors item). Matched automatically by
+  service tag: the iDRAC's systemServiceTag over SNMP (1.3.6.1.4.1.674.10892.5.1.3.2.0) against the BIOS serial the
+  agent sends (part of the hardware specs item), with a manual "Management controller" choice in the server's settings
+  as a fallback. Not the same as "Upstream device" (network path). The pair shows as one: the iDRAC under the server
+  on the Overview, its health, temperatures, power and fans in the server's details (Hardware), and its web page
+  linked. Server not answering but its iDRAC says powered off: say "Powered off (iDRAC)" instead of Not responding;
+  powered on but not answering: say so (hung or network). The iDRAC's own alerts group under the server. Leave on
+  the list until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
