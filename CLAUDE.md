@@ -60,6 +60,12 @@ Remove each line once it's released.
   Windows from Win32_Processor/Win32_PhysicalMemory/MSFT_PhysicalDisk/Win32_BIOS; Linux from /proc/cpuinfo, dmidecode
   (when present) and lsblk. Daily and only when it changes, like apps; shown in a Hardware section of the details.
   Leave on the list until asked.
+- iDRAC 7+ sensors over SNMP (owner asked 2 Dec; most of his are iDRAC 7 or later, so no IPMI for iDRAC 6): today
+  snmp.py only reads globalSystemStatus/storage/power state. Read IDRAC-MIB-SMIv2 (1.3.6.1.4.1.674.10892.5) tables:
+  temperature probes (inlet/exhaust/CPU, tenths of a degree, with thresholds), power consumption (amperage probe table,
+  System Board Pwr Consumption in watts), PSUs (status, rated watts, input volts), fans (RPM, status), voltages,
+  physical/virtual disks and controller, memory, batteries. History charts, and alerts when a reading passes its own
+  threshold. No new credentials: the SNMP already set up. Leave on the list until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
