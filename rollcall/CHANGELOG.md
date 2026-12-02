@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.110.3 - 2026-12-02
+
+- **WordPress: acknowledging no longer hides updates that come out afterwards.** Acknowledge the WordPress check (say, for a plugin closed on wordpress.org, which updating can't fix) and new updates arriving later stayed quiet, because the check was only amber again and an acknowledgement lasts until things get *worse*. A very relaxed definition of "worse". It now remembers exactly what it was acknowledged for, as the Vulnerabilities check does: another update, a newer version of one already waiting, or another closed plugin alerts again. Updating things only ever makes it quieter. An acknowledgement made before this goes once, so make it again.
+
 ## 1.110.2 - 2026-12-01
 
 - **Alerts: a device with several is now a heading.** Instead of one alert in charge with **+N more** underneath, a device with more than one alert shows its name and how many (**SRV01 4**), and opens to list them all alike. If its agent has stopped reporting, the heading says so and that alert comes first, with the rest marked as from the last report. A device with a single alert is one row, as before. ([#21](https://github.com/shoey79/rollcall/issues/21))
