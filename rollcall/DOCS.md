@@ -904,6 +904,7 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 
 - **Something that happened** (alert-worthy events, security alerts, passwords found in files, changes to the agent's files, and additions to privileged groups such as Domain Admins): everything up to now is acknowledged, so it's green again straight away instead of after 24 hours. Anything new turns it amber again. Security events and failed-logon bursts don't time out at all: they stay until someone acknowledges them.
 - **Something that's still the case** (a pending reboot, a stopped app pool, a backup that hasn't run, a disk filling up, an SNMP warning): it counts as OK while it stays as it is or better. If it gets worse (amber to red) it alerts again, and if it clears and later comes back it alerts again too.
+- **A list of things** (Vulnerabilities, and WordPress's updates and closed plugins): it remembers exactly what was acknowledged. Something new, such as another update or a newer version of one already waiting, alerts again even though the check is no worse. Fixing some of them only makes it quieter.
 - **Not responding**, or a service check that fails (a port or web page): nothing to acknowledge. Pause the device instead.
 - **Defender:** a threat is cleared on the device itself; the next agent report then clears the alert. There's no Acknowledge for it.
 

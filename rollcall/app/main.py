@@ -4319,7 +4319,8 @@ class Monitor:
             return {"key": "wordpress", "label": "WordPress", "level": agentlib.OK,
                     "detail": f"{len(sites)} site{'s' if len(sites) != 1 else ''}; checking wordpress.org for updates"}
         level, detail = wplib.check(sites, upd)
-        return {"key": "wordpress", "label": "WordPress", "detail": detail, "level": agentlib.WARN if level == "warn" else agentlib.OK}
+        return {"key": "wordpress", "label": "WordPress", "detail": detail, "level": agentlib.WARN if level == "warn" else agentlib.OK,
+                "ids": wplib.issue_ids(sites, upd)}
 
     def wordpress_view(self, h: Host) -> dict | None:
         """For the WordPress tab."""
@@ -5583,6 +5584,8 @@ class Monitor:
                 # everything the check counts: Windows or Linux, other programs and WordPress (it was only the
                 # operating system's, so acknowledging a program's vulnerability never stuck)
                 acks[check]["ids"] = sorted({f["cve"] for f in (self.vuln_findings(h) or []) + self.extra_findings(h)})
+            elif check == "wordpress":  # a new update or closed plugin alerts again, though it's still just amber
+                acks[check]["ids"] = list((self.wordpress_check(h) or {}).get("ids") or [])
         self._save_agent_settings()
         log.info("%s: %s %s%s", h.name, "un-acknowledged" if undo else "acknowledged", check, f" by {who}" if who else "")
         await self.reevaluate(h)
@@ -6036,10 +6039,13 @@ class Monitor:
             # Acknowledged (Overview or details): OK while it stays as it is or better. Worse, or cleared,
             # and the acknowledgement goes, so it alerts again (now, or when it comes back).
             ack = (self.agent_settings["hosts"].get(h.key) or {}).get("check_acks", {}).get(c["key"])
-            if ack and c["key"] == "vulns" and "ids" in ack and set(c.get("ids") or []) - set(ack["ids"]):
-                ack = None  # a new vulnerability since it was acknowledged: it alerts again
+            # A check that lists what it's about (vulnerabilities; WordPress's updates and closed plugins): something
+            # new since it was acknowledged and it alerts again, though it's no worse (#WordPress ack, 2 Dec). A
+            # WordPress acknowledgement from before it remembered them goes too, so it's made again knowing them.
+            if ack and c.get("ids") is not None and (set(c["ids"]) - set(ack.get("ids") or []) if "ids" in ack else c["key"] == "wordpress"):
+                ack = None
                 if not restoring:
-                    self.agent_settings["hosts"][h.key]["check_acks"].pop("vulns", None)
+                    self.agent_settings["hosts"][h.key]["check_acks"].pop(c["key"], None)
                     self._save_agent_settings()
             sv.acked = False
             if ack:

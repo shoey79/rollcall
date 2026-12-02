@@ -186,3 +186,55 @@ def test_monitor_stores_checks_and_shows(tmp_path, monkeypatch):
     assert vc["level"] == main.agentlib.WARN and "CVE-2026-2222" in vc["ids"]
     m.opts["wordpress_checks"] = False
     assert m.wordpress_check(h) is None and m.extra_findings(h) == []
+
+
+def test_acknowledged_wordpress_alerts_again_on_something_new(tmp_path, monkeypatch):
+    """Acknowledged because of a plugin closed on wordpress.org (that can't be fixed by updating); then new updates
+    came out and the check stayed acknowledged, because it was only amber again (owner reported, 2 Dec). It remembers
+    what it was acknowledged for now: a new update, or a newer version of one, alerts again."""
+    monkeypatch.setattr(main, "SOFTWARE_DIR", tmp_path / "software")
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "web", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
+    h = m.hosts["web"]
+    from types import SimpleNamespace
+    h.agent_id, h.agent_seen = "a1", time.time()
+    h.agent_report = {"hostname": "SRV01", "os_family": "windows", "os": "Microsoft Windows Server 2022 Standard", "checks": {}}
+    m.agents = SimpleNamespace(agents={"a1": {"id": "a1", "host_key": "web", "os_family": "windows", "agent_version": "1.0.68"}}, pending={})
+    up_to_date = json.loads(json.dumps(SITES))
+    up_to_date[0]["version"] = up_to_date[1]["version"] = "6.7.1"
+    for site in up_to_date:
+        for x in site.get("plugins", []):
+            if x["slug"] == "woocommerce":
+                x["version"] = "9.4.2"
+    m._store_wordpress({"id": "a1", "hostname": "SRV01"}, up_to_date, "h1", time.time())
+    asyncio.run(m.wpdata.refresh(FakeSession(wp_answers()), time.time(), wp.wanted(SITES), ""))
+    c = m.wordpress_check(h)
+    assert c["level"] == main.agentlib.WARN and c["detail"] == "1 plugin closed on wordpress.org" and len(c["ids"]) == 1
+
+    def wp_sv():
+        asyncio.run(m.reevaluate(h))
+        return next(s for s in h.agent_checks if s.key == "agent_wordpress")
+    assert wp_sv().status == main.AMBER
+    asyncio.run(m.acknowledge_check(h, "wordpress", "admin"))
+    sv = wp_sv()
+    assert sv.status == main.GREEN and sv.acked
+    assert wp_sv().acked                                                     # still the same: stays acknowledged
+    # A new version of WooCommerce comes out: amber again, and the acknowledgement goes
+    m.wpdata.info["plugin:woocommerce"]["latest"] = "9.5.0"
+    sv = wp_sv()
+    assert sv.status == main.AMBER and not sv.acked and "waiting" in sv.detail
+    assert "wordpress" not in (m.agent_settings["hosts"]["web"].get("check_acks") or {})
+    # Acknowledged again with both: then a newer version still of the same plugin alerts again too
+    asyncio.run(m.acknowledge_check(h, "wordpress", "admin"))
+    assert wp_sv().acked
+    m.wpdata.info["plugin:woocommerce"]["latest"] = "9.5.1"
+    assert wp_sv().status == main.AMBER
+    # Fewer (updated it): stays acknowledged
+    asyncio.run(m.acknowledge_check(h, "wordpress", "admin"))
+    for site in m.wordpress("a1")["sites"]:
+        for x in site.get("plugins", []):
+            if x["slug"] == "woocommerce":
+                x["version"] = "9.5.1"
+    assert wp_sv().acked
+    # An acknowledgement made before it remembered what it covered goes, so it's made again knowing
+    m.agent_settings["hosts"]["web"]["check_acks"]["wordpress"].pop("ids")
+    assert wp_sv().status == main.AMBER

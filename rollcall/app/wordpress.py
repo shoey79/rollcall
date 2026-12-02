@@ -399,6 +399,23 @@ def wanted(installs: list[dict]) -> set:
     return out
 
 
+def issue_ids(installs: list[dict], upd: dict) -> list[str]:
+    """What the check is amber about, one id per thing: each update waiting (with the version it's waiting for) and
+    each closed plugin, per install. Acknowledging remembers these, so a new one (another update, or a newer version
+    of one already waiting) alerts again; only the ones seen when it was acknowledged stay quiet."""
+    out = []
+    for w, s in zip(installs, upd.get("sites") or []):
+        where = str(w.get("dir") or w.get("site") or "")
+        if s.get("core"):
+            out.append(f"{where}|core|{s['core']}")
+        for k, e in (s.get("items") or {}).items():
+            if e.get("latest"):
+                out.append(f"{where}|{k}|{e['latest']}")
+            if e.get("closed"):
+                out.append(f"{where}|{k}|closed")
+    return sorted(set(out))
+
+
 def check(installs: list[dict], upd: dict, now: float | None = None) -> tuple[str, str]:
     """("ok"|"warn", detail) for the WordPress check: amber for updates waiting or a plugin closed on wordpress.org."""
     n = len(installs)
