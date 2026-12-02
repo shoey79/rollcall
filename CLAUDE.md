@@ -44,7 +44,8 @@ Remove each line once it's released.
 - Extra services to watch: pick from a list (owner asked 2 Dec). Settings' `agent_watch_services` gets a searchable list
   of the services the agents have seen (name, display name, Windows/Linux, how many devices have it), ticked to add,
   plus the manual box as now. Agents would send their full service list (Windows from the Win32_Service list each run
-  already reads; Linux from systemctl list-unit-files), only when it changes, like installed apps. Leave on the list
+  already reads; Linux from systemctl list-unit-files), only when it changes, like installed apps. Per server too
+  (owner wants it): a device's own service list lets you watch a service on just that device. Leave on the list
   until asked.
 ## Built, waiting for release
 
