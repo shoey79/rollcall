@@ -47,6 +47,19 @@ Remove each line once it's released.
   already reads; Linux from systemctl list-unit-files), only when it changes, like installed apps. Per server too
   (owner wants it): a device's own service list lets you watch a service on just that device. Leave on the list
   until asked.
+- Ignores and exceptions report (owner asked 2 Dec): one page (printable, CSV) listing everything switched off or
+  ignored, per device and add-on wide, so nothing stays ignored by accident: acknowledged alerts, ignored checks
+  (agent_ignore and per device), devices with notifications off or in maintenance, checks turned off in a device's
+  details, password scan ignored folders/findings, System files that don't count, hidden log rules, with who and when
+  where Rollcall knows it, and how long each has been in place. Leave on the list until asked.
+- Make and model shown in Details (owner noticed 2 Dec): agents already send hw_vendor/hw_model, but it only shows if
+  the device's "Line under the name" is set to Make and model. Show it in the device's details whatever that setting
+  is. Leave on the list until asked.
+- Hardware specs from the agents (owner asked 2 Dec): CPU model, cores/threads, memory modules (size, type such as
+  DDR4, speed, slots used of total), disks (model, size, SSD or HDD), BIOS/firmware version and date, serial number.
+  Windows from Win32_Processor/Win32_PhysicalMemory/MSFT_PhysicalDisk/Win32_BIOS; Linux from /proc/cpuinfo, dmidecode
+  (when present) and lsblk. Daily and only when it changes, like apps; shown in a Hardware section of the details.
+  Leave on the list until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
