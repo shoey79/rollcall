@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **iDRAC 7 and later: sensors and storage over SNMP.** Rollcall used to ask an iDRAC how the server was and accept "non-critical" as a complete answer. Now it reads the details, over the SNMP you already have (no password): power draw in watts, inlet, exhaust and CPU temperatures with the iDRAC's own warning and critical levels, fans, power supplies, the RAID controller with each virtual and physical disk, and memory. Each part alerts on its own, by name (**Drive Physical Disk 0:1:2: Critical**, **Temperature Inlet Temp: 39.5°C**), and can be acknowledged or ignored on its own. Power draw and temperatures have graphs. Read every 5 minutes.
+
 - **Hardware specs.** Each device's details now have a **Hardware** section: processors (model, cores, threads), memory (total, type and speed, slots used of how many, the most it takes, and each module with its make and part number), BIOS version and date, motherboard, and disks (model, size, SSD or HDD). Read daily and only sent when something changes, so finding out how much memory a server has no longer involves a screwdriver. Needs Windows agent 1.0.69 or Linux agent 1.0.27, which update themselves; on Linux, memory modules need `dmidecode`.
 
 - **Make and model in Details.** A device's **System** section now shows its make and model, and its serial number (**Service tag** on a Dell), whatever the line under its name is set to. Before, unless that line showed the make and model, you had to take Rollcall's word for it that the agent knew.
