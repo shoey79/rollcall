@@ -41,12 +41,6 @@ Remove each line once it's released.
   client over WMI (root\ccm\ClientSDK CCM_SoftwareUpdate, CCM_ServiceWindow), no server connection or credentials.
   Action1 after: its cloud API with an API key stored in the add-on (needs HA internet access). Leave on the list
   until asked.
-- Extra services to watch: pick from a list (owner asked 2 Dec). Settings' `agent_watch_services` gets a searchable list
-  of the services the agents have seen (name, display name, Windows/Linux, how many devices have it), ticked to add,
-  plus the manual box as now. Agents would send their full service list (Windows from the Win32_Service list each run
-  already reads; Linux from systemctl list-unit-files), only when it changes, like installed apps. Per server too
-  (owner wants it): a device's own service list lets you watch a service on just that device. Leave on the list
-  until asked.
 - Ignores and exceptions report (owner asked 2 Dec): one page (printable, CSV) listing everything switched off or
   ignored, per device and add-on wide, so nothing stays ignored by accident: acknowledged alerts, ignored checks
   (agent_ignore and per device), devices with notifications off or in maintenance, checks turned off in a device's
@@ -63,3 +57,4 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 - Hardware specs (Windows agent 1.0.69, Linux agent 1.0.27), asked for 2 Dec.
 - iDRAC 7+ sensors and storage over SNMP, per-part alerts, power/temperature graphs, asked for 2 Dec.
 - iDRAC paired with its server (service tag, or Management controller in Edit), asked for 2 Dec.
+- Extra services picked from a list (Settings) and per server (All services, Watch here), asked for 2 Dec.

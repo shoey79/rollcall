@@ -190,6 +190,7 @@ function Read-State {
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
             if ($raw.wp_cache) { $state.wp_cache = [string]$raw.wp_cache; try { $state.wp_at = [int64]$raw.wp_at } catch { } }
             if ($raw.hw_sent) { $state.hw_sent = [string]$raw.hw_sent }
+            if ($raw.svc_sent) { $state.svc_sent = [string]$raw.svc_sent }
             if ($raw.hw_cache) { $state.hw_cache = [string]$raw.hw_cache; try { $state.hw_at = [int64]$raw.hw_at } catch { } }
             if ($raw.secrets_sent) { $state.secrets_sent = [string]$raw.secrets_sent }
             if ($raw.elog_conf) { $state.elog_conf = [string]$raw.elog_conf }
@@ -3653,6 +3654,13 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     if ($State.integrity) { $report.agent_integrity = $State.integrity }  # its folder's permissions had been changed (put back)
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
     try { $report.services = Measure-Step 'services' { Get-ServiceReport $allServices $discovery } } catch { Add-CollectorError 'services' $_ }
+    try {
+        # Every service this computer has (1.0.69), so Rollcall can offer them to watch: names and how each starts,
+        # not whether it's running. Sent only when the list changes, or Rollcall asks.
+        $sl = @($allServices | Sort-Object Name | ForEach-Object { [ordered]@{ n = Limit-Text ([string]$_.Name) 120; d = Limit-Text ([string]$_.DisplayName) 160; m = [string]$_.StartMode } } | Select-Object -First 1500)
+        $report.svc_hash = Get-TextHash (ConvertTo-Json -InputObject $sl -Depth 3 -Compress)
+        if ($State.svc_sent -ne $report.svc_hash) { $report.svc_list = $sl }
+    } catch { Add-CollectorError 'service list' $_ }
     $report.events = Measure-Step 'event logs' { Get-EventReport $State $since }
     try {
         $el = [ordered]@{}
@@ -4378,6 +4386,8 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body -and $res.body.send_apps) { $state.apps_sent = $null }  # Rollcall hasn't got this list: send it next time
     if ($report.Contains('wordpress')) { $state.wp_sent = $report.wp_hash }
     if ($report.Contains('hardware')) { $state.hw_sent = $report.hw_hash }
+    if ($report.Contains('svc_list')) { $state.svc_sent = $report.svc_hash }
+    if ($res.body -and $res.body.send_services) { $state.svc_sent = $null }
     if ($res.body -and $res.body.send_hardware) { $state.hw_sent = $null }
     if ($res.body -and $res.body.send_wordpress) { $state.wp_sent = $null }
     if ($report.secrets -and $report.secrets.Contains('findings')) { $state.secrets_sent = $report.secrets.hash }

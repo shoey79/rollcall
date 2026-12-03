@@ -1982,6 +1982,8 @@ class Monitor:
         self._wp: dict = {}          # agent id -> its WordPress sites as last sent (wordpress.py)
         self._hw: dict = {}          # agent id -> its hardware specs as last sent
         self.want_hw: set = set()    # agents whose hardware specs Rollcall is missing
+        self._svc: dict = {}         # agent id -> every service its computer has, as last sent
+        self.want_svc: set = set()   # agents whose service list Rollcall is missing
         self.want_wp: set = set()    # agents whose WordPress list Rollcall is missing
         self.wpdata = wplib.Data(VULN_DIR / "wordpress", log)
         self.tpdata = tplib.Data(VULN_DIR / "nvd", log)   # other programs' CVEs from the NVD (thirdparty.py)
@@ -4149,6 +4151,11 @@ class Monitor:
             self._store_apps(agent, apps, ahash, now)
         elif ahash and self.software(agent["id"]).get("hash") != ahash:
             self.want_apps.add(agent["id"])  # Rollcall hasn't got this list: the reply asks for it
+        svl, svh = report.pop("svc_list", None), str(report.pop("svc_hash", "") or "")[:64]
+        if svl is not None:
+            self._store_services(agent, svl, svh, now)
+        elif svh and self.service_list(agent["id"]).get("hash") != svh:
+            self.want_svc.add(agent["id"])
         hws, hwh = report.pop("hardware", None), str(report.pop("hw_hash", "") or "")[:64]
         if hws is not None:
             self._store_hardware(agent, hws, hwh, now)
@@ -4368,6 +4375,69 @@ class Monitor:
             except (OSError, ValueError):
                 self._wp[agent_id] = {}
         return self._wp[agent_id]
+
+    def service_list(self, agent_id: str | None) -> dict:
+        """Every service an agent's computer has, as last sent: {hash, updated, list: [{n, d, m}]} ({} if none)."""
+        if not agent_id:
+            return {}
+        if agent_id not in self._svc:
+            try:
+                self._svc[agent_id] = json.loads(self._sw_path(agent_id).with_suffix(".services.json").read_text())
+            except (OSError, ValueError):
+                self._svc[agent_id] = {}
+        return self._svc[agent_id]
+
+    def _store_services(self, agent: dict, raw, shash: str, now: float) -> None:
+        if not isinstance(raw, list):
+            return
+        clean = []
+        for x in raw[:1500]:
+            if isinstance(x, dict) and str(x.get("n") or "").strip():
+                clean.append({"n": str(x["n"]).strip()[:120], "d": str(x.get("d") or "").strip()[:160],
+                              "m": str(x.get("m") or "")[:12] if str(x.get("m") or "") in ("Auto", "Manual", "Disabled", "Boot", "System") else ""})
+        self._svc[agent["id"]] = rec = {"hash": shash, "updated": int(now), "list": clean}
+        self.want_svc.discard(agent["id"])
+        try:
+            SOFTWARE_DIR.mkdir(parents=True, exist_ok=True)
+            p = self._sw_path(agent["id"]).with_suffix(".services.json")
+            tmp = p.with_suffix(".svtmp")
+            tmp.write_text(json.dumps(rec, separators=(",", ":")))
+            tmp.replace(p)
+        except OSError as err:
+            log.warning("Couldn't save the service list for %s: %s", agent.get("hostname"), err)
+
+    def services_seen(self) -> list[dict]:
+        """The services the agents' computers have, to pick from in Settings: [{name, display, os, devices}],
+        commonest first (Windows and Linux separately: the same name can mean different things)."""
+        seen: dict = {}
+        for aid, a in (self.agents.agents.items() if self.agents else []):
+            os_ = "linux" if a.get("os_family") == "linux" else "windows"
+            for x in self.service_list(aid).get("list") or []:
+                k = (os_, x["n"].lower())
+                e = seen.setdefault(k, {"name": x["n"], "display": x["d"] or x["n"], "os": os_, "devices": 0})
+                e["devices"] += 1
+        return sorted(seen.values(), key=lambda e: (-e["devices"], e["display"].lower()))[:1500]
+
+    def watch_for(self, agent: dict) -> list[str]:
+        """The extra services an agent watches: Settings' list for every server, then its own device's."""
+        out = [str(x).strip() for x in self.opts.get("agent_watch_services") or [] if str(x).strip()]
+        h = self.hosts.get(agent.get("host_key") or "")
+        own = ((self.agent_settings["hosts"].get(h.key) or {}).get("watch") or []) if h else []
+        low = {x.lower() for x in out}
+        return out + [x for x in own if x.lower() not in low]
+
+    async def set_watch(self, h: Host, name: str, on: bool, who: str | None) -> None:
+        """Watch a service on just this device (or stop)."""
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        lst = [x for x in hs.get("watch") or [] if x.lower() != name.lower()]
+        if on:
+            lst.append(name)
+        if lst:
+            hs["watch"] = lst
+        else:
+            hs.pop("watch", None)
+        self._save_agent_settings()
+        log.info("%s: %s %s by %s", h.name, "watching" if on else "no longer watching", name, who or "someone")
 
     def hardware(self, agent_id: str | None) -> dict:
         """An agent's hardware specs as last sent: {hash, updated, hw} ({} if none). Cached in memory."""
@@ -6480,6 +6550,11 @@ class Monitor:
                 "wordpress": self.wordpress_view(h),
                 "hardware": self.hardware(h.agent_id).get("hw"),
                 "mgmt": self.mgmt_view(h),
+                # Every service it has, and which are watched: for everyone (Settings), here, or picked automatically
+                "service_list": {"list": (self.service_list(h.agent_id).get("list") or []),
+                                 "here": list((self.agent_settings["hosts"].get(h.key) or {}).get("watch") or []),
+                                 "everywhere": [str(x) for x in self.opts.get("agent_watch_services") or []]}
+                if self.service_list(h.agent_id) else None,
                 "received": h.agent_seen, "security_visible": include_security, "secrets": secrets_out,
                 "checks": [{"key": s.key.removeprefix("agent_"), "label": s.label, "status": s.status,
                             "detail": s.detail if include_security or s.key not in SECURITY_KEYS else SECURITY_HIDDEN,
@@ -6995,6 +7070,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "can_admin": await access.is_admin(req),
             "notify_services": notify,
             "os_releases": monitor.os_releases(),
+            "services_seen": monitor.services_seen(),
             "event_logs": monitor.elogs.catalog(set(monitor.hosts)),  # the logs the agents' computers have
             "ssl_files": live.ssl_files() if live else [],
             "agent_port": "HTTPS" if live and live.agent_listener and live.agent_listener.https else "HTTP",
@@ -7390,6 +7466,19 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not await monitor.resolve_ip_change(h, action, addr, user.get("display")):
             return web.json_response({"error": "that address change isn't waiting any more"}, status=404)
         return web.json_response({"ok": True, "host": h.host})
+
+    async def agent_watch(req):
+        """Watch a service on just this device: {name, watch: true|false}."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        name = body.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 120 or not name.isprintable():
+            return web.json_response({"error": "a service name, up to 120 characters"}, status=400)
+        user = await access.who(req)
+        await monitor.set_watch(h, name.strip(), body.get("watch") is not False, user.get("display"))
+        return web.json_response({"ok": True, "watch": (monitor.agent_settings["hosts"].get(h.key) or {}).get("watch") or []})
 
     async def agent_sfc(req):
         h = monitor.hosts.get(req.match_info["key"])
@@ -8913,6 +9002,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/ip-change", editor_only(host_ip_change))
     app.router.add_post("/api/whats-new/seen", admin_only(whats_new_seen))
     app.router.add_post("/api/hosts/{key}/agent/sfc", editor_only(agent_sfc))
+    app.router.add_post("/api/hosts/{key}/agent/watch", editor_only(agent_watch))
     app.router.add_get("/api/changelog", admin_only(changelog))
     app.router.add_get("/api/offline", admin_only(offline_status))
     app.router.add_get("/api/offline/export", admin_only(offline_export))
@@ -9378,7 +9468,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             except Exception:  # noqa: BLE001
                 pass
             return web.json_response({"error": "report could not be processed"}, status=500)
-        watch = [str(x) for x in monitor.opts.get("agent_watch_services") or [] if str(x).strip()]
+        watch = monitor.watch_for(agent)
         resp = {"ok": True, "watch_services": watch}
         servers = monitor.agent_servers()
         if servers:
@@ -9398,6 +9488,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             resp["send_wordpress"] = True
         if agent["id"] in monitor.want_hw:
             resp["send_hardware"] = True
+        if agent["id"] in monitor.want_svc:
+            resp["send_services"] = True
         resp["secret_scan"] = monitor.secret_scan_config(agent)
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["sfc"] = monitor.sfc_config(agent)  # Windows agent 1.0.59 on

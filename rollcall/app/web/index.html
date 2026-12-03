@@ -2066,6 +2066,22 @@ function userText(h) {
   return !u.length ? "Nobody signed in" : u.length === 1 ? a.users[0] : `${u[0]} + ${u.length - 1} other${u.length > 2 ? "s" : ""}`;
 }
 function addrText(h) { return h.ip && h.ip !== h.host ? `${h.host} · ${h.ip}` : (h.host || h.ip || ""); }
+let svcDetQ = "";
+document.getElementById("detBody").addEventListener("input", e => {
+  if (e.target.id !== "svcDetQ") return;
+  svcDetQ = e.target.value.trim();
+  clearTimeout(window._svcT); window._svcT = setTimeout(() => { renderDetails(lastDetails); const i = document.getElementById("svcDetQ"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250);
+});
+document.getElementById("detBody").addEventListener("change", async e => {
+  const b = e.target.closest("[data-svcwatch]"); if (!b || detMode !== "agent") return;
+  b.disabled = true;
+  const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/watch", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({name: b.dataset.svcwatch, watch: b.checked})});
+  if (!r.ok) { b.checked = !b.checked; b.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  const j = await r.json();
+  if (lastDetails && lastDetails.service_list) lastDetails.service_list.here = j.watch;
+  renderDetails(lastDetails);
+});
 // A server and its iDRAC, paired: each says which is the other's
 function mgmtLine(h) {
   if (h.mgmt) return `<div class="host">iDRAC <button type="button" class="namelink" data-device="${esc(h.mgmt.key)}" title="Open its iDRAC">${esc(h.mgmt.name)}</button> <span class="dot ${esc(h.mgmt.status)}" style="width:7px;height:7px"></span>${h.mgmt.power === "off" ? ` <b class="old">powered off</b>` : ""}</div>`;
@@ -2427,6 +2443,8 @@ function stField(f) {
     input = osSkipField(v, id, dis);
   else if (f.key === "agent_event_logs")
     input = elogField(v, id, dis);
+  else if (f.key === "agent_watch_services" && (ST.meta.services_seen || []).length)
+    input = svcPickField(v, id, dis);
   else if (LIST_TYPES.includes(f.type))
     input = `<textarea id="${id}" rows="${Math.min(8, Math.max(3, (v || []).length + 1))}" spellcheck="false" placeholder="One per line"${dis}>${esc(stText(f, v))}</textarea>`;
   else if (f.type === "password")
@@ -2438,7 +2456,7 @@ function stField(f) {
     const have = new Set(v || []), more = (ST.meta.notify_services || []).filter(s => !have.has(s));
     if (more.length) sugg = `<div class="st-sugg">${more.slice(0, 12).map(s => `<button type="button" data-add="${esc(s)}" title="Add ${esc(s)}">+ ${esc(s)}</button>`).join("")}</div>`;
   }
-  if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs")  // holds labels of its own
+  if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs" || input.includes("st-svclist"))  // holds labels of its own
     return `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}"><span>${esc(f.label)}</span>${help}${input}${err}</div>`;
   return `<label class="${cls}" data-f="${f.key}" for="${id}">${esc(f.label)}${help}${input}${sugg}${err}</label>`;
 }
@@ -2530,6 +2548,35 @@ function osSkipField(v, id, dis) {
     <small>Others, one per line, for releases no agent reports yet:</small>
     <textarea id="${id}" rows="${Math.min(6, Math.max(2, others.length + 1))}" spellcheck="false" placeholder="e.g. Windows Server 2012 R2"${dis}>${esc(others.join("\n"))}</textarea>`;
 }
+// Extra services to watch: the services the agents' computers have, to tick, and others typed in
+let svcFilterText = "";
+function svcPickField(v, id, dis) {
+  const on = new Set((v || []).map(x => String(x).trim().toLowerCase())), seen = ST.meta.services_seen || [];
+  const known = new Set(seen.map(x => x.name.toLowerCase())), others = (v || []).filter(x => !known.has(String(x).trim().toLowerCase()));
+  const q = svcFilterText.toLowerCase();
+  const rows = seen.map((x, i) => {
+    const ticked = on.has(x.name.toLowerCase()), match = !q || x.name.toLowerCase().includes(q) || x.display.toLowerCase().includes(q);
+    return `<label${ticked || (q ? match : i < 30) ? "" : " hidden"} data-svcrow="${esc((x.name + " " + x.display).toLowerCase())}"${ticked ? " data-on" : ""}><input type="checkbox" id="${id}_${i}" data-svc="${esc(x.name)}"${ticked ? " checked" : ""}${dis}>
+      <span>${esc(x.display)}<small>${x.display !== x.name ? `<code>${esc(x.name)}</code> · ` : ""}${x.os === "linux" ? "Linux" : "Windows"} · ${x.devices} device${x.devices === 1 ? "" : "s"}</small></span></label>`;
+  }).join("");
+  return `<div class="el-tools"><input type="search" id="svcFilter" placeholder="Find a service, e.g. Print Spooler or nginx" value="${esc(svcFilterText)}" autocomplete="off" spellcheck="false"></div>
+    <div class="st-oslist st-svclist">${rows}</div>
+    <small>${seen.length > 30 ? `The ${seen.length} services the agents have reported; the commonest are listed first, search for the rest. ` : ""}Others, one per line (a service's name, not its display name), for ones no agent reports yet:</small>
+    <textarea id="${id}" rows="${Math.min(6, Math.max(2, others.length + 1))}" spellcheck="false" placeholder="e.g. Spooler"${dis}>${esc(others.join("\n"))}</textarea>`;
+}
+function svcPickValue(wrap) {
+  const want = [...wrap.querySelectorAll("[data-svc]")].filter(c => c.checked).map(c => c.dataset.svc)
+    .concat(wrap.querySelector("textarea").value.split(/\n|,/).map(x => x.trim()).filter(Boolean));
+  const key = x => String(x).trim().toLowerCase(), wanted = new Set(want.map(key));
+  const kept = (ST.orig.agent_watch_services || []).filter(x => wanted.has(key(x))), have = new Set(kept.map(key));
+  return kept.concat(want.filter(x => !have.has(key(x)) && have.add(key(x))));
+}
+document.getElementById("stBody").addEventListener("input", e => {
+  if (e.target.id !== "svcFilter") return;
+  svcFilterText = e.target.value.trim();
+  const q = svcFilterText.toLowerCase();
+  [...document.querySelectorAll("#stBody [data-svcrow]")].forEach((r, i) => { r.hidden = !(r.hasAttribute("data-on") || r.querySelector("input").checked || (q ? r.dataset.svcrow.includes(q) : i < 30)); });
+});
 // Other event logs: the logs the agents' computers have, to tick. Saved as "Log|what|IDs|alert IDs" lines.
 const EL_WHAT = [["problems", "Errors and warnings"], ["all", "Everything"], ["ids", "Only these event IDs"]];
 let elogShowAll = false, elogFilterText = "";
@@ -2607,7 +2654,8 @@ function stInput(e) {
   if (!wrap || !el.id || !el.id.startsWith("st_")) return;
   const f = ST.meta.fields.find(x => x.key === wrap.dataset.f);
   const v = OS_TICKS.includes(f.key) && wrap.querySelector(".st-oslist") ? osSkipValue(wrap, f.key)
-    : f.key === "agent_event_logs" ? elogValue(wrap, el) : stParse(f, f.type === "bool" ? el.checked : el.value);
+    : f.key === "agent_event_logs" ? elogValue(wrap, el) : f.key === "agent_watch_services" && wrap.querySelector(".st-svclist") ? svcPickValue(wrap)
+    : stParse(f, f.type === "bool" ? el.checked : el.value);
   ST.vals[f.key] = v;
   if ((f.key === "email_send" || f.key === "email_digest") && e.type === "change") { delete ST.errors[f.key]; stRender(); return; }
   const problem = stCheck(f, v);
@@ -3350,6 +3398,21 @@ function renderDetails(d) {
     `<p class="empty-note">No role services found.</p>`);
   if ((sv.stopped_auto || []).length) html += sect(linux ? "Failed systemd units" : "Other automatic services not running",
     tbl(["Service", "State", ""], sv.stopped_auto.map(x => `<tr class="${rowCls(true, "service", x.name)}"><td>${esc(x.display)} <small class="muted">${esc(x.name)}${x.delayed ? " · delayed start" : ""}</small></td><td>${esc(x.state)}</td><td>${ignBtn("service", x.name, x.display)}</td></tr>`)));
+  // Every service this server has (Windows agent 1.0.69, Linux 1.0.27): tick to watch it here; Settings' list watches on all
+  if (d.service_list) {
+    const SL = d.service_list, here = new Set(SL.here.map(x => x.toLowerCase())), all = new Set(SL.everywhere.map(x => x.toLowerCase()));
+    const auto = new Set((sv.watched || []).filter(x => x.role !== "Requested").map(x => x.name.toLowerCase()));
+    const q = svcDetQ.toLowerCase(), list = SL.list;
+    const rows = list.map(x => {
+      const k = x.n.toLowerCase(), why = auto.has(k) ? "picked automatically" : all.has(k) ? "on every server (Settings)" : "";
+      const on = here.has(k) || !!why, vis = q ? (k.includes(q) || x.d.toLowerCase().includes(q)) : on;
+      return vis ? `<tr><td>${esc(x.d || x.n)}${x.d && x.d !== x.n ? `<br><small class="muted">${esc(x.n)}</small>` : ""}</td><td>${esc(x.m || "")}</td>
+        <td>${why ? `<small class="muted">Watched: ${why}</small>` : `<label style="display:inline-flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-svcwatch="${esc(x.n)}"${here.has(k) ? " checked" : ""}${data && data.can_edit === true ? "" : " disabled"}> Watch here</label>`}</td></tr>` : "";
+    }).filter(Boolean);
+    html += sect(`All services (${list.length})`, `<div class="logbar"><input type="search" id="svcDetQ" placeholder="Find a service to watch on this server" value="${esc(svcDetQ)}" autocomplete="off" spellcheck="false"></div>`
+      + (rows.length ? tbl(["Service", "Starts", ""], rows) : `<p class="empty-note">${q ? "Nothing matches." : "Search to find a service to watch here."}</p>`)
+      + `<p class="hint">A service watched here alerts when it isn't running, on this server only. To watch one on every server, tick it in Settings (Agents → Extra services to watch). Takes effect at the agent's next report.</p>`);
+  }
   if (c.iis) html += sect("IIS", tbl(["App pool / site", "State", ""],
     [...(c.iis.app_pools || []).map(p => `<tr class="${rowCls(p.state !== "Started", "apppool", p.name)}"><td>App pool: ${esc(p.name)}</td><td>${esc(p.state)}</td><td>${p.state !== "Started" ? ignBtn("apppool", p.name) : ""}</td></tr>`),
      ...(c.iis.sites || []).map(p => {

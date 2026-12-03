@@ -1093,6 +1093,13 @@ def build_report(state, conf):
             watched.append({"name": name_, "display": name_, "state": "Running" if out.strip() == "active" else out.strip().capitalize() or "Unknown",
                             "start_mode": "Auto", "role": "Requested"})
     r["services"] = {"watched": sorted(watched, key=lambda w: (w["role"], w["name"])), "stopped_auto": failed}
+    with step("service list"):
+        # Every service this server has (1.0.27), for Rollcall to offer to watch: only when the list changes
+        sl = service_list()
+        if sl:
+            r["svc_hash"] = wp_hash(sl)
+            if state.get("svc_sent") != r["svc_hash"]:
+                r["svc_list"] = sl
     roles = []
     if conts is not None:
         roles.append("Docker")
@@ -1840,6 +1847,26 @@ def hardware_specs(state, now=None):
     return hw
 
 
+def service_list(text=None):
+    """[{n, d, m}]: each service unit installed (not templates), and whether it starts at boot: "Auto" for enabled,
+    "Manual" for disabled or started by something else, "Disabled" for masked. Display name: the unit's name."""
+    if text is None:
+        rc, text, _ = run(["systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager"])
+        if rc != 0:
+            return []
+    out = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or not parts[0].endswith(".service") or "@" in parts[0]:
+            continue
+        st = parts[1]
+        if st in ("alias", "generated", "transient"):
+            continue
+        out.append({"n": parts[0][:120], "d": parts[0][:-len(".service")][:160],
+                    "m": "Auto" if st in ("enabled", "enabled-runtime") else "Disabled" if st.startswith("masked") else "Manual"})
+    return sorted(out, key=lambda x: x["n"])[:1500]
+
+
 def wp_hash(sites):
     return hashlib.sha256(json.dumps(sites, separators=(",", ":"), sort_keys=True).encode()).hexdigest()[:32]
 
@@ -2293,6 +2320,10 @@ def agent_run(conf, report_only=False):
         state["apps_sent"] = None  # Rollcall hasn't got this list: send it next time
     if "hardware" in report:
         state["hw_sent"] = report["hw_hash"]
+    if "svc_list" in report:
+        state["svc_sent"] = report["svc_hash"]
+    if (body or {}).get("send_services"):
+        state["svc_sent"] = None
     if (body or {}).get("send_hardware"):
         state["hw_sent"] = None
     if "wordpress" in report:

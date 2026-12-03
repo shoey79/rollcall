@@ -249,7 +249,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "agent_event_logs": ("Other event logs to bring in", "Other Windows event logs the agents read, e.g. AppLocker, shown on each device's Events tab, with an alert for any event IDs you choose. Tick them in Rollcall's Settings, from the logs your computers have; written out, one per line: \"Log name|problems, all or ids|IDs|IDs that alert\"."),
     "agent_event_watch": ("Watched System log events", "System log events that alert, written as \"Source:ID\" or just an ID, e.g. Kernel-Power:41."),
     "agent_security_alert_ids": ("Watched Security log event IDs", "Security log event IDs that alert, e.g. 4740 for an account lockout."),
-    "agent_watch_services": ("Extra services to watch", "Windows or Linux services to watch on every server, as well as the ones Rollcall picks automatically."),
+    "agent_watch_services": ("Extra services to watch", "Windows or Linux services to watch on every server, as well as the ones Rollcall picks automatically. Tick them from the services the agents have reported, or type a service's name. To watch one on a single server, use its details (Services, All services)."),
     "agent_ignore": ("Ignore everywhere", "Things to ignore on every server, e.g. a service, event or disk. Most ignores are easier to add with the Ignore buttons in the dashboard."),
     "agent_auto_add": ("Add approved servers automatically", "When you approve an agent, add its device to the dashboard straight away."),
     "agent_ssl": ("Use your own certificate on the agent port", "Serve the agent port over HTTPS with your own certificate from Home Assistant's /ssl folder, instead of Rollcall's own HTTPS (Manage → Agents)."),

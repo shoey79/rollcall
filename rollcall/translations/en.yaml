@@ -268,7 +268,7 @@ configuration:
     description: Security log event IDs that alert, e.g. 4740 for an account lockout.
   agent_watch_services:
     name: Extra services to watch
-    description: Windows or Linux services to watch on every server, as well as the ones Rollcall picks automatically.
+    description: Windows or Linux services to watch on every server, as well as the ones Rollcall picks automatically. Tick them from the services the agents have reported, or type a service's name. To watch one on a single server, use its details (Services, All services).
   agent_ignore:
     name: Ignore everywhere
     description: Things to ignore on every server, e.g. a service, event or disk. Most ignores are easier to add with the Ignore buttons in the dashboard.
