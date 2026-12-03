@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.111.0 - 2026-12-03
+
+- **Updates from Action1.** If you patch with Action1, Rollcall can now read it with an API key (**Settings → Agents → Action1**; a read-only key is enough, and nothing is ever changed in Action1). Each device Action1 manages gets an **Updates (Action1)** check, amber for critical updates waiting or an endpoint Action1 hasn't heard from for 14 days, and an **Updates (Action1)** section in its details. Settings shows the gaps both ways: computers with Rollcall's agent that Action1 doesn't know, and Action1 endpoints Rollcall has never heard of. Two systems disagreeing about what exists, now with a list.
 
 - **Updates from MECM.** On a computer with the Configuration Manager client, the Windows agent now reads the client itself (no site server, no account): a new **Updates (MECM)** section shows each update deployed to it with its state and deadline, its maintenance windows, and when it last sent inventory. The new check goes amber for an update that failed to install (with its error code), one past its deadline, or a client that's stopped sending inventory. And a server that stops answering inside its maintenance window now says **Restarting for updates** and only alerts if it isn't back after the window, so patch night no longer looks like the end of the world. Needs Windows agent 1.0.69.
 

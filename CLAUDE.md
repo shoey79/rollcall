@@ -32,10 +32,8 @@ Remove each line once it's released.
 
 - WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
   volumes. Leave on the list until asked.
-- Update sources: Action1 (owner asked 30 Nov; the person who suggested it runs Action1; MECM is built). Same ideas as
-  MECM (maintenance windows / scheduled restarts, failed and overdue updates, coverage gaps, the timeline), from
-  Action1's cloud API with an API key stored in the add-on (needs HA internet access). Needs their setup to test
-  against. Leave on the list until asked.
+- Action1: maintenance windows / scheduled restarts and update history (not in the first version; the API's schedule
+  format needs a real Action1 setup to build against). Leave on the list until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -43,10 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Make and model (and serial / service tag) in a device's System section, asked for 2 Dec.
-- Hardware specs (Windows agent 1.0.69, Linux agent 1.0.27), asked for 2 Dec.
-- iDRAC 7+ sensors and storage over SNMP, per-part alerts, power/temperature graphs, asked for 2 Dec.
-- iDRAC paired with its server (service tag, or Management controller in Edit), asked for 2 Dec.
-- Extra services picked from a list (Settings) and per server (All services, Watch here), asked for 2 Dec.
-- Ignores and exceptions report (Manage menu; CSV, print; who/when recorded from now on), asked for 2 Dec.
-- MECM update source (Windows agent 1.0.69): Updates (MECM) check and section, maintenance-window hold, asked for 30 Nov.
+(none)
