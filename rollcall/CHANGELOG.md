@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.111.1 - 2026-12-03
+
+- **HPE servers pair with their iLO too.** The **Management controller** pairing that came in for Dell iDRACs now works for HPE iLO 3 and iLO 4 (read with an iLO login): the iLO reports the server's serial number, the server's agent sends the same one, and they're paired. Or choose it in **Edit**. The server then shows its iLO's health, power draw and inlet temperature, a dead server says **Powered off (iLO)** when that's all it is, and the iLO's alerts sit under the server's.
+
+- **Add / Edit device has tabs**: **Device**, **Checks**, **Home Assistant** and **Schedule and alerts**, so the schedule no longer lives at the bottom of a very long scroll. In **Checks**, each group of services folds away (it opens with just the groups you've ticked something in, with a count on each), searching opens the groups with a match, and **Expand all** / **Collapse all** are there for the brave.
+
+- **Fixes:**
+  - The **Resources check** line and its **Change** button are back under **System**, next to memory and CPU, rather than wandering down to whatever section came before them (MECM, lately).
+  - **Updates (MECM)**: Windows' "outside business hours" (from Software Center) was listed as a maintenance window called "your business hours", which was the opposite of true. It's now listed apart as **Outside business hours**, and a window that ends on another day says which day.
+
 ## 1.111.0 - 2026-12-03
 
 - **Updates from Action1.** If you patch with Action1, Rollcall can now read it with an API key (**Settings → Agents → Action1**; a read-only key is enough, and nothing is ever changed in Action1). Each device Action1 manages gets an **Updates (Action1)** check, amber for critical updates waiting or an endpoint Action1 hasn't heard from for 14 days, and an **Updates (Action1)** section in its details. Settings shows the gaps both ways: computers with Rollcall's agent that Action1 doesn't know, and Action1 endpoints Rollcall has never heard of. Two systems disagreeing about what exists, now with a list.
