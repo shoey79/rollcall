@@ -1189,6 +1189,20 @@ On a Windows computer with the Configuration Manager client (agent 1.0.69 or lat
 - **The Updates (MECM) check** is amber for an update that failed to install, one past its deadline and still not installed, or a client that hasn't sent inventory for 14 days (it may have stopped working, so nothing gets patched). Acknowledging it covers what's there now; another failure or missed deadline alerts again.
 - **Maintenance windows:** a computer that stops answering inside its maintenance window (for software updates, all deployments or restarts) shows **Restarting for updates** in Alerts instead of going down, and only alerts if it isn't back 5 minutes after the window ends. Back in time, and there's nothing to say.
 
+### Updates from Action1
+
+If you patch with [Action1](https://www.action1.com), Rollcall can read what it knows about your computers. Nothing is installed on the computers for this, and Rollcall only reads: nothing is ever changed in Action1.
+
+1. In Action1, **Configuration → API Credentials → Add API Credentials**, with a role that can only read.
+2. In Rollcall, **Settings → Agents → Action1**: pick the region your Action1 account is in (`na` for app.action1.com, `na2`, `eu`, `uk` or `au`), paste the client ID and secret, and save. Leave the organization blank for every organization the key can see, or put one organization's ID.
+
+Rollcall reads every endpoint every 30 minutes (Home Assistant needs internet access for this) and matches each to a device here by name (short names, ignoring case), then by address. The secret is stored with the add-on's settings, sent only to Action1, and never shown again.
+
+- **The Updates (Action1) check**, on each device Action1 manages, is amber for critical updates waiting, or an endpoint Action1 hasn't heard from for 14 days (its agent may have stopped working, so nothing gets patched). Other updates and a restart that's needed are shown but don't turn it amber. Acknowledging it covers the critical updates waiting now; another one alerts again.
+- The device's details get an **Updates (Action1)** section: the endpoint's name, status and OS, when Action1 last heard from it, and the updates waiting.
+- **Settings → Agents → Action1** shows when it was last read (or why it couldn't be), and the gaps both ways: Windows devices with Rollcall's agent that Action1 doesn't know, and Action1 endpoints that aren't in Rollcall. **Check now** reads it straight away.
+- With offline mode on, Action1 isn't read.
+
 ### Hardware
 
 The **System** section in a device's details shows its make and model (or what it runs on, for a virtual machine) and its serial number (**Service tag** on a Dell), whatever the line under its name on the Overview is set to show.

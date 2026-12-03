@@ -96,6 +96,10 @@ options:
   vuln_software_extra: []
   wordpress_checks: true
   wordfence_api_key: ""
+  action1_region: "off"
+  action1_client_id: ""
+  action1_client_secret: ""
+  action1_org: ""
   agent_secret_scan: "off"
   secret_ignore_folders: []
   agent_sfc: "off"
@@ -217,6 +221,10 @@ schema:
     - str
   wordpress_checks: bool
   wordfence_api_key: password?
+  action1_region: list(off|na|na2|eu|uk|au)?
+  action1_client_id: str?
+  action1_client_secret: password?
+  action1_org: str?
   agent_secret_scan: list(off|servers|workstations|all)
   secret_ignore_folders:
     - str

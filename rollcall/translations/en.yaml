@@ -197,6 +197,18 @@ configuration:
   wordpress_checks:
     name: "WordPress sites"
     description: "On servers whose agent finds WordPress sites (Windows with IIS, or Linux with Apache or nginx), show each site's WordPress, plugin and theme versions on a WordPress tab, and go amber when updates are waiting or a plugin has been closed on wordpress.org. Read from the site's files only: wp-config.php and the database are never opened. Only plugin and theme names are sent to wordpress.org, never site names or addresses."
+  action1_region:
+    name: Action1 region
+    description: "\"off\", or the region your Action1 account is in: \"na\" North America (app.action1.com), \"na2\" North America 2, \"eu\" Europe, \"uk\" United Kingdom, \"au\" Australia. Rollcall reads your endpoints every 30 minutes and never changes anything in Action1. Needs internet access."
+  action1_client_id:
+    name: Action1 API client ID
+    description: "From Action1: Configuration, API Credentials, Add API Credentials (a read-only role is enough)."
+  action1_client_secret:
+    name: Action1 API client secret
+    description: "The secret shown once when the API credentials are made. Stored with the add-on's settings and never shown again."
+  action1_org:
+    name: Action1 organization ID (optional)
+    description: "Blank for every organization the key can see; or one organization's ID, from the address bar in Action1 (org=...)."
   wordfence_api_key:
     name: "Wordfence API key (WordPress vulnerabilities)"
     description: "Optional. With a free key from wordfence.com (Wordfence Intelligence), the plugins, themes and WordPress versions your sites run are checked against Wordfence's list of known vulnerabilities, downloaded daily; findings show in each server's Vulnerabilities tab. Stored with the add-on's settings and never shown again."

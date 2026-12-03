@@ -2508,6 +2508,10 @@ function stNote(group) {  // a section's own note, under its heading
     if (ST.meta.agent_port === "HTTPS") return `<p class="st-note">The agent port (${esc(t.http_port || "")}) uses <b>HTTPS with your own certificate</b>, below. Agents keep using the address they were installed with, so their addresses under <b>Agents</b> should start <code>https://</code>.</p>`;
     return `<p class="st-note">The agent port (${esc(t.http_port || "")}) uses plain <b>HTTP</b>. For HTTPS, the simplest is <b>Rollcall's own HTTPS</b> under <b>Manage → Agents</b>: nothing to set up, and agents move over by themselves. Or tick below to use your own certificate on this port instead; agents keep the address they were installed with, so update their addresses under <b>Agents</b> to <code>https://</code>.</p>`;
   }
+  if (group === "action1") {
+    if (!A1.loading && !A1.j) a1Load();
+    return `<p class="st-note"><b>Set-up:</b> in Action1, <b>Configuration → API Credentials → Add API Credentials</b>, with a role that can only read. Copy the client ID and secret into the boxes below, pick your region and save. Rollcall only reads from Action1; nothing is changed there, and the secret is never shown again or sent anywhere but Action1.</p><div class="st-note" id="stA1">${a1Html()}</div>`;
+  }
   if (group === "timing") return `<p class="st-note">A shorter interval starts straight away. Limits elsewhere apply from each device's next check or agent report.</p>`;
   return "";
 }
@@ -2700,7 +2704,7 @@ async function openSettings(jump) {
     const r = await fetch("api/settings", {cache: "no-store"});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || r.status);
-    ST.meta = d; ST.orig = structuredClone(d.values); ST.vals = structuredClone(d.values);
+    ST.meta = d; ST.orig = structuredClone(d.values); ST.vals = structuredClone(d.values); A1.j = null;
     if (!d.groups.some(g => g.key === ST.tab)) ST.tab = d.groups[0].key;
     const to = typeof jump === "string" && d.fields.find(f => f.key === jump);  // straight to one setting
     if (to) ST.tab = to.group;
@@ -2729,6 +2733,7 @@ async function saveSettings() {
       const m = await fetch("api/settings", {cache: "no-store"}).then(x => x.json()).catch(() => null);
       if (m) ST.meta.agent_port = m.agent_port;
     }
+    if (d.changed && d.changed.some(k => k.startsWith("action1_"))) { A1.j = null; A1.loading = true; setTimeout(() => a1Load(), 6000); }  // read a second after saving
     stRender();
     st.className = "st-status ok";
     st.textContent = "Saved and in use" + ((d.notes || []).length ? ": " + d.notes.join("; ") : "") + ".";
@@ -2746,6 +2751,33 @@ document.getElementById("stBody").addEventListener("change", stInput);
 const noAnswer = r => [502, 503, 504].includes(r.status)
   ? `Rollcall didn't answer (HTTP ${r.status} from Home Assistant, or a proxy in front of it). Check Rollcall's log; if it's still starting, try again in a minute`
   : `HTTP ${r.status}`;
+// Settings, Action1: can Rollcall read it, and the devices either side doesn't know
+const A1 = {j: null, loading: false};
+function a1Html() {
+  const j = A1.j;
+  if (!j) return `<span class="hint" style="margin:0">${A1.loading ? "Asking Rollcall…" : ""}</span>`;
+  if (!j.on) return `<span class="hint" style="margin:0">Off. Pick a region and fill in the client ID and secret, then save.</span>`;
+  const t = x => x ? new Date(x * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
+  const list = (xs, what) => xs.length ? `<details style="margin-top:4px"><summary>${xs.length} ${what}</summary><small>${xs.slice(0, 200).map(esc).join(", ")}${xs.length > 200 ? "…" : ""}</small></details>` : "";
+  return (j.error ? `<div class="hint bad" style="margin:0">✗ ${esc(j.error)}${j.tried ? ` <span class="muted">(${esc(t(j.tried))})</span>` : ""}</div>` : "")
+    + (j.read ? `<div class="hint ok" style="margin:0">✓ Read ${esc(t(j.read))}: ${j.endpoints} endpoint${j.endpoints === 1 ? "" : "s"}, ${j.matched} matched to devices here${j.critical ? `, <b>${j.critical} with critical updates waiting</b>` : ""}.</div>`
+              : !j.error ? `<div class="hint" style="margin:0">Not read yet: it reads within a minute of saving, then every half hour.</div>` : "")
+    + list(j.not_in_action1 || [], "Windows device(s) with Rollcall's agent that Action1 doesn't know (not being patched by it?)")
+    + list(j.not_in_rollcall || [], "Action1 endpoint(s) that aren't in Rollcall")
+    + `<div style="margin-top:6px"><button type="button" class="mini" id="stA1Check">Check now</button> <small class="muted">Uses the saved settings.</small></div>`;
+}
+async function a1Load(post) {
+  A1.loading = true;
+  const el = () => document.getElementById("stA1");
+  if (el()) el().innerHTML = a1Html();
+  try {
+    const r = await fetch(post ? "api/action1/check" : "api/action1", post ? {method: "POST"} : {});
+    const j = await r.json().catch(() => ({}));
+    A1.j = r.ok ? j : {...(A1.j || {on: true}), error: j.error || noAnswer(r)};
+  } catch (err) { A1.j = {...(A1.j || {on: true}), error: err.message}; }
+  A1.loading = false;
+  if (el()) el().innerHTML = a1Html();
+}
 async function stLookup() {
   const inp = document.getElementById("stLookupName"), out = document.getElementById("stLookupOut"), btn = document.getElementById("stLookup");
   if (!inp || !inp.value.trim()) return;
@@ -2766,6 +2798,7 @@ async function stLookup() {
 document.getElementById("stBody").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "stLookupName") { e.preventDefault(); stLookup(); } });
 document.getElementById("stBody").addEventListener("click", async e => {
   if (e.target.closest("#stLookup")) return stLookup();
+  if (e.target.closest("#stA1Check")) { e.target.disabled = true; e.target.textContent = "Reading Action1…"; return a1Load(true); }
   const tb = e.target.closest("#stEmailTest");
   if (tb) {
     const note = document.getElementById("stEmailTestNote");
@@ -3305,6 +3338,16 @@ function renderDetails(d) {
             <td>${u.deadline ? esc(day(u.deadline)) + (late ? ` <b class="old">passed</b>` : "") : `<span class="muted">none</span>`}</td></tr>`; }))
         : `<p class="empty-note">✓ No updates deployed to it are waiting.</p>`)
       + `<p class="hint">From the Configuration Manager client on the server itself. If it stops answering inside a maintenance window, Rollcall says it's restarting for updates and only alerts if it isn't back a few minutes after the window ends.</p>`);
+  }
+  // Action1 (Settings, Action1): what it says about this device, read from its API every half hour
+  if (d.action1) {
+    const A = d.action1, ago = A.seen ? Math.floor((Date.now() / 1000 - A.seen) / 86400) : null;
+    html += sect("Updates (Action1)", `<div class="kv">
+      <div><span>Endpoint</span>${esc(A.name)}${A.status ? ` <small class="muted">· ${esc(A.status)}</small>` : ""}${A.os ? `<br><small class="muted">${esc(A.os)}</small>` : ""}</div>
+      <div><span>Last heard from</span>${A.seen ? `${esc(new Date(A.seen * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}${ago >= 14 ? ` <b class="old">(${ago} days ago)</b>` : ""}` : "—"}</div>
+      <div><span>Critical updates</span>${A.critical ? `<b class="old">${A.critical} waiting</b>` : "none"}</div>
+      <div><span>Other updates</span>${A.other || "none"}${A.reboot ? `<br><b>Restart needed</b>` : ""}</div></div>
+      <p class="hint">From Action1's API (read only). Acknowledging the check covers the critical updates waiting now; another one alerts again.</p>`);
   }
   // Its iDRAC, paired by service tag or chosen in Edit: health, power, temperature, and a link to each
   if (d.mgmt) {

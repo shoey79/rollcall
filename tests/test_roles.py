@@ -32,7 +32,7 @@ ADMIN_ONLY = {("GET", "/api/export"), ("POST", "/api/hints/test"), ("POST", "/ap
               ("POST", "/api/whats-new/seen"), ("POST", "/api/offline/import")}
 ADMIN_ONLY_PREFIX = ("/api/messages",)
 # GET routes that show what only someone who can make changes should see
-EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
+EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
                "/api/ha/devices", "/api/ha/entities", "/api/settings",
                "/api/hosts/{key}/firewall-events",  # Sophos mail details are personal data
                "/api/hosts/{key}/event-logs",  # event text can name users, files and commands

@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
-from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 import agents as agentlib
 import updatesign
@@ -69,6 +69,7 @@ import vmware as vmlib
 import opnsense as opnlib
 import oslife
 import wordpress as wplib
+import action1 as a1lib
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
@@ -266,6 +267,7 @@ DEFAULTS = {
     "vuln_software_extra": [],
     "wordpress_checks": True,
     "wordfence_api_key": "",
+    "action1_region": "off", "action1_client_id": "", "action1_client_secret": "", "action1_org": "",
     "agent_secret_scan": "off",
     "agent_sfc": "off", "agent_sfc_day": "sunday", "agent_sfc_hour": 3, "agent_sfc_dism": False,
     "agent_sfc_ignore": ["LServer_PKConfig.xml", "tls_branding_config.xml"],
@@ -1987,6 +1989,12 @@ class Monitor:
         self.want_svc: set = set()   # agents whose service list Rollcall is missing
         self.want_wp: set = set()    # agents whose WordPress list Rollcall is missing
         self.wpdata = wplib.Data(VULN_DIR / "wordpress", log)
+        self.a1: dict = {"data": None, "error": "", "tried": None}   # Action1: its endpoints as last read (action1.py)
+        try:
+            self.a1["data"] = json.loads((VULN_DIR / "action1.json").read_text())
+        except (OSError, ValueError):
+            pass
+        self._a1m: tuple | None = None   # (what it was worked out from, {host key: endpoint})
         self.tpdata = tplib.Data(VULN_DIR / "nvd", log)   # other programs' CVEs from the NVD (thirdparty.py)
         self._tp: dict = {}
         self._tpf: dict = {}
@@ -2772,6 +2780,7 @@ class Monitor:
             self.agentlog.prune(now - int(self.opts["history_days"]) * DAY)
             notes.append("older history has been removed")
         for keys, attr, loop in (({"wordpress_checks", "wordfence_api_key"}, "_wp_task", self.wp_loop),
+                                 ({"action1_region", "action1_client_id", "action1_client_secret", "action1_org"}, "_a1_task", self.a1_loop),
                                  ({"vuln_third_party", "vuln_software_extra", "vuln_checks"}, "_tp_task", self.tp_loop)):
             if keys & changed.keys():
                 self._tp.clear()
@@ -4560,6 +4569,100 @@ class Monitor:
             self._wpf[h.agent_id] = hit
         return hit[1]
 
+    def a1_on(self) -> bool:
+        o = self.opts
+        return o.get("action1_region", "off") in a1lib.REGIONS and bool(o.get("action1_client_id")) and bool(o.get("action1_client_secret"))
+
+    def _a1_hosts(self) -> list:
+        """Rollcall's devices to match to Action1's endpoints: [(key, name, address, agent hostname)]."""
+        ags = self.agents.agents if self.agents else {}
+        return [(h.key, h.name, h.ip or h.host, (ags.get(h.agent_id) or {}).get("hostname") or "") for h in list(self.hosts.values())]
+
+    def a1_matches(self) -> dict:
+        """{host key: its Action1 endpoint}, worked out again only when the endpoints or the devices change."""
+        d = self.a1.get("data") if self.a1_on() else None
+        if not d:
+            return {}
+        hosts = self._a1_hosts()
+        key = (d.get("read"), tuple(hosts))
+        if not self._a1m or self._a1m[0] != key:
+            self._a1m = (key, a1lib.match(d.get("endpoints") or [], hosts))
+        return self._a1m[1]
+
+    def action1_check(self, h: Host) -> dict | None:
+        """The "Updates (Action1)" agent check, for a device Action1 manages."""
+        e = self.a1_matches().get(h.key)
+        return a1lib.check(e, time.time()) if e else None
+
+    def action1_status(self) -> dict:
+        """For Settings: whether Rollcall can read Action1, and the gaps either way: devices with Rollcall's agent
+        that Action1 doesn't know, and Action1 endpoints that aren't in Rollcall."""
+        d = self.a1.get("data") or {}
+        eps = d.get("endpoints") or [] if self.a1_on() else []
+        m = self.a1_matches()
+        matched = {id(e) for e in m.values()}
+        ags = self.agents.agents if self.agents else {}
+        missing = sorted((h.name for h in self.hosts.values() if h.agent_id and h.key not in m
+                          and (ags.get(h.agent_id) or {}).get("os_family") == "windows"), key=str.lower)
+        unknown = sorted((e["name"] for e in eps if id(e) not in matched), key=str.lower)
+        return {"on": self.a1_on(), "read": d.get("read") if self.a1_on() else None, "tried": self.a1.get("tried"),
+                "error": self.a1.get("error") or "", "endpoints": len(eps), "matched": len(m),
+                "critical": sum(1 for e in m.values() if e["critical"]), "not_in_action1": missing, "not_in_rollcall": unknown}
+
+    async def a1_read(self) -> bool:
+        """Read Action1 now; True if what it says changed."""
+        o = self.opts
+        self.a1["tried"] = time.time()
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=300, sock_connect=30, sock_read=120)) as session:
+                d = await a1lib.read(session, o["action1_region"], str(o["action1_client_id"]).strip(),
+                                     str(o["action1_client_secret"]).strip(), str(o.get("action1_org") or "").strip())
+        except a1lib.Action1Error as err:
+            self.a1["error"] = str(err)
+            log.warning("Action1: %s", err)
+            return False
+        except (ClientError, asyncio.TimeoutError, ValueError) as err:
+            self.a1["error"] = f"couldn't reach Action1 ({err or type(err).__name__})"
+            log.warning("Action1: %s", self.a1["error"])
+            return False
+        old = self.a1.get("data") or {}
+        self.a1.update(data=d, error="")
+        try:
+            VULN_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = VULN_DIR / "action1.json.tmp"
+            tmp.write_text(json.dumps(d, separators=(",", ":")))
+            tmp.replace(VULN_DIR / "action1.json")
+        except OSError as err:
+            log.warning("Couldn't save the Action1 endpoints: %s", err)
+        if not old:
+            log.info("Action1: %d endpoint%s in %d organization%s", len(d["endpoints"]), "" if len(d["endpoints"]) == 1 else "s",
+                     d["orgs"], "" if d["orgs"] == 1 else "s")
+        now = time.time()  # changed: anything a check shows (not just when each endpoint was last seen)
+        def shown(x):
+            return [(e["id"], e["name"], e["address"], a1lib.check(e, now)) for e in x.get("endpoints") or []]
+        return shown(old) != shown(d)
+
+    async def a1_loop(self, first_wait: float = 30) -> None:
+        """Read Action1 every half hour (when it's set up), then judge the devices it manages again if anything changed."""
+        await asyncio.sleep(first_wait)
+        while True:
+            try:
+                if not self.a1_on():
+                    self.a1.update(error="", data=None)
+                    self._a1m = None
+                    for h in list(self.hosts.values()):
+                        if h.agent_id and h.agent_report and any(s.key == "agent_action1" for s in h.agent_checks):
+                            await self.reevaluate(h)
+                elif not self.offline() and await self.a1_read():
+                    for h in list(self.hosts.values()):
+                        if h.agent_id and h.agent_report:
+                            await self.reevaluate(h)
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001
+                log.warning("Action1: read failed (%s); trying again in half an hour", err)
+            await asyncio.sleep(a1lib.EVERY)
+
     async def wp_loop(self, first_wait: float = 60) -> None:
         """Ask wordpress.org about the plugins and themes in use (daily) and fetch the Wordfence feed (when there's a
         key), then judge the devices with WordPress sites again if anything changed."""
@@ -5798,6 +5901,8 @@ class Monitor:
                 acks[check]["ids"] = sorted({f["cve"] for f in (self.vuln_findings(h) or []) + self.extra_findings(h)})
             elif check == "wordpress":  # a new update or closed plugin alerts again, though it's still just amber
                 acks[check]["ids"] = list((self.wordpress_check(h) or {}).get("ids") or [])
+            elif check == "action1":  # another critical update alerts again
+                acks[check]["ids"] = list((self.action1_check(h) or {}).get("ids") or [])
             elif check == "mecm":  # another failed or overdue update alerts again
                 acks[check]["ids"] = list((agentlib.mecm_check(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) or {}).get("ids") or [])
         self._save_agent_settings()
@@ -6319,6 +6424,9 @@ class Monitor:
         wc = self.wordpress_check(h)
         if wc:
             checks.append(wc)
+        ac = self.action1_check(h)
+        if ac:
+            checks.append(ac)
         new_list = []
         for c in checks:
             key = f"agent_{c['key']}"
@@ -6695,6 +6803,7 @@ class Monitor:
                 "wordpress": self.wordpress_view(h),
                 "hardware": self.hardware(h.agent_id).get("hw"),
                 "mgmt": self.mgmt_view(h),
+                "action1": self.a1_matches().get(h.key),
                 # Every service it has, and which are watched: for everyone (Settings), here, or picked automatically
                 "service_list": {"list": (self.service_list(h.agent_id).get("list") or []),
                                  "here": list((self.agent_settings["hosts"].get(h.key) or {}).get("watch") or []),
@@ -7617,6 +7726,20 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def exceptions(req):
         """The ignores and exceptions report: everything switched off, ignored or acknowledged."""
         return web.json_response({"rows": monitor.exceptions_report(), "now": time.time()})
+
+    async def action1_status(req):
+        """Action1: whether it can be read, and the devices either side doesn't know."""
+        return web.json_response(monitor.action1_status())
+
+    async def action1_now(req):
+        """Read Action1 now (Settings, Check now)."""
+        if not monitor.a1_on():
+            return web.json_response({"error": "Set the region, client ID and secret first (and save)."}, status=400)
+        if await monitor.a1_read():
+            for h in list(monitor.hosts.values()):
+                if h.agent_id and h.agent_report:
+                    await monitor.reevaluate(h)
+        return web.json_response(monitor.action1_status())
 
     async def agent_watch(req):
         """Watch a service on just this device: {name, watch: true|false}."""
@@ -9161,6 +9284,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/agent/sfc", editor_only(agent_sfc))
     app.router.add_post("/api/hosts/{key}/agent/watch", editor_only(agent_watch))
     app.router.add_get("/api/exceptions", editor_only(exceptions))
+    app.router.add_get("/api/action1", editor_only(action1_status))
+    app.router.add_post("/api/action1/check", editor_only(action1_now))
     app.router.add_get("/api/changelog", admin_only(changelog))
     app.router.add_get("/api/offline", admin_only(offline_status))
     app.router.add_get("/api/offline/export", admin_only(offline_export))
@@ -9998,6 +10123,7 @@ async def main() -> None:
         monitor._winget_task = asyncio.create_task(monitor.winget_loop())
         monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
+        monitor._a1_task = asyncio.create_task(monitor.a1_loop())
         monitor._tp_task = asyncio.create_task(monitor.tp_loop())
         access = Access(opts, ha)
         monitor.whats_new = wnlib.WhatsNew(WHATS_NEW_PATH, CHANGELOG_PATH, os.environ.get("PM_VERSION"), not new_install)
