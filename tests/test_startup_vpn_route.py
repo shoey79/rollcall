@@ -226,6 +226,9 @@ class _FakeSnmp:
             raise snmp.SnmpError("noSuchName")       # SNMP v1: one unknown name fails the lot
         return {o: self.values[o] for o in oids if o in self.values}
 
+    async def walk(self, root, limit=3000):
+        return {o[len(root) + 1:]: v for o, v in self.values.items() if o.startswith(root + ".")}
+
 
 def test_idrac7_and_later_health_storage_and_power():
     s = _FakeSnmp({f"{snmp.IDRAC}.1.0": 3, f"{snmp.IDRAC}.3.0": 4, f"{snmp.IDRAC}.4.0": 3})

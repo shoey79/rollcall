@@ -52,12 +52,6 @@ Remove each line once it's released.
   (agent_ignore and per device), devices with notifications off or in maintenance, checks turned off in a device's
   details, password scan ignored folders/findings, System files that don't count, hidden log rules, with who and when
   where Rollcall knows it, and how long each has been in place. Leave on the list until asked.
-- iDRAC 7+ sensors over SNMP (owner asked 2 Dec; most of his are iDRAC 7 or later, so no IPMI for iDRAC 6): today
-  snmp.py only reads globalSystemStatus/storage/power state. Read IDRAC-MIB-SMIv2 (1.3.6.1.4.1.674.10892.5) tables:
-  temperature probes (inlet/exhaust/CPU, tenths of a degree, with thresholds), power consumption (amperage probe table,
-  System Board Pwr Consumption in watts), PSUs (status, rated watts, input volts), fans (RPM, status), voltages,
-  physical/virtual disks and controller, memory, batteries. History charts, and alerts when a reading passes its own
-  threshold. No new credentials: the SNMP already set up. Leave on the list until asked.
 - Pair an iDRAC with its server (owner asked 2 Dec; goes with the iDRAC sensors item). Matched automatically by
   service tag: the iDRAC's systemServiceTag over SNMP (1.3.6.1.4.1.674.10892.5.1.3.2.0) against the BIOS serial the
   agent sends (part of the hardware specs item), with a manual "Management controller" choice in the server's settings
@@ -75,3 +69,4 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 
 - Make and model (and serial / service tag) in a device's System section, asked for 2 Dec.
 - Hardware specs (Windows agent 1.0.69, Linux agent 1.0.27), asked for 2 Dec.
+- iDRAC 7+ sensors and storage over SNMP, per-part alerts, power/temperature graphs, asked for 2 Dec.

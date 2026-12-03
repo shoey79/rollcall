@@ -3993,7 +3993,8 @@ function mNice(max) {  // a round gridline step giving 3 to 5 lines
 }
 // Axis labels: short, no needless decimals
 const mAxis = (kind, v) => kind === "nic" ? (!v ? "0" : v >= 1e9 ? +(v / 1e9).toFixed(2) + " Gb/s" : v >= 1e6 ? +(v / 1e6).toFixed(1) + " Mb/s" : +(v / 1e3).toFixed(0) + " kb/s")
-  : kind === "disk" ? (!v ? "0" : v >= 1024 ? +(v / 1024).toFixed(2) + " TB" : +v.toFixed(v < 10 ? 1 : 0) + " GB") : Math.round(v) + "%";
+  : kind === "disk" ? (!v ? "0" : v >= 1024 ? +(v / 1024).toFixed(2) + " TB" : +v.toFixed(v < 10 ? 1 : 0) + " GB")
+  : kind === "watts" ? Math.round(v) + " W" : kind === "temp" ? Math.round(v) + "°C" : Math.round(v) + "%";
 function mWhen(ts, rng, full) {
   const d = new Date(ts * 1000);
   if (rng === "24h" && !full) return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
@@ -4167,7 +4168,7 @@ document.addEventListener("click", e => {
   if (t.dataset.mtoggle) {
     const k = detKey + "|" + t.dataset.mtoggle;
     if (mOpen[k]) delete mOpen[k]; else mOpen[k] = {range: mCfg[t.dataset.mtoggle].range || "7d", peak: false};
-    renderDetails(lastDetails);
+    if (detMode === "snmp" && lastSnmp) renderSnmp(lastSnmp); else renderDetails(lastDetails);
   } else {
     const st = mOpen[detKey + "|" + t.dataset.mfor]; if (!st) return;
     if (t.dataset.mrange) st.range = t.dataset.mrange; else st.peak = t.dataset.mpeak === "1";
@@ -5427,6 +5428,7 @@ function renderSnmp(x) {
       })));
   }
   if (d.netvendor) html += netVendorHtml(d.netvendor);
+  if (d.dell && d.dell.hw) html += dellHwHtml(d.dell.hw, now);
   const poe = d.poe;
   if (poe) {
     const pct = poe.power_w ? Math.round((poe.used_w || 0) / poe.power_w * 100) : null;
@@ -5442,6 +5444,45 @@ function renderSnmp(x) {
     (d.timing ? `<p class="hint" style="margin-top:8px">Time per part: ${Object.entries(d.timing).map(([k, v]) => `${esc(k)} ${v} ms`).join(", ")}</p>` : ""));
   body.innerHTML = html;
   body.scrollTop = top;
+  lastSnmp = x;
+  fillMetrics();
+}
+let lastSnmp = null;
+// An iDRAC's sensors and storage (iDRAC 7 and later, over SNMP): the same tables as an iLO's, with graphs of its
+// power draw and temperatures
+function dellHwHtml(hw, now) {
+  const inlet = (hw.temps || []).find(t => /inlet/i.test(t.label) && t.reading), exhaust = (hw.temps || []).find(t => /exhaust/i.test(t.label) && t.reading);
+  const psus = hw.psus || [];
+  const tile = (l, v, sub, graph) => `<div class="tile"><span class="lbl">${esc(l)}</span><b style="font-size:19px;padding:4px 0 3px">${esc(String(v))}</b>${sub ? `<small>${esc(sub)}</small>` : ""}${graph || ""}</div>`;
+  const tiles = [hw.watts != null ? tile("Power draw", hw.watts + " W", "", mBtn("power", mPower())) : "",
+    inlet ? tile("Inlet", inlet.reading + "°C", inlet.caution ? `warning at ${inlet.caution}°C` : "", mBtn("temp:" + inlet.label, mTemp(inlet.label))) : "",
+    exhaust ? tile("Exhaust", exhaust.reading + "°C", exhaust.caution ? `warning at ${exhaust.caution}°C` : "", mBtn("temp:" + exhaust.label, mTemp(exhaust.label))) : "",
+    psus.length ? tile("Power supplies", psus.length, psus.every(p => iloLevel(p.status) === "ok") ? "all OK" : "see below") : ""].join("");
+  let out = sect("Server (iDRAC)", `<p style="margin:0 0 10px">${esc([hw.model, hw.tag ? "service tag " + hw.tag : "", hw.firmware ? "iDRAC firmware " + hw.firmware : ""].filter(Boolean).join(" · "))}${hw.read ? ` <small class="muted">· read ${esc(ago(hw.read, now))}</small>` : ""}</p>`
+    + (tiles ? `<div class="tiles">${tiles}</div>` : "") + mPanel("power") + (inlet ? mPanel("temp:" + inlet.label) : "") + (exhaust ? mPanel("temp:" + exhaust.label) : ""));
+  for (const c of hw.controllers || []) {
+    const vd = (c.logical || []).length ? tbl(["Virtual disk", "Status", "RAID", "Size"], c.logical.map(l => `<tr><td>${esc(l.label)}</td><td>${iloSt(l.status)}${l.state && l.state !== "online" ? ` <small class="muted">(${esc(l.state)})</small>` : ""}</td><td>${esc(l.raid || "")}</td><td>${esc(l.capacity || "")}</td></tr>`)) : "";
+    const pd = (c.drives || []).length ? tbl(["Disk", "Status", "Model", "Size", "State"], c.drives.map(p => `<tr><td>${esc(p.label)}</td><td>${iloSt(p.status)}</td><td>${esc([p.model, p.media].filter(Boolean).join(" · "))}</td><td>${esc(p.capacity || "")}</td><td>${esc(p.config || "")}</td></tr>`)) : "";
+    out += sect(`Storage · ${esc(c.model || c.label)}`, `<p class="hint" style="margin:0 0 6px">Controller ${iloSt(c.status)}${c.firmware ? ` · firmware ${esc(c.firmware)}` : ""}</p>` + vd + pd);
+  }
+  if (psus.length) out += sect("Power supplies", tbl(["Supply", "Status", "Input"], psus.map(p => `<tr><td>${esc(p.label)}</td><td>${iloSt(p.status)}</td><td>${esc(p.capacity || "")}</td></tr>`)));
+  if ((hw.fans || []).length) out += sect("Fans", tbl(["Fan", "Status", "Speed"], hw.fans.map(f => `<tr><td>${esc(f.label)}</td><td>${iloSt(f.status)}</td><td>${f.speed ? esc(f.speed + " RPM") : "—"}</td></tr>`)));
+  if ((hw.temps || []).length) out += sect("Temperatures", tbl(["Sensor", "Status", "Reading", "Warning / critical", ""], hw.temps.map(t =>
+    `<tr><td>${esc(t.label)}</td><td>${iloSt(t.status)}</td><td>${t.reading != null ? esc(t.reading + "°C") : "—"}</td><td>${esc([t.caution, t.critical].map(v => v ? v + "°C" : "—").join(" / "))}</td><td>${t.reading != null ? mBtn("temp:" + t.label, mTemp(t.label)) : ""}</td></tr>`
+    + (mOpen[detKey + "|temp:" + t.label] && t !== inlet && t !== exhaust ? `<tr><td colspan="5">${mPanel("temp:" + t.label)}</td></tr>` : ""))));
+  const mem = hw.memory || {};
+  if (mem.count) out += sect("Memory", (mem.problems || []).length ? tbl(["Module", "Status"], mem.problems.map(m => `<tr><td>${esc(m.label)}</td><td>${iloSt(m.status)}</td></tr>`))
+    : `<p class="empty-note">✓ All ${mem.count} memory slots OK.</p>`);
+  return out + `<p class="hint">Read from the iDRAC every 5 minutes. Each part alerts on its own, at the iDRAC's own warning and critical levels.</p>`;
+}
+function mPower() {
+  return {kind: "watts", title: "Power draw", range: "7d", fmt: v => Math.round(v) + " W", series: [{key: "power", name: "Power draw", short: "W"}],
+    summary: resp => { const p = resp.series.power || []; return p.length ? `${Math.round(p.reduce((a, q) => a + q[1], 0) / p.length)} W on average, ${Math.round(Math.max(...p.map(q => q[3])))} W at most.` : ""; }};
+}
+function mTemp(label) {
+  const k = "temp|" + label;
+  return {kind: "temp", title: label, range: "7d", fmt: v => v.toFixed(0) + "°C", series: [{key: k, name: label, short: "°C"}],
+    summary: resp => { const p = resp.series[k] || []; return p.length ? `${(p.reduce((a, q) => a + q[1], 0) / p.length).toFixed(1)}°C on average, ${Math.max(...p.map(q => q[3])).toFixed(0)}°C at most.` : ""; }};
 }
 document.getElementById("detBody").addEventListener("click", async e => {
   const w = e.target.closest("[data-bkwhy]");

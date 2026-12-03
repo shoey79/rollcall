@@ -7,6 +7,7 @@ import re
 import secrets
 import time
 
+import ilo as ilolib  # an iDRAC's sensors are judged as an iLO's are
 import netvendor  # Cisco and Juniper readers (they use this module's SnmpError)
 
 # --------------------------------------------------------------------------
@@ -569,7 +570,105 @@ IDRAC = "1.3.6.1.4.1.674.10892.5.2"     # .1 globalSystemStatus, .3 globalStorag
 DRAC6 = "1.3.6.1.4.1.674.10892.2.2.1.0"  # drsGlobalSystemStatus
 
 
-async def read_dell(s: "Session") -> dict | None:
+# iDRAC 7 and later (IDRAC-MIB-SMIv2): its sensors and storage, as tables (column numbers per table below). Read at
+# most every DELL_EVERY seconds (it's a few dozen requests); in between, the last reading is kept.
+IDR = "1.3.6.1.4.1.674.10892.5"
+DELL_EVERY = 300
+DELL_SCALARS = {"tag": f"{IDR}.1.3.2.0", "model": f"{IDR}.1.3.12.0", "fqdn": f"{IDR}.1.3.1.0", "os": f"{IDR}.1.3.6.0",
+                "firmware": f"{IDR}.1.1.8.0", "url": f"{IDR}.1.1.6.0"}
+DELL_TABLES = {  # name: (table entry, {column: field})
+    "temps": (f"{IDR}.4.700.20.1", {5: "status", 6: "reading", 8: "location", 10: "crit", 11: "warn"}),
+    "fans": (f"{IDR}.4.700.12.1", {5: "status", 6: "reading", 8: "location"}),
+    "psus": (f"{IDR}.4.600.12.1", {5: "status", 8: "location", 10: "volts"}),
+    "amps": (f"{IDR}.4.600.30.1", {5: "status", 6: "reading", 8: "location"}),
+    "memory": (f"{IDR}.4.1100.50.1", {5: "status", 8: "location"}),
+    "ctl": (f"{IDR}.5.1.20.130.1.1", {2: "name", 8: "firmware", 38: "status"}),
+    "pdisk": (f"{IDR}.5.1.20.130.4.1", {2: "name", 4: "state", 6: "model", 11: "mb", 24: "status", 35: "media", 55: "display"}),
+    "vdisk": (f"{IDR}.5.1.20.140.1.1", {2: "name", 4: "state", 6: "mb", 13: "layout", 20: "status", 34: "display"}),
+}
+# ObjectStatusEnum, in words ilo.level_of reads (it'd take "non-critical" for critical)
+DELL_OBJ = {1: "Other", 2: "Unknown", 3: "OK", 4: "Warning", 5: "Critical", 6: "Non-recoverable"}
+DELL_PDISK = {1: "unknown", 2: "ready", 3: "online", 4: "foreign", 5: "offline", 6: "blocked", 7: "failed", 8: "non-RAID",
+              9: "removed", 10: "read only"}
+DELL_VDISK = {1: "unknown", 2: "online", 3: "failed", 4: "degraded"}
+DELL_RAID = {2: "RAID 0", 3: "RAID 1", 4: "RAID 5", 5: "RAID 6", 6: "RAID 10", 7: "RAID 50", 8: "RAID 60", 9: "concatenated RAID 1",
+             10: "concatenated RAID 5"}
+
+
+async def read_dell_tables(s: "Session") -> dict:
+    """The raw iDRAC tables: {name: {row index: {field: value}}}, and its identity (service tag, model)."""
+    out: dict = {"scalars": {}}
+    try:
+        got = await s.get(list(DELL_SCALARS.values()))
+        out["scalars"] = {k: got.get(o) for k, o in DELL_SCALARS.items() if got.get(o) not in (None, "")}
+    except SnmpError:
+        pass
+    for name, (entry, cols) in DELL_TABLES.items():
+        rows: dict = {}
+        for col, field in cols.items():
+            try:
+                for idx, v in (await s.walk(f"{entry}.{col}", limit=400)).items():
+                    rows.setdefault(idx, {})[field] = v
+            except SnmpError:
+                continue
+        out[name] = rows
+    return out
+
+
+def _dtext(v) -> str:
+    return re.sub(r"\s+", " ", _text(v)).strip()
+
+
+def dell_hw(raw: dict, now: float | None = None) -> dict:
+    """The iDRAC's tables in the shape ilo.py reads an iLO into (fans, temps, psus, controllers, glance,
+    power_summary), so they're judged and shown the same way."""
+    st = lambda v: DELL_OBJ.get(v, "") if isinstance(v, int) else ""  # noqa: E731
+    label = lambda v: re.sub(r"^System Board\s+", "", _dtext(v))[:60]  # noqa: E731
+    num = lambda v, div=1: round(v / div, 1) if isinstance(v, int) and v > 0 else None  # noqa: E731
+    d: dict = {"fans": [], "temps": [], "psus": [], "controllers": [], "backplanes": [], "glance": [], "power_summary": {}}
+    sc = raw.get("scalars") or {}
+    for k in ("tag", "model", "firmware", "fqdn", "os", "url"):
+        if sc.get(k) not in (None, ""):
+            d[k] = _dtext(sc[k])[:100]
+    for r in (raw.get("temps") or {}).values():
+        if r.get("reading") is None and not st(r.get("status")):
+            continue
+        d["temps"].append({"label": label(r.get("location")), "location": "", "status": st(r.get("status")),
+                           "reading": num(r.get("reading"), 10), "caution": num(r.get("warn"), 10), "critical": num(r.get("crit"), 10)})
+    for r in (raw.get("fans") or {}).values():
+        d["fans"].append({"label": label(r.get("location")), "zone": "", "status": st(r.get("status")),
+                          "speed": str(r["reading"]) if isinstance(r.get("reading"), int) and r["reading"] > 0 else "", "unit": "RPM"})
+    for r in (raw.get("psus") or {}).values():
+        d["psus"].append({"label": label(r.get("location")), "present": "Yes", "status": st(r.get("status")), "model": "",
+                          "capacity": f"{r['volts']} V in" if isinstance(r.get("volts"), int) and r["volts"] > 0 else ""})
+    for r in (raw.get("amps") or {}).values():
+        if re.search(r"pwr consumption|power consumption", _dtext(r.get("location")), re.I) and isinstance(r.get("reading"), int):
+            d["watts"] = r["reading"]
+            d["power_summary"]["reading"] = f"{r['reading']} Watts"
+    bad_mem = [r for r in (raw.get("memory") or {}).values() if st(r.get("status")) not in ("OK", "Unknown", "Other", "")]
+    d["memory"] = {"count": len(raw.get("memory") or {}), "problems": [{"label": label(r.get("location")), "status": st(r.get("status"))} for r in bad_mem]}
+    pdisks = [{"label": _dtext(r.get("display") or r.get("name"))[:60], "status": st(r.get("status")) or DELL_PDISK.get(r.get("state"), "").capitalize(),
+               "model": _dtext(r.get("model"))[:40], "capacity": f"{round(r['mb'] / 1024)} GB" if isinstance(r.get("mb"), int) and r["mb"] else "",
+               "media": {2: "HDD", 3: "SSD"}.get(r.get("media"), ""), "config": DELL_PDISK.get(r.get("state"), "")}
+              for r in (raw.get("pdisk") or {}).values()]
+    vdisks = [{"label": _dtext(r.get("display") or r.get("name"))[:40], "status": st(r.get("status")) or DELL_VDISK.get(r.get("state"), "").capitalize(),
+               "capacity": f"{round(r['mb'] / 1024)} GB" if isinstance(r.get("mb"), int) and r["mb"] else "",
+               "raid": DELL_RAID.get(r.get("layout"), ""), "state": DELL_VDISK.get(r.get("state"), ""), "drives": []}
+              for r in (raw.get("vdisk") or {}).values()]
+    ctls = list((raw.get("ctl") or {}).values())
+    if ctls or pdisks or vdisks:
+        c0 = ctls[0] if ctls else {}
+        d["controllers"].append({"label": _dtext(c0.get("name"))[:80] or "Storage", "model": _dtext(c0.get("name"))[:60], "status": st(c0.get("status")),
+                                 "controller_status": "", "cache": "", "firmware": _dtext(c0.get("firmware"))[:20],
+                                 "logical": vdisks, "drives": pdisks, "enclosures": []})
+        for c in ctls[1:]:  # more controllers: their own status only (the disk tables don't say whose a disk is here)
+            d["controllers"].append({"label": _dtext(c.get("name"))[:80], "model": _dtext(c.get("name"))[:60], "status": st(c.get("status")),
+                                     "controller_status": "", "cache": "", "firmware": _dtext(c.get("firmware"))[:20], "logical": [], "drives": [], "enclosures": []})
+    d["read"] = now or time.time()
+    return d
+
+
+async def read_dell(s: "Session", prev: dict | None = None) -> dict | None:
     # Asked separately: over SNMP v1 one unknown name fails the whole request
     try:
         got = await s.get([f"{IDRAC}.1.0", f"{IDRAC}.3.0", f"{IDRAC}.4.0"])
@@ -582,8 +681,27 @@ async def read_dell(s: "Session") -> dict | None:
             got = {}
     sysst = got.get(f"{IDRAC}.1.0")
     if isinstance(sysst, int):
-        return {"system": DELL_STATUS.get(sysst, str(sysst)), "storage": DELL_STATUS.get(got.get(f"{IDRAC}.3.0"), None),
-                "power": DELL_POWER.get(got.get(f"{IDRAC}.4.0"), None), "mib": "idrac"}
+        out = {"system": DELL_STATUS.get(sysst, str(sysst)), "storage": DELL_STATUS.get(got.get(f"{IDRAC}.3.0"), None),
+               "power": DELL_POWER.get(got.get(f"{IDRAC}.4.0"), None), "mib": "idrac"}
+        # Its sensors and storage (owner's request, 2 Dec): every DELL_EVERY seconds; the last reading in between
+        old = (prev or {}).get("hw")
+        if old and 0 <= time.time() - (old.get("read") or 0) < DELL_EVERY:
+            out["hw"] = old
+        else:
+            try:
+                hw = dell_hw(await read_dell_tables(s))
+                if hw["temps"] or hw["fans"] or hw["psus"] or hw["controllers"]:
+                    out["hw"] = hw
+                elif old:
+                    out["hw"] = old  # nothing came back this time (busy?): keep the last reading
+            except SnmpError:
+                if old:
+                    out["hw"] = old
+        if out.get("hw"):
+            out["hw"]["power"] = {"on": "ON", "off": "OFF"}.get(out["power"] or "", "")
+            out["hw"]["glance"] = [{"what": w, "kind": "status", "value": DELL_OBJ.get(v, "")} for w, v in
+                                   (("SYSTEM", sysst), ("STORAGE", got.get(f"{IDRAC}.3.0"))) if isinstance(v, int)]
+        return out
     old = got.get(DRAC6)
     if isinstance(old, int):
         return {"system": DELL_STATUS.get(old, str(old)), "storage": None, "power": None, "mib": "drac6"}
@@ -839,7 +957,7 @@ async def get_many(s: "Session", oids: list[str], batch: int = 10) -> dict[str, 
 
 
 async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161, per: int = 25, v3: V3 | None = None,
-               ask_hr: bool = True, discovery: dict | None = None, version: int = 2) -> dict:
+               ask_hr: bool = True, discovery: dict | None = None, version: int = 2, prev: dict | None = None) -> dict:
     """Everything Rollcall shows for an SNMP device. Raises SnmpError if it doesn't answer."""
     t0 = time.monotonic()
     timing: dict[str, int] = {}
@@ -995,7 +1113,7 @@ async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161,
             if got:
                 out["vpn"] = got
         if oid.startswith("1.3.6.1.4.1.674.") or re.search(r"idrac|\bdrac\b|remote access controller", text, re.I):
-            got = await timed("server health", read_dell(s))
+            got = await timed("server health", read_dell(s, (prev or {}).get("dell")))
             if got:
                 out["dell"] = got
         # Cisco and Juniper: CPU, memory, environment, stack, alarms and routing neighbours from their own MIBs
@@ -1166,7 +1284,17 @@ def evaluate(d: dict, watch: set[int], prev: dict | None, limits: dict | None = 
                 add("crit" if a in ("output overloaded", "shutdown pending", "shutdown imminent", "charger failed",
                                     "general fault", "fan failure", "fuse failure", "output off", "UPS system off") else "warn", "UPS", a)
     dell = d.get("dell")
-    if dell:
+    if dell and dell.get("hw"):
+        # Each sensor, disk and power supply on its own (iDRAC 7 and later), judged as an iLO's are
+        parts = [(i["level"], i["what"], i["detail"], i["group"]) for i in ilolib.evaluate(dell["hw"])]
+        parts += [("crit" if m["status"] in ("Critical", "Non-recoverable") else "warn", f"Memory {m['label']}", m["status"], "memory")
+                  for m in (dell["hw"].get("memory") or {}).get("problems") or []]
+        # The overall "System" status only when nothing more particular says why
+        if any(g != "system" for *_, g in parts):
+            parts = [x for x in parts if x[3] != "system"]
+        for level, what, detail, _g in parts:
+            add(level, what, detail)
+    elif dell:
         for part, what in (("system", "Server health"), ("storage", "Storage health")):
             st = dell.get(part)
             if st in ("critical", "non-recoverable"):

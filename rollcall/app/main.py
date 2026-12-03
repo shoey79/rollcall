@@ -3190,6 +3190,7 @@ class Monitor:
                                   per=self._snmp_per(prev),
                                   discovery=None if h.snmp_rediscover else (prev or {}).get("discovery"),
                                   ask_hr=(prev or {}).get("hr") is not False,  # stop asking a device that didn't answer
+                                  prev=prev,
                                   port=int(os.environ.get("PM_SNMP_PORT", "161")))  # port: for testing
         except (snmplib.SnmpError, OSError) as err:
             h.snmp_items = [{"level": "crit", "what": "SNMP", "detail": str(err)}]
@@ -3201,6 +3202,16 @@ class Monitor:
             d["per_cap"], d["per_cap_at"] = prev["per_cap"], prev.get("per_cap_at")  # retried after 6 hours
         snmplib.red_activity(d, prev)
         h.snmp_data, h.snmp_polled = d, now
+        hw = (d.get("dell") or {}).get("hw")
+        if hw and hw is not ((prev or {}).get("dell") or {}).get("hw") and now - (hw.get("read") or 0) < 120:
+            # A fresh iDRAC reading: its power draw and temperatures, for graphs
+            vals = {f"temp|{t['label']}": float(t["reading"]) for t in (hw.get("temps") or [])[:12] if t.get("reading") is not None and t.get("label")}
+            if isinstance(hw.get("watts"), (int, float)):
+                vals["power"] = float(hw["watts"])
+            try:
+                self.metrics.record(h.key, now, vals)
+            except sqlite3.Error as e:
+                log.warning("%s: couldn't record its iDRAC readings: %s", h.name, e)
         h.snmp_rediscover = False
         worst, items = self.snmp_eval(h, d, prev, prune=True)
         h.snmp_items = items
@@ -3212,6 +3223,9 @@ class Monitor:
                 bits.append(f"PoE {d['poe']['used_w']}/{d['poe']['power_w']} W")
             if d.get("nas"):
                 bits.append(f"{len(d['nas'].get('disks') or [])} disks OK")
+            dhw = (d.get("dell") or {}).get("hw")
+            if dhw:  # e.g. "320 W, 4 drives OK, 12 fans, 2 power supplies, 21°C inlet"
+                bits.append(", ".join(x for x in (f"{dhw['watts']} W" if dhw.get("watts") is not None else "", ilolib.summary(dhw)) if x and x != "answering"))
             vpn = [v for v in ((d.get("vpn") or {}).get("tunnels") or []) if v.get("active")]
             if vpn:
                 bits.append(f"{sum(1 for v in vpn if v.get('up'))} of {len(vpn)} VPNs up")
