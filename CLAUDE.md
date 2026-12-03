@@ -32,15 +32,10 @@ Remove each line once it's released.
 
 - WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
   volumes. Leave on the list until asked.
-- Update sources: MECM and Action1 (owner asked 30 Nov; owner runs MECM, the person who suggested it runs Action1).
-  Where monitoring meets patching, not a copy of their consoles: (1) maintenance windows / scheduled restarts, so a
-  device that drops off inside one shows "restarting for updates" and doesn't alert unless it's not back when the window
-  ends; (2) missing updates with deadlines and failed installs (error code, with the hints), instead of only "no update
-  for N days"; (3) coverage gaps: monitored devices the tool doesn't know, or whose client hasn't checked in for weeks;
-  (4) the device timeline shows what was installed before a restart. MECM first: the Windows agent reads the local
-  client over WMI (root\ccm\ClientSDK CCM_SoftwareUpdate, CCM_ServiceWindow), no server connection or credentials.
-  Action1 after: its cloud API with an API key stored in the add-on (needs HA internet access). Leave on the list
-  until asked.
+- Update sources: Action1 (owner asked 30 Nov; the person who suggested it runs Action1; MECM is built). Same ideas as
+  MECM (maintenance windows / scheduled restarts, failed and overdue updates, coverage gaps, the timeline), from
+  Action1's cloud API with an API key stored in the add-on (needs HA internet access). Needs their setup to test
+  against. Leave on the list until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -54,3 +49,4 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 - iDRAC paired with its server (service tag, or Management controller in Edit), asked for 2 Dec.
 - Extra services picked from a list (Settings) and per server (All services, Watch here), asked for 2 Dec.
 - Ignores and exceptions report (Manage menu; CSV, print; who/when recorded from now on), asked for 2 Dec.
+- MECM update source (Windows agent 1.0.69): Updates (MECM) check and section, maintenance-window hold, asked for 30 Nov.

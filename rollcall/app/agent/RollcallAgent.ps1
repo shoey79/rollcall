@@ -2265,8 +2265,43 @@ function Get-LapsStatus($State, [bool]$IsDc, [bool]$Domain) {
     return $out
 }
 
+function Get-MecmReport {
+    # The Configuration Manager (MECM / SCCM) client, if this computer has one (1.0.69): its version and site, when it
+    # last sent hardware inventory, the updates deployed to it (with deadlines, state and any error) and its maintenance
+    # windows. Read locally over WMI; nothing is asked of the site server. $null without a client.
+    try { $client = Get-CimInstance -Namespace 'root\ccm' -ClassName SMS_Client -ErrorAction Stop } catch { return $null }
+    if (-not $client) { return $null }
+    $r = [ordered]@{ version = [string]$client.ClientVersion; site = ''; mp = ''; inventory = $null; updates = @(); windows = @() }
+    try {
+        $auth = Get-CimInstance -Namespace 'root\ccm' -ClassName SMS_Authority -ErrorAction Stop | Select-Object -First 1
+        if ($auth) { $r.site = ([string]$auth.Name) -replace '^SMS:', ''; $r.mp = Limit-Text ([string]$auth.CurrentManagementPoint) 120 }
+    } catch { }
+    try {
+        # Hardware inventory's last run: a sign the client is working and talking to its site
+        $inv = Get-CimInstance -Namespace 'root\ccm\invagt' -ClassName InventoryActionStatus -ErrorAction Stop |
+            Where-Object { $_.InventoryActionID -eq '{00000000-0000-0000-0000-000000000001}' } | Select-Object -First 1
+        if ($inv -and $inv.LastCycleStartedDate) { $r.inventory = ConvertTo-UtcString $inv.LastCycleStartedDate }
+    } catch { }
+    try {
+        $r.updates = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
+                [ordered]@{ kb = [string]$_.ArticleID; name = Limit-Text ([string]$_.Name) 200; state = [int]$_.EvaluationState
+                    deadline = $(if ($_.Deadline -and ([datetime]$_.Deadline).Year -gt 2000) { ConvertTo-UtcString $_.Deadline } else { $null })
+                    error = [int64]$_.ErrorCode; pct = [int]$_.PercentComplete }
+            })
+    } catch { }
+    try {
+        $r.windows = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_ServiceWindow -ErrorAction Stop | Select-Object -First 20 | ForEach-Object {
+                [ordered]@{ start = ConvertTo-UtcString $_.StartTime; end = ConvertTo-UtcString $_.EndTime; type = [int]$_.Type }
+            })
+    } catch { }
+    return $r
+}
+
 function Get-RoleChecks($Roles, [DateTime]$Since, $State) {
     $checks = [ordered]@{}
+    $null = Measure-Step 'mecm' {
+        try { $m = Get-MecmReport; if ($m) { $checks.mecm = $m } } catch { Add-CollectorError 'mecm' $_ }
+    }
     $null = Measure-Step 'iis' {
     if ($Roles -contains 'IIS') {
         try {

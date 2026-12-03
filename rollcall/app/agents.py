@@ -249,6 +249,60 @@ def clean_hw(v) -> str:
     return "" if not t or HW_PLACEHOLDER.match(t) else t
 
 
+# The ConfigMgr client's update states (CCM_SoftwareUpdate.EvaluationState), in words, and which are which
+MECM_STATE = {0: "not started", 1: "available", 2: "submitted", 3: "detecting", 4: "downloading", 5: "downloading", 6: "waiting to install",
+              7: "installing", 8: "restart needed", 9: "restart needed", 10: "waiting for a restart", 11: "verifying", 12: "installed",
+              13: "failed", 14: "waiting for a maintenance window", 15: "waiting for a user to sign in", 16: "waiting for a user to sign out",
+              17: "waiting for a user to sign in", 18: "waiting for a user to reconnect", 19: "waiting for a user to sign out",
+              20: "waiting for another update", 21: "waiting to retry", 22: "waiting for presentation mode to end", 23: "waiting for orchestration"}
+MECM_DONE = {8, 9, 10, 11, 12}           # installed, or only needs the restart (the pending reboot check covers that)
+MECM_STALE_DAYS = 14                     # no hardware inventory for this long: the client may have stopped working
+
+
+def mecm_window(rc_mecm: dict | None, now: float) -> float | None:
+    """The end of the maintenance window it's in now (software updates, all deployments or restarts), or None."""
+    for w in (rc_mecm or {}).get("windows") or []:
+        st, en = _ts(w.get("start")), _ts(w.get("end"))
+        if st and en and w.get("type") in (1, 3, 4, 5) and st - 60 <= now <= en:
+            return en
+    return None
+
+
+def mecm_check(m: dict | None, now: float) -> dict | None:
+    """The "Updates (MECM)" check, from the Configuration Manager client: amber for updates that failed to install,
+    updates past their deadline and not installed, or a client that's stopped sending inventory. Never red."""
+    if not isinstance(m, dict):
+        return None
+    ups = [u for u in m.get("updates") or [] if isinstance(u, dict)]
+    failed = [u for u in ups if u.get("state") == 13]
+    late = [u for u in ups if u.get("state") not in MECM_DONE and u.get("state") != 13 and _ts(u.get("deadline")) and _ts(u["deadline"]) < now - 3600]
+    inv = _ts(m.get("inventory"))
+    stale = inv is not None and now - inv > MECM_STALE_DAYS * 86400
+    kb = lambda us: ", ".join(f"KB{u['kb']}" if u.get("kb") else (u.get("name") or "?")[:40] for u in us[:3]) + ("…" if len(us) > 3 else "")  # noqa: E731
+    bad = []
+    if failed:
+        codes = sorted({f"0x{int(u.get('error') or 0) & 0xFFFFFFFF:08X}" for u in failed if u.get("error")})
+        bad.append(f"{len(failed)} update(s) failed to install ({kb(failed)}{'; ' + ', '.join(codes[:3]) if codes else ''})")
+    if late:
+        bad.append(f"{len(late)} update(s) past their deadline and not installed ({kb(late)})")
+    if stale:
+        bad.append(f"the ConfigMgr client hasn't sent inventory for {int((now - inv) // 86400)} days")
+    if bad:
+        # What it's amber about, so acknowledging it doesn't cover a new failure or deadline (as WordPress's)
+        return {**_check("mecm", "Updates (MECM)", WARN, "; ".join(bad)),
+                "ids": sorted({f"failed|{u.get('kb') or u.get('name')}" for u in failed} | {f"late|{u.get('kb') or u.get('name')}" for u in late}
+                              | ({"stale"} if stale else set()))}
+    pending = [u for u in ups if u.get("state") not in MECM_DONE]
+    nxt = min((_ts(u["deadline"]) for u in pending if _ts(u.get("deadline"))), default=None)
+    win = next((w for w in sorted(m.get("windows") or [], key=lambda w: _ts(w.get("start")) or 0) if (_ts(w.get("end")) or 0) > now), None)
+    bits = [f"{len(pending)} update(s) to install" if pending else "nothing to install"]
+    if nxt:
+        bits.append("next deadline " + time.strftime("%d %b %H:%M", time.localtime(nxt)))
+    if win:
+        bits.append("next maintenance window " + time.strftime("%d %b %H:%M", time.localtime(_ts(win["start"]))))
+    return _check("mecm", "Updates (MECM)", OK, ", ".join(bits))
+
+
 def clean_hardware(raw) -> dict | None:
     """Hardware specs as an agent sends them (Windows 1.0.69, Linux 1.0.27), kept to what's shown and of sane sizes:
     {cpu: [{name, cores, threads, mhz, socket}], memory: {total_mb, slots, max_mb, modules: [...]},
@@ -2210,6 +2264,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         checks.append(proxmox_check(rc["proxmox"], opts))
     if isinstance(rc.get("pbs"), dict):
         checks.append(pbs_check(rc["pbs"]))
+    mc = mecm_check(rc.get("mecm"), now)
+    if mc and not ign.has("update", "MECM"):
+        checks.append(mc)
     sc = sfc_check(rc.get("sfc"), opts.get("agent_sfc_ignore", SFC_DEFAULT_IGNORE), settings.get("sfc_ignore"))  # turned off in its details, not by Ignore
     if sc:
         checks.append(sc)

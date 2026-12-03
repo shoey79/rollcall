@@ -1922,6 +1922,7 @@ class Host:
     ha_data: dict | None = None        # its entities as last read, with what Rollcall made of them
     parent: str = ""                   # the upstream device it's reached through (its key), e.g. a router; "" = none
     mgmt: str = ""                     # its management controller (an iDRAC's key); "" = found by service tag, "none" = never
+    mecm_hold: float = 0               # down inside its MECM maintenance window: no alert unless still down at this time
     unreachable: bool = False          # not answering while a device upstream of it is down: shown, not alerted
     upstream_down: str = ""            # while unreachable: the key of that upstream device
     alert_held: tuple | None = None    # (reason, since): its down alert waits for its upstream device's next check
@@ -2588,6 +2589,20 @@ class Monitor:
             return down[-1], True
         return next((p for p in anc if p.status == AMBER), None), False
 
+    WINDOW_GRACE = 300  # after a maintenance window ends, how long a device has to come back before it alerts
+
+    async def settle_window(self, h: Host, now: float) -> None:
+        """A device that went down inside its maintenance window: alerted once the window (and a few minutes) is over
+        if it still isn't answering."""
+        if not h.mecm_hold:
+            return
+        if h.status != RED or h.removed:
+            h.mecm_hold = 0
+            return
+        if now >= h.mecm_hold:
+            h.mecm_hold, h.down_quiet = 0, False
+            await self._alert_down(h, "after_window")
+
     async def settle_held(self, h: Host, now: float) -> None:
         """A device whose down alert is waiting on its upstream device: unreachable once that's down
         too (no alert of its own: the upstream device's alert lists it), or alerted as usual once that
@@ -2997,6 +3012,8 @@ class Monitor:
                     else:
                         await self._alert_down(h, reason)
             await self.publish(h)
+            if h.mecm_hold:
+                await self.settle_window(h, now)
             if old == RED and new in (GREEN, DEGRADED):
                 for d in self.descendants(h):  # back up: see straight away which devices behind it are too
                     if d.unreachable and not d.checking:
@@ -3586,6 +3603,14 @@ class Monitor:
             if h.unreachable:
                 h.down_quiet = True  # the upstream device's alert covers it
                 return
+            end = agentlib.mecm_window(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) if h.agent_id else None
+            if end:
+                # Inside its maintenance window (MECM): most likely restarting for updates. It alerts if it isn't
+                # back a few minutes after the window ends.
+                h.mecm_hold, h.down_quiet = end + self.WINDOW_GRACE, True
+                log.info("%s: not answering inside its maintenance window; no alert unless it's still down at %s",
+                         h.name, time.strftime("%H:%M", time.localtime(h.mecm_hold)))
+                return
             p = self.hosts.get(h.parent) if h.parent else None
             if p and not h.alert_held and (self.upstream(h)[0] or p.checking or p.status == UNKNOWN
                                            or (p.last_check or 0) < (h.last_check or 0) - 30):
@@ -3598,7 +3623,7 @@ class Monitor:
                 return
             await self._alert_down(h, reason)
         elif old == RED and new in (GREEN, DEGRADED):
-            h.alert_held = None
+            h.alert_held, h.mecm_hold = None, 0
             quiet, h.down_quiet = h.down_quiet, False
             if quiet:  # never alerted as down (it was behind a device that was down)
                 h.down_since = None
@@ -3668,6 +3693,7 @@ class Monitor:
             "down_agent": "No reply to ping, and its agent hasn't reported for over 10 minutes.",
             "agent_late": f"Its agent hasn't reported for over {max(int(self.opts['agent_stale_minutes']), 12)} minutes.",
             "agent_never": "Its agent hasn't reported yet.",
+            "after_window": "It stopped answering during its maintenance window (MECM) and wasn't back when the window ended.",
         }.get(reason, "No reply to ping on two consecutive checks.")
         p = self.hosts.get(h.parent) if h.parent else None
         if p and p.status in (GREEN, DEGRADED) and reason in ("down", "down_agent", "sched_timeout"):
@@ -5772,6 +5798,8 @@ class Monitor:
                 acks[check]["ids"] = sorted({f["cve"] for f in (self.vuln_findings(h) or []) + self.extra_findings(h)})
             elif check == "wordpress":  # a new update or closed plugin alerts again, though it's still just amber
                 acks[check]["ids"] = list((self.wordpress_check(h) or {}).get("ids") or [])
+            elif check == "mecm":  # another failed or overdue update alerts again
+                acks[check]["ids"] = list((agentlib.mecm_check(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) or {}).get("ids") or [])
         self._save_agent_settings()
         log.info("%s: %s %s%s", h.name, "un-acknowledged" if undo else "acknowledged", check, f" by {who}" if who else "")
         await self.reevaluate(h)
@@ -6798,6 +6826,7 @@ class Monitor:
                           "power": (((self.hosts[pairs[h.key]].snmp_data or {}).get("dell") or {}).get("power") or "")}
                          if h.key in pairs else None),
                 "mgmt_set": h.mgmt,
+                "mecm_hold": h.mecm_hold or None,
                 "mgmt_of": ({"key": mgmt_of[h.key], "name": self.hosts[mgmt_of[h.key]].name} if h.key in mgmt_of else None),
                 "status": h.status, "failures": h.failures, "latency_ms": h.latency,
                 "uptime_24h": self.uptime_24h(h.key), "history": self.history(h.key), "history_start": self.history_start(),

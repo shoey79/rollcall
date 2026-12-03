@@ -1182,6 +1182,13 @@ The Security tab (admins only, agent 1.0.17 or later) lists every direct member 
 - On a domain controller, this is the domain's built-in Administrators group.
 - Rollcall remembers the list. Anyone added after it first looked shows the date they appeared and is highlighted for 30 days. Additions and removals are listed under **Changes**, at the agent's next report. Additions also raise the usual 4732 security-event alert.
 
+### Updates from MECM (Configuration Manager)
+
+On a Windows computer with the Configuration Manager client (agent 1.0.69 or later), the agent reads the client itself, over WMI: nothing is asked of the site server and no account is needed. The device's details get an **Updates (MECM)** section: the client's version, site and management point, when it last sent hardware inventory, its coming maintenance windows, and each update deployed to it with its state (e.g. waiting for a maintenance window, restart needed, failed with its error code) and deadline.
+
+- **The Updates (MECM) check** is amber for an update that failed to install, one past its deadline and still not installed, or a client that hasn't sent inventory for 14 days (it may have stopped working, so nothing gets patched). Acknowledging it covers what's there now; another failure or missed deadline alerts again.
+- **Maintenance windows:** a computer that stops answering inside its maintenance window (for software updates, all deployments or restarts) shows **Restarting for updates** in Alerts instead of going down, and only alerts if it isn't back 5 minutes after the window ends. Back in time, and there's nothing to say.
+
 ### Hardware
 
 The **System** section in a device's details shows its make and model (or what it runs on, for a virtual machine) and its serial number (**Service tag** on a Dell), whatever the line under its name on the Overview is set to show.

@@ -1656,6 +1656,11 @@ function alerts() {
         detail: `Behind ${h.upstream_down || "a device"}, which is down`, since: h.last_change});
       continue;
     }
+    if (h.status === "red" && h.mecm_hold) {  // down inside its maintenance window: expected, for now
+      out.push({h, sev: 4, dot: "maintenance", check: null, title: "Restarting for updates",
+        detail: `Stopped answering in its maintenance window; alerts if it isn't back by ${new Date(h.mecm_hold * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`, since: h.last_change});
+      continue;
+    }
     if (h.status === "red" || h.status === "amber") {
       out.push({h, sev: h.status === "red" ? 0 : 2, dot: h.status, check: null,
         title: h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? "Powered off (iDRAC)" : "Not responding") : "Missed a check",
@@ -3277,6 +3282,29 @@ function renderDetails(d) {
       })()}</div>`
         : linux && mem.total_mb ? `<div style="grid-column:1/-1"><span>Memory modules</span><small class="muted">Install dmidecode on the server to see each module, its type and speed.</small></div>` : ""}
     </div>`);
+  }
+  // The Configuration Manager client (Windows agent 1.0.69): updates deployed to it, and its maintenance windows
+  const MC = (r.checks || {}).mecm;
+  if (MC) {
+    const day = iso => iso ? new Date(iso).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
+    const MST = {0: "not started", 1: "available", 2: "submitted", 3: "detecting", 4: "downloading", 5: "downloading", 6: "waiting to install", 7: "installing", 8: "restart needed", 9: "restart needed",
+      10: "waiting for a restart", 11: "verifying", 12: "installed", 13: "failed", 14: "waiting for a maintenance window", 15: "waiting for sign-in", 16: "waiting for sign-out", 17: "waiting for sign-in",
+      18: "waiting for reconnect", 19: "waiting for sign-out", 20: "waiting for another update", 21: "waiting to retry", 22: "waiting for presentation mode", 23: "waiting for orchestration"};
+    const WT = {1: "all deployments", 2: "programs", 3: "restarts", 4: "software updates", 5: "task sequences", 6: "your business hours"};
+    const nowMs = Date.now(), wins = (MC.windows || []).filter(w => Date.parse(w.end) > nowMs).sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).slice(0, 4);
+    const ups = (MC.updates || []).slice().sort((a, b) => (a.state === 13 ? -1 : 0) - (b.state === 13 ? -1 : 0) || (Date.parse(a.deadline) || 9e15) - (Date.parse(b.deadline) || 9e15));
+    const invAge = MC.inventory ? Math.floor((nowMs - Date.parse(MC.inventory)) / 86400000) : null;
+    html += sect("Updates (MECM)", `<div class="kv">
+      <div><span>Client</span>${esc(MC.version || "—")}${MC.site ? ` <small class="muted">· site ${esc(MC.site)}</small>` : ""}${MC.mp ? `<br><small class="muted">${esc(MC.mp)}</small>` : ""}</div>
+      <div><span>Last inventory</span>${MC.inventory ? `${esc(day(MC.inventory))}${invAge >= 14 ? ` <b class="old">(${invAge} days ago)</b>` : ""}` : "—"}</div>
+      <div style="grid-column:span 2"><span>Maintenance windows</span>${wins.length ? wins.map(w => `${Date.parse(w.start) <= nowMs ? "<b>Now</b>, until " + esc(day(w.end)) : esc(day(w.start)) + " to " + esc(new Date(w.end).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))} <small class="muted">(${esc(WT[w.type] || "type " + w.type)})</small>`).join("<br>") : `<span class="muted">none coming up</span>`}</div></div>`
+      + (ups.length ? tbl(["Update", "State", "Deadline"], ups.map(u => {
+          const late = u.deadline && Date.parse(u.deadline) < nowMs && ![8, 9, 10, 11, 12, 13].includes(u.state);
+          return `<tr class="${u.state === 13 || late ? "amber" : ""}"><td>${esc(u.name || "")}${u.kb ? `<br><small class="muted">KB${esc(u.kb)}</small>` : ""}</td>
+            <td>${u.state === 13 ? `<b class="old">failed</b>${u.error ? ` <small class="muted">0x${(u.error >>> 0).toString(16).toUpperCase().padStart(8, "0")}</small>` : ""}` : esc(MST[u.state] || String(u.state))}${u.state === 7 && u.pct ? ` (${u.pct}%)` : ""}</td>
+            <td>${u.deadline ? esc(day(u.deadline)) + (late ? ` <b class="old">passed</b>` : "") : `<span class="muted">none</span>`}</td></tr>`; }))
+        : `<p class="empty-note">✓ No updates deployed to it are waiting.</p>`)
+      + `<p class="hint">From the Configuration Manager client on the server itself. If it stops answering inside a maintenance window, Rollcall says it's restarting for updates and only alerts if it isn't back a few minutes after the window ends.</p>`);
   }
   // Its iDRAC, paired by service tag or chosen in Edit: health, power, temperature, and a link to each
   if (d.mgmt) {
