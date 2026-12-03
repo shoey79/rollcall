@@ -289,6 +289,27 @@ tr.lghid{opacity:.55}
    block: time, device, source, ID, level and user on a line or two, then the whole message underneath */
 dialog.lgdlg{width:calc(100vw - 24px);max-width:none}
 #lgOut{container:lgout/inline-size}
+/* A device's logs (syslog) use the whole window too. The firewall's Email and Attacks tables keep whole addresses
+   and subjects readable; when the window is narrow (a phone), each row becomes a block, nothing cut off */
+dialog#detDlg.logwide{width:calc(100vw - 24px);max-width:none;height:calc(100vh - 24px)}
+.fwout{container:fwout/inline-size;min-width:0}
+.fwout>table.small{width:100%}.fwout td{overflow-wrap:break-word}
+.fwout td.c-when,.fwout td.c-tag,.fwout td.num{white-space:nowrap}
+.fwout td.c-addr{min-width:180px;max-width:360px;overflow-wrap:anywhere}
+.fwout td.fwmsg{max-width:none;min-width:200px}.fwout td.c-from{min-width:120px;overflow-wrap:anywhere}
+@container fwout (max-width:760px){
+  .fwout>table.small>thead{display:none}
+  .fwout>table.small,.fwout>table.small>tbody{display:block;width:100%;overflow:visible}
+  .fwout>table.small>tbody>tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;padding:8px 2px;border-top:1px solid var(--line)}
+  .fwout>table.small>tbody>tr>td{display:block;width:auto;max-width:none;border:0;padding:0;min-width:0;white-space:normal}
+  .fwout>table.small>tbody>tr>td::before{content:none}
+  .fwout>table.small>tbody>tr>td.c-when{color:var(--muted);white-space:nowrap}
+  .fwout>table.small>tbody>tr>td.fwmsg{flex:1 1 100%;order:-1;font-weight:600}
+  .fwout>table.small>tbody>tr>td.c-addr{flex:1 1 100%}
+  .fwout>table.small>tbody>tr>td[data-l]:not(:empty)::before{content:attr(data-l) " ";color:var(--muted);font-weight:400}
+  .fwout>table.small>tbody>tr>td.c-from br{display:none}
+  .fwout>table.small>tbody>tr>td.c-full{flex:1 1 100%;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+}
 @container lgout (max-width:760px){
   #lgOut>table>thead{display:none}
   #lgOut>table,#lgOut>table>tbody{display:block;width:100%}
@@ -662,6 +683,8 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
 @media (max-width:760px){
   .diskrow{grid-template-columns:44px 1fr;}
   .diskrow span:last-child{grid-column:2}
+  .fwsum .diskrow span:last-child{grid-column:auto}
+  .fwsum .diskrow{grid-template-columns:84px minmax(0,1fr) auto}
   .diskset{margin-left:54px}
   table.small{display:block;overflow-x:auto}
   /* Detail tables stay tables (scrolling sideways), not the stacked cards the main list uses */
@@ -3115,6 +3138,7 @@ async function checkHost(key) {
 // Check now / Pause / Resume in the Details dialog, for whichever device it's showing.
 function renderDetActions() {
   const el = document.getElementById("detActions");
+  detDlg.classList.toggle("logwide", detMode === "syslog");   // a device's logs use the whole window
   const h = detKey && data && data.hosts.find(x => x.key === detKey);
   if (!el) return;
   if (!h) { el.innerHTML = ""; return; }
@@ -6051,14 +6075,14 @@ function fwTables(x, fw) {
   const from = (ip, c) => `${esc(ip || "")}${c ? ` <small class="muted">${esc(c)}</small>` : ""}`;
   const rows = !fw.rows.length ? `<p class="empty-note">${logQ ? "Nothing matches." : `None in the last ${fw.days} day${fw.days === 1 ? "" : "s"}.`}</p>`
     : mail ? tbl(["Time", "Sender", "Recipient", "Subject", "Reason", "Action", "Size", "From"], fw.rows.map(r =>
-        `<tr><td>${t(r.ts)}</td><td>${esc(r.sender)}</td><td>${esc(r.recipient)}</td><td class="fwmsg">${esc(r.subject)}</td><td>${esc(r.reason)}${r.kind && r.kind !== "Anti-Spam" ? ` <small class="muted">${esc(r.kind)}</small>` : ""}</td>
-         <td>${esc(r.action)}</td><td class="num">${r.size && /^\d+$/.test(r.size) ? (+r.size >= 1048576 ? (r.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(r.size / 1024)) + " KB") : esc(r.size || "")}</td>
-         <td>${r.src_host ? esc(r.src_host) + "<br>" : ""}${from(r.src_ip, r.src_country)}</td></tr>`))
+        `<tr><td class="c-when">${t(r.ts)}</td><td class="c-addr" data-l="From">${esc(r.sender)}</td><td class="c-addr" data-l="To">${esc(r.recipient)}</td><td class="fwmsg">${esc(r.subject)}</td><td class="c-tag">${esc(r.reason)}${r.kind && r.kind !== "Anti-Spam" ? ` <small class="muted">${esc(r.kind)}</small>` : ""}</td>
+         <td class="c-tag">${esc(r.action)}</td><td class="num">${r.size && /^\d+$/.test(r.size) ? (+r.size >= 1048576 ? (r.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(r.size / 1024)) + " KB") : esc(r.size || "")}</td>
+         <td class="c-from" data-l="via">${r.src_host ? esc(r.src_host) + "<br>" : ""}${from(r.src_ip, r.src_country)}</td></tr>`))
     : tbl(["Time", "Attack", "Priority", "Rule", "Source", "Destination", "Action"], fw.rows.map(r =>
-        `<tr><td>${t(r.ts)}</td><td class="fwmsg">${esc(r.message)}${r.classification ? `<br><small class="muted">${esc(r.classification)}</small>` : ""}${r.url ? `<br><small class="muted">${esc(r.url)}</small>` : ""} <small class="muted">${esc(r.kind)}</small></td>
-         <td>${esc(r.priority)}</td><td>${esc(r.fw_rule)}</td><td>${from(r.src_ip, r.src_country)}</td>
-         <td>${esc(r.dst_ip)}${r.dst_port ? ":" + esc(r.dst_port) : ""}${r.victim ? `<br><small class="muted">${esc(r.victim)}</small>` : ""}</td><td>${esc(r.action)}</td></tr>`));
-  return summary + rows + hiddenNote(fw.hidden) + `<p class="hint">${fw.total > fw.rows.length ? `Showing the newest ${fw.rows.length} of ${fw.total.toLocaleString()}. ` : ""}${mail
+        `<tr><td class="c-when">${t(r.ts)}</td><td class="fwmsg">${esc(r.message)}${r.classification ? `<br><small class="muted">${esc(r.classification)}</small>` : ""}${r.url ? `<br><small class="muted">${esc(r.url)}</small>` : ""} <small class="muted">${esc(r.kind)}</small></td>
+         <td data-l="Priority">${esc(r.priority)}</td><td data-l="Rule">${esc(r.fw_rule)}</td><td data-l="From">${from(r.src_ip, r.src_country)}</td>
+         <td data-l="To">${esc(r.dst_ip)}${r.dst_port ? ":" + esc(r.dst_port) : ""}${r.victim ? `<br><small class="muted">${esc(r.victim)}</small>` : ""}</td><td>${esc(r.action)}</td></tr>`));
+  return summary + `<div class="fwout">${rows}</div>` + hiddenNote(fw.hidden) + `<p class="hint">${fw.total > fw.rows.length ? `Showing the newest ${fw.rows.length} of ${fw.total.toLocaleString()}. ` : ""}${mail
     ? "Mail the firewall's email protection logged (Anti-Spam and Anti-Virus, SMTP). Senders, recipients and subjects are personal data, so only admins and editors see this"
     : "Attacks the firewall's intrusion prevention (IPS) and web server protection (WAF) logged"}; kept for ${fw.history_days} day${fw.history_days === 1 ? "" : "s"} (History in Settings). Nothing here alerts: the Messages view's alert settings still apply to the lines themselves.</p>`;
 }
@@ -6092,9 +6116,9 @@ function renderLogs(x, fw) {
     html += `<p class="empty-note">${logQ || logSev < 7 ? "No messages match." :
       `No messages yet. Set the device to send syslog to Home Assistant's IP address, UDP port <b>${x.port || 514}</b>.`}</p>`;
   } else {
-    html += `<table class="small logs"><thead><tr><th>Time</th><th>Severity</th><th>From</th><th>Message</th></tr></thead><tbody>` +
-      x.rows.map(r => `<tr class="${r.alert ? "hl" : r.acked ? "acked" : ""}"><td title="${esc(new Date(r.ts * 1000).toLocaleString())}">${esc(new Date(r.ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"}))}</td>
-        <td><span class="dot ${SEV_DOT(r.sev)}"></span> ${SEV[r.sev]}</td><td>${esc(r.app || "—")}</td><td class="msg">${esc(r.msg)}</td></tr>`).join("") + `</tbody></table>` +
+    html += `<div class="fwout"><table class="small logs"><thead><tr><th>Time</th><th>Severity</th><th>From</th><th>Message</th></tr></thead><tbody>` +
+      x.rows.map(r => `<tr class="${r.alert ? "hl" : r.acked ? "acked" : ""}"><td class="c-when" title="${esc(new Date(r.ts * 1000).toLocaleString())}">${esc(new Date(r.ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"}))}</td>
+        <td><span class="dot ${SEV_DOT(r.sev)}"></span> ${SEV[r.sev]}</td><td>${esc(r.app || "—")}</td><td class="msg c-full">${esc(r.msg)}</td></tr>`).join("") + `</tbody></table></div>` +
       (x.rows.length >= 500 ? `<p class="hint">Showing the newest 500. Search or filter to find older messages.</p>` : "");
   }
   html += hiddenNote(x.hidden_by_rules);
