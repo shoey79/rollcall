@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.111.2 - 2026-12-03
+
+- **Fix:** unticking **Watch here** on a service (or taking it off **Settings → Extra services to watch**) didn't stop it alerting until the agent had sent another two reports, because the agent only finds out in the reply to its next one. Rollcall now drops it straight away, from the alert and from the device's **Role services** list, and quietly ignores it in that one report the agent sends before it hears the news. A service the computer was told to watch when the agent was installed is still shown, as before.
+
 ## 1.111.1 - 2026-12-03
 
 - **HPE servers pair with their iLO too.** The **Management controller** pairing that came in for Dell iDRACs now works for HPE iLO 3 and iLO 4 (read with an iLO login): the iLO reports the server's serial number, the server's agent sends the same one, and they're paired. Or choose it in **Edit**. The server then shows its iLO's health, power draw and inlet temperature, a dead server says **Powered off (iLO)** when that's all it is, and the iLO's alerts sit under the server's.
