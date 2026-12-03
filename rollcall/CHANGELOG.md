@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Hardware specs.** Each device's details now have a **Hardware** section: processors (model, cores, threads), memory (total, type and speed, slots used of how many, the most it takes, and each module with its make and part number), BIOS version and date, motherboard, and disks (model, size, SSD or HDD). Read daily and only sent when something changes, so finding out how much memory a server has no longer involves a screwdriver. Needs Windows agent 1.0.69 or Linux agent 1.0.27, which update themselves; on Linux, memory modules need `dmidecode`.
+
+- **Make and model in Details.** A device's **System** section now shows its make and model, and its serial number (**Service tag** on a Dell), whatever the line under its name is set to. Before, unless that line showed the make and model, you had to take Rollcall's word for it that the agent knew.
+
 ## 1.110.3 - 2026-12-02
 
 - **WordPress: acknowledging no longer hides updates that come out afterwards.** Acknowledge the WordPress check (say, for a plugin closed on wordpress.org, which updating can't fix) and new updates arriving later stayed quiet, because the check was only amber again and an acknowledgement lasts until things get *worse*. A very relaxed definition of "worse". It now remembers exactly what it was acknowledged for, as the Vulnerabilities check does: another update, a newer version of one already waiting, or another closed plugin alerts again. Updating things only ever makes it quieter. An acknowledgement made before this goes once, so make it again.
