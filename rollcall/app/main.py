@@ -2791,6 +2791,15 @@ class Monitor:
                 for h in list(self.hosts.values()):
                     if h.agent_id and h.agent_report:
                         asyncio.create_task(self.reevaluate(h))
+        if "agent_watch_services" in changed:  # taken off the list for every server: stops alerting now
+            now_on = {str(x).strip().lower() for x in self.opts.get("agent_watch_services") or []}
+            gone = [str(x).strip() for x in old.get("agent_watch_services") or [] if str(x).strip() and str(x).strip().lower() not in now_on]
+            if gone:
+                for h in list(self.hosts.values()):
+                    if h.agent_id and h.agent_report:
+                        self._unwatch(h, gone)
+                        asyncio.create_task(self.reevaluate(h))
+                self._save_agent_settings()
         if "secret_ignore_folders" in changed:
             for h in list(self.hosts.values()):  # whether each device's password findings count
                 if h.agent_id and h.agent_report:
@@ -4501,8 +4510,52 @@ class Monitor:
             hs["watch"] = lst
         else:
             hs.pop("watch", None)
+        if not on:
+            self._unwatch(h, [name])
+        else:
+            (hs.get("unwatched") or {}).pop(name.lower(), None)
         self._save_agent_settings()
         log.info("%s: %s %s by %s", h.name, "watching" if on else "no longer watching", name, who or "someone")
+        if h.agent_id and h.agent_report:
+            await self.reevaluate(h)   # a service no longer watched stops alerting now, not at the next report
+
+    def _unwatch(self, h: Host, names) -> None:
+        """Services Rollcall has stopped asking this device's agent to watch. The agent only hears so in the reply to
+        its next report, so that report still has them: they're left out of it, and the entry goes once a later
+        report arrives (anything still "Requested" then was asked for on the computer itself, at install)."""
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        still = {x.lower() for x in self.watch_for({"host_key": h.key})}
+        un = hs.setdefault("unwatched", {})
+        for n in names:
+            if n.lower() not in still:
+                un[n.lower()] = {"at": time.time()}
+        if not un:
+            hs.pop("unwatched", None)
+
+    def _unwatched_now(self, h: Host, received: float | None = None) -> set:
+        """The names to leave out of this device's report; with `received` (a new report), move each entry on."""
+        hs = self.agent_settings["hosts"].get(h.key) or {}
+        un = hs.get("unwatched") or {}
+        if received is not None and un:
+            for n, e in list(un.items()):
+                if e.get("told") is None:
+                    if received > e.get("at", 0):
+                        e["told"] = received      # the reply to this report tells the agent
+                elif received > e["told"]:
+                    del un[n]                     # the agent knows now
+            if not un:
+                hs.pop("unwatched", None)
+            self._save_agent_settings()
+        return set(un)
+
+    @staticmethod
+    def _without(report: dict, names: set) -> dict:
+        """The report with services Rollcall no longer asks for taken out of its watched list."""
+        svc = report.get("services") if names else None
+        if not isinstance(svc, dict) or not svc.get("watched"):
+            return report
+        keep = [x for x in svc["watched"] if not (x.get("role") == "Requested" and str(x.get("name") or "").lower() in names)]
+        return report if len(keep) == len(svc["watched"]) else {**report, "services": {**svc, "watched": keep}}
 
     def hardware(self, agent_id: str | None) -> dict:
         """An agent's hardware specs as last sent: {hash, updated, hw} ({} if none). Cached in memory."""
@@ -6392,7 +6445,8 @@ class Monitor:
             others = [(o.name, (((o.agent_report or {}).get("checks") or {}).get("backups") or {}).get("jobs") or [])
                       for o in self.hosts.values() if o is not h and o.agent_report]
             bk["jobs"] = agentlib.policy_computers(bk.get("jobs") or [], others)
-        result = evaluate(report, self.opts, now=received, settings=settings)
+        result = evaluate(self._without(report, self._unwatched_now(h, None if reeval or restoring else received)),
+                          self.opts, now=received, settings=settings)
         prev_up = (h.agent_report or {}).get("uptime_s")
         h.agent_report, h.agent_seen = report, received
         up = report.get("uptime_s")
@@ -6726,7 +6780,7 @@ class Monitor:
         return [eid for eid, _v, _a in self._metrics(h)]
 
     def details(self, h: Host, include_security: bool) -> dict:
-        r = dict(h.agent_report or {})
+        r = dict(self._without(h.agent_report or {}, self._unwatched_now(h)))   # services no longer watched: gone already
         bk = (r.get("checks") or {}).get("backups")
         if bk:  # each job's state as the check sees it, for the Backups tab
             now, forgot = time.time(), self._host_settings(h).get("backup_forgot") or {}

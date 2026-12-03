@@ -84,3 +84,65 @@ def test_over_the_web(ui):
             r = await c.post(url, json={"name": "Spooler", "watch": False}, headers=AS["editor"])
             assert (await r.json())["watch"] == []
     asyncio.run(go())
+
+
+def test_unwatched_service_stops_alerting_now(tmp_path, monkeypatch):
+    """Ticked, then unticked: the agent only hears at the reply to its next report, so that report still lists the
+    service. It stops alerting the moment it's unticked, and stays gone from that report; a service the computer was
+    told to watch at install (still "Requested" after that) is shown again."""
+    from test_ip_change_and_acks import monitor
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "srv01", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
+    h = m.hosts["srv01"]
+    agent = {"id": "a1", "host_key": "srv01", "hostname": "SRV01", "os_family": "windows"}
+    m.agents = SimpleNamespace(agents={"a1": agent}, pending={})
+    h.agent_id = "a1"
+
+    def report(*names):
+        return {"hostname": "SRV01", "os_family": "windows", "checks": {}, "services": {"watched": [
+            {"name": "Spooler", "display": "Print Spooler", "role": "Print server", "state": "Running"}] + [
+            {"name": n, "display": n, "role": "Requested", "state": "Stopped"} for n in names]}}
+
+    def svc():
+        return next(s for s in h.agent_checks if s.key == "agent_services")
+    t = time.time()
+    asyncio.run(m.set_watch(h, "SITE_BACKUP", True, "admin"))
+    asyncio.run(m._apply(h, agent, report("SITE_BACKUP", "LOCALSVC"), t))
+    assert svc().status != main.GREEN and "SITE_BACKUP" in svc().detail
+    asyncio.run(m.set_watch(h, "SITE_BACKUP", False, "admin"))        # unticked: judged again straight away
+    assert "SITE_BACKUP" not in svc().detail and "LOCALSVC" in svc().detail
+    assert [x["name"] for x in m.details(h, True)["report"]["services"]["watched"]] == ["Spooler", "LOCALSVC"]
+    # The next report still has it (the agent hears in the reply): left out
+    asyncio.run(m._apply(h, agent, report("SITE_BACKUP", "LOCALSVC"), time.time() + 1))
+    assert "SITE_BACKUP" not in svc().detail
+    # The one after doesn't; the note goes
+    asyncio.run(m._apply(h, agent, report("LOCALSVC"), time.time() + 2))
+    assert "unwatched" not in m.agent_settings["hosts"]["srv01"]
+    # If it does turn up again, it was asked for on the computer itself, so it's shown
+    asyncio.run(m._apply(h, agent, report("SITE_BACKUP"), time.time() + 3))
+    assert "SITE_BACKUP" in svc().detail
+    # Ticking it again clears a pending note
+    asyncio.run(m.set_watch(h, "OTHER", True, "admin"))
+    asyncio.run(m.set_watch(h, "OTHER", False, "admin"))
+    asyncio.run(m.set_watch(h, "OTHER", True, "admin"))
+    assert not m.agent_settings["hosts"]["srv01"].get("unwatched")
+
+
+def test_taken_off_the_list_for_every_server(tmp_path, monkeypatch):
+    from test_ip_change_and_acks import monitor
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "srv01", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
+    h = m.hosts["srv01"]
+    agent = {"id": "a1", "host_key": "srv01", "hostname": "SRV01", "os_family": "windows"}
+    m.agents = SimpleNamespace(agents={"a1": agent}, pending={})
+    h.agent_id = "a1"
+    m.opts["agent_watch_services"] = ["SITE_BACKUP", "Spooler"]
+    rep = {"hostname": "SRV01", "os_family": "windows", "checks": {}, "services": {"watched": [
+        {"name": "SITE_BACKUP", "display": "SITE_BACKUP", "role": "Requested", "state": "Stopped"}]}}
+    asyncio.run(m._apply(h, agent, rep, time.time()))
+    assert next(s for s in h.agent_checks if s.key == "agent_services").status != main.GREEN
+
+    async def go():
+        m.apply_options({"agent_watch_services": ["spooler"]})
+        await asyncio.sleep(0.05)
+    asyncio.run(go())
+    assert next(s for s in h.agent_checks if s.key == "agent_services").status == main.GREEN
+    assert list(m.agent_settings["hosts"]["srv01"]["unwatched"]) == ["site_backup"]

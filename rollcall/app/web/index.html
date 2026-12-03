@@ -2126,6 +2126,9 @@ document.getElementById("detBody").addEventListener("change", async e => {
   if (!r.ok) { b.checked = !b.checked; b.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   const j = await r.json();
   if (lastDetails && lastDetails.service_list) lastDetails.service_list.here = j.watch;
+  // Judged again already (an unticked service stops alerting now): fetch the details afresh
+  const f = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/details", {cache: "no-store"}).catch(() => null);
+  if (f && f.ok) lastDetails = await f.json();
   renderDetails(lastDetails);
 });
 // A server and its iDRAC or iLO, paired: each says which is the other's
@@ -3533,7 +3536,7 @@ function renderDetails(d) {
     }).filter(Boolean);
     html += sect(`All services (${list.length})`, `<div class="logbar"><input type="search" id="svcDetQ" placeholder="Find a service to watch on this server" value="${esc(svcDetQ)}" autocomplete="off" spellcheck="false"></div>`
       + (rows.length ? tbl(["Service", "Starts", ""], rows) : `<p class="empty-note">${q ? "Nothing matches." : "Search to find a service to watch here."}</p>`)
-      + `<p class="hint">A service watched here alerts when it isn't running, on this server only. To watch one on every server, tick it in Settings (Agents → Extra services to watch). Takes effect at the agent's next report.</p>`);
+      + `<p class="hint">A service watched here alerts when it isn't running, on this server only. To watch one on every server, tick it in Settings (Agents → Extra services to watch). Unticking one stops its alerts straight away; a newly ticked one is checked from the agent's next report.</p>`);
   }
   if (c.iis) html += sect("IIS", tbl(["App pool / site", "State", ""],
     [...(c.iis.app_pools || []).map(p => `<tr class="${rowCls(p.state !== "Started", "apppool", p.name)}"><td>App pool: ${esc(p.name)}</td><td>${esc(p.state)}</td><td>${p.state !== "Started" ? ignBtn("apppool", p.name) : ""}</td></tr>`),
