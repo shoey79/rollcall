@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A device's Logs use the whole window.** On a big screen the Logs view now stretches to fill it, so the Sophos firewall's **Email** and **Attacks** tables show whole senders, recipients and subjects instead of a column of words one per line and a scroll bar along the bottom. On a phone (or a narrow window) each row becomes a little block instead: subject first, then when, who from, who to, why and what happened, with nothing cut off. The **Messages** list does the same, and the per-day count stops falling off the end of its bar.
+
 ## 1.111.2 - 2026-12-03
 
 - **Fix:** unticking **Watch here** on a service (or taking it off **Settings → Extra services to watch**) didn't stop it alerting until the agent had sent another two reports, because the agent only finds out in the reply to its next one. Rollcall now drops it straight away, from the alert and from the device's **Role services** list, and quietly ignores it in that one report the agent sends before it hears the news. A service the computer was told to watch when the agent was installed is still shown, as before.
