@@ -52,14 +52,6 @@ Remove each line once it's released.
   (agent_ignore and per device), devices with notifications off or in maintenance, checks turned off in a device's
   details, password scan ignored folders/findings, System files that don't count, hidden log rules, with who and when
   where Rollcall knows it, and how long each has been in place. Leave on the list until asked.
-- Make and model shown in Details (owner noticed 2 Dec): agents already send hw_vendor/hw_model, but it only shows if
-  the device's "Line under the name" is set to Make and model. Show it in the device's details whatever that setting
-  is. Leave on the list until asked.
-- Hardware specs from the agents (owner asked 2 Dec): CPU model, cores/threads, memory modules (size, type such as
-  DDR4, speed, slots used of total), disks (model, size, SSD or HDD), BIOS/firmware version and date, serial number.
-  Windows from Win32_Processor/Win32_PhysicalMemory/MSFT_PhysicalDisk/Win32_BIOS; Linux from /proc/cpuinfo, dmidecode
-  (when present) and lsblk. Daily and only when it changes, like apps; shown in a Hardware section of the details.
-  Leave on the list until asked.
 - iDRAC 7+ sensors over SNMP (owner asked 2 Dec; most of his are iDRAC 7 or later, so no IPMI for iDRAC 6): today
   snmp.py only reads globalSystemStatus/storage/power state. Read IDRAC-MIB-SMIv2 (1.3.6.1.4.1.674.10892.5) tables:
   temperature probes (inlet/exhaust/CPU, tenths of a degree, with thresholds), power consumption (amperage probe table,
@@ -81,4 +73,5 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- Make and model (and serial / service tag) in a device's System section, asked for 2 Dec.
+- Hardware specs (Windows agent 1.0.69, Linux agent 1.0.27), asked for 2 Dec.

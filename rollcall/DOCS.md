@@ -1167,6 +1167,19 @@ The Security tab (admins only, agent 1.0.17 or later) lists every direct member 
 - On a domain controller, this is the domain's built-in Administrators group.
 - Rollcall remembers the list. Anyone added after it first looked shows the date they appeared and is highlighted for 30 days. Additions and removals are listed under **Changes**, at the agent's next report. Additions also raise the usual 4732 security-event alert.
 
+### Hardware
+
+The **System** section in a device's details shows its make and model (or what it runs on, for a virtual machine) and its serial number (**Service tag** on a Dell), whatever the line under its name on the Overview is set to show.
+
+A **Hardware** section (Windows agent 1.0.69, Linux 1.0.27) lists:
+
+- **Processors:** each one's model, cores and threads.
+- **Memory:** the total, type and speed (e.g. DDR4 2400 MT/s), how many slots are used of how many, and the most the board takes. Under **Memory modules**, alike modules are on one line with their slots, e.g. `4 × 32 GB DDR4 2400 MT/s · Hynix HMA84GR7AFR4N-VK (A1, A2, B1, B2)`.
+- **BIOS** version and date, and the motherboard.
+- **Disks:** each one's model, size, SSD or HDD, and connection. On Windows these come from the storage check (a disk behind a RAID controller shows as the controller's virtual disk).
+
+They're read daily and only sent when something changes, so adding a memory module shows within a day, and is noted in the add-on log. On Linux, memory modules need `dmidecode` (`sudo apt install dmidecode`); without it you get the total but not each module.
+
 ### System file check
 
 An optional weekly `sfc /verifyonly` (agent 1.0.59 or later): Windows' own check that its system files are as they should be. The check is read only, the `/verifyonly` form, which never repairs or changes anything. Repairing is a separate button, only when you ask (see **Repair** below).

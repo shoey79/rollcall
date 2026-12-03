@@ -249,6 +249,42 @@ def clean_hw(v) -> str:
     return "" if not t or HW_PLACEHOLDER.match(t) else t
 
 
+def clean_hardware(raw) -> dict | None:
+    """Hardware specs as an agent sends them (Windows 1.0.69, Linux 1.0.27), kept to what's shown and of sane sizes:
+    {cpu: [{name, cores, threads, mhz, socket}], memory: {total_mb, slots, max_mb, modules: [...]},
+    disks: [{name, model, size_gb, media, bus}] (Linux; Windows's are in its storage report), bios, board}."""
+    if not isinstance(raw, dict):
+        return None
+    t = lambda v, n=80: clean_hw(re.sub(r"\s+", " ", str(v or "")))[:n]  # noqa: E731
+    def n(v, hi=10 ** 9):
+        try:
+            x = int(float(v))
+        except (TypeError, ValueError):
+            return 0
+        return x if 0 <= x <= hi else 0
+    def items(v, k):
+        return [x for x in (v if isinstance(v, list) else [v] if isinstance(v, dict) else []) if isinstance(x, dict)][:k]
+    out = {"cpu": [{"name": t(c.get("name"), 120), "cores": n(c.get("cores"), 4096), "threads": n(c.get("threads"), 8192),
+                    "mhz": n(c.get("mhz"), 100000), "socket": t(c.get("socket"), 30)} for c in items(raw.get("cpu"), 8)]}
+    m = raw.get("memory") if isinstance(raw.get("memory"), dict) else {}
+    mods = [{"slot": t(x.get("slot"), 40), "size_mb": n(x.get("size_mb")), "type": t(x.get("type"), 20), "speed": n(x.get("speed"), 100000),
+             "maker": t(x.get("maker"), 40), "part": t(x.get("part"), 40)} for x in items(m.get("modules"), 64)]
+    mods = [x for x in mods if x["size_mb"]]
+    out["memory"] = {"modules": mods, **{k: n(m.get(k)) for k in ("total_mb", "slots", "max_mb") if n(m.get(k))}}
+    if isinstance(raw.get("disks"), list):
+        out["disks"] = [{"name": t(d.get("name"), 20), "model": t(d.get("model")), "size_gb": n(d.get("size_gb"), 10 ** 7),
+                         "media": d.get("media") if d.get("media") in ("SSD", "HDD") else "", "bus": t(d.get("bus"), 12)}
+                        for d in items(raw.get("disks"), 32)]
+    b = raw.get("bios") if isinstance(raw.get("bios"), dict) else None
+    if b and (t(b.get("version")) or t(b.get("vendor"))):
+        out["bios"] = {"vendor": t(b.get("vendor"), 60), "version": t(b.get("version"), 60),
+                       "date": str(b.get("date") or "")[:10] if re.match(r"^\d{4}-\d{2}-\d{2}$", str(b.get("date") or "")) else ""}
+    bd = raw.get("board") if isinstance(raw.get("board"), dict) else None
+    if bd and (t(bd.get("maker")) or t(bd.get("product"))):
+        out["board"] = {"maker": t(bd.get("maker"), 60), "product": t(bd.get("product"), 60)}
+    return out
+
+
 def _veeam_issue(raw) -> dict | None:
     """Why a Veeam job's latest run warned or failed (agent 1.0.50+): each VM or item and its reason, and the
     run's warning/error lines. Kept short."""

@@ -3154,6 +3154,12 @@ function renderDetails(d) {
   html += sect("System", `<div class="kv">
     <div><span>Operating system</span>${esc(r.os || "—")}</div>
     <div><span>Name</span>${esc(r.fqdn || r.hostname || "—")}</div>
+    ${(() => { // Make and model (or the VM it is), whatever the line under its name shows
+      const hh = (data.hosts || []).find(x => x.key === detKey), a = hh && hh.agent, virt = hh && virtOf(hh);
+      const hw = !hh ? "" : virt ? hwText(hh) : [a && a.hw_vendor, a && a.hw_model].filter(Boolean).join(" ");
+      return (hw || (hh && hh.model) ? `<div><span>${virt ? "Runs on" : "Make and model"}</span>${esc(hw || hh.model)}${hh.model && hw && hh.model !== hw ? ` <small class="muted">(named ${esc(hh.model)} here)</small>` : ""}</div>` : "")
+        + (a && a.serial && !virt ? `<div><span>${/dell/i.test(a.hw_vendor || "") ? "Service tag" : "Serial number"}</span>${esc(a.serial)}</div>` : "");
+    })()}
     <div><span>IP address</span>${esc((r.ips || []).join(", ") || "—")}</div>
     ${r.sessions && gone ? `<div><span>Signed in</span><span class="muted">${gone === "off" ? "Nobody: it's off" : "Not known: no recent report"}</span></div>`
       : r.sessions ? `<div><span>Signed in</span>${!r.sessions.length ? `<span class="muted">Nobody</span>` : (() => {
@@ -3172,6 +3178,37 @@ function renderDetails(d) {
       ((r.reboot_packages || []).length ? (linux ? ` <small class="muted">(${esc(r.reboot_packages.join(", "))})</small>`
         : `<br><small class="muted">Installed since the last restart:</small><ul class="rebootpk">${r.reboot_packages.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`)
         : (r.reboot_reasons && !linux ? `<br><small class="muted">Nothing installed since the last restart was found in Windows Update history or the Setup log.</small>` : ""))}</div></div>`);
+  // Hardware specs (Windows agent 1.0.69, Linux 1.0.27): processors, memory modules and slots, disks, BIOS
+  const HW = d.hardware;
+  if (HW) {
+    const cpus = HW.cpu || [], mem = HW.memory || {}, mods = mem.modules || [];
+    const same = cpus.length > 1 && cpus.every(c => c.name === cpus[0].name && c.cores === cpus[0].cores);
+    const cpuRow = !cpus.length ? "" : same
+      ? `${cpus.length} × ${esc(cpus[0].name)}<br><small class="muted">${cpus[0].cores} cores, ${cpus[0].threads} threads each</small>`
+      : cpus.map(c => `${esc(c.name)}<br><small class="muted">${c.cores} cores, ${c.threads} threads${c.mhz ? ` · up to ${(c.mhz / 1000).toFixed(1)} GHz` : ""}</small>`).join("<br>");
+    const total = mods.reduce((t, x) => t + x.size_mb, 0) || mem.total_mb || r.mem_total_mb;
+    const kinds = [...new Set(mods.map(x => [x.type, x.speed ? x.speed + " MT/s" : ""].filter(Boolean).join(" ")).filter(Boolean))];
+    const memRow = `${total ? mbText(total) : "—"}${kinds.length ? " " + esc(kinds.join(", ")) : ""}${mem.slots ? `<br><small class="muted">${mods.length} of ${mem.slots} slots used${mem.max_mb ? ` · up to ${mbText(mem.max_mb)}` : ""}</small>` : ""}`;
+    const S = (r.checks || {}).storage || {};
+    const disks = HW.disks || (S.physical || []).map(x => ({model: x.name, size_gb: x.size_gb, media: /ssd/i.test(x.media) ? "SSD" : /hdd/i.test(x.media) ? "HDD" : "", bus: x.bus}));
+    const gb = g => g >= 1000 ? (g / 1000).toFixed(g % 1000 ? 1 : 0) + " TB" : g + " GB";
+    html += sect("Hardware", `<div class="kv">
+      ${cpuRow ? `<div><span>Processor${cpus.length > 1 ? "s" : ""}</span>${cpuRow}</div>` : ""}
+      <div><span>Memory</span>${memRow}</div>
+      ${HW.bios ? `<div><span>BIOS</span>${esc(HW.bios.version || "—")}${HW.bios.date ? ` <small class="muted">(${esc(HW.bios.date)})</small>` : ""}${HW.bios.vendor ? `<br><small class="muted">${esc(HW.bios.vendor)}</small>` : ""}</div>` : ""}
+      ${HW.board ? `<div><span>Motherboard</span>${esc([HW.board.maker, HW.board.product].filter(Boolean).join(" "))}</div>` : ""}
+      ${disks.length ? `<div style="grid-column:1/-1"><span>Disks</span>${disks.map(x => `${esc(x.model || x.name || "Disk")} <small class="muted">${[x.size_gb ? gb(x.size_gb) : "", x.media, x.bus].filter(Boolean).map(esc).join(" · ")}</small>`).join("<br>")}</div>` : ""}
+      ${mods.length ? `<div style="grid-column:1/-1"><span>Memory modules</span>${(() => {
+        // Alike modules on one line: "4 × 32 GB DDR4 2400 MT/s · Hynix HMA84GR7AFR4N-VK (A1, A2, B1, B2)"
+        const g = new Map();
+        mods.forEach(x => { const k = [mbText(x.size_mb), x.type, x.speed ? x.speed + " MT/s" : ""].filter(Boolean).join(" ") + "|" + [x.maker, x.part].filter(Boolean).join(" ");
+          if (!g.has(k)) g.set(k, []); g.get(k).push(x.slot); });
+        return [...g].map(([k, slots]) => { const [what, make] = k.split("|");
+          return `${slots.length > 1 ? slots.length + " × " : ""}${esc(what)}${make ? ` <small class="muted">· ${esc(make)}</small>` : ""}${slots.filter(Boolean).length ? ` <small class="muted">(${esc(slots.filter(Boolean).join(", "))})</small>` : ""}`; }).join("<br>");
+      })()}</div>`
+        : linux && mem.total_mb ? `<div style="grid-column:1/-1"><span>Memory modules</span><small class="muted">Install dmidecode on the server to see each module, its type and speed.</small></div>` : ""}
+    </div>`);
+  }
   if (r.cpu_pct != null || r.mem_total_mb) {
     // The Resources check's limits: the device's own, or the add-on's (Settings)
     const L = st.res_limits || {mem_warn: 90, mem_crit: 95, cpu_warn: 90, cpu_reports: 3}, own = st.resources || {};

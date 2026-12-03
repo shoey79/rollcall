@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.68'
+$AgentVersion = '1.0.69'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -189,6 +189,8 @@ function Read-State {
             if ($raw.apps_sent) { $state.apps_sent = [string]$raw.apps_sent }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
             if ($raw.wp_cache) { $state.wp_cache = [string]$raw.wp_cache; try { $state.wp_at = [int64]$raw.wp_at } catch { } }
+            if ($raw.hw_sent) { $state.hw_sent = [string]$raw.hw_sent }
+            if ($raw.hw_cache) { $state.hw_cache = [string]$raw.hw_cache; try { $state.hw_at = [int64]$raw.hw_at } catch { } }
             if ($raw.secrets_sent) { $state.secrets_sent = [string]$raw.secrets_sent }
             if ($raw.elog_conf) { $state.elog_conf = [string]$raw.elog_conf }
             if ($raw.elog_listed) { try { $state.elog_listed = [int64]$raw.elog_listed } catch { } }
@@ -1331,6 +1333,62 @@ function Get-WordPressSites($State) {
     $State.wp_at = $now
     $State.wp_cache = (ConvertTo-Json -InputObject $list -Depth 5 -Compress)
     return $list
+}
+
+function Get-HardwareSpecs($State) {
+    # Hardware specs (1.0.69): the processors, the memory modules and slots, and the BIOS. Read daily; in between the
+    # last result is reused. (Disks are in the storage report already; make, model and serial in the system info.)
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($State.hw_cache -and $State.hw_at -and ($now - [int64]$State.hw_at) -lt 86400 -and ($now - [int64]$State.hw_at) -ge 0) {
+        try { return ([string]$State.hw_cache | ConvertFrom-Json) } catch { }
+    }
+    $hw = [ordered]@{ cpu = @(); memory = [ordered]@{ modules = @() } }
+    try {
+        $hw.cpu = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop | ForEach-Object {
+                [ordered]@{ name = (([string]$_.Name) -replace '\s+', ' ').Trim(); cores = [int]$_.NumberOfCores; threads = [int]$_.NumberOfLogicalProcessors
+                    mhz = [int]$_.MaxClockSpeed; socket = [string]$_.SocketDesignation }
+            })
+    } catch { }
+    # SMBIOS memory types (Win32_PhysicalMemory.SMBIOSMemoryType; MemoryType on older Windows)
+    $types = @{ 20 = 'DDR'; 21 = 'DDR2'; 22 = 'DDR2 FB-DIMM'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+    try {
+        $hw.memory.modules = @(Get-CimInstance -ClassName Win32_PhysicalMemory -ErrorAction Stop | ForEach-Object {
+                $t = 0
+                try { $t = [int]$_.SMBIOSMemoryType } catch { }
+                if (-not $types.ContainsKey($t)) { try { $t = [int]$_.MemoryType } catch { } }
+                $speed = 0
+                try { $speed = [int]$_.ConfiguredClockSpeed } catch { }
+                if (-not $speed) { try { $speed = [int]$_.Speed } catch { } }
+                [ordered]@{ slot = [string]$_.DeviceLocator; size_mb = [int64]([double]$_.Capacity / 1MB); type = $(if ($types.ContainsKey($t)) { $types[$t] } else { '' })
+                    speed = $speed; maker = (Get-HardwareText $_.Manufacturer); part = ([string]$_.PartNumber).Trim() }
+            })
+    } catch { }
+    try {
+        $arr = @(Get-CimInstance -ClassName Win32_PhysicalMemoryArray -ErrorAction Stop | Where-Object { $_.Use -eq 3 -or $null -eq $_.Use })
+        $slots = 0; $maxkb = 0
+        foreach ($a in $arr) {
+            $slots += [int]$a.MemoryDevices
+            $m = 0
+            try { $m = [int64]$a.MaxCapacityEx } catch { }
+            if (-not $m) { try { $m = [int64]$a.MaxCapacity } catch { } }
+            $maxkb += $m
+        }
+        if ($slots) { $hw.memory.slots = $slots }
+        if ($maxkb) { $hw.memory.max_mb = [int64]($maxkb / 1024) }
+    } catch { }
+    try {
+        $b = Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop
+        $hw.bios = [ordered]@{ vendor = (Get-HardwareText $b.Manufacturer); version = ([string]$b.SMBIOSBIOSVersion).Trim()
+            date = $(if ($b.ReleaseDate) { ([datetime]$b.ReleaseDate).ToString('yyyy-MM-dd') } else { '' }) }
+    } catch { }
+    try {
+        $bb = Get-CimInstance -ClassName Win32_BaseBoard -ErrorAction Stop
+        $maker, $product = (Get-HardwareText $bb.Manufacturer), (Get-HardwareText $bb.Product)
+        if ($maker -or $product) { $hw.board = [ordered]@{ maker = $maker; product = $product } }
+    } catch { }
+    $State.hw_at = $now
+    $State.hw_cache = (ConvertTo-Json -InputObject $hw -Depth 5 -Compress)
+    return $hw
 }
 
 function Get-TextHash([string]$Text) {
@@ -3610,6 +3668,11 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     $report.security = Measure-Step 'security log' { Get-SecurityReport $State $since }
     try { $report.security.admins = @(Measure-Step 'administrators' { Get-LocalAdmins }) } catch { Add-CollectorError 'administrators' $_ }
     $report.checks = Get-RoleChecks $discovery.roles $since $State
+    try {
+        $hws = Measure-Step 'hardware' { Get-HardwareSpecs $State }
+        $report.hw_hash = Get-TextHash (ConvertTo-Json -InputObject $hws -Depth 5 -Compress)
+        if ($State.hw_sent -ne $report.hw_hash) { $report.hardware = $hws }  # only when something changed, or Rollcall asked
+    } catch { Add-CollectorError 'hardware' $_ }
     if ($discovery.roles -contains 'IIS') {
         try {
             $wps = @(Measure-Step 'wordpress' { Get-WordPressSites $State })
@@ -4314,6 +4377,8 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($report.Contains('apps')) { $state.apps_sent = $report.apps_hash }
     if ($res.body -and $res.body.send_apps) { $state.apps_sent = $null }  # Rollcall hasn't got this list: send it next time
     if ($report.Contains('wordpress')) { $state.wp_sent = $report.wp_hash }
+    if ($report.Contains('hardware')) { $state.hw_sent = $report.hw_hash }
+    if ($res.body -and $res.body.send_hardware) { $state.hw_sent = $null }
     if ($res.body -and $res.body.send_wordpress) { $state.wp_sent = $null }
     if ($report.secrets -and $report.secrets.Contains('findings')) { $state.secrets_sent = $report.secrets.hash }
     if ($res.body -and $res.body.send_secrets) { $state.secrets_sent = $null }

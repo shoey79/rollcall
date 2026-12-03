@@ -15,6 +15,8 @@ timer) it reports:
   - security: failed SSH logins, sudo failures, users created or deleted,
     users added to groups
   - updates: pending and security packages, last apt run, reboot required
+  - hardware specs: processors, memory modules (from dmidecode, if installed), disks
+    and the BIOS version, daily.
   - WordPress sites served by Apache or nginx (and under /var/www): the WordPress
     version and each plugin's and theme's version, read from their files.
     wp-config.php and the database are never opened.
@@ -53,7 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.26"
+AGENT_VERSION = "1.0.27"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1128,6 +1130,11 @@ def build_report(state, conf):
             r["apps_hash"] = apps_hash(apps)
             if state.get("apps_sent") != r["apps_hash"]:  # only when it changed, or Rollcall asked
                 r["apps"] = apps
+    with step("hardware"):
+        hws = hardware_specs(state)
+        r["hw_hash"] = wp_hash(hws)
+        if state.get("hw_sent") != r["hw_hash"]:  # only when something changed, or Rollcall asked
+            r["hardware"] = hws
     with step("wordpress"):
         wps = wordpress_sites(state)
         if wps or state.get("wp_sent"):
@@ -1714,6 +1721,125 @@ def wordpress_sites(state, now=None, roots=None):
     return found
 
 
+# -- Hardware specs (1.0.27) ----------------------------------------------------------------------------------
+# The same shape the Windows agent sends: processors, memory modules and slots, disks and the BIOS. Read daily; in
+# between the last result is reused. Memory modules need dmidecode (it's root's, and reads the BIOS's tables).
+def _int(text):
+    m = re.search(r"\d+", str(text or ""))
+    return int(m.group(0)) if m else 0
+
+
+def _size_mb(text):
+    m = re.match(r"\s*(\d+(?:\.\d+)?)\s*([KMGT]i?B)", str(text or ""), re.I)
+    if not m:
+        return 0
+    return int(float(m.group(1)) * {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}[m.group(2)[0].upper()])
+
+
+def cpu_specs(lscpu_text=None, cpuinfo=None):
+    """[{name, cores, threads, mhz, socket}], one per socket, from lscpu (or /proc/cpuinfo without it)."""
+    if lscpu_text is None:
+        rc, lscpu_text, _ = run(["lscpu"])
+        lscpu_text = lscpu_text if rc == 0 else ""
+    kv = dict((k.strip(), v.strip()) for k, v in (ln.split(":", 1) for ln in lscpu_text.splitlines() if ":" in ln))
+    name = kv.get("Model name") or ""
+    if name and kv.get("Socket(s)", "").isdigit():
+        sockets = max(1, int(kv["Socket(s)"]))
+        per = _int(kv.get("Core(s) per socket")) or 1
+        tpc = _int(kv.get("Thread(s) per core")) or 1
+        mhz = _int((kv.get("CPU max MHz") or "0").split(".")[0])
+        return [{"name": re.sub(r"\s+", " ", name)[:120], "cores": per, "threads": per * tpc, "mhz": mhz, "socket": f"CPU {i + 1}"}
+                for i in range(sockets)][:8]
+    cpuinfo = read("/proc/cpuinfo") if cpuinfo is None else cpuinfo
+    socks = {}
+    for block in cpuinfo.split("\n\n"):
+        d = dict((k.strip(), v.strip()) for k, v in (ln.split(":", 1) for ln in block.splitlines() if ":" in ln))
+        if not d:
+            continue
+        sid = d.get("physical id", "0")
+        s = socks.setdefault(sid, {"name": re.sub(r"\s+", " ", d.get("model name") or name or d.get("Hardware") or "")[:120],
+                                   "cores": _int(d.get("cpu cores")), "threads": 0, "mhz": 0, "socket": f"CPU {len(socks) + 1}"})
+        s["threads"] += 1
+    for s in socks.values():
+        s["cores"] = s["cores"] or s["threads"]
+    return list(socks.values())[:8]
+
+
+def memory_specs(dmi17=None, dmi16=None, meminfo=None):
+    """{total_mb, slots, max_mb, modules: [{slot, size_mb, type, speed, maker, part}]}: modules only with dmidecode."""
+    meminfo = read("/proc/meminfo") if meminfo is None else meminfo
+    m = re.search(r"^MemTotal:\s+(\d+) kB", meminfo, re.M)
+    out = {"total_mb": int(m.group(1)) // 1024 if m else 0, "modules": []}
+    if dmi17 is None:
+        rc, dmi17, _ = run(["dmidecode", "-t", "17"])
+        dmi17 = dmi17 if rc == 0 else ""
+        rc, dmi16, _ = run(["dmidecode", "-t", "16"])
+        dmi16 = dmi16 if rc == 0 else ""
+    slots = 0
+    for block in re.split(r"\n(?=Handle )", dmi17 or ""):
+        if "Memory Device" not in block:
+            continue
+        d = dict((k.strip(), v.strip()) for k, v in (ln.split(":", 1) for ln in block.splitlines() if ":" in ln))
+        slots += 1
+        size = _size_mb(d.get("Size"))
+        if not size:
+            continue  # an empty slot
+        speed = _int(d.get("Configured Memory Speed") or d.get("Configured Clock Speed")) or _int(d.get("Speed"))
+        maker = d.get("Manufacturer", "")
+        out["modules"].append({"slot": (d.get("Locator") or "")[:40], "size_mb": size,
+                               "type": "" if d.get("Type") in (None, "Unknown", "Other") else d["Type"][:20], "speed": speed,
+                               "maker": "" if re.match(r"^(Not Specified|Unknown|NO DIMM|0+)$", maker, re.I) else maker[:40],
+                               "part": "" if re.match(r"^(Not Specified|Unknown|NO DIMM|0+)$", d.get("Part Number", ""), re.I) else d.get("Part Number", "")[:40]})
+    if slots:
+        out["slots"] = slots
+    mx = sum(_size_mb(x) for x in re.findall(r"Maximum Capacity:\s*(.+)", dmi16 or ""))
+    if mx:
+        out["max_mb"] = mx
+    return out
+
+
+def disk_specs(lsblk_json=None):
+    """[{model, size_gb, media, bus}] for each whole disk lsblk lists (not loop, RAM or optical drives)."""
+    if lsblk_json is None:
+        rc, lsblk_json, _ = run(["lsblk", "-J", "-b", "-d", "-o", "NAME,MODEL,SIZE,ROTA,TRAN,TYPE"])
+        if rc != 0:
+            return []
+    try:
+        devs = json.loads(lsblk_json or "{}").get("blockdevices") or []
+    except ValueError:
+        return []
+    out = []
+    for d in devs:
+        if d.get("type") != "disk" or re.match(r"^(loop|ram|zram|sr|fd)", str(d.get("name") or "")):
+            continue
+        rota = d.get("rota")
+        rota = rota if isinstance(rota, bool) else str(rota) in ("1", "true")
+        out.append({"name": str(d.get("name") or "")[:20], "model": re.sub(r"\s+", " ", str(d.get("model") or "")).strip()[:80],
+                    "size_gb": round(int(d.get("size") or 0) / 1e9), "media": "HDD" if rota else "SSD", "bus": str(d.get("tran") or "")[:12]})
+    return out[:32]
+
+
+def bios_specs(base="/sys/class/dmi/id"):
+    v, ver, date = (read(f"{base}/{k}").strip() for k in ("bios_vendor", "bios_version", "bios_date"))
+    m = re.match(r"(\d{2})/(\d{2})/(\d{4})$", date)
+    return {"vendor": v[:60], "version": ver[:60], "date": f"{m.group(3)}-{m.group(1)}-{m.group(2)}" if m else date[:20]} if (v or ver) else None
+
+
+def hardware_specs(state, now=None):
+    now = now or time.time()
+    if state.get("hw_cache") is not None and 0 <= now - state.get("hw_at", 0) < 86400:
+        return state["hw_cache"]
+    hw = {"cpu": cpu_specs(), "memory": memory_specs(), "disks": disk_specs()}
+    b = bios_specs()
+    if b:
+        hw["bios"] = b
+    maker, product = (read(f"/sys/class/dmi/id/{k}").strip() for k in ("board_vendor", "board_name"))
+    if maker or product:
+        hw["board"] = {"maker": maker[:60], "product": product[:60]}
+    state["hw_at"], state["hw_cache"] = now, hw
+    return hw
+
+
 def wp_hash(sites):
     return hashlib.sha256(json.dumps(sites, separators=(",", ":"), sort_keys=True).encode()).hexdigest()[:32]
 
@@ -2165,6 +2291,10 @@ def agent_run(conf, report_only=False):
         state["apps_sent"] = report["apps_hash"]
     if (body or {}).get("send_apps"):
         state["apps_sent"] = None  # Rollcall hasn't got this list: send it next time
+    if "hardware" in report:
+        state["hw_sent"] = report["hw_hash"]
+    if (body or {}).get("send_hardware"):
+        state["hw_sent"] = None
     if "wordpress" in report:
         state["wp_sent"] = report["wp_hash"]
     if (body or {}).get("send_wordpress"):

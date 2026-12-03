@@ -1974,6 +1974,8 @@ class Monitor:
             log.warning("Couldn't read the saved vulnerability data (%s); it will be downloaded again", err)
         self._vf: dict = {}          # agent id -> (what it was worked out from, findings)
         self._wp: dict = {}          # agent id -> its WordPress sites as last sent (wordpress.py)
+        self._hw: dict = {}          # agent id -> its hardware specs as last sent
+        self.want_hw: set = set()    # agents whose hardware specs Rollcall is missing
         self.want_wp: set = set()    # agents whose WordPress list Rollcall is missing
         self.wpdata = wplib.Data(VULN_DIR / "wordpress", log)
         self.tpdata = tplib.Data(VULN_DIR / "nvd", log)   # other programs' CVEs from the NVD (thirdparty.py)
@@ -4070,6 +4072,11 @@ class Monitor:
             self._store_apps(agent, apps, ahash, now)
         elif ahash and self.software(agent["id"]).get("hash") != ahash:
             self.want_apps.add(agent["id"])  # Rollcall hasn't got this list: the reply asks for it
+        hws, hwh = report.pop("hardware", None), str(report.pop("hw_hash", "") or "")[:64]
+        if hws is not None:
+            self._store_hardware(agent, hws, hwh, now)
+        elif hwh and self.hardware(agent["id"]).get("hash") != hwh:
+            self.want_hw.add(agent["id"])  # Rollcall hasn't got these: the reply asks for them
         wps, wph = report.pop("wordpress", None), str(report.pop("wp_hash", "") or "")[:64]
         if wps is not None:
             self._store_wordpress(agent, wps, wph, now)
@@ -4284,6 +4291,36 @@ class Monitor:
             except (OSError, ValueError):
                 self._wp[agent_id] = {}
         return self._wp[agent_id]
+
+    def hardware(self, agent_id: str | None) -> dict:
+        """An agent's hardware specs as last sent: {hash, updated, hw} ({} if none). Cached in memory."""
+        if not agent_id:
+            return {}
+        if agent_id not in self._hw:
+            try:
+                self._hw[agent_id] = json.loads(self._sw_path(agent_id).with_suffix(".hardware.json").read_text())
+            except (OSError, ValueError):
+                self._hw[agent_id] = {}
+        return self._hw[agent_id]
+
+    def _store_hardware(self, agent: dict, raw, hhash: str, now: float) -> None:
+        hw = agentlib.clean_hardware(raw)
+        if hw is None:
+            return
+        old = (self.hardware(agent["id"]).get("hw") or {})
+        self._hw[agent["id"]] = rec = {"hash": hhash, "updated": int(now), "hw": hw}
+        self.want_hw.discard(agent["id"])
+        try:
+            SOFTWARE_DIR.mkdir(parents=True, exist_ok=True)
+            p = self._sw_path(agent["id"]).with_suffix(".hardware.json")
+            tmp = p.with_suffix(".hwtmp")
+            tmp.write_text(json.dumps(rec, separators=(",", ":")))
+            tmp.replace(p)
+        except OSError as err:
+            log.warning("Couldn't save the hardware specs for %s: %s", agent.get("hostname"), err)
+        if old and (old.get("memory") or {}).get("modules") != hw["memory"]["modules"]:
+            log.info("%s: its memory changed (%d MB in %d module%s)", agent.get("hostname"), sum(x["size_mb"] for x in hw["memory"]["modules"]),
+                     len(hw["memory"]["modules"]), "" if len(hw["memory"]["modules"]) == 1 else "s")
 
     def _store_wordpress(self, agent: dict, sites, whash: str, now: float) -> None:
         clean = wplib.clean(sites)
@@ -6364,6 +6401,7 @@ class Monitor:
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
                 "wordpress": self.wordpress_view(h),
+                "hardware": self.hardware(h.agent_id).get("hw"),
                 "received": h.agent_seen, "security_visible": include_security, "secrets": secrets_out,
                 "checks": [{"key": s.key.removeprefix("agent_"), "label": s.label, "status": s.status,
                             "detail": s.detail if include_security or s.key not in SECURITY_KEYS else SECURITY_HIDDEN,
@@ -9272,6 +9310,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             resp["send_apps"] = True
         if agent["id"] in monitor.want_wp:
             resp["send_wordpress"] = True
+        if agent["id"] in monitor.want_hw:
+            resp["send_hardware"] = True
         resp["secret_scan"] = monitor.secret_scan_config(agent)
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["sfc"] = monitor.sfc_config(agent)  # Windows agent 1.0.59 on
