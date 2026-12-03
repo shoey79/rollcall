@@ -918,6 +918,7 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
       </details>
       <div class="fields" style="margin:12px 0 0">
         <label class="field"><span>Upstream device<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The device this one is reached through, such as its router, switch or VPN. While that's down, this one shows as <i>Unreachable</i> and doesn't alert on its own: you get one alert, for the upstream device, listing what's behind it.</span></button></span><select id="fParent"><option value="">None</option></select></label>
+        <label class="field"><span>Management controller<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The server's iDRAC. Paired, the iDRAC is listed under the server, its health shows in the server's details, and if the server stops answering Rollcall says whether the iDRAC has it powered off. <i>Automatic</i> pairs a Dell server with the iDRAC that reports its service tag.</span></button></span><select id="fMgmt"><option value="">Automatic</option></select></label>
         <label class="field"><span>Group<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Which group it's in on the Overview, e.g. Servers, Network or Home automation. Type a new name to start a group. Blank: grouped by its icon's type.</span></button></span><input id="fGroup" maxlength="40" list="groupList" autocomplete="off" placeholder="Automatic"></label>
       </div>
       <details class="addrs" id="downBox" hidden>
@@ -1330,7 +1331,7 @@ function rowHtml(h, now) {
     const sub = subLine(h), showHost = h.host !== h.ip && (h.subtitle || data.name_line) !== "address";
     return `<tr class="${h.unreachable && !h.maint_until ? "unreach" : h.status}">
       <td class="first"><div><span class="status" title="${esc(dotTip(h))}"><span class="dot ${dotClass(h)}"></span>${statusLabel(h)}</span>${maintNote(h)}${schedNote(h)}${upstreamNote(h)}${degradedNote(h)}</div></td>
-      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
+      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
       <td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>
       <td data-label="Uptime (24h)"><div><span class="num ${upClass(up)}">${up == null ? "—" : up.toFixed(up === 100 ? 0 : 2) + "%"}</span>
         <div class="strip" title="Last 24 hours, 30 min per bar">${strip}</div></div></td>
@@ -1647,9 +1648,10 @@ function alerts() {
     }
     if (h.status === "red" || h.status === "amber") {
       out.push({h, sev: h.status === "red" ? 0 : 2, dot: h.status, check: null,
-        title: h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? "Not responding" : "Missed a check",
+        title: h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? "Powered off (iDRAC)" : "Not responding") : "Missed a check",
         detail: h.check_by === "agent" ? (h.agent && h.agent.last_seen ? `Last report ${ago(h.agent.last_seen, data.now)}` : "No report yet")
-          : h.status === "red" ? `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}`
+          : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its iDRAC, ${h.mgmt.name}, says it's powered off`
+            : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its iDRAC says it's powered on (hung, or off the network)` : ""}`)
           : "Didn't reply to the last check; re-checking",
         since: h.last_change});
       if (h.status === "red") continue;  // its checks are down with it
@@ -1672,8 +1674,11 @@ function alerts() {
 // The order is the list's own (worst device first); within a device, an alert the rest are folded under comes first.
 function alertGroups(list) {
   const by = new Map();
-  list.forEach((a, i) => { if (!by.has(a.h.key)) by.set(a.h.key, []); by.get(a.h.key).push(i); });
-  return [...by.values()].map(ix => ix.sort((x, y) => (list[y].lead ? 1 : 0) - (list[x].lead ? 1 : 0) || list[x].sev - list[y].sev || x - y));
+  // An iDRAC's alerts go with its server's
+  const gk = a => a.h.mgmt_of && list.some(b => b.h.key === a.h.mgmt_of.key) ? a.h.mgmt_of.key : a.h.key;
+  list.forEach((a, i) => { const k = gk(a); if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
+  return [...by.entries()].map(([k, ix]) => ix.sort((x, y) => (list[x].h.key === k ? 0 : 1) - (list[y].h.key === k ? 0 : 1)
+    || (list[y].lead ? 1 : 0) - (list[x].lead ? 1 : 0) || list[x].sev - list[y].sev || x - y));
 }
 const alertOpen = new Set();
 // ---- Hints for errors: the built-in table (hints.py), and Claude on request when an admin has turned it on ----
@@ -1804,7 +1809,7 @@ function renderHome() {
       const wrap = ack || hk;
       return `${wrap ? `<div class="alertwrap sev${a.sev}">` : ""}<button type="button" class="alert sev${a.sev}" data-alert="${i}">
         <span class="dot ${a.dot}"></span>
-        <span class="what">${sub ? `<b>${esc(a.title)}</b>` : `<b>${esc(a.h.name)}</b>${a.h.no_alerts ? ` <span title="Never alerts: notifications are off for this device">🔕</span>` : ""} <span class="chk">· ${esc(a.title)}</span>`}<small>${esc(a.detail)}</small></span>
+        <span class="what">${sub ? (a.h.key !== sub ? `<b>${esc(a.h.name)}</b> <span class="chk">· ${esc(a.title)}</span>` : `<b>${esc(a.title)}</b>`) : `<b>${esc(a.h.name)}</b>${a.h.no_alerts ? ` <span title="Never alerts: notifications are off for this device">🔕</span>` : ""} <span class="chk">· ${esc(a.title)}</span>`}<small>${esc(a.detail)}</small></span>
         <span class="when" title="${a.since ? esc(new Date(a.since * 1000).toLocaleString()) : ""}">${a.since ? ago(a.since, now).replace(" ago", "") : ""}</span>
         <span class="go">${target} ›</span></button>${hk ? `<button type="button" class="mini hintmini" data-hintbtn="${esc(hk)}" aria-expanded="${hintOpen.has(hk)}" title="What this usually means">💡</button>` : ""}${ack ? `<button type="button" class="ackmini edit-only" ${ack.sys ? `data-sysack="${esc(a.h.key)}"` : `data-ackalert="${i}"`} title="${esc(ack.tip)}">Acknowledge</button>` : ""}${wrap ? `</div>` : ""}${hk && hintOpen.has(hk) ? `<div class="hintpanel">${hintHtml(a.h, a.check)}</div>` : ""}`;
   };
@@ -1821,7 +1826,7 @@ function renderHome() {
         <span class="what"><b>${esc(h.name)}</b> <span class="acount">${ix.length}</span><span class="acaret">${open ? "▴" : "▾"}</span>${h.no_alerts ? ` <span title="Never alerts: notifications are off for this device">🔕</span>` : ""}`
         + `<small>${esc(why || names.slice(0, 4).join(" · ") + (names.length > 4 ? " …" : ""))}</small></span>
         <span class="when">${newest ? ago(newest, now).replace(" ago", "") : ""}</span><span class="go">${open ? "Hide ▴" : "Show all ▾"}</span></button>`
-        + (open ? `<div class="alertsub">${ix.map(i => row(list[i], i, true)).join("")}</div>` : "") + `</div>`;
+        + (open ? `<div class="alertsub">${ix.map(i => row(list[i], i, h.key)).join("")}</div>` : "") + `</div>`;
     }).join("") : `<div class="allok"><b>✓ All clear</b>All ${hosts.length} devices and their checks are OK.</div>`) + ackedList() + `</div>`;
   const gs = GLANCE_SORT[glanceSort] ? glanceSort : "status";
   const groupOpts = Object.fromEntries(Object.entries(GLANCE_GROUP).filter(([k]) => k !== "tab" || views.length));
@@ -2061,6 +2066,12 @@ function userText(h) {
   return !u.length ? "Nobody signed in" : u.length === 1 ? a.users[0] : `${u[0]} + ${u.length - 1} other${u.length > 2 ? "s" : ""}`;
 }
 function addrText(h) { return h.ip && h.ip !== h.host ? `${h.host} · ${h.ip}` : (h.host || h.ip || ""); }
+// A server and its iDRAC, paired: each says which is the other's
+function mgmtLine(h) {
+  if (h.mgmt) return `<div class="host">iDRAC <button type="button" class="namelink" data-device="${esc(h.mgmt.key)}" title="Open its iDRAC">${esc(h.mgmt.name)}</button> <span class="dot ${esc(h.mgmt.status)}" style="width:7px;height:7px"></span>${h.mgmt.power === "off" ? ` <b class="old">powered off</b>` : ""}</div>`;
+  if (h.mgmt_of) return `<div class="host">iDRAC of <button type="button" class="namelink" data-device="${esc(h.mgmt_of.key)}" title="Open the server">${esc(h.mgmt_of.name)}</button></div>`;
+  return "";
+}
 // The line under a device's name: [text, tooltip], from its own choice or the add-on's name_line default
 function subLine(h) {
   const mode = h.subtitle || (data && data.name_line) || "auto";
@@ -3208,6 +3219,16 @@ function renderDetails(d) {
       })()}</div>`
         : linux && mem.total_mb ? `<div style="grid-column:1/-1"><span>Memory modules</span><small class="muted">Install dmidecode on the server to see each module, its type and speed.</small></div>` : ""}
     </div>`);
+  }
+  // Its iDRAC, paired by service tag or chosen in Edit: health, power, temperature, and a link to each
+  if (d.mgmt) {
+    const M = d.mgmt;
+    html += sect("Management controller", `<div class="kv">
+      <div><span>iDRAC</span><button type="button" class="namelink" data-device="${esc(M.key)}" title="Open its details">${esc(M.name)}</button> <a href="${esc(M.url)}" target="_blank" rel="noopener noreferrer" class="muted" style="font-size:12px">web page ↗</a><br><small class="muted">${M.auto ? "paired by service tag" : "chosen in Edit"}${M.tag ? " · " + esc(M.tag) : ""}</small></div>
+      <div><span>Health</span>${M.system ? dellSt(M.system) : "—"}${M.power ? ` · powered ${esc(M.power)}` : ""}</div>
+      ${M.watts != null ? `<div><span>Power draw</span>${M.watts} W</div>` : ""}
+      ${M.inlet != null ? `<div><span>Inlet</span>${M.inlet}°C</div>` : ""}
+      ${(M.problems || []).length ? `<div style="grid-column:1/-1"><span>Problems</span>${M.problems.map(esc).join("<br>")}</div>` : ""}</div>`);
   }
   if (r.cpu_pct != null || r.mem_total_mb) {
     // The Resources check's limits: the device's own, or the add-on's (Settings)
@@ -7464,6 +7485,11 @@ function fillParents(h) {
   const opts = hosts.filter(x => !behind.has(x.key)).sort((a, b) => collator.compare(a.name, b.name));
   sel.innerHTML = `<option value="">None</option>` + opts.map(x => `<option value="${esc(x.key)}">${esc(x.name)}${x.ip && x.ip !== x.name ? " · " + esc(x.ip) : ""}</option>`).join("");
   sel.value = h && h.parent && opts.some(x => x.key === h.parent) ? h.parent : "";
+  // Management controller: devices read over SNMP (an iDRAC), other than this one
+  const ms = document.getElementById("fMgmt"), ctl = hosts.filter(x => x.snmp && (!h || x.key !== h.key)).sort((a, b) => collator.compare(a.name, b.name));
+  ms.innerHTML = `<option value="">Automatic${h && h.mgmt && !h.mgmt_set ? ` (${esc(h.mgmt.name)})` : ""}</option><option value="none">None</option>`
+    + ctl.map(x => `<option value="${esc(x.key)}">${esc(x.name)}${x.ip && x.ip !== x.name ? " · " + esc(x.ip) : ""}</option>`).join("");
+  ms.value = h && h.mgmt_set && (h.mgmt_set === "none" || ctl.some(x => x.key === h.mgmt_set)) ? h.mgmt_set : "";
 }
 // "i" tips: the text in .tiptext shown in a bubble near the button (inside the open dialog: a modal is above the page).
 let tipBox = null, tipFor = null;
@@ -7592,7 +7618,7 @@ form.addEventListener("submit", async e => {
     .concat([...form.querySelectorAll(".custom input")].map(i => i.value.trim()).filter(Boolean), addrChecks);
   const body = {name: fName.value.trim(), host: fHost.value.trim(), checks, schedule: readSchedule(),
     icon: pickIcon, model: document.getElementById("fModel").value.trim(), subtitle: document.getElementById("fSubtitle").value, group: document.getElementById("fGroup").value.trim(),
-    parent: document.getElementById("fParent").value,
+    parent: document.getElementById("fParent").value, mgmt: document.getElementById("fMgmt").value,
     ...(editing && downDirty ? {downstream: [...document.querySelectorAll("#downList input:checked")].map(x => x.value)} : {}),
     check_by: (form.querySelector('input[name="checkBy"]:checked') || {}).value || "auto",
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,

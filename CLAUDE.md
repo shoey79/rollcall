@@ -52,14 +52,6 @@ Remove each line once it's released.
   (agent_ignore and per device), devices with notifications off or in maintenance, checks turned off in a device's
   details, password scan ignored folders/findings, System files that don't count, hidden log rules, with who and when
   where Rollcall knows it, and how long each has been in place. Leave on the list until asked.
-- Pair an iDRAC with its server (owner asked 2 Dec; goes with the iDRAC sensors item). Matched automatically by
-  service tag: the iDRAC's systemServiceTag over SNMP (1.3.6.1.4.1.674.10892.5.1.3.2.0) against the BIOS serial the
-  agent sends (part of the hardware specs item), with a manual "Management controller" choice in the server's settings
-  as a fallback. Not the same as "Upstream device" (network path). The pair shows as one: the iDRAC under the server
-  on the Overview, its health, temperatures, power and fans in the server's details (Hardware), and its web page
-  linked. Server not answering but its iDRAC says powered off: say "Powered off (iDRAC)" instead of Not responding;
-  powered on but not answering: say so (hung or network). The iDRAC's own alerts group under the server. Leave on
-  the list until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -70,3 +62,4 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 - Make and model (and serial / service tag) in a device's System section, asked for 2 Dec.
 - Hardware specs (Windows agent 1.0.69, Linux agent 1.0.27), asked for 2 Dec.
 - iDRAC 7+ sensors and storage over SNMP, per-part alerts, power/temperature graphs, asked for 2 Dec.
+- iDRAC paired with its server (service tag, or Management controller in Edit), asked for 2 Dec.

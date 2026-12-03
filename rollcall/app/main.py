@@ -964,6 +964,11 @@ def validate_entry(raw: dict) -> dict:
         if parent and not re.fullmatch(r"[a-z0-9_]{1,80}", parent):
             raise ValueError("Unknown upstream device")
         entry["parent"] = parent
+    if "mgmt" in raw:
+        mgmt = str(raw.get("mgmt") or "").strip()
+        if mgmt and mgmt != "none" and not re.fullmatch(r"[a-z0-9_]{1,80}", mgmt):
+            raise ValueError("Unknown management controller")
+        entry["mgmt"] = mgmt
     if "subtitle" in raw:
         sub = str(raw.get("subtitle") or "")
         if sub not in SUBTITLES:
@@ -1916,6 +1921,7 @@ class Host:
     ha_more: list = field(default_factory=list)  # more linked HA devices: [{"id", "name"}] (1.93.0)
     ha_data: dict | None = None        # its entities as last read, with what Rollcall made of them
     parent: str = ""                   # the upstream device it's reached through (its key), e.g. a router; "" = none
+    mgmt: str = ""                     # its management controller (an iDRAC's key); "" = found by service tag, "none" = never
     unreachable: bool = False          # not answering while a device upstream of it is down: shown, not alerted
     upstream_down: str = ""            # while unreachable: the key of that upstream device
     alert_held: tuple | None = None    # (reason, since): its down alert waits for its upstream device's next check
@@ -2123,6 +2129,7 @@ class Monitor:
                 **({"subtitle": h.subtitle} if h.subtitle else {}),
                 **({"group": h.group} if h.group else {}),
                 **({"parent": h.parent} if h.parent else {}),
+                **({"mgmt": h.mgmt} if h.mgmt else {}),
                 **({"ha_device": h.ha_device, "ha_device_name": h.ha_device_name} if h.ha_device else {}),
                 **({"ha_more": h.ha_more} if h.ha_device and h.ha_more else {}),
                 **({"snmp_community": h.snmp_community} if h.snmp_community else {}),
@@ -2170,6 +2177,7 @@ class Monitor:
         h.subtitle = entry.get("subtitle") if entry.get("subtitle") in SUBTITLES else ""
         h.group = str(entry.get("group") or "")[:40]
         h.parent = str(entry.get("parent") or "")[:80]
+        h.mgmt = str(entry.get("mgmt") or "")[:80]
         h.ha_device = str(entry.get("ha_device") or "")[:64]
         h.ha_device_name = str(entry.get("ha_device_name") or "")[:100]
         h.ha_more = [{"id": str(x.get("id"))[:64], "name": str(x.get("name") or "")[:100]} for x in (entry.get("ha_more") or [])
@@ -2308,6 +2316,8 @@ class Monitor:
             h.subtitle = entry["subtitle"]
         if "group" in entry:
             h.group = entry["group"]
+        if "mgmt" in entry:
+            h.mgmt = entry["mgmt"]
         if "parent" in entry and entry["parent"] != h.parent:
             h.parent = entry["parent"]
             if not h.parent:
@@ -3151,6 +3161,9 @@ class Monitor:
         poll): forget acknowledgements of problems that have cleared, so they alert if they come back."""
         worst, items = snmplib.evaluate(d, set(h.snmp_watch) if watch is None else watch, prev, self.ups_limits(h),
                                         h.snmp_restart_ack, vpn_ignore=set(h.snmp_vpn_ignore))
+        if d.get("dell") and h.key in self.mgmt_pairs().values():
+            # Paired with its server: the server's own state says it's off (and alerts, unless it's meant to be)
+            items = [i for i in items if not (i["what"] == "Server" and i["detail"] == "powered off")]
         acks = h.snmp_acks or {}
         ignore = {x.lower() for x in h.snmp_ignore}
         for i in items:
@@ -3598,6 +3611,50 @@ class Monitor:
                 )
             h.down_since = None
 
+    def mgmt_pairs(self) -> dict[str, str]:
+        """Servers and their iDRACs: {server key: iDRAC key}. A server's own choice (Edit, Management controller),
+        else matched by service tag: what the iDRAC reports over SNMP against the serial number its agent sends
+        (on a Dell they're the same). Each iDRAC goes with one server."""
+        tags: dict[str, str] = {}
+        for x in self.hosts.values():
+            tag = str((((x.snmp_data or {}).get("dell") or {}).get("hw") or {}).get("tag") or "").strip().lower()
+            if tag and not x.removed:
+                tags.setdefault(tag, x.key)
+        out: dict[str, str] = {}
+        taken: set[str] = set()
+        for s in sorted(self.hosts.values(), key=lambda x: (not x.mgmt or x.mgmt == "none", x.name.lower())):
+            if s.removed or s.mgmt == "none":
+                continue
+            if s.mgmt:
+                k = s.mgmt if s.mgmt in self.hosts and s.mgmt != s.key else ""
+            else:
+                serial = agentlib.clean_hw((s.agent_report or {}).get("serial")).strip().lower() if s.agent_id else ""
+                k = tags.get(serial, "") if serial else ""
+            if k and k not in taken and k != s.key:
+                out[s.key] = k
+                taken.add(k)
+        return out
+
+    def mgmt_power(self, h: Host) -> str:
+        """What a server's paired iDRAC says about its power: "on", "off" or "" (not paired or not known)."""
+        k = self.mgmt_pairs().get(h.key)
+        d = ((self.hosts[k].snmp_data or {}).get("dell") or {}) if k and k in self.hosts else {}
+        return d.get("power") if d.get("power") in ("on", "off") else ""
+
+    def mgmt_view(self, h: Host) -> dict | None:
+        """A server's iDRAC for its details: name, health, power draw and inlet temperature, and its web page."""
+        k = self.mgmt_pairs().get(h.key)
+        x = self.hosts.get(k) if k else None
+        if not x:
+            return None
+        dell = (x.snmp_data or {}).get("dell") or {}
+        hw = dell.get("hw") or {}
+        inlet = next((t for t in hw.get("temps") or [] if re.search(r"inlet", t.get("label") or "", re.I) and t.get("reading") is not None), None)
+        return {"key": x.key, "name": x.name, "status": x.status, "auto": not h.mgmt, "system": dell.get("system"), "power": dell.get("power"),
+                "watts": hw.get("watts"), "inlet": inlet.get("reading") if inlet else None, "model": hw.get("model"), "tag": hw.get("tag"),
+                "url": f"https://{x.ip or x.host}/", "problems": [f"{i['what']}: {i['detail']}" for i in (x.snmp_items or [])
+                                                                  if i.get("level") in ("warn", "crit") and not i.get("acked") and not i.get("ignored")][:6]}
+
     async def _alert_down(self, h: Host, reason: str) -> None:
         """The down alert for a device, listing the devices behind it."""
         tag = f"ping_monitor_{h.key}"
@@ -3613,14 +3670,20 @@ class Monitor:
         p = self.hosts.get(h.parent) if h.parent else None
         if p and p.status in (GREEN, DEGRADED) and reason in ("down", "down_agent", "sched_timeout"):
             why += f" {p.name}, which it's reached through, is answering."
+        power, title = self.mgmt_power(h), f"🔴 {h.name} is down"
+        if power == "off":  # its iDRAC says so: not a mystery
+            why += " Its iDRAC says it's powered off."
+            title = f"🔴 {h.name} is powered off"
+        elif power == "on":
+            why += " Its iDRAC says it's powered on, so it's hung or off the network."
         msg = f"{h.name} ({h.ip or h.host}) is DOWN. {why}"
         behind = [d for d in self.descendants(h) if not d.maint_until and not d.off_schedule]
         if behind:
             names = [d.name for d in sorted(behind, key=lambda d: d.name.lower())]
             shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
             msg += f" Devices behind it may also be affected ({len(names)}): {shown}."
-        await self.notify(f"🔴 {h.name} is down", msg, tag, critical=h.critical, cat="devices")
-        await self.persist(tag, f"Rollcall: {h.name} is down", msg)
+        await self.notify(title, msg, tag, critical=h.critical, cat="devices")
+        await self.persist(tag, f"Rollcall: {title[2:]}", msg)
 
     async def _vpn_more_down(self, h: Host, s: Service) -> None:
         """A firewall already alerting: another of its VPN connections has gone down (seen on two polls
@@ -6416,6 +6479,7 @@ class Monitor:
                 "vulns": self.vulns_view(h) if include_security else None,
                 "wordpress": self.wordpress_view(h),
                 "hardware": self.hardware(h.agent_id).get("hw"),
+                "mgmt": self.mgmt_view(h),
                 "received": h.agent_seen, "security_visible": include_security, "secrets": secrets_out,
                 "checks": [{"key": s.key.removeprefix("agent_"), "label": s.label, "status": s.status,
                             "detail": s.detail if include_security or s.key not in SECURITY_KEYS else SECURITY_HIDDEN,
@@ -6529,12 +6593,20 @@ class Monitor:
         hosts = []
         vmh = self.vm_hosts()
         ranges = self.ip_ranges()
+        pairs = self.mgmt_pairs()
+        mgmt_of = {v: k for k, v in pairs.items()}
         for h in list(self.hosts.values()):
             short = h.name.strip().lower().split(".")[0]
             on = vmh.get(short) or vmh.get(str(h.host).lower().split(".")[0])
             hosts.append({
                 "key": h.key, "name": h.name, "host": h.host, "ip": h.ip,
                 "vm_host": on if on and on != h.name else None,
+                # Paired with its iDRAC: the server says what its iDRAC says; the iDRAC says whose it is
+                "mgmt": ({"key": pairs[h.key], "name": self.hosts[pairs[h.key]].name, "status": self.hosts[pairs[h.key]].status,
+                          "power": (((self.hosts[pairs[h.key]].snmp_data or {}).get("dell") or {}).get("power") or "")}
+                         if h.key in pairs else None),
+                "mgmt_set": h.mgmt,
+                "mgmt_of": ({"key": mgmt_of[h.key], "name": self.hosts[mgmt_of[h.key]].name} if h.key in mgmt_of else None),
                 "status": h.status, "failures": h.failures, "latency_ms": h.latency,
                 "uptime_24h": self.uptime_24h(h.key), "history": self.history(h.key), "history_start": self.history_start(),
                 "last_check": h.last_check, "last_change": h.last_change,
