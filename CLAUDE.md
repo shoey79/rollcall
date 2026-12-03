@@ -41,11 +41,6 @@ Remove each line once it's released.
   client over WMI (root\ccm\ClientSDK CCM_SoftwareUpdate, CCM_ServiceWindow), no server connection or credentials.
   Action1 after: its cloud API with an API key stored in the add-on (needs HA internet access). Leave on the list
   until asked.
-- Ignores and exceptions report (owner asked 2 Dec): one page (printable, CSV) listing everything switched off or
-  ignored, per device and add-on wide, so nothing stays ignored by accident: acknowledged alerts, ignored checks
-  (agent_ignore and per device), devices with notifications off or in maintenance, checks turned off in a device's
-  details, password scan ignored folders/findings, System files that don't count, hidden log rules, with who and when
-  where Rollcall knows it, and how long each has been in place. Leave on the list until asked.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -58,3 +53,4 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 - iDRAC 7+ sensors and storage over SNMP, per-part alerts, power/temperature graphs, asked for 2 Dec.
 - iDRAC paired with its server (service tag, or Management controller in Edit), asked for 2 Dec.
 - Extra services picked from a list (Settings) and per server (All services, Watch here), asked for 2 Dec.
+- Ignores and exceptions report (Manage menu; CSV, print; who/when recorded from now on), asked for 2 Dec.

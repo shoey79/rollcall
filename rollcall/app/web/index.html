@@ -97,6 +97,7 @@ button.danger:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}
 .menu .menuhead{padding:8px 12px 2px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .menu .menuhead:first-child{padding-top:4px}
 .sfcset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px 0 0}.sfcset label{font-size:13px}
+.exlist .exrow{padding:9px 0;border-bottom:1px solid var(--line);display:grid;gap:2px}.exlist .exrow:last-child{border-bottom:none}
 .sfcfix{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0 4px}.sfcfix .muted{font-size:12.5px}
 .btnlink{display:inline-flex;align-items:center;padding:7px 12px;font-size:13.5px;color:var(--accent);text-decoration:none;border-radius:8px}.btnlink:hover{text-decoration:underline}
 .menuver{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 12px 2px;font-size:12px;color:var(--muted)}
@@ -686,6 +687,7 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
         <button type="button" id="agentsBtn" role="menuitem" title="Install, approve and manage the Windows and Linux agents"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.5 1.5v2.5M9.5 1.5v2.5M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>Agents<span class="badge" id="pendBadge" hidden></span></button>
         <button type="button" id="swBtn" role="menuitem" title="Which devices have a program installed, and which version"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5 8 2.5 13.5 5v6L8 13.5 2.5 11zM2.5 5 8 7.5 13.5 5M8 7.5v6"/></svg>Find software</button>
         <button type="button" id="lgBtn" role="menuitem" title="Search the logs of every device at once: Windows events, security events, syslog, firewall"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.2"/><path d="M10 10l3.8 3.8M4.8 5.6h4M4.8 8h2.6"/></svg>Search logs</button>
+        <button type="button" id="exBtn" role="menuitem" class="edit-only" title="Everything switched off, ignored or acknowledged, on every device: check nothing stays that way by accident"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M4 12l8-8"/></svg>Ignores and exceptions</button>
         <div class="menuhead" role="presentation">Activity</div>
         <button type="button" id="msgBtn" role="menuitem" hidden title="Send a short message to the screens of agent devices (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Messages</button>
         <button type="button" id="logBtn" role="menuitem" title="Rollcall's own log, as in Home Assistant's Settings > Apps > Rollcall > Log"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="1.8" width="10" height="12.4" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>Log</button>
@@ -785,6 +787,14 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
       <div class="lgmain"><aside id="lgFacets" class="lgfacets" aria-label="Filters"></aside><div id="lgOut"></div></div>
     </div>
     <div class="dlg-foot"><div><button type="button" id="lgCsv" disabled>Export CSV</button> <button type="button" id="lgSum" hidden disabled>Sum up</button></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
+<dialog id="exDlg" class="wide lgdlg">
+  <form method="dialog">
+    <div class="dlg-head"><h2>Ignores and exceptions</h2><div class="sub">Everything switched off, ignored or acknowledged, on every device and in Settings, with who did it and when where Rollcall recorded it. Longest-standing first.</div></div>
+    <div class="dlg-body"><div class="swsearch"><input type="search" id="exQ" placeholder="Filter: a device, a check, a person…" autocomplete="off" spellcheck="false" aria-label="Filter"></div>
+      <div id="exKinds" class="lgchips"></div><div id="exOut"><p class="empty-note">Loading…</p></div></div>
+    <div class="dlg-foot"><div><button type="button" id="exCsv">Export CSV</button> <button type="button" id="exPrint">Print</button></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="swDlg" class="wide">
@@ -7154,6 +7164,78 @@ document.getElementById("lgCsv").addEventListener("click", async () => {
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   } catch (err) { document.getElementById("lgOut").insertAdjacentHTML("afterbegin", `<p class="failtxt">Couldn't export: ${esc(err.message)}</p>`); }
   b.disabled = false;
+});
+// ---- Ignores and exceptions (owner's request, 2 Dec): a report of everything switched off, ignored or acknowledged ----
+const EX = {rows: [], now: 0, kind: "", q: ""};
+async function exLoad() {
+  document.getElementById("exOut").innerHTML = `<p class="empty-note">Loading…</p>`;
+  try {
+    const r = await fetch("api/exceptions", {cache: "no-store"});
+    if (!r.ok) throw new Error(noAnswer(r));
+    const x = await r.json();
+    EX.rows = x.rows; EX.now = x.now;
+  } catch (err) { document.getElementById("exOut").innerHTML = `<p class="failtxt">Couldn't load it: ${esc(err.message)}</p>`; return; }
+  exRender();
+}
+function exShown() {
+  const q = EX.q.toLowerCase();
+  return EX.rows.filter(r => (!EX.kind || r.kind === EX.kind) && (!q || [r.kind, r.scope, r.what, r.detail, r.by].join(" ").toLowerCase().includes(q)))
+    .sort((a, b) => (a.at == null) - (b.at == null) || (a.at || 0) - (b.at || 0) || a.kind.localeCompare(b.kind) || collator.compare(a.scope, b.scope));
+}
+function exWhen(r) {
+  const d = ts => new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
+  return r.at ? `${d(r.at)}<br><small class="muted">${r.age_days >= 1 ? r.age_days + " day" + (r.age_days === 1 ? "" : "s") : "today"}</small>` : `<small class="muted">not recorded</small>`;
+}
+function exRender() {
+  const kinds = {};
+  EX.rows.forEach(r => { kinds[r.kind] = (kinds[r.kind] || 0) + 1; });
+  document.getElementById("exKinds").innerHTML = `<span class="segbtns" role="group" aria-label="Kind" style="flex-wrap:wrap"><button type="button" class="mini${EX.kind ? "" : " on"}" data-exkind="" aria-pressed="${!EX.kind}">All <small>${EX.rows.length}</small></button>${Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
+    `<button type="button" class="mini${EX.kind === k ? " on" : ""}" data-exkind="${esc(k)}" aria-pressed="${EX.kind === k}">${esc(k)} <small>${n}</small></button>`).join("")}</span>`;
+  const rows = exShown();
+  const where = r => r.scope === "all" ? `<b>Every device</b>` : r.key ? `<button type="button" class="namelink" data-exdev="${esc(r.key)}" title="Open its details">${esc(r.scope)}</button>` : esc(r.scope);
+  document.getElementById("exOut").innerHTML = !EX.rows.length ? `<p class="empty-note">✓ Nothing is switched off, ignored or acknowledged.</p>`
+    : !rows.length ? `<p class="empty-note">Nothing matches.</p>`
+    : window.innerWidth < 760 ? `<div class="exlist">${rows.map(r => `<div class="exrow"><div><b>${esc(r.what)}</b> <small class="muted">· ${esc(r.kind)}</small></div>
+        <div>${where(r)}${r.detail ? ` <small class="muted">· ${esc(r.detail)}</small>` : ""}</div>
+        <small class="muted">${r.by ? esc(r.by) + " · " : ""}${r.at ? new Date(r.at * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"}) + ` (${r.age_days >= 1 ? r.age_days + " d" : "today"})` : "when not recorded"}${r.until ? " · until " + esc(new Date(r.until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : ""}</small></div>`).join("")}</div>`
+      + `<p class="hint">${rows.length.toLocaleString()} shown.</p>`
+    : tbl(["Kind", "Where", "What", "", "Who", "Since", "Until"], rows.map(r => `<tr><td>${esc(r.kind)}</td>
+      <td>${r.scope === "all" ? `<b>Every device</b>` : r.key ? `<button type="button" class="namelink" data-exdev="${esc(r.key)}" title="Open its details">${esc(r.scope)}</button>` : esc(r.scope)}${r.where ? `<br><small class="muted">${esc(r.where)}</small>` : ""}</td>
+      <td class="fwmsg">${esc(r.what)}</td><td class="fwmsg"><small>${esc(r.detail)}</small></td><td>${esc(r.by) || `<small class="muted">—</small>`}</td><td>${exWhen(r)}</td>
+      <td>${r.until ? esc(new Date(r.until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : ""}</td></tr>`))
+      + `<p class="hint">${rows.length.toLocaleString()} shown. "Not recorded": set before Rollcall started noting who and when, or in Settings, where it isn't noted. Undo each where it was set: the device's details, its Edit, or Settings.</p>`;
+}
+function exCsvText() {
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`, day = ts => ts ? new Date(ts * 1000).toISOString().slice(0, 10) : "";
+  return ["Kind,Where,What,Detail,Who,Since,Days,Until,Set in"].concat(exShown().map(r => [r.kind, r.scope === "all" ? "Every device" : r.scope, r.what, r.detail, r.by,
+    day(r.at), r.age_days ?? "", r.until ? new Date(r.until * 1000).toISOString().slice(0, 16).replace("T", " ") : "", r.where].map(q).join(","))).join("\r\n");
+}
+document.getElementById("exBtn").addEventListener("click", () => {
+  document.getElementById("mainMenu").hidden = true;
+  document.getElementById("exDlg").showModal();
+  exLoad();
+});
+document.getElementById("exDlg").addEventListener("click", e => {
+  const k = e.target.closest("[data-exkind]");
+  if (k) { EX.kind = k.dataset.exkind; exRender(); return; }
+  const d = e.target.closest("[data-exdev]");
+  if (d) { document.getElementById("exDlg").close(); openDetails(d.dataset.exdev); }
+});
+document.getElementById("exQ").addEventListener("input", e => { EX.q = e.target.value.trim(); exRender(); });
+document.getElementById("exCsv").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + exCsvText()], {type: "text/csv"}));
+  a.download = "rollcall-exceptions-" + new Date().toISOString().slice(0, 10) + ".csv";
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+document.getElementById("exPrint").addEventListener("click", () => {
+  const w = window.open("", "_blank");
+  if (!w) return alert("Your browser blocked the print window: allow pop-ups for Rollcall, or use Export CSV.");
+  const rows = exShown();
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>Rollcall: ignores and exceptions</title><style>body{font:12px system-ui,sans-serif;margin:16px}h1{font-size:16px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f2f2f2}</style>
+    <h1>Rollcall: ignores and exceptions</h1><p>${esc(new Date().toLocaleString())} · ${rows.length} item${rows.length === 1 ? "" : "s"}${EX.kind || EX.q ? " (filtered)" : ""}</p>
+    <table><tr><th>Kind</th><th>Where</th><th>What</th><th>Detail</th><th>Who</th><th>Since</th><th>Until</th></tr>${rows.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.scope === "all" ? "Every device" : r.scope)}</td><td>${esc(r.what)}</td><td>${esc(r.detail)}</td><td>${esc(r.by)}</td><td>${r.at ? esc(new Date(r.at * 1000).toLocaleDateString()) + ` (${r.age_days} d)` : "not recorded"}</td><td>${r.until ? esc(new Date(r.until * 1000).toLocaleString()) : ""}</td></tr>`).join("")}</table>`);
+  w.document.close(); w.focus(); w.print();
 });
 async function findSoftware() {
   const q = document.getElementById("swQ").value.trim(), out = document.getElementById("swOut");

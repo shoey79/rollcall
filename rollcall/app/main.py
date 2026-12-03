@@ -4322,6 +4322,7 @@ class Monitor:
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
         cf = dict(hs.get("sfc") or {})
         if ignore or unignore:
+            self.exc_note(f"sfc|{h.key}|{ignore or unignore}", who, bool(ignore))
             lst = [x for x in cf.get("ignore") or [] if x.lower() != (ignore or unignore).lower()]
             cf["ignore"] = lst + ([ignore] if ignore else [])
             if not cf["ignore"]:
@@ -4922,6 +4923,7 @@ class Monitor:
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
         cur = set(hs.get("vuln_quiet") or [])
         (cur.add if quiet else cur.discard)(what[:200])
+        self.exc_note(f"vquiet|{h.key}|{what[:200]}", who, quiet)
         if cur:
             hs["vuln_quiet"] = sorted(cur)[:200]
         else:
@@ -5862,7 +5864,122 @@ class Monitor:
             await self.reevaluate(x)
         return done
 
-    async def set_ignore(self, h: Host, item: str, scope: str, remove: bool) -> None:
+    def exc_note(self, key: str, who: str | None, on: bool) -> None:
+        """Remember who ignored something and when (for the ignores and exceptions report), or forget it."""
+        meta = self.agent_settings.setdefault("exc_meta", {})
+        if on:
+            meta[key.lower()[:400]] = {"by": (who or "")[:100], "at": int(time.time())}
+        else:
+            meta.pop(key.lower()[:400], None)
+        while len(meta) > 3000:
+            meta.pop(min(meta, key=lambda k: meta[k].get("at") or 0))
+
+    def exc_meta(self, key: str) -> dict:
+        return (self.agent_settings.get("exc_meta") or {}).get(key.lower()[:400]) or {}
+
+    def exceptions_report(self, now: float | None = None) -> list[dict]:
+        """Everything switched off, ignored or acknowledged, add-on wide and per device, so nothing stays that way by
+        accident (owner's request, 2 Dec). Each: {kind, scope ("all" or the device's name), key, what, detail, by,
+        at, until, where}. by/at are "" / None where Rollcall didn't record them (made before it did)."""
+        now = now or time.time()
+        out: list[dict] = []
+        meta = self.exc_meta
+        words = {"service": "Service", "event": "Event ID", "apppool": "App pool", "site": "IIS site", "disk": "Disk", "dhcp": "DHCP scope",
+                 "printer": "Printer", "vm": "VM", "storage": "Storage", "hardware": "Hardware", "update": "Update", "backup": "Backup job",
+                 "laps": "LAPS", "bitlocker": "BitLocker", "cert": "Certificate", "task": "Scheduled task", "sqldb": "SQL database",
+                 "sqljob": "SQL job", "gpo": "Group Policy", "sysvol": "SYSVOL", "dfsr": "DFS Replication", "time": "Time", "wan": "WAN",
+                 "exchange": "Exchange", "domain": "Domain", "aduser": "AD account", "secret": "Password found in"}
+
+        def said(item):  # "service:Spooler" -> "Service Spooler"
+            kind, _, val = str(item).partition(":")
+            return f"{words[kind]} {val}" if kind in words and val else str(item)
+
+        def add(kind, scope, what, detail="", by="", at=None, until=None, key=None, where=""):
+            out.append({"kind": kind, "scope": scope, "key": key, "what": str(what)[:300], "detail": str(detail or "")[:300],
+                        "by": by or "", "at": at, "until": until, "where": where})
+        S = "Settings"
+        # Add-on wide (Settings)
+        for x in self.opts.get("agent_ignore") or []:
+            add("Ignored check", "all", said(x), "every device (Settings: Agents → Ignore)", where=S)
+        for x in self.agent_settings.get("global_ignore") or []:
+            m = meta(f"ignore||{x}")
+            add("Ignored check", "all", said(x), "every device (from a device's Ignore → all servers)", m.get("by"), m.get("at"), where=S)
+        for f in self.agent_settings.get("global_sec_filters") or []:
+            add("Security filter", "all", f.get("note") or f.get("reason") or f.get("kind") or "filter",
+                ", ".join(f"{k} {f[k]}" for k in ("events", *agentlib.SEC_FILTER_FIELDS) if f.get(k))[:300], f.get("by_user"), f.get("at"), where="Security")
+        for x in self.opts.get("agent_sfc_ignore") or []:
+            add("System file that doesn't count", "all", x, "every device", where=S)
+        for x in self.opts.get("secret_ignore_folders") or []:
+            if str(x).strip():
+                add("Password scan: folder not scanned", "all", str(x).strip(), "every device", where=S)
+        for x in self.opts.get("vuln_skip_os") or []:
+            add("Vulnerabilities not alerted", "all", x, "end-of-life operating system", where=S)
+        for x in self.opts.get("vuln_skip_os_programs") or []:
+            add("Vulnerabilities not alerted", "all", x, "end-of-life operating system, its programs too", where=S)
+        for r in self.log_rules():
+            add("Log hide rule", "all", logsearch.rule_text(r, {k: h.name for k, h in self.hosts.items()}), r.get("note") or "",
+                r.get("by"), r.get("at"), where="Search logs")
+        # Per device
+        for h in sorted(self.hosts.values(), key=lambda x: x.name.lower()):
+            if h.removed:
+                continue
+            k, n = h.key, h.name
+            if h.no_alerts:
+                add("Notifications off", n, "Never alerts", "shown, but never notifies", key=k, where="Edit")
+            if h.maint_until and h.maint_until > now:
+                add("Paused", n, "Paused for maintenance", "", until=h.maint_until, key=k, where="Pause")
+            hs = self.agent_settings["hosts"].get(k) or {}
+            for x in hs.get("ignore") or []:
+                m = meta(f"ignore|{k}|{x}")
+                add("Ignored check", n, said(x), "", m.get("by"), m.get("at"), key=k, where="Details")
+            for c, a in (hs.get("check_acks") or {}).items():
+                add("Acknowledged", n, c.replace("_", " ").capitalize(), a.get("detail") or a.get("status") or "", a.get("by"), a.get("at"), key=k, where="Details")
+            for c, a in (hs.get("ack") or {}).items():
+                if a.get("at") and (c == "security" or now - a["at"] < 86400):
+                    add("Acknowledged", n, c.capitalize(), "everything up to then", a.get("by"), a.get("at"), key=k, where="Details")
+            for f in hs.get("sec_filters") or []:
+                add("Security filter", n, f.get("note") or f.get("reason") or f.get("kind") or "filter",
+                    ", ".join(f"{kk} {f[kk]}" for kk in ("events", *agentlib.SEC_FILTER_FIELDS) if f.get(kk))[:300], f.get("by_user"), f.get("at"), key=k, where="Security")
+            for jk, a in (hs.get("backup_ack") or {}).items():
+                add("Acknowledged", n, f"Backup job {a.get('name') or jk}", "warning acknowledged until it runs again", a.get("by"), a.get("at"), key=k, where="Backups")
+            for jk, a in (hs.get("backup_forgot") or {}).items():
+                add("Backup job hidden", n, a.get("name") or jk, "retired: hidden until it runs again", "", a.get("at"), key=k, where="Backups")
+            sf = hs.get("sfc") or {}
+            for x in sf.get("ignore") or []:
+                m = meta(f"sfc|{k}|{x}")
+                add("System file that doesn't count", n, x, "", m.get("by"), m.get("at"), key=k, where="Details")
+            if sf.get("mode") == "off" and self.opts.get("agent_sfc", "off") != "off":
+                add("Check turned off", n, "System file check", "off on this device", key=k, where="Details")
+            for dk, d in (hs.get("disks") or {}).items():
+                if d.get("warn") == 0 and d.get("crit") == 0:
+                    add("Check turned off", n, f"Disk {dk}", "not monitored", key=k, where="Details")
+            if (hs.get("resources") or {}).get("off"):
+                add("Check turned off", n, "Resources (CPU and memory)", "off on this device", key=k, where="Details")
+            for x in hs.get("vuln_quiet") or []:
+                m = meta(f"vquiet|{k}|{x}")
+                add("Vulnerabilities not alerted", n, x, "quietened on this device", m.get("by"), m.get("at"), key=k, where="Vulnerabilities")
+            if hs.get("vuln_skip"):
+                add("Vulnerabilities not alerted", n, "This device", "excluded as end of life" + (", its programs too" if hs.get("vuln_skip_programs") else ""),
+                    key=k, where="Vulnerabilities")
+            if (hs.get("secret_scan") or {}).get("mode") == "off" and str(self.opts.get("agent_secret_scan", "off")) != "off":
+                add("Check turned off", n, "Password scan", "off on this device", key=k, where="Details")
+            for kind, lst in (("SNMP", h.snmp_ignore), ("iLO", h.ilo_ignore), ("VMware", h.vm_ignore)):
+                for x in lst or []:
+                    m = meta(f"{kind.lower()}|{k}|{x}")
+                    add("Ignored check", n, f"{kind}: {x}", "", m.get("by"), m.get("at"), key=k, where=kind)
+            for kind, acks in (("SNMP", h.snmp_acks), ("iLO", h.ilo_acks)):
+                for x, lvl in (acks or {}).items():
+                    add("Acknowledged", n, f"{kind}: {x}", f"while it stays {'amber' if lvl == 'warn' else 'red'} or better", key=k, where=kind)
+            for x in h.snmp_vpn_ignore or []:
+                add("Ignored check", n, f"VPN {x}", "never alerts", key=k, where="SNMP")
+            for x in h.syslog_ignore or []:
+                add("Ignored check", n, f"Syslog: {x}", "messages with this never alert", key=k, where="Logs")
+        for r in out:
+            r["age_days"] = int((now - r["at"]) // 86400) if r.get("at") else None
+        return out
+
+    async def set_ignore(self, h: Host, item: str, scope: str, remove: bool, who: str | None = None) -> None:
+        self.exc_note(f"ignore|{'' if scope == 'all' else h.key}|{item}", who, not remove)
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
         lst = self.agent_settings.setdefault("global_ignore", []) if scope == "all" else hs.setdefault("ignore", [])
         if remove:
@@ -7375,7 +7492,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         except (ValueError, AttributeError) as err:
             return web.json_response({"error": str(err)}, status=400)
         scope = "all" if body.get("scope") == "all" else "host"
-        await monitor.set_ignore(h, item, scope, bool(body.get("remove")))
+        user = await access.who(req)
+        await monitor.set_ignore(h, item, scope, bool(body.get("remove")), user.get("display"))
         return web.json_response({"ok": True, "item": item, "scope": scope})
 
     async def host_merge(req):
@@ -7466,6 +7584,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not await monitor.resolve_ip_change(h, action, addr, user.get("display")):
             return web.json_response({"error": "that address change isn't waiting any more"}, status=404)
         return web.json_response({"ok": True, "host": h.host})
+
+    async def exceptions(req):
+        """The ignores and exceptions report: everything switched off, ignored or acknowledged."""
+        return web.json_response({"rows": monitor.exceptions_report(), "now": time.time()})
 
     async def agent_watch(req):
         """Watch a service on just this device: {name, watch: true|false}."""
@@ -8253,6 +8375,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             h.snmp_acks = {k: v for k, v in (h.snmp_acks or {}).items() if k.lower() != what.lower()}
         monitor._save_hosts()
         user = await access.who(req)
+        monitor.exc_note(f"snmp|{h.key}|{what}", user["display"], bool(body.get("ignore")))
+        monitor._save_agent_settings()
         log.info("%s: SNMP %s %s by %s", h.name, what, "ignored" if body.get("ignore") else "no longer ignored", user["display"] or "someone")
         if h.snmp_data:  # re-evaluate straight away
             worst, items = monitor.snmp_eval(h, h.snmp_data, None)
@@ -8386,6 +8510,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if body.get("ignore"):
             h.ilo_acks = {k: v for k, v in (h.ilo_acks or {}).items() if k.lower() != what.lower()}
         monitor._save_hosts()
+        monitor.exc_note(f"ilo|{h.key}|{what}", (await access.who(req))["display"], bool(body.get("ignore")))
+        monitor._save_agent_settings()
         user = await access.who(req)
         log.info("%s: iLO %s %s by %s", h.name, what, "ignored" if body.get("ignore") else "no longer ignored", user["display"] or "someone")
         _ilo_redo(h)
@@ -8453,6 +8579,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         h.vm_ignore = (keep + [what])[-200:] if body.get("ignore") else keep
         monitor._save_hosts()
         user = await access.who(req)
+        monitor.exc_note(f"vmware|{h.key}|{what}", user["display"], bool(body.get("ignore")))
+        monitor._save_agent_settings()
         log.info("%s: VMware %s %s by %s", h.name, what, "ignored" if body.get("ignore") else "no longer ignored", user["display"] or "someone")
         if h.vm_data and not h.vm_data.get("_error"):
             h.vm_result = monitor.vmware_result(h)
@@ -9003,6 +9131,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/whats-new/seen", admin_only(whats_new_seen))
     app.router.add_post("/api/hosts/{key}/agent/sfc", editor_only(agent_sfc))
     app.router.add_post("/api/hosts/{key}/agent/watch", editor_only(agent_watch))
+    app.router.add_get("/api/exceptions", editor_only(exceptions))
     app.router.add_get("/api/changelog", admin_only(changelog))
     app.router.add_get("/api/offline", admin_only(offline_status))
     app.router.add_get("/api/offline/export", admin_only(offline_export))

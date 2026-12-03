@@ -974,6 +974,13 @@ Other hardware RAID controllers aren't covered; use the vendor's own alerting.
 
 In Details, **Group Policy** and **Time** are on their own **Domain** tab (and, from 1.94.2, **Domain security** on the PDC emulator). **Microsoft Defender** (Security tab) shows when the last quick and full scans finished (agent 1.0.52 or later). While a device is down, off schedule or its agent has stopped reporting, **Signed in** says nobody (it's off) or not known (no recent report), rather than showing who was signed in at its last report; the same goes for the **Signed-in user** line under the name.
 
+### Ignores and exceptions
+
+**Manage → Ignores and exceptions** (admins and editors) lists everything that's switched off, ignored or acknowledged, so nothing stays that way by accident: ignored checks (on one device or every device), acknowledged problems, devices with notifications off or paused, checks turned off on a device, security filters, password-scan folders not scanned, System files that don't count, vulnerabilities not alerted, hidden backup jobs, log hide rules, and SNMP, iLO and VMware problems ignored or acknowledged.
+
+- Each shows where (a device, or **Every device**), what, who did it and when, and how long ago, oldest first, so the ones that have been there longest stand out. Anything ignored from a device's page from this version on records who and when; older ones, and ones set in Settings, say **not recorded**.
+- Filter by kind or by typing (a device, a check, a person). **Export CSV** and **Print** take what's shown. Click a device to open it, and undo each where it was set.
+
 ### Search logs
 
 **Manage → Search logs** searches every device's logs at once, newest first: the events and errors agents report, other event logs you've brought in (AppLocker and the like), security events and failed logons, Defender detections, syslog, and the Sophos firewall's mail and attacks. Admins and editors only; security events and failed logons for Home Assistant admins only, as on each device's page.
