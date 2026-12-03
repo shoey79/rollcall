@@ -80,7 +80,9 @@ def test_ip_change_offer_accept_and_keep(tmp_path, monkeypatch):
 def test_backup_warning_acknowledged_until_next_run(tmp_path, monkeypatch):
     m, _ = monitor(tmp_path, monkeypatch, [{"id": "srv", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
     h = m.hosts["srv"]
-    job = {"name": "Nightly", "product": "Veeam", "result": "Warning", "finished": "2026-11-25T02:00:00", "detail": "1 VM skipped"}
+    # Last night's run (dates relative to now: a fixed date goes stale and the job counts as not run for days)
+    iso = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ts))  # noqa: E731
+    job = {"name": "Nightly", "product": "Veeam", "result": "Warning", "finished": iso(time.time() - 6 * 3600), "detail": "1 VM skipped"}
     h.agent_report = {"checks": {"backups": {"jobs": [job]}}}
 
     async def reevaluate(_h):
@@ -94,7 +96,7 @@ def test_backup_warning_acknowledged_until_next_run(tmp_path, monkeypatch):
     assert agentlib.backup_job_state(view[0], time.time()) == (agentlib.OK, "warning acknowledged")
 
     # The next run warns again: a new run, so it's back
-    later = {**job, "finished": "2026-11-26T02:00:00"}
+    later = {**job, "finished": iso(time.time() - 600)}
     assert not agentlib.backup_jobs_view([later], None, acks)[0].get("acked")
     # A job that didn't warn can't be acknowledged; undo clears it
     h.agent_report["checks"]["backups"]["jobs"] = [{**job, "result": "Success"}]
