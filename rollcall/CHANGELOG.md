@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.111.3 - 2026-12-03
 
 - **A device's Logs use the whole window.** On a big screen the Logs view now stretches to fill it, so the Sophos firewall's **Email** and **Attacks** tables show whole senders, recipients and subjects instead of a column of words one per line and a scroll bar along the bottom. On a phone (or a narrow window) each row becomes a little block instead: subject first, then when, who from, who to, why and what happened, with nothing cut off. The **Messages** list does the same, and the per-day count stops falling off the end of its bar.
+
+- **Wide tables everywhere else behave on a phone too.** Every table of three columns or more (Software, Vulnerabilities, WordPress, DHCP scopes, Hyper-V, Agents, Database and the rest) used to scroll sideways on a phone, hiding half of each row off the right-hand edge. Each row is now a block: the first column as its heading, then the others with their names in front (**Installed:** 8.0.10 **Fixed in:** 8.0.11). On a big screen, any window whose contents don't fit (a very long address, say) widens to the screen rather than growing a scroll bar. The Software tab's filter box also stops shrinking to "Fil".
 
 ## 1.111.2 - 2026-12-03
 

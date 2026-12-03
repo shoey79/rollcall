@@ -41,4 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- A device's Logs use the whole window; Email / Attacks / Messages become blocks on a phone.
+(none)
