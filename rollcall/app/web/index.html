@@ -693,7 +693,24 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
   table.small tr{display:table-row;padding:0;border:none}
   table.small th,table.small td{display:table-cell;white-space:nowrap}
   table.small td::before{content:none}
+  /* Tables of three columns or more (marked "stk" as they're drawn) become a block per row instead of scrolling
+     sideways: the first column as its heading, then each other column with its name in front */
+  table.small.stk{display:block;overflow:visible}
+  table.small.stk>thead{display:none}
+  table.small.stk>tbody{display:block}
+  table.small.stk>tbody>tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;padding:7px 2px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+  table.small.stk>tbody>tr[hidden]{display:none}
+  table.small.stk>tbody>tr>td{display:block;width:auto;border:0;padding:0;white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
+  table.small.stk>tbody>tr>td:first-child,table.small.stk>tbody>tr>td[colspan]{flex:1 1 100%}
+  table.small.stk>tbody>tr>td:first-child{font-weight:600}
+  table.small.stk>tbody>tr>td:first-child :is(small,.muted){font-weight:400}
+  table.small.stk>tbody>tr>td[data-l]:not(:first-child):not(:empty)::before{content:attr(data-l) ": ";color:var(--muted);font-weight:400}
+  table.small.stk>tbody>tr>td:empty{display:none}
+  #wnBody{overflow-wrap:anywhere}
+  .swtools .swfilter{flex:1 1 100%;max-width:none}
 }
+/* A dialog whose content is wider than it (a long address, a wide table) grows to the window's width */
+dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
 .subh{margin:12px 0 4px;font-size:13px;font-weight:600}
 .rdform{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.rdform label{display:flex;flex-direction:column;font-size:11px;color:var(--muted);gap:2px}.rdform input{width:110px}.rdform label:first-child input{width:160px}.rdform .unit{color:var(--muted);font-size:12px;padding-bottom:6px}
 @media (max-width:760px){.secflt{max-width:calc(100vw - 84px);position:sticky;left:0;white-space:normal}.secflt .rdform label{flex:1 1 100%}.secflt .rdform input,.secflt .rdform select{width:100%!important}}
@@ -3178,6 +3195,38 @@ detDlg.addEventListener("close", () => document.querySelectorAll("#detBody .note
 let detKey = null;
 const when = iso => iso ? new Date(iso).toLocaleString([], {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "—";
 const dur = sec => sec == null ? "—" : sec < 3600 ? Math.round(sec / 60) + " min" : sec < 86400 ? Math.round(sec / 3600) + " h" : Math.floor(sec / 86400) + " days";
+// Phones: label each cell of a table of 3+ columns with its column's name, so the table can show as a block per row;
+// big screens: a dialog whose content doesn't fit grows to the window's width. Run after anything is drawn.
+function fitTables(root) {
+  for (const t of root.querySelectorAll("table.small:not(.stk)")) {
+    if (t.closest(".fwout,#lgOut")) continue;
+    const hr = t.tHead && t.tHead.rows[0];
+    if (!hr) continue;
+    const names = [];
+    for (const th of hr.cells) for (let i = 0; i < (th.colSpan || 1); i++) names.push(th.textContent.trim());
+    if (names.length < 3) continue;
+    t.classList.add("stk");
+    for (const b of t.tBodies) for (const tr of b.rows) {
+      let i = 0;
+      for (const td of tr.cells) { if (td.colSpan === 1 && names[i] && !td.hasAttribute("data-l")) td.dataset.l = names[i]; i += td.colSpan || 1; }
+    }
+  }
+}
+function fitDialog(d) {
+  const b = d.querySelector(".dlg-body");
+  if (!b || !d.classList.contains("wide") || d.classList.contains("lgdlg")) return;
+  if (!d.classList.contains("fit") && b.scrollWidth > b.clientWidth + 4 && window.innerWidth > 760) d.classList.add("fit");
+}
+let fitPending = false;
+new MutationObserver(() => {
+  if (fitPending) return;
+  fitPending = true;
+  requestAnimationFrame(() => {
+    fitPending = false;
+    for (const d of document.querySelectorAll("dialog[open]")) { fitTables(d); fitDialog(d); }
+  });
+}).observe(document.body, {childList: true, subtree: true});
+document.addEventListener("close", e => { if (e.target.tagName === "DIALOG") e.target.classList.remove("fit"); }, true);
 const tbl = (head, rows) => rows.length
   ? `<table class="small"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>` : "";
 const sect = (title, inner) => inner ? `<div class="sect"><h3>${title}</h3>${inner}</div>` : "";
