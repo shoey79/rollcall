@@ -166,6 +166,22 @@ legend small{font-weight:400}
 .preset-filter{width:100%;font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);margin-bottom:6px}
 .preset-filter:focus{outline:2px solid color-mix(in srgb,var(--accent) 50%,transparent);border-color:var(--accent)}
 .preset[hidden],.pgroup[hidden]{display:none}
+/* Add / Edit device: its tabs, and service groups that fold away */
+#dlg{height:min(860px,calc(100vh - 24px))}  /* one size, so switching tabs doesn't make it jump */
+#dlg form{height:100%;max-height:none}
+#dlg .dlg-body{flex:1}
+#dlg .dtabs{padding:6px 20px 0}
+#dlg .dtab .muted{font-weight:400}
+.dlgpane[hidden]{display:none}
+details.pgroup{border-bottom:1px solid var(--line)}
+details.pgroup>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;margin:0;padding:9px 2px}
+details.pgroup>summary::-webkit-details-marker{display:none}
+details.pgroup>summary::before{content:"▸";font-size:11px;color:var(--muted);transition:transform .15s}
+details.pgroup[open]>summary::before{transform:rotate(90deg)}
+details.pgroup>summary .pgn{margin-left:auto;text-transform:none;letter-spacing:0;font-size:11.5px}
+details.pgroup>summary .pgn b{color:var(--accent);font-weight:600}
+details.pgroup[open]>.presets{margin-bottom:10px}
+.pgtools{display:flex;gap:6px;justify-content:flex-end;margin:2px 0}
 .picked{font-size:12px;color:var(--muted);margin:0 0 4px;min-height:16px}
 .picked b{color:var(--text);font-weight:600}
 .custom{display:flex;gap:6px;margin-bottom:6px}
@@ -916,7 +932,14 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
 <dialog id="dlg">
   <form id="hostForm" novalidate>
     <div class="dlg-head"><h2 id="dlgTitle">Add device</h2></div>
+    <nav class="dtabs" id="dlgTabs" role="tablist">
+      <button type="button" role="tab" class="dtab on" data-pane="device">Device</button>
+      <button type="button" role="tab" class="dtab" data-pane="checks">Checks <span class="muted" id="dlgCheckCount"></span></button>
+      <button type="button" role="tab" class="dtab" data-pane="ha">Home Assistant</button>
+      <button type="button" role="tab" class="dtab" data-pane="sched">Schedule and alerts</button>
+    </nav>
     <div class="dlg-body">
+      <div class="dlgpane" data-pane="device">
       <div class="fields">
         <label class="field">Name<input id="fName" maxlength="64" placeholder="SQL01" autocomplete="off"></label>
         <label class="field">IP address or hostname<input id="fHost" maxlength="253" placeholder="10.0.1.20" autocomplete="off" spellcheck="false"><small id="fHostVia" class="hint" hidden></small></label>
@@ -928,7 +951,7 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
       </details>
       <div class="fields" style="margin:12px 0 0">
         <label class="field"><span>Upstream device<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The device this one is reached through, such as its router, switch or VPN. While that's down, this one shows as <i>Unreachable</i> and doesn't alert on its own: you get one alert, for the upstream device, listing what's behind it.</span></button></span><select id="fParent"><option value="">None</option></select></label>
-        <label class="field"><span>Management controller<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The server's iDRAC. Paired, the iDRAC is listed under the server, its health shows in the server's details, and if the server stops answering Rollcall says whether the iDRAC has it powered off. <i>Automatic</i> pairs a Dell server with the iDRAC that reports its service tag.</span></button></span><select id="fMgmt"><option value="">Automatic</option></select></label>
+        <label class="field"><span>Management controller<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The server's iDRAC (Dell, read over SNMP) or iLO (HPE, read with its login). Paired, the controller is listed under the server, its health shows in the server's details, and if the server stops answering Rollcall says whether the controller has it powered off. <i>Automatic</i> pairs a server with the controller that reports its serial number (a Dell's service tag), which its agent also sends.</span></button></span><select id="fMgmt"><option value="">Automatic</option></select></label>
         <label class="field"><span>Group<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Which group it's in on the Overview, e.g. Servers, Network or Home automation. Type a new name to start a group. Blank: grouped by its icon's type.</span></button></span><input id="fGroup" maxlength="40" list="groupList" autocomplete="off" placeholder="Automatic"></label>
       </div>
       <details class="addrs" id="downBox" hidden>
@@ -945,10 +968,13 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
           <option value="os">Operating system</option><option value="address">Address</option><option value="user">Signed-in user</option><option value="none">Nothing</option></select></label>
       </div>
       <div id="iconGrid" class="icongrid" hidden></div>
+      </div>
+      <div class="dlgpane" data-pane="checks" hidden>
       <fieldset>
         <legend>Services to check <small>— ping is always checked</small></legend>
         <input type="search" id="presetFilter" class="preset-filter" placeholder="Find a service, e.g. sql, proxmox, plex" autocomplete="off" spellcheck="false">
         <div class="picked" id="picked"></div>
+        <div class="pgtools"><button type="button" class="mini" data-pgall="1">Expand all</button><button type="button" class="mini" data-pgall="0">Collapse all</button></div>
         <div id="presetGroups"></div>
         <p class="hint" id="noMatch" hidden>No preset matches. You can add it as a custom check below.</p>
         <div id="syslogBox" hidden class="snmpbox">
@@ -1033,6 +1059,19 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
         </div>
       </fieldset>
       <fieldset>
+        <legend>Custom checks<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Extra checks, one per line. Give one a name with <code>Name=</code> in front, e.g. <code>Reporting=tcp:50123</code>.<br><br>
+<b>A port on this device:</b> <code>tcp:5985</code><br>
+<b>A web page on this device:</b> <code>https:443/owa</code><br>
+<b>Any web address:</b> <code>https://mail.example.local/owa</code><br>
+<b>An integration's reading:</b> <code>Latency=reading:starlink.latency&gt;100</code><br>
+<b>When a certificate expires:</b> <code>cert:443</code>, or for mail <code>SMTP=cert:25</code>, or another address <code>cert:mail.example.local:443</code><br>
+<b>A Home Assistant sensor:</b> <code>CPU=ha:sensor.office_ap_cpu&gt;90</code> is amber, then red, while it's over 90. Use <code>&gt;</code> <code>&lt;</code> <code>=</code> or <code>!=</code>; with no condition it only has to be available.</span></button></legend>
+        <div id="customList"></div>
+        <button type="button" id="addCustom">+ Add custom check</button>
+      </fieldset>
+      </div>
+      <div class="dlgpane" data-pane="ha" hidden>
+      <fieldset>
         <legend>Home Assistant</legend>
         <label class="schedopt"><input type="checkbox" id="fHaDevOn"> <span><b>Link a Home Assistant device</b><button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Shows the device's readings from its Home Assistant integration (e.g. Pi-hole's queries and blocking) in Details, and alerts on its problems as the <b>Home Assistant</b> check. Untick to unlink it.</span></button></span></label>
         <div id="haDevBox" class="subbox" hidden>
@@ -1048,17 +1087,8 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
         <label class="schedopt" id="rdOpt"><input type="checkbox" id="fRdOn"> <span><b>Add readings as chips</b><button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Any reading from this device's integrations (Starlink, Jellyfin, Plex, iLO, a UPS, linked Home Assistant devices) can be its own chip on the row, showing its value. <b>Add</b> one and it appears under Custom checks with a suggested limit, e.g. <code>Latency=reading:starlink.latency&gt;100</code>: change or remove the limit there. Past the limit it goes red and alerts like any other check. Readings come from the integration's own check, so nothing extra is asked of the device.</span></button></span></label>
         <div id="rdBox" class="subbox" hidden><div id="rdResults" class="haresults"></div></div>
       </fieldset>
-      <fieldset>
-        <legend>Custom checks<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Extra checks, one per line. Give one a name with <code>Name=</code> in front, e.g. <code>Reporting=tcp:50123</code>.<br><br>
-<b>A port on this device:</b> <code>tcp:5985</code><br>
-<b>A web page on this device:</b> <code>https:443/owa</code><br>
-<b>Any web address:</b> <code>https://mail.example.local/owa</code><br>
-<b>An integration's reading:</b> <code>Latency=reading:starlink.latency&gt;100</code><br>
-<b>When a certificate expires:</b> <code>cert:443</code>, or for mail <code>SMTP=cert:25</code>, or another address <code>cert:mail.example.local:443</code><br>
-<b>A Home Assistant sensor:</b> <code>CPU=ha:sensor.office_ap_cpu&gt;90</code> is amber, then red, while it's over 90. Use <code>&gt;</code> <code>&lt;</code> <code>=</code> or <code>!=</code>; with no condition it only has to be available.</span></button></legend>
-        <div id="customList"></div>
-        <button type="button" id="addCustom">+ Add custom check</button>
-      </fieldset>
+      </div>
+      <div class="dlgpane" data-pane="sched" hidden>
       <fieldset>
         <legend>Monitoring schedule</legend>
         <label class="schedopt"><input type="radio" name="schedMode" value="always" checked> <span><b>All the time</b> (24/7)</span></label>
@@ -1080,6 +1110,7 @@ h1 .logo{width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radi
         <label class="schedopt" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><input type="checkbox" id="fNoAlerts"> <span><b>Never alert for this device</b>: no phone or Home Assistant notifications for it at all; the dashboard still shows its status and checks</span></label>
         <label class="schedopt"><input type="checkbox" id="fCritical"> <span><b>Critical</b>: when it goes down or a check goes red, the phone notification is a critical alert that sounds even when the phone is on silent (Home Assistant app only; "back up" messages stay normal)</span></label>
       </fieldset>
+      </div>
     </div>
     <p class="form-err" id="formErr" role="alert"></p>
     <div class="dlg-foot">
@@ -1663,10 +1694,10 @@ function alerts() {
     }
     if (h.status === "red" || h.status === "amber") {
       out.push({h, sev: h.status === "red" ? 0 : 2, dot: h.status, check: null,
-        title: h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? "Powered off (iDRAC)" : "Not responding") : "Missed a check",
+        title: h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Powered off (${h.mgmt.kind || "iDRAC"})` : "Not responding") : "Missed a check",
         detail: h.check_by === "agent" ? (h.agent && h.agent.last_seen ? `Last report ${ago(h.agent.last_seen, data.now)}` : "No report yet")
-          : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its iDRAC, ${h.mgmt.name}, says it's powered off`
-            : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its iDRAC says it's powered on (hung, or off the network)` : ""}`)
+          : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its ${h.mgmt.kind || "iDRAC"}, ${h.mgmt.name}, says it's powered off`
+            : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its ${h.mgmt.kind || "iDRAC"} says it's powered on (hung, or off the network)` : ""}`)
           : "Didn't reply to the last check; re-checking",
         since: h.last_change});
       if (h.status === "red") continue;  // its checks are down with it
@@ -1689,7 +1720,7 @@ function alerts() {
 // The order is the list's own (worst device first); within a device, an alert the rest are folded under comes first.
 function alertGroups(list) {
   const by = new Map();
-  // An iDRAC's alerts go with its server's
+  // An iDRAC's or iLO's alerts go with its server's
   const gk = a => a.h.mgmt_of && list.some(b => b.h.key === a.h.mgmt_of.key) ? a.h.mgmt_of.key : a.h.key;
   list.forEach((a, i) => { const k = gk(a); if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
   return [...by.entries()].map(([k, ix]) => ix.sort((x, y) => (list[x].h.key === k ? 0 : 1) - (list[y].h.key === k ? 0 : 1)
@@ -2097,10 +2128,10 @@ document.getElementById("detBody").addEventListener("change", async e => {
   if (lastDetails && lastDetails.service_list) lastDetails.service_list.here = j.watch;
   renderDetails(lastDetails);
 });
-// A server and its iDRAC, paired: each says which is the other's
+// A server and its iDRAC or iLO, paired: each says which is the other's
 function mgmtLine(h) {
-  if (h.mgmt) return `<div class="host">iDRAC <button type="button" class="namelink" data-device="${esc(h.mgmt.key)}" title="Open its iDRAC">${esc(h.mgmt.name)}</button> <span class="dot ${esc(h.mgmt.status)}" style="width:7px;height:7px"></span>${h.mgmt.power === "off" ? ` <b class="old">powered off</b>` : ""}</div>`;
-  if (h.mgmt_of) return `<div class="host">iDRAC of <button type="button" class="namelink" data-device="${esc(h.mgmt_of.key)}" title="Open the server">${esc(h.mgmt_of.name)}</button></div>`;
+  if (h.mgmt) return `<div class="host">${esc(h.mgmt.kind || "iDRAC")} <button type="button" class="namelink" data-device="${esc(h.mgmt.key)}" title="Open its ${esc(h.mgmt.kind || "iDRAC")}">${esc(h.mgmt.name)}</button> <span class="dot ${esc(h.mgmt.status)}" style="width:7px;height:7px"></span>${h.mgmt.power === "off" ? ` <b class="old">powered off</b>` : ""}</div>`;
+  if (h.mgmt_of) return `<div class="host">${esc(h.mgmt_of.kind || "iDRAC")} of <button type="button" class="namelink" data-device="${esc(h.mgmt_of.key)}" title="Open the server">${esc(h.mgmt_of.name)}</button></div>`;
   return "";
 }
 // The line under a device's name: [text, tooltip], from its own choice or the add-on's name_line default
@@ -3285,6 +3316,29 @@ function renderDetails(d) {
       ((r.reboot_packages || []).length ? (linux ? ` <small class="muted">(${esc(r.reboot_packages.join(", "))})</small>`
         : `<br><small class="muted">Installed since the last restart:</small><ul class="rebootpk">${r.reboot_packages.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`)
         : (r.reboot_reasons && !linux ? `<br><small class="muted">Nothing installed since the last restart was found in Windows Update history or the Setup log.</small>` : ""))}</div></div>`);
+  // Under System, where memory and CPU are shown: the Resources check's limits
+  if (r.cpu_pct != null || r.mem_total_mb) {
+    // The Resources check's limits: the device's own, or the add-on's (Settings)
+    const L = st.res_limits || {mem_warn: 90, mem_crit: 95, cpu_warn: 90, cpu_reports: 3}, own = st.resources || {};
+    const custom = ["mem_warn", "mem_crit", "cpu_warn"].some(k => own[k] != null) || own.off;
+    const hungry = (r.roles || []).find(x => x === "SQL Server" || x === "Exchange");
+    const lvl = (v, what) => v ? `${what} at ${v}%` : "";
+    const memTxt = hungry && !(own.mem_warn != null || own.mem_crit != null) ? `memory not checked (${esc(hungry)} keeps memory for itself)`
+      : [lvl(L.mem_warn, "memory amber"), lvl(L.mem_crit, "red")].filter(Boolean).join(", ") || "memory not checked";
+    const cpuTxt = L.cpu_warn ? `CPU amber at ${L.cpu_warn}% for ${L.cpu_reports} report${L.cpu_reports > 1 ? "s" : ""} in a row` : "CPU not checked";
+    html += `<div class="diskset" style="margin:-2px 0 6px">${resEditing
+      ? `<label>Memory amber at <input type="number" min="0" max="100" id="rMemWarn" value="${own.mem_warn ?? ""}" placeholder="${(data && data.mem_warn) ?? 90}">%</label>
+         <label>red at <input type="number" min="0" max="100" id="rMemCrit" value="${own.mem_crit ?? ""}" placeholder="${(data && data.mem_crit) ?? 95}">%</label>
+         <label>CPU amber at <input type="number" min="0" max="100" id="rCpuWarn" value="${own.cpu_warn ?? ""}" placeholder="${(data && data.cpu_warn) ?? 90}">%</label>
+         <label><input type="checkbox" id="rOff"${own.off ? " checked" : ""}> Don't check memory or CPU on this device</label>
+         <button type="button" class="mini primary" data-res-save="1">Save</button>
+         ${custom ? `<button type="button" class="mini" data-res-reset="1">Use defaults</button>` : ""}
+         <button type="button" class="mini" data-res-cancel="1">Cancel</button>
+         <small class="muted">Blank uses the add-on's setting. 0 turns that one off.</small>`
+      : `<small class="${custom ? "" : "muted"}">${L.off ? "Memory and CPU aren't checked on this device" : `Resources check: ${memTxt}; ${cpuTxt}${sh ? (r.cpu_cores ? `; amber when the 15-minute load is above ${r.cpu_cores} (its CPU cores)` : "; load: update the router agent to 1.0.2 to check it") : ""}`}${custom ? " (this device's own)" : ""}</small>
+         <button type="button" class="mini edit-only" data-res-edit="1">Change</button>`}</div>`;
+  }
+  if (mOpen[detKey + "|sys"]) html += sect("CPU and memory over time", mPanel("sys"));
   // Hardware specs (Windows agent 1.0.69, Linux 1.0.27): processors, memory modules and slots, disks, BIOS
   const HW = d.hardware;
   if (HW) {
@@ -3323,14 +3377,23 @@ function renderDetails(d) {
     const MST = {0: "not started", 1: "available", 2: "submitted", 3: "detecting", 4: "downloading", 5: "downloading", 6: "waiting to install", 7: "installing", 8: "restart needed", 9: "restart needed",
       10: "waiting for a restart", 11: "verifying", 12: "installed", 13: "failed", 14: "waiting for a maintenance window", 15: "waiting for sign-in", 16: "waiting for sign-out", 17: "waiting for sign-in",
       18: "waiting for reconnect", 19: "waiting for sign-out", 20: "waiting for another update", 21: "waiting to retry", 22: "waiting for presentation mode", 23: "waiting for orchestration"};
-    const WT = {1: "all deployments", 2: "programs", 3: "restarts", 4: "software updates", 5: "task sequences", 6: "your business hours"};
-    const nowMs = Date.now(), wins = (MC.windows || []).filter(w => Date.parse(w.end) > nowMs).sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).slice(0, 4);
+    const WT = {1: "all deployments", 2: "programs", 3: "restarts", 4: "software updates", 5: "task sequences"};
+    // Type 6 isn't a maintenance window: it's the time outside the business hours set in Software Center, so it's
+    // listed apart (and doesn't hold a down alert)
+    const nowMs = Date.now(), coming = (MC.windows || []).filter(w => Date.parse(w.end) > nowMs).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    const wins = coming.filter(w => w.type !== 6).slice(0, 4), offHours = coming.filter(w => w.type === 6).slice(0, 3);
+    const span = w => {
+      const s0 = new Date(w.start), e0 = new Date(w.end), hm = d => d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+      return Date.parse(w.start) <= nowMs ? "<b>Now</b>, until " + esc(e0.toDateString() === new Date().toDateString() ? hm(e0) : day(w.end))
+        : esc(day(w.start)) + " to " + esc(e0.toDateString() === s0.toDateString() ? hm(e0) : day(w.end));
+    };
     const ups = (MC.updates || []).slice().sort((a, b) => (a.state === 13 ? -1 : 0) - (b.state === 13 ? -1 : 0) || (Date.parse(a.deadline) || 9e15) - (Date.parse(b.deadline) || 9e15));
     const invAge = MC.inventory ? Math.floor((nowMs - Date.parse(MC.inventory)) / 86400000) : null;
     html += sect("Updates (MECM)", `<div class="kv">
       <div><span>Client</span>${esc(MC.version || "—")}${MC.site ? ` <small class="muted">· site ${esc(MC.site)}</small>` : ""}${MC.mp ? `<br><small class="muted">${esc(MC.mp)}</small>` : ""}</div>
       <div><span>Last inventory</span>${MC.inventory ? `${esc(day(MC.inventory))}${invAge >= 14 ? ` <b class="old">(${invAge} days ago)</b>` : ""}` : "—"}</div>
-      <div style="grid-column:span 2"><span>Maintenance windows</span>${wins.length ? wins.map(w => `${Date.parse(w.start) <= nowMs ? "<b>Now</b>, until " + esc(day(w.end)) : esc(day(w.start)) + " to " + esc(new Date(w.end).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))} <small class="muted">(${esc(WT[w.type] || "type " + w.type)})</small>`).join("<br>") : `<span class="muted">none coming up</span>`}</div></div>`
+      <div style="grid-column:span 2"><span>Maintenance windows</span>${wins.length ? wins.map(w => `${span(w)} <small class="muted">(${esc(WT[w.type] || "type " + w.type)})</small>`).join("<br>") : `<span class="muted">none coming up</span>`}</div>
+      ${offHours.length ? `<div style="grid-column:span 2"><span>Outside business hours</span>${offHours.map(span).join("<br>")}<br><small class="muted">From Software Center's business hours: when it may install updates set to go outside them. Not a maintenance window, so it doesn't hold alerts.</small></div>` : ""}</div>`
       + (ups.length ? tbl(["Update", "State", "Deadline"], ups.map(u => {
           const late = u.deadline && Date.parse(u.deadline) < nowMs && ![8, 9, 10, 11, 12, 13].includes(u.state);
           return `<tr class="${u.state === 13 || late ? "amber" : ""}"><td>${esc(u.name || "")}${u.kb ? `<br><small class="muted">KB${esc(u.kb)}</small>` : ""}</td>
@@ -3349,38 +3412,16 @@ function renderDetails(d) {
       <div><span>Other updates</span>${A.other || "none"}${A.reboot ? `<br><b>Restart needed</b>` : ""}</div></div>
       <p class="hint">From Action1's API (read only). Acknowledging the check covers the critical updates waiting now; another one alerts again.</p>`);
   }
-  // Its iDRAC, paired by service tag or chosen in Edit: health, power, temperature, and a link to each
+  // Its iDRAC or iLO, paired by serial number or chosen in Edit: health, power, temperature, and a link to each
   if (d.mgmt) {
     const M = d.mgmt;
     html += sect("Management controller", `<div class="kv">
-      <div><span>iDRAC</span><button type="button" class="namelink" data-device="${esc(M.key)}" title="Open its details">${esc(M.name)}</button> <a href="${esc(M.url)}" target="_blank" rel="noopener noreferrer" class="muted" style="font-size:12px">web page ↗</a><br><small class="muted">${M.auto ? "paired by service tag" : "chosen in Edit"}${M.tag ? " · " + esc(M.tag) : ""}</small></div>
+      <div><span>${esc(M.kind || "iDRAC")}</span><button type="button" class="namelink" data-device="${esc(M.key)}" title="Open its details">${esc(M.name)}</button> <a href="${esc(M.url)}" target="_blank" rel="noopener noreferrer" class="muted" style="font-size:12px">web page ↗</a><br><small class="muted">${M.auto ? (M.kind === "iLO" ? "paired by serial number" : "paired by service tag") : "chosen in Edit"}${M.tag ? " · " + esc(M.tag) : ""}</small></div>
       <div><span>Health</span>${M.system ? dellSt(M.system) : "—"}${M.power ? ` · powered ${esc(M.power)}` : ""}</div>
       ${M.watts != null ? `<div><span>Power draw</span>${M.watts} W</div>` : ""}
       ${M.inlet != null ? `<div><span>Inlet</span>${M.inlet}°C</div>` : ""}
       ${(M.problems || []).length ? `<div style="grid-column:1/-1"><span>Problems</span>${M.problems.map(esc).join("<br>")}</div>` : ""}</div>`);
   }
-  if (r.cpu_pct != null || r.mem_total_mb) {
-    // The Resources check's limits: the device's own, or the add-on's (Settings)
-    const L = st.res_limits || {mem_warn: 90, mem_crit: 95, cpu_warn: 90, cpu_reports: 3}, own = st.resources || {};
-    const custom = ["mem_warn", "mem_crit", "cpu_warn"].some(k => own[k] != null) || own.off;
-    const hungry = (r.roles || []).find(x => x === "SQL Server" || x === "Exchange");
-    const lvl = (v, what) => v ? `${what} at ${v}%` : "";
-    const memTxt = hungry && !(own.mem_warn != null || own.mem_crit != null) ? `memory not checked (${esc(hungry)} keeps memory for itself)`
-      : [lvl(L.mem_warn, "memory amber"), lvl(L.mem_crit, "red")].filter(Boolean).join(", ") || "memory not checked";
-    const cpuTxt = L.cpu_warn ? `CPU amber at ${L.cpu_warn}% for ${L.cpu_reports} report${L.cpu_reports > 1 ? "s" : ""} in a row` : "CPU not checked";
-    html += `<div class="diskset" style="margin:-2px 0 6px">${resEditing
-      ? `<label>Memory amber at <input type="number" min="0" max="100" id="rMemWarn" value="${own.mem_warn ?? ""}" placeholder="${(data && data.mem_warn) ?? 90}">%</label>
-         <label>red at <input type="number" min="0" max="100" id="rMemCrit" value="${own.mem_crit ?? ""}" placeholder="${(data && data.mem_crit) ?? 95}">%</label>
-         <label>CPU amber at <input type="number" min="0" max="100" id="rCpuWarn" value="${own.cpu_warn ?? ""}" placeholder="${(data && data.cpu_warn) ?? 90}">%</label>
-         <label><input type="checkbox" id="rOff"${own.off ? " checked" : ""}> Don't check memory or CPU on this device</label>
-         <button type="button" class="mini primary" data-res-save="1">Save</button>
-         ${custom ? `<button type="button" class="mini" data-res-reset="1">Use defaults</button>` : ""}
-         <button type="button" class="mini" data-res-cancel="1">Cancel</button>
-         <small class="muted">Blank uses the add-on's setting. 0 turns that one off.</small>`
-      : `<small class="${custom ? "" : "muted"}">${L.off ? "Memory and CPU aren't checked on this device" : `Resources check: ${memTxt}; ${cpuTxt}${sh ? (r.cpu_cores ? `; amber when the 15-minute load is above ${r.cpu_cores} (its CPU cores)` : "; load: update the router agent to 1.0.2 to check it") : ""}`}${custom ? " (this device's own)" : ""}</small>
-         <button type="button" class="mini edit-only" data-res-edit="1">Change</button>`}</div>`;
-  }
-  if (mOpen[detKey + "|sys"]) html += sect("CPU and memory over time", mPanel("sys"));
   if (!gone && ((r.sessions || []).length > 1 || (r.sessions || []).some(x => x.session !== "console"))) {
     const idle = m => !m ? "—" : m < 60 ? m + " min" : m < 1440 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : Math.floor(m / 1440) + " d " + Math.floor(m % 1440 / 60) + " h";
     const kind = x => ({console: "Console", rdp: "Remote Desktop", ssh: "SSH"})[x.session] || x.session || "—";
@@ -7410,17 +7451,19 @@ async function loadPresets() {
   for (const [a, t] of Object.entries(ALIASES)) (aliasOf[t] = aliasOf[t] || []).push(a);
   const groups = [...new Set(PRESETS.map(p => p.group))];
   document.getElementById("presetGroups").innerHTML = groups.map(g =>
-    `<div class="pgroup"><div class="group-title">${esc(g)}</div><div class="presets">` +
+    `<details class="pgroup"><summary class="group-title">${esc(g)} <span class="pgn muted" data-n="${PRESETS.filter(p => p.group === g).length}"></span></summary><div class="presets">` +
     PRESETS.filter(p => p.group === g).map(p => {
       const words = [p.name, p.title, p.summary, p.note || "", g, ...(aliasOf[p.name] || [])].join(" ").toLowerCase();
       return `<label class="preset" data-search="${esc(words)}"${p.note ? ` title="${esc(p.note)}"` : ""}><input type="checkbox" value="${esc(p.name)}">` +
         `<span><b>${esc(p.title)}</b><small>${esc(p.summary)}</small></span></label>`;
-    }).join("") + `</div></div>`).join("");
+    }).join("") + `</div></details>`).join("");
   document.getElementById("presetGroups").addEventListener("change", updatePicked);
-  document.getElementById("customList").addEventListener("input", () => { if (!pickIcon) showPicked(editing); });
+  document.getElementById("customList").addEventListener("input", () => { if (!pickIcon) showPicked(editing); pgCounts(); });
 }
 
-function filterPresets() {
+// Searching opens every group with a match; clearing the search folds them back as they were.
+// reset (opening the dialog): only the groups with something ticked are open.
+function filterPresets(reset) {
   const q = document.getElementById("presetFilter").value.trim().toLowerCase();
   let any = false;
   document.querySelectorAll("#presetGroups .pgroup").forEach(grp => {
@@ -7430,9 +7473,41 @@ function filterPresets() {
       el.hidden = !hit; if (hit) shown++;
     });
     grp.hidden = shown === 0; if (shown) any = true;
+    if (reset === true) { grp.open = !!grp.querySelector("input:checked"); delete grp.dataset.was; }
+    else if (q) { if (grp.dataset.was == null) grp.dataset.was = grp.open ? "1" : ""; grp.open = true; }
+    else if (grp.dataset.was != null) { grp.open = grp.dataset.was === "1" || !!grp.querySelector("input:checked"); delete grp.dataset.was; }
   });
   document.getElementById("noMatch").hidden = any;
 }
+function pgCounts() {  // how many are ticked in each group, and on the Checks tab
+  let all = 0;
+  document.querySelectorAll("#presetGroups .pgroup").forEach(grp => {
+    const n = grp.querySelectorAll("input:checked").length; all += n;
+    const el = grp.querySelector(".pgn");
+    el.innerHTML = n ? `<b>${n} ticked</b> · ${el.dataset.n}` : el.dataset.n;
+  });
+  const c = all + [...document.querySelectorAll("#customList .custom input")].filter(i => i.value.trim()).length;
+  document.getElementById("dlgCheckCount").textContent = c ? `(${c})` : "";
+}
+// Tabs: the dialog opens on Device. A field focused on another tab (a check's missing password) shows its tab first.
+function dlgTab(name) {
+  document.querySelectorAll("#dlgTabs .dtab").forEach(b => { const on = b.dataset.pane === name; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+  document.querySelectorAll("#dlg .dlgpane").forEach(p => p.hidden = p.dataset.pane !== name);
+  document.querySelector("#dlg .dlg-body").scrollTop = 0;
+}
+document.getElementById("dlgTabs").addEventListener("click", e => { const b = e.target.closest("[data-pane]"); if (b) dlgTab(b.dataset.pane); });
+{
+  const focus0 = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (o) {
+    const p = this.closest && this.closest("#dlg .dlgpane");
+    if (p && p.hidden) dlgTab(p.dataset.pane);
+    return focus0.call(this, o);
+  };
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-pgall]"); if (!b) return;
+  document.querySelectorAll("#presetGroups .pgroup:not([hidden])").forEach(g => g.open = b.dataset.pgall === "1");
+});
 
 function snmpShow() {
   const v3 = document.getElementById("fSnmpVer").value === "3";
@@ -7466,6 +7541,7 @@ function updatePicked() {
     .map(cb => cb.closest(".preset").querySelector("b").textContent);
   document.getElementById("picked").innerHTML = names.length
     ? `Selected: <b>${names.map(esc).join("</b>, <b>")}</b>` : "Nothing selected yet: ping only.";
+  pgCounts();
 }
 
 // Home Assistant sensor search: one click adds it as a custom check with a sensible condition.
@@ -7701,8 +7777,8 @@ function fillParents(h) {
   const opts = hosts.filter(x => !behind.has(x.key)).sort((a, b) => collator.compare(a.name, b.name));
   sel.innerHTML = `<option value="">None</option>` + opts.map(x => `<option value="${esc(x.key)}">${esc(x.name)}${x.ip && x.ip !== x.name ? " · " + esc(x.ip) : ""}</option>`).join("");
   sel.value = h && h.parent && opts.some(x => x.key === h.parent) ? h.parent : "";
-  // Management controller: devices read over SNMP (an iDRAC), other than this one
-  const ms = document.getElementById("fMgmt"), ctl = hosts.filter(x => x.snmp && (!h || x.key !== h.key)).sort((a, b) => collator.compare(a.name, b.name));
+  // Management controller: devices read over SNMP (an iDRAC) or with an iLO login, other than this one
+  const ms = document.getElementById("fMgmt"), ctl = hosts.filter(x => (x.snmp || x.ilo) && (!h || x.key !== h.key)).sort((a, b) => collator.compare(a.name, b.name));
   ms.innerHTML = `<option value="">Automatic${h && h.mgmt && !h.mgmt_set ? ` (${esc(h.mgmt.name)})` : ""}</option><option value="none">None</option>`
     + ctl.map(x => `<option value="${esc(x.key)}">${esc(x.name)}${x.ip && x.ip !== x.name ? " · " + esc(x.ip) : ""}</option>`).join("");
   ms.value = h && h.mgmt_set && (h.mgmt_set === "none" || ctl.some(x => x.key === h.mgmt_set)) ? h.mgmt_set : "";
@@ -7816,8 +7892,10 @@ async function openDialog(h) {
   document.getElementById("fRdOn").checked = false;
   document.getElementById("rdBox").hidden = true;
   document.getElementById("rdOpt").hidden = !h;   // readings come from a saved device's integrations
-  filterPresets();
+  document.getElementById("presetFilter").value = "";
+  filterPresets(true);
   updatePicked();
+  dlgTab("device");
   document.getElementById("editOnly").style.visibility = h ? "visible" : "hidden";
   document.getElementById("formErr").textContent = "";
   document.getElementById("saveDlg").disabled = false;

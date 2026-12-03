@@ -187,6 +187,8 @@ def parse(text: str) -> dict:
                 for f in rec.iter("FIELD"):
                     if f.get("NAME") == "Product Name":
                         d["model"] = (f.get("VALUE") or "").strip()[:80]
+                    elif f.get("NAME") == "Serial Number":  # the same serial the server's agent reports: pairs them
+                        d["serial"] = (f.get("VALUE") or "").strip()[:40]
         if health is None:
             health = doc.find(".//GET_EMBEDDED_HEALTH_DATA")
             if health is None and doc.tag == "GET_EMBEDDED_HEALTH_DATA":

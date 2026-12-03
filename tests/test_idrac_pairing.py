@@ -31,8 +31,8 @@ def test_paired_by_service_tag_or_by_hand(tmp_path, monkeypatch):
     m = setup(tmp_path, monkeypatch)
     assert m.mgmt_pairs() == {"srv01": "drac01"}
     snap = {h["key"]: h for h in m.snapshot()["hosts"]}
-    assert snap["srv01"]["mgmt"] == {"key": "drac01", "name": "SRV01-iDRAC", "status": snap["drac01"]["status"], "power": "on"}
-    assert snap["drac01"]["mgmt_of"] == {"key": "srv01", "name": "SRV01"} and snap["srv02"]["mgmt"] is None
+    assert snap["srv01"]["mgmt"] == {"key": "drac01", "name": "SRV01-iDRAC", "status": snap["drac01"]["status"], "power": "on", "kind": "iDRAC"}
+    assert snap["drac01"]["mgmt_of"] == {"key": "srv01", "name": "SRV01", "kind": "iDRAC"} and snap["srv02"]["mgmt"] is None
     v = m.mgmt_view(m.hosts["srv01"])
     assert v["auto"] and v["watts"] == 182 and v["inlet"] == 21.0 and v["tag"] == "ABC1234" and v["url"] == "https://10.0.1.11/"
     # Chosen by hand: it goes to that server instead (an iDRAC is only ever one server's)
@@ -68,3 +68,29 @@ def test_down_alert_says_what_the_idrac_says(tmp_path, monkeypatch):
     m.hosts["srv01"].mgmt = "none"
     _w, items = m.snmp_eval(m.hosts["drac01"], m.hosts["drac01"].snmp_data, None)
     assert any(i["what"] == "Server" and i["detail"] == "powered off" for i in items)
+
+
+def test_hpe_ilo_pairs_by_serial_number(tmp_path, monkeypatch):
+    """HPE servers too (owner's request, 3 Dec): an iLO read with its login reports the server's serial number, the
+    same one the server's agent sends."""
+    import ilo
+    from test_ilo import ILO4
+    m = setup(tmp_path, monkeypatch)
+    m.hosts["drac01"].snmp_data = None
+    x = m.hosts["drac01"]
+    x.ilo_user, x.ilo_pass, x.ilo_data = "rollcall", "pw", ilo.parse(ILO4.replace("SN0000000", "XYZ9876"))
+    x.ilo_items = m.ilo_eval(x, x.ilo_data)[1]
+    assert x.ilo_data["serial"] == "XYZ9876"
+    assert m.mgmt_pairs() == {"srv02": "drac01"}
+    v = m.mgmt_view(m.hosts["srv02"])
+    assert v["kind"] == "iLO" and v["watts"] == 180 and v["inlet"] == 21.0 and v["tag"] == "XYZ9876" and v["system"] == "critical"   # a fan failed
+    assert any("Fan 2" in p for p in v["problems"])
+    snap = {h["key"]: h for h in m.snapshot()["hosts"]}
+    assert snap["srv02"]["mgmt"]["kind"] == "iLO" and snap["srv02"]["mgmt"]["power"] == "on" and snap["drac01"]["mgmt_of"]["kind"] == "iLO"
+    # Powered off: the server's alert says so, and the iLO doesn't alert about it separately
+    x.ilo_data = ilo.parse(ILO4.replace("SN0000000", "XYZ9876").replace('HOST_POWER="ON"', 'HOST_POWER="OFF"'))
+    assert m.mgmt_power(m.hosts["srv02"]) == "off" and m.mgmt_kind(m.hosts["srv02"]) == "iLO"
+    assert not any(i["what"] == "Server" and i["detail"] == "powered off" for i in m.ilo_eval(x, x.ilo_data)[1])
+    # No login: not read, so not a controller
+    x.ilo_user = ""
+    assert m.mgmt_pairs() == {}

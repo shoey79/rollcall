@@ -1923,7 +1923,7 @@ class Host:
     ha_more: list = field(default_factory=list)  # more linked HA devices: [{"id", "name"}] (1.93.0)
     ha_data: dict | None = None        # its entities as last read, with what Rollcall made of them
     parent: str = ""                   # the upstream device it's reached through (its key), e.g. a router; "" = none
-    mgmt: str = ""                     # its management controller (an iDRAC's key); "" = found by service tag, "none" = never
+    mgmt: str = ""                     # its management controller (an iDRAC's or iLO's key); "" = found by serial number, "none" = never
     mecm_hold: float = 0               # down inside its MECM maintenance window: no alert unless still down at this time
     unreachable: bool = False          # not answering while a device upstream of it is down: shown, not alerted
     upstream_down: str = ""            # while unreachable: the key of that upstream device
@@ -3295,6 +3295,9 @@ class Monitor:
         problem doesn't count while it's there and no worse; an ignored one never alerts here.
         prune (after a real reading): forget acknowledgements of problems that have cleared."""
         items = ilolib.evaluate(d)
+        if h.key in self.mgmt_pairs().values():
+            # Paired with its server: the server's own state says it's off (and alerts, unless it's meant to be)
+            items = [i for i in items if not (i["what"] == "Server" and i["detail"] == "powered off")]
         acks, ignore = h.ilo_acks or {}, {x.lower() for x in h.ilo_ignore}
         for i in items:
             if i["what"].lower() in ignore:
@@ -3647,13 +3650,36 @@ class Monitor:
                 )
             h.down_since = None
 
+    @staticmethod
+    def mgmt_info(x: Host) -> dict | None:
+        """What a management controller says about its server, the same for a Dell iDRAC (over SNMP) and an HPE iLO
+        (its login): {kind, tag (service tag or serial number), power "on"/"off"/"", system, watts, inlet, model}.
+        None if it's neither."""
+        dell = (x.snmp_data or {}).get("dell")
+        if dell:
+            hw = dell.get("hw") or {}
+            inlet = next((t for t in hw.get("temps") or [] if re.search(r"inlet", t.get("label") or "", re.I) and t.get("reading") is not None), None)
+            return {"kind": "iDRAC", "tag": str(hw.get("tag") or "").strip(), "power": dell.get("power") if dell.get("power") in ("on", "off") else "",
+                    "system": dell.get("system"), "watts": hw.get("watts"), "inlet": inlet.get("reading") if inlet else None, "model": hw.get("model")}
+        d = x.ilo_data if x.ilo_user else None
+        if d:
+            inlet = next((t for t in d.get("temps") or [] if re.search(r"inlet|ambient", f"{t.get('label')} {t.get('location')}", re.I)
+                          and t.get("reading") is not None), None)
+            w = re.match(r"\s*(\d+)", str((d.get("power_summary") or {}).get("reading") or ""))
+            items = [i for i in x.ilo_items or [] if i.get("what") != "iLO" and not i.get("ignored")]
+            return {"kind": "iLO", "tag": str(d.get("serial") or "").strip(), "power": {"ON": "on", "OFF": "off"}.get(d.get("power") or "", ""),
+                    "system": "critical" if any(i.get("level") == "crit" for i in items) else "non-critical" if any(i.get("level") == "warn" for i in items) else "OK",
+                    "watts": int(w.group(1)) if w and int(w.group(1)) else None, "inlet": inlet.get("reading") if inlet else None, "model": d.get("model")}
+        return None
+
     def mgmt_pairs(self) -> dict[str, str]:
-        """Servers and their iDRACs: {server key: iDRAC key}. A server's own choice (Edit, Management controller),
-        else matched by service tag: what the iDRAC reports over SNMP against the serial number its agent sends
-        (on a Dell they're the same). Each iDRAC goes with one server."""
+        """Servers and their management controllers (a Dell iDRAC or an HPE iLO): {server key: controller key}. A
+        server's own choice (Edit, Management controller), else matched by service tag or serial number: what the
+        controller reports against the serial number the server's agent sends (they're the same). Each controller goes
+        with one server."""
         tags: dict[str, str] = {}
         for x in self.hosts.values():
-            tag = str((((x.snmp_data or {}).get("dell") or {}).get("hw") or {}).get("tag") or "").strip().lower()
+            tag = str((self.mgmt_info(x) or {}).get("tag") or "").strip().lower()
             if tag and not x.removed:
                 tags.setdefault(tag, x.key)
         out: dict[str, str] = {}
@@ -3672,24 +3698,27 @@ class Monitor:
         return out
 
     def mgmt_power(self, h: Host) -> str:
-        """What a server's paired iDRAC says about its power: "on", "off" or "" (not paired or not known)."""
+        """What a server's paired controller says about its power: "on", "off" or "" (not paired or not known)."""
         k = self.mgmt_pairs().get(h.key)
-        d = ((self.hosts[k].snmp_data or {}).get("dell") or {}) if k and k in self.hosts else {}
-        return d.get("power") if d.get("power") in ("on", "off") else ""
+        return (self.mgmt_info(self.hosts[k]) or {}).get("power") or "" if k and k in self.hosts else ""
+
+    def mgmt_kind(self, h: Host) -> str:
+        """"iDRAC" or "iLO": what a server's paired controller is, for messages."""
+        k = self.mgmt_pairs().get(h.key)
+        return (self.mgmt_info(self.hosts[k]) or {}).get("kind") or "management controller" if k and k in self.hosts else "management controller"
 
     def mgmt_view(self, h: Host) -> dict | None:
-        """A server's iDRAC for its details: name, health, power draw and inlet temperature, and its web page."""
+        """A server's controller for its details: name, health, power draw and inlet temperature, and its web page."""
         k = self.mgmt_pairs().get(h.key)
         x = self.hosts.get(k) if k else None
         if not x:
             return None
-        dell = (x.snmp_data or {}).get("dell") or {}
-        hw = dell.get("hw") or {}
-        inlet = next((t for t in hw.get("temps") or [] if re.search(r"inlet", t.get("label") or "", re.I) and t.get("reading") is not None), None)
-        return {"key": x.key, "name": x.name, "status": x.status, "auto": not h.mgmt, "system": dell.get("system"), "power": dell.get("power"),
-                "watts": hw.get("watts"), "inlet": inlet.get("reading") if inlet else None, "model": hw.get("model"), "tag": hw.get("tag"),
-                "url": f"https://{x.ip or x.host}/", "problems": [f"{i['what']}: {i['detail']}" for i in (x.snmp_items or [])
-                                                                  if i.get("level") in ("warn", "crit") and not i.get("acked") and not i.get("ignored")][:6]}
+        i = self.mgmt_info(x) or {"kind": "Controller"}
+        items = x.snmp_items if i["kind"] == "iDRAC" else x.ilo_items
+        return {"key": x.key, "name": x.name, "status": x.status, "auto": not h.mgmt, "kind": i["kind"], "system": i.get("system"), "power": i.get("power"),
+                "watts": i.get("watts"), "inlet": i.get("inlet"), "model": i.get("model"), "tag": i.get("tag"),
+                "url": f"https://{x.ip or x.host}/", "problems": [f"{p['what']}: {p['detail']}" for p in (items or [])
+                                                                  if p.get("level") in ("warn", "crit") and not p.get("acked") and not p.get("ignored")][:6]}
 
     async def _alert_down(self, h: Host, reason: str) -> None:
         """The down alert for a device, listing the devices behind it."""
@@ -3708,11 +3737,11 @@ class Monitor:
         if p and p.status in (GREEN, DEGRADED) and reason in ("down", "down_agent", "sched_timeout"):
             why += f" {p.name}, which it's reached through, is answering."
         power, title = self.mgmt_power(h), f"🔴 {h.name} is down"
-        if power == "off":  # its iDRAC says so: not a mystery
-            why += " Its iDRAC says it's powered off."
+        if power == "off":  # its iDRAC or iLO says so: not a mystery
+            why += f" Its {self.mgmt_kind(h)} says it's powered off."
             title = f"🔴 {h.name} is powered off"
         elif power == "on":
-            why += " Its iDRAC says it's powered on, so it's hung or off the network."
+            why += f" Its {self.mgmt_kind(h)} says it's powered on, so it's hung or off the network."
         msg = f"{h.name} ({h.ip or h.host}) is DOWN. {why}"
         behind = [d for d in self.descendants(h) if not d.maint_until and not d.off_schedule]
         if behind:
@@ -6930,13 +6959,14 @@ class Monitor:
             hosts.append({
                 "key": h.key, "name": h.name, "host": h.host, "ip": h.ip,
                 "vm_host": on if on and on != h.name else None,
-                # Paired with its iDRAC: the server says what its iDRAC says; the iDRAC says whose it is
+                # Paired with its iDRAC or iLO: the server says what its controller says; the controller says whose it is
                 "mgmt": ({"key": pairs[h.key], "name": self.hosts[pairs[h.key]].name, "status": self.hosts[pairs[h.key]].status,
-                          "power": (((self.hosts[pairs[h.key]].snmp_data or {}).get("dell") or {}).get("power") or "")}
+                          **{k: v for k, v in (self.mgmt_info(self.hosts[pairs[h.key]]) or {"kind": "Controller", "power": ""}).items() if k in ("kind", "power")}}
                          if h.key in pairs else None),
                 "mgmt_set": h.mgmt,
                 "mecm_hold": h.mecm_hold or None,
-                "mgmt_of": ({"key": mgmt_of[h.key], "name": self.hosts[mgmt_of[h.key]].name} if h.key in mgmt_of else None),
+                "mgmt_of": ({"key": mgmt_of[h.key], "name": self.hosts[mgmt_of[h.key]].name, "kind": (self.mgmt_info(h) or {}).get("kind") or "Controller"}
+                            if h.key in mgmt_of else None),
                 "status": h.status, "failures": h.failures, "latency_ms": h.latency,
                 "uptime_24h": self.uptime_24h(h.key), "history": self.history(h.key), "history_start": self.history_start(),
                 "last_check": h.last_check, "last_change": h.last_change,

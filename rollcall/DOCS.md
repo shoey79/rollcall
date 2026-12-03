@@ -621,6 +621,7 @@ For HPE servers with **iLO 3** or **iLO 4**, Rollcall can log in to the iLO and 
 - **Red:** a failed drive, fan or power supply, a controller or other part that has failed, or a temperature at its critical limit. Like SNMP, a new failure is read again at the next check and goes red (and notifies) only if it's still there.
 - **Amber:** a drive predicting failure or rebuilding, a degraded logical drive, a temperature over its caution limit, fans or power supplies no longer redundant, memory or processors degraded, and the server powered off. A server with a single power supply is never counted as not redundant.
 - **Acknowledge** and **Ignore** work as for SNMP: acknowledged, a problem stops counting while it's there and no worse; ignored, it never alerts on that server.
+- **Paired with its server**, as an iDRAC is (see [SNMP](#snmp)): the iLO reports the server's serial number, and a server whose agent sends the same one is paired with it automatically, or choose it in the server's **Edit** under **Management controller**. The server's row says **iLO** and the iLO's name, its details get a **Management controller** section (health, power, power draw, inlet temperature, problems), a server that stops answering says **Powered off (iLO)** when the iLO says so, and the iLO's alerts are listed under the server's.
 - If the iLO turns the user name or password down, the check goes amber and Rollcall waits 30 minutes before trying again, so the iLO's log doesn't fill with failed logins.
 - iLO 2 and earlier, and iLO 5 and later, aren't supported by this check. The `idrac` preset (or `ilo`) still checks that any management controller's web page answers.
 
@@ -1188,6 +1189,7 @@ On a Windows computer with the Configuration Manager client (agent 1.0.69 or lat
 
 - **The Updates (MECM) check** is amber for an update that failed to install, one past its deadline and still not installed, or a client that hasn't sent inventory for 14 days (it may have stopped working, so nothing gets patched). Acknowledging it covers what's there now; another failure or missed deadline alerts again.
 - **Maintenance windows:** a computer that stops answering inside its maintenance window (for software updates, all deployments or restarts) shows **Restarting for updates** in Alerts instead of going down, and only alerts if it isn't back 5 minutes after the window ends. Back in time, and there's nothing to say.
+- **Outside business hours** is listed apart: it's the time outside the business hours set in Software Center, when updates set to install outside them may go. It isn't a maintenance window, so it doesn't hold alerts.
 
 ### Updates from Action1
 

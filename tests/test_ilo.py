@@ -222,6 +222,7 @@ def _monitor(monkeypatch, answers):
     M = main.Monitor
     m = types.SimpleNamespace(ILO_EVERY=M.ILO_EVERY, ILO_LOGIN_RETRY=M.ILO_LOGIN_RETRY, saved=0)
     m._save_hosts = lambda: setattr(m, "saved", m.saved + 1)
+    m.mgmt_pairs = lambda: {}  # not paired with a server
     for name in ("ilo_eval", "ilo_result", "ilo_check"):
         setattr(m, name, types.MethodType(getattr(M, name), m))
     calls = []
