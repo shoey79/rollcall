@@ -44,3 +44,24 @@ def test_the_whole_message_is_sent_lines_kept():
 def test_the_events_tab_folds_long_messages():
     html = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
     assert "${foldMsg(x.message)}" in html and "function foldMsg(m)" in html
+
+
+def test_system_files_repaired_then_restarted():
+    """Owner's request, 4 Dec: after a Repair, "restart the device to finish" stayed until the next scan, however
+    many times the computer had restarted. Its uptime says whether it has."""
+    sys.path.insert(0, str(ROOT / "rollcall" / "app"))
+    import agents as agentlib
+    import time
+    now = time.time()
+    fin = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3 * 86400))
+    sfc = {"state": "repaired", "count": 2, "finished": fin, "trigger": "repair"}
+    assert agentlib.sfc_check(sfc)["detail"].endswith("restart the device to finish")                       # boot not known
+    assert agentlib.sfc_check(sfc, boot=now - 4 * 86400)["detail"].endswith("restart the device to finish")  # not since
+    c = agentlib.sfc_check(sfc, boot=now - 86400)
+    assert c["level"] == agentlib.OK and c["detail"].endswith("restarted since, so it's done")
+    # Through evaluate(), from the report's uptime
+    rep = agentlib.normalize_report({"hostname": "PC01", "os_family": "windows", "uptime_s": 3600, "checks": {"sfc": sfc}})
+    r = agentlib.evaluate(rep, {"agent_sfc_ignore": []}, now=now, settings={})
+    assert next(x for x in r["checks"] if x["key"] == "sfc")["detail"].endswith("restarted since, so it's done")
+    html = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
+    assert "restarted since, so it's done" in html

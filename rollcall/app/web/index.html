@@ -5951,7 +5951,7 @@ function sfcSection(sf, cf, chk, ver) {
     const res = sf.state === "running" ? (sf.trigger === "repair" ? `Repairing now <small class="muted">(started ${esc(t(sf.started))}; 20 minutes to an hour or more)</small>`
         : `Checking now <small class="muted">(started ${esc(t(sf.started))}; 10 to 30 minutes)</small>`)
       : sf.state === "ok" ? `<span class="okc">✓ No integrity violations</span>`
-      : sf.state === "repaired" ? `<span class="okc">✓ Repaired${nf}</span> <small class="muted">restart the device to finish</small>`
+      : sf.state === "repaired" ? `<span class="okc">✓ Repaired${nf}</span> <small class="muted">${chk && /restarted since/.test(chk.detail || "") ? "restarted since, so it's done" : "restart the device to finish"}</small>`
       : sf.state === "violations" && !left && nIgn ? `<span class="okc">✓ Only ignored files don't match</span>`
       : sf.state === "violations" ? `<b class="old">Integrity violations${left ? ` in${nf}` : ""}</b>${nIgn ? ` <small class="muted">and ${nIgn} ignored</small>` : ""}${sf.detail ? ` <small class="muted">(${esc(sf.detail)})</small>` : ""}`
       : `<b class="old">Couldn't run</b>${sf.detail ? `: ${esc(sf.detail)}` : ""}`;

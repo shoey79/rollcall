@@ -1186,7 +1186,7 @@ def sfc_ignored(name: str, everywhere, here) -> str | None:
     return None
 
 
-def sfc_check(sfc: dict | None, everywhere=None, here=None) -> dict | None:
+def sfc_check(sfc: dict | None, everywhere=None, here=None, boot: float | None = None) -> dict | None:
     """The "System files" check: amber when the read-only check found files that don't match what Windows
     expects (or DISM says its repair store is damaged). Never red: nothing is down because of it.
     everywhere / here: file names that don't count (Settings, and this device's own list). They're still
@@ -1215,7 +1215,10 @@ def sfc_check(sfc: dict | None, everywhere=None, here=None) -> dict | None:
         return _check("sfc", "System files", WARN, f"Integrity violations{after}{f' in {n} file(s)' if n else ''} ({when}){store}{note}. {fix}")
     if sfc["state"] == "repaired":
         n = sfc.get("count") or len(sfc.get("files") or []) or None
-        return _check("sfc", "System files", OK, f"Repaired{f' {n} file(s)' if n else ''} ({when}); restart the device to finish")
+        # Restarted since the repair finished (from its uptime): done, rather than asking for a restart until the next scan
+        done = _ts(sfc.get("finished")) if sfc.get("finished") else None
+        tail = "restarted since, so it's done" if boot and done and boot > done else "restart the device to finish"
+        return _check("sfc", "System files", OK, f"Repaired{f' {n} file(s)' if n else ''} ({when}); {tail}")
     if store:
         return _check("sfc", "System files", WARN, f"No integrity violations ({when}){store}{note}. {fix}")
     if sfc["state"] == "failed":
@@ -2398,7 +2401,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     mc = mecm_check(rc.get("mecm"), now)
     if mc and not ign.has("update", "MECM"):
         checks.append(mc)
-    sc = sfc_check(rc.get("sfc"), opts.get("agent_sfc_ignore", SFC_DEFAULT_IGNORE), settings.get("sfc_ignore"))  # turned off in its details, not by Ignore
+    sc = sfc_check(rc.get("sfc"), opts.get("agent_sfc_ignore", SFC_DEFAULT_IGNORE), settings.get("sfc_ignore"), boot_time(report, now))  # turned off in its details, not by Ignore
     if sc:
         checks.append(sc)
 
