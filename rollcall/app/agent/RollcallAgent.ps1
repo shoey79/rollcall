@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.69'
+$AgentVersion = '1.0.70'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -156,7 +156,7 @@ function New-Token {
 }
 
 function Read-State {
-    $state = @{ token = $null; last_run = $null; cursors = @{}; watch = @(); patch = $null; amd_raid = $null; veeam = $null; veeam_cursor = $null; vbo = $null; vbo_checked = $null; apps_sent = $null; secrets_sent = $null; secret_scan = $null; reboot_pkgs = $null; integrity = $null; perm_checked = $false }
+    $state = @{ token = $null; last_run = $null; cursors = @{}; watch = @(); patch = $null; amd_raid = $null; veeam = $null; veeam_cursor = $null; veeam_win = $null; vbo = $null; vbo_checked = $null; apps_sent = $null; secrets_sent = $null; secret_scan = $null; reboot_pkgs = $null; integrity = $null; perm_checked = $false }
     if (Test-Path $StatePath) {
         try {
             $raw = Get-Content $StatePath -Raw | ConvertFrom-Json
@@ -176,6 +176,7 @@ function Read-State {
             if ($raw.amd_raid) { $state.amd_raid = [string]$raw.amd_raid }
             if ($raw.veeam) { $state.veeam = [string]$raw.veeam }
             if ($raw.veeam_cursor) { $state.veeam_cursor = [int64]$raw.veeam_cursor }
+            if ($raw.veeam_win) { $state.veeam_win = [string]$raw.veeam_win }
             if ($raw.veeam_agent) { $state.veeam_agent = [string]$raw.veeam_agent }
             if ($raw.veeam_agent_cursor) { $state.veeam_agent_cursor = [int64]$raw.veeam_agent_cursor }
             # Agent policies' computers (read hourly), other backup products' history, and the last signed serial
@@ -2845,6 +2846,18 @@ function Get-VeeamJobs($State) {
             }
         } catch { }
     }
+    # Backup windows: when each job started (event 110, or 710 for agent jobs) and when each VM's task in it finished
+    # (event 150), so Rollcall knows when a server was being backed up: its snapshot is taken and removed in between.
+    $win = @{ started = @{}; windows = @() }
+    if ($State.veeam_win) {
+        try {
+            $w = $State.veeam_win | ConvertFrom-Json
+            foreach ($p in @($w.started.PSObject.Properties)) {
+                $win.started[$p.Name] = @{ name = [string]$p.Value.name; start = (ConvertTo-IsoText $p.Value.start); done = (ConvertTo-IsoText $p.Value.done) } }
+            $win.windows = @($w.windows | Where-Object { $_ } | ForEach-Object { [ordered]@{ vm = [string]$_.vm; job = [string]$_.job
+                start = (ConvertTo-IsoText $_.start); end = (ConvertTo-IsoText $_.end); state = [string]$_.state } })
+        } catch { }
+    }
     $hasLog = $false
     try { $hasLog = [bool](Get-WinEvent -ListLog 'Veeam Backup' -ErrorAction Stop) } catch { }
     if (-not $hasLog -and -not $jobs.Count) { return $null }
@@ -2858,6 +2871,29 @@ function Get-VeeamJobs($State) {
             if ($e.RecordId -gt [int64]$State.veeam_cursor) { $State.veeam_cursor = [int64]$e.RecordId }
             $vals = @()
             try { $vals = @(([xml]$e.ToXml()).Event.EventData.Data | ForEach-Object { if ($_ -is [string]) { $_ } elseif ($_) { [string]$_.'#text' } else { '' } }) } catch { continue }
+            if ([int]$e.Id -in 110, 150, 710) {
+                $desc = if ($vals.Count) { [string]$vals[$vals.Count - 1] } else { '' }
+                if ($desc -notmatch '(?i)\b(job|task)\b' -and $e.Message) { $desc = [string]$e.Message }
+                $jid = if ($vals.Count -gt 1 -and [string]$vals[1] -match '^[0-9a-fA-F-]{36}$') { [string]$vals[1] } else { '' }
+                $when = ConvertTo-UtcString $e.TimeCreated
+                if ([int]$e.Id -ne 150) {
+                    $jn = if ($desc -match "(?i)\bjob\s+['`"](?<n>.+?)['`"]\s") { $Matches['n'] }
+                          elseif ($desc -match '(?i)\bjob\s+(?<n>.+?)\s+(?:has\s+been\s+|was\s+|is\s+)?started') { $Matches['n'] } else { '' }
+                    if (-not $jid -and -not $jn) { continue }
+                    $win.started[$(if ($jid) { $jid } else { $jn })] = @{ name = $jn; start = $when; done = '' }
+                } elseif ($desc -match "(?i)\bVM\s+['`"]?(?<vm>.+?)['`"]?\s+task\s+has\s+finished\s+with\s+['`"]?(?<st>\w+)") {
+                    $vm = $Matches['vm']; $st = $Matches['st']
+                    # Its job: by ID when the event carries it, else the one started most recently and still running
+                    $k = if ($jid -and $win.started.ContainsKey($jid)) { $jid } else {
+                        @($win.started.Keys | Where-Object { -not $win.started[$_].done -and [string]$win.started[$_].start -le $when } |
+                          Sort-Object { [string]$win.started[$_].start } -Descending | Select-Object -First 1) }
+                    $j = if ($k) { $win.started[[string]$k] } else { $null }
+                    $jname = if ($j -and $j.name) { $j.name } elseif ($k -and $jobs.ContainsKey([string]$k)) { $jobs[[string]$k].name } else { '' }
+                    $win.windows = @(@($win.windows) + [ordered]@{ vm = (Limit-Text $vm 100); job = (Limit-Text $jname 100)
+                        start = $(if ($j) { $j.start } else { $when }); end = $when; state = (Limit-Text $st 20) })
+                }
+                continue
+            }
             if ($vals.Count -lt 3) { continue }
             $desc = [string]$vals[$vals.Count - 1]
             # Most say "Backup job 'Name' finished with Success."; agent backup jobs (event 790) leave
@@ -2876,6 +2912,7 @@ function Get-VeeamJobs($State) {
             if ($res -ne 'Failed') { $j.last_success = $when }
             if (@($j.runs) -notcontains $when) { $j.runs = @(@($j.runs) + $when | Select-Object -Last 12) }
             $jobs[$id] = $j
+            foreach ($wk in @($id, $jname)) { if ($wk -and $win.started.ContainsKey([string]$wk) -and -not $win.started[[string]$wk].done) { $win.started[[string]$wk].done = $when } }
         }
     }
     # Forget jobs with no run for 60 days (deleted, or retired).
@@ -2893,6 +2930,14 @@ function Get-VeeamJobs($State) {
         $j.issue = Get-VeeamRunIssue -Log 'Veeam Backup' -Session $j.session -JobId $k -Since $since -Until $j.finished
     }
     $State.veeam = ($jobs | ConvertTo-Json -Depth 7 -Compress)
+    # Keep the last 36 hours of windows (Rollcall keeps its own history), and jobs started in the last day
+    $wcut = (Get-Date).ToUniversalTime().AddHours(-36).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $scut = (Get-Date).ToUniversalTime().AddHours(-24).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $win.windows = @($win.windows | Where-Object { $_ -and [string]$_.end -ge $wcut } | Select-Object -Last 400)
+    foreach ($k in @($win.started.Keys)) { if ([string]$win.started[$k].start -lt $scut) { $win.started.Remove($k) } }
+    $State.veeam_win = ([ordered]@{ started = $win.started; windows = @($win.windows) } | ConvertTo-Json -Depth 5 -Compress)
+    $script:veeamWindows = [ordered]@{ windows = @($win.windows)
+        running = @(foreach ($k in $win.started.Keys) { $x = $win.started[$k]; if (-not $x.done) { [ordered]@{ job = $(if ($x.name) { $x.name } elseif ($jobs.ContainsKey($k)) { $jobs[$k].name } else { $k }); start = $x.start } } }) }
     $list = @(foreach ($k in $jobs.Keys) { $j = $jobs[$k]
         [ordered]@{ source = 'Backup & Replication'; id = $k; name = $j.name; type = $j.type; result = $j.result; finished = $j.finished
             retry = [bool]$j.retry; detail = $j.detail; last_success = $j.last_success; session = $j.session; runs = @($j.runs); issue = $j.issue } })
@@ -3737,6 +3782,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
         try { $other = Measure-Step 'other backups' { Get-BackupProductJobs $State } } catch { Add-CollectorError 'other backups' $_ }
         if ($null -ne $other) { $bjobs += @($other) }
         if ($null -ne $vbr -or $null -ne $vbo -or $null -ne $vaw -or $null -ne $other) { $report.checks.backups = [ordered]@{ jobs = @($bjobs) } }
+        if ($null -ne $vbr -and $script:veeamWindows -and $report.checks.backups) { $report.checks.backups.windows = $script:veeamWindows }
     } catch { Add-CollectorError 'veeam' $_ }
     try {
         $laps = Measure-Step 'laps' { Get-LapsStatus $State ($discovery.roles -contains 'Domain controller') $(if ($sys) { [bool]$sys.part_of_domain } else { $false }) }

@@ -289,6 +289,8 @@ tr.lghid{opacity:.55}
    block: time, device, source, ID, level and user on a line or two, then the whole message underneath */
 dialog.lgdlg{width:calc(100vw - 24px);max-width:none}
 #lgOut{container:lgout/inline-size}
+.bwtag{display:inline-block;font-size:11px;padding:0 6px;border-radius:9px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--text);margin-left:4px;white-space:nowrap}
+.mchart rect.mbk{fill:color-mix(in srgb,var(--accent) 13%,transparent);stroke:none}
 /* A device's logs (syslog) use the whole window too. The firewall's Email and Attacks tables keep whole addresses
    and subjects readable; when the window is narrow (a phone), each row becomes a block, nothing cut off */
 dialog#detDlg.logwide{width:calc(100vw - 24px);max-width:none;height:calc(100vh - 24px)}
@@ -1738,7 +1740,7 @@ function alerts() {
         detail: h.check_by === "agent" ? (h.agent && h.agent.last_seen ? `Last report ${ago(h.agent.last_seen, data.now)}` : "No report yet")
           : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its ${h.mgmt.kind || "iDRAC"}, ${h.mgmt.name}, says it's powered off`
             : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its ${h.mgmt.kind || "iDRAC"} says it's powered on (hung, or off the network)` : ""}`)
-          : "Didn't reply to the last check; re-checking",
+          : h.backup_note ? `Didn't reply while it's being backed up (${h.backup_note}); re-checking, and only alerting if it isn't back soon after` : "Didn't reply to the last check; re-checking",
         since: h.last_change});
       if (h.status === "red") continue;  // its checks are down with it
     }
@@ -3194,6 +3196,21 @@ const detDlg = document.getElementById("detDlg");
 detDlg.addEventListener("close", () => document.querySelectorAll("#detBody .notesbox.editing").forEach(x => x.classList.remove("editing")));
 let detKey = null;
 const when = iso => iso ? new Date(iso).toLocaleString([], {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "—";
+// DFS-R's events for its table: [row class, time, what, where]. A partner connection interrupted and restored soon after
+// is one muted line (several at once, one line), labelled when the server was being backed up then.
+function dfsrRows(v, EV, bad) {
+  const dur = s => s < 90 ? "within a minute" : s < 3600 ? `after ${Math.round(s / 60)} min` : `after ${Math.round(s / 3600)} h`;
+  const tag = r => r.during ? ` <span class="bwtag" title="When the Veeam server says this server was being backed up">during ${esc(r.during)}</span>` : "";
+  const pl = r => r.partners.length ? esc(r.partners.slice(0, 3).join(", ")) + (r.partners.length > 3 ? ` <small class="muted">+${r.partners.length - 3}</small>` : "") : "";
+  if (!v.rows) return (v.events || []).map(e => [bad.has(e.id) ? "hl" : "", esc(when(e.time)), `${esc(EV[e.id] || "Event")} <small class="muted">${e.id}</small>`, esc([e.folder, e.volume, e.partner].filter(Boolean).join(" · "))]);
+  return v.rows.map(r => {
+    const n = k => k > 1 ? k + " partners" : "a partner";
+    if (r.kind === "blip") return [r.back_s > 3600 ? "hl" : "muted", esc(when(r.time)), `Connection to ${n(r.count)} interrupted, back ${dur(r.back_s)}${r.restored ? `; ${r.restored} more restored` : ""} <small class="muted">${r.ids.join("/")} → 5004</small>${tag(r)}`, pl(r)];
+    if (r.kind === "restored") return ["muted", esc(when(r.time)), `Connection to ${n(r.restored)} restored <small class="muted">5004</small>${tag(r)}`, pl(r)];
+    const e = r.event;
+    return [bad.has(e.id) && !r.during ? "hl" : "", esc(when(e.time)), `${esc(EV[e.id] || "Event")} <small class="muted">${e.id}</small>${tag(r)}`, esc([e.folder, e.volume, e.partner].filter(Boolean).join(" · "))];
+  });
+}
 const dur = sec => sec == null ? "—" : sec < 3600 ? Math.round(sec / 60) + " min" : sec < 86400 ? Math.round(sec / 3600) + " h" : Math.floor(sec / 86400) + " days";
 // Phones: label each cell of a table of 3+ columns with its column's name, so the table can show as a block per row;
 // big screens: a dialog whose content doesn't fit grows to the window's width. Run after anything is drawn.
@@ -3488,6 +3505,17 @@ function renderDetails(d) {
       <div><span>Other updates</span>${A.other || "none"}${A.reboot ? `<br><b>Restart needed</b>` : ""}</div></div>
       <p class="hint">From Action1's API (read only). Acknowledging the check covers the critical updates waiting now; another one alerts again.</p>`);
   }
+  // When Veeam backs it up (the Veeam server's agent): things that hiccup during its snapshot are expected then
+  if (d.backup) {
+    const B = d.backup, hm = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const dm = t => new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+    html += sect("Backup window", `<div class="kv">
+      ${B.running ? `<div><span>Now</span><b>Being backed up</b> <small class="muted">(${esc(B.running.job || "Veeam")}, since ${esc(hm(B.running.start))})</small></div>` : ""}
+      <div><span>Last backup</span>${B.last ? `${esc(dm(B.last.start))}–${esc(hm(B.last.end))} <small class="muted">${esc(B.last.job || "")}${B.last.state ? " · " + esc(B.last.state) : ""}</small>` : "—"}</div>
+      <div><span>Usually</span>${B.usual ? `${esc(B.usual.from)}–${esc(B.usual.to)} <small class="muted">(${B.usual.days} of the last 7 days)</small>` : `<span class="muted">not settled yet</span>`}</div>
+      ${B.vm && B.vm.toLowerCase() !== (d.name || "").toLowerCase() ? `<div><span>In Veeam as</span>${esc(B.vm)}</div>` : ""}</div>
+      <p class="hint">From the Veeam server's Rollcall agent: each job's start and when this VM's part of it finished. While it's being backed up (and for 15 minutes after), what its snapshot causes is expected: a missed ping stays amber for up to 20 minutes instead of alerting, and disk resets, VSS warnings, clock jumps, SQL Server's frozen writes, DFS-R losing its partners for a moment and a busy CPU are labelled "during backup" and don't alert. Anything still wrong after that alerts as usual.</p>`);
+  }
   // Its iDRAC or iLO, paired by serial number or chosen in Edit: health, power, temperature, and a link to each
   if (d.mgmt) {
     const M = d.mgmt;
@@ -3753,8 +3781,8 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       const bad = new Set([2213, 4012, 5002, 5008, 5014]);
       const frs = c.sysvol.frs_migration != null ? (c.sysvol.frs_migration >= 3 ? "Migrated to DFS-R" : `<b>Still FRS</b> (migration state ${c.sysvol.frs_migration})`) : (c.sysvol.frs_running ? "<b>FRS</b>" : "DFS-R");
       html += sect("SYSVOL replication", head("sysvol") + `<div class="kv"><div><span>DFS-R state</span>${c.sysvol.state != null ? esc(S[c.sysvol.state] || c.sysvol.state) : `<small class="muted">${esc(c.sysvol.wmi_error || "unknown")}</small>`}</div><div><span>Replication</span>${frs}</div></div>` +
-        ((c.sysvol.events || []).length ? tbl(["Time", "Event", "Partner"], c.sysvol.events.slice(0, 15).map(e =>
-          `<tr class="${bad.has(e.id) ? "hl" : ""}"><td>${esc(when(e.time))}</td><td>${esc(EV[e.id] || "Event")} <small class="muted">${e.id}</small></td><td>${esc(e.partner)}</td></tr>`)) : `<p class="empty-note">No DFS-R problems logged in the last 7 days.</p>`) +
+        ((c.sysvol.events || []).length ? tbl(["Time", "Event", "Partner"], dfsrRows(c.sysvol, EV, bad).slice(0, 15).map(([cls, w, what, who]) =>
+          `<tr class="${cls}"><td>${w}</td><td>${what}</td><td>${who}</td></tr>`)) : `<p class="empty-note">No DFS-R problems logged in the last 7 days.</p>`) +
         `<p class="hint">Red when DFS-R has stopped replicating SYSVOL: after an unclean shutdown (2213) or because this DC was offline too long (4012), or the folder is in error. Amber while it can't reach a partner for over an hour, during initial sync or recovery, or while SYSVOL still uses FRS. ${(d.checks || []).some(x => x.key === "sysvol") ? ignBtn("sysvol", "sysvol", "SYSVOL replication") + " this check on this server." : ""}</p>`);
     }
     if (c.dfsr) {
@@ -3769,8 +3797,8 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
           const off = f.state !== 4;
           return `<tr class="${rowCls(off, "dfsr", f.name)}"><td>${esc(f.name)}</td><td>${esc(f.group)}</td><td>${f.state != null ? esc(S[f.state] || f.state) : "?"}</td><td>${off && on ? ignBtn("dfsr", f.name, f.name) : ""}</td></tr>`;
         })) : `<p class="empty-note">${esc(c.dfsr.wmi_error ? "Couldn't read the replicated folders: " + c.dfsr.wmi_error : "No replicated folders")}</p>`) +
-        ((c.dfsr.events || []).length ? tbl(["Time", "Event", "Folder, volume or partner"], c.dfsr.events.slice(0, 15).map(e =>
-          `<tr class="${bad.has(e.id) ? "hl" : ""}"><td>${esc(when(e.time))}</td><td>${esc(EV[e.id] || "Event")} <small class="muted">${e.id}</small></td><td>${esc([e.folder, e.volume, e.partner].filter(Boolean).join(" · "))}</td></tr>`)) : `<p class="empty-note">No DFS-R problems logged in the last 7 days.</p>`) +
+        ((c.dfsr.events || []).length ? tbl(["Time", "Event", "Folder, volume or partner"], dfsrRows(c.dfsr, EV, bad).slice(0, 15).map(([cls, w, what, who]) =>
+          `<tr class="${cls}"><td>${w}</td><td>${what}</td><td>${who}</td></tr>`)) : `<p class="empty-note">No DFS-R problems logged in the last 7 days.</p>`) +
         ((c.dfsr.errors || []).length ? `<h4 class="subh">Other errors and warnings (24 h)</h4>` + tbl(["Last", "Level", "Event", "Times", "Folder", ""], c.dfsr.errors.map(e => {
           const err = e.level <= 2, names = {6404: "A replicated folder's local path is invalid or can't be reached", 4302: "A file couldn't be replicated because it's in use (sharing violation)",
             4304: "Files repeatedly blocked by sharing violations", 4202: "Staging space above its limit", 4206: "Couldn't clean up staging space"};
@@ -3976,7 +4004,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   const evs = (hist.events || []).slice().reverse();
   html += ackBar("events", "alert-worthy event(s)");
   html += sect(linux ? "Journal errors (last 24 h)" : "System and Application errors (last 24 h)", tbl(["Time", "Log", "Level", "Source", "ID", "Message", ""], evs.map(x =>
-    `<tr class="${findIgnore("event", x.id) ? "dim" : alertCls(x, "events")}"><td>${when(x.time)}</td><td>${esc(x.log)}</td><td>${esc(x.level)}</td><td>${esc(x.source)}</td><td>${x.id || ""}</td><td class="msg">${esc(x.message)}</td>
+    `<tr class="${findIgnore("event", x.id) ? "dim" : alertCls(x, "events")}"><td>${when(x.time)}</td><td>${esc(x.log)}</td><td>${esc(x.level)}</td><td>${esc(x.source)}</td><td>${x.id || ""}</td><td class="msg">${esc(x.message)}${x.backup ? ` <span class="bwtag" title="Usual during a snapshot, so it didn't alert">during ${esc(x.backup)}</span>` : ""}</td>
      <td>${x.id ? ignBtn("event", String(x.id), "event ID " + x.id) : ""}</td></tr>`)) ||
     `<p class="empty-note">No new errors in the last 24 hours.</p>`);
   html += hiddenNote(hist.hidden_by_rules);
@@ -4386,6 +4414,10 @@ function mRender(el, id, cfg, st, resp) {
   for (let i = 0; i * ystep <= ymax + 1e-9; i++) {
     const v = i * ystep, yy = y(v);
     svg += `<line x1="${L}" x2="${L + pw}" y1="${yy}" y2="${yy}" class="mgrid${i ? "" : " base"}"/><text x="${L - 6}" y="${yy + 4}" class="mlab" text-anchor="end">${esc(mAxis(cfg.kind, v))}</text>`;
+  }
+  for (const [bs, be, job] of resp.backups || []) {   // when it was being backed up (Veeam)
+    const x1 = Math.max(L, x(bs) - resp.step / 2 * pw / (resp.end - resp.start)), x2 = Math.min(L + pw, x(be));
+    if (x2 > x1) svg += `<rect class="mbk" x="${x1.toFixed(1)}" y="${T}" width="${Math.max(2, x2 - x1).toFixed(1)}" height="${ph}"><title>${esc((job || "Backup") + ": " + new Date(bs * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) + "–" + new Date(be * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}</title></rect>`;
   }
   const ticks = pw < 420 ? 3 : 5;
   for (let i = 0; i <= ticks; i++) {

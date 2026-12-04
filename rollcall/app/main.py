@@ -70,6 +70,7 @@ import opnsense as opnlib
 import oslife
 import wordpress as wplib
 import action1 as a1lib
+import backupwin as bwlib
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
@@ -156,6 +157,8 @@ SH_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.sh"  # OpenW
 BSD_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent-freebsd.sh"  # pfSense / OPNsense / FreeBSD
 WINGET_PATH = Path(os.environ.get("PM_WINGET", str(DB_PATH.parent / "winget-source2.msix")))  # the winget catalogue, refreshed daily
 VULN_DIR = Path(os.environ.get("PM_VULNS", str(DB_PATH.parent / "vulns")))  # vulnerability data, refreshed daily
+BW_PATH = DB_PATH.parent / "backup_windows.json"   # when each server was being backed up (backupwin.py)
+BACKUP_HOLD = 20 * 60  # a device that stops answering while it's being backed up: amber, not down, for up to this long
 OFFLINE_PATH = DB_PATH.parent / "offline.json"  # the last offline data bundle imported: when it was made and imported
 SOFTWARE_DIR = Path(os.environ.get("PM_SOFTWARE", str(DB_PATH.parent / "software")))  # each agent's installed software
 SECRETS_DIR = Path(os.environ.get("PM_SECRETS", str(DB_PATH.parent / "secrets")))  # where each agent found passwords (never the passwords)
@@ -1831,6 +1834,8 @@ class Host:
     ip: str | None = None
     status: str = UNKNOWN
     failures: int = 0
+    fail_since: float | None = None    # when it first stopped answering (this time)
+    backup_note: str = ""              # missing checks while being backed up: which backup (held amber, not down)
     latency: float | None = None
     last_check: float | None = None
     last_change: float | None = None
@@ -1995,6 +2000,14 @@ class Monitor:
         except (OSError, ValueError):
             pass
         self._a1m: tuple | None = None   # (what it was worked out from, {host key: endpoint})
+        self.bw: dict = bwlib.new_store()  # backup windows from Veeam servers' agents (backupwin.py)
+        try:
+            d = json.loads(BW_PATH.read_text())
+            if isinstance(d, dict) and isinstance(d.get("vms"), dict):
+                self.bw = {"vms": d["vms"], "running": d.get("running") or {}}
+        except (OSError, ValueError):
+            pass
+        self._bwi: dict | None = None      # {name: VM key}, worked out again when the windows change
         self.tpdata = tplib.Data(VULN_DIR / "nvd", log)   # other programs' CVEs from the NVD (thirdparty.py)
         self._tp: dict = {}
         self._tpf: dict = {}
@@ -2893,6 +2906,8 @@ class Monitor:
                 h.last_check = now
                 h.latency = None
                 h.failures = 0 if ok else (1 if age is None or age <= stale else 2)  # never reported: amber, not a down alert
+                if not ok and h.agent_seen and not h.fail_since:
+                    h.fail_since = h.agent_seen + late   # late since then
                 old = h.status
                 pinged = ok
                 reason = "agent_never" if age is None else "agent_late"
@@ -2923,6 +2938,8 @@ class Monitor:
                 h.last_check = now
                 h.latency = latency if ok and not h.via_agent else None
                 h.failures = 0 if ok else h.failures + 1
+                if h.failures == 1:
+                    h.fail_since = now
                 old = h.status
                 reason = "unresolved" if ip is None else ("down_agent" if h.check_by == "auto" and h.agent_id else "down")
 
@@ -2979,6 +2996,15 @@ class Monitor:
                     h.failures = 0 if ok else 2  # past its start-up allowance: alert straight away
                     reason = "down" if ok else "sched_timeout"
                 new = GREEN if ok else AMBER if h.failures == 1 else RED
+            if ok:
+                h.fail_since, h.backup_note = None, ""
+            elif new in (AMBER, RED) and h.status != RED:
+                # Stopped answering while it's being backed up (its snapshot freezes it for a moment): amber,
+                # re-checking, for up to BACKUP_HOLD; still not answering after that, it's down as usual.
+                why = self.backup_label(h, h.fail_since or now, now)
+                h.backup_note = why or ""
+                if why and new == RED and now - (h.fail_since or now) < BACKUP_HOLD:
+                    new = AMBER
 
             self.store.add(h.key, now, MAINT_OK if new == MAINT else ok, latency)
 
@@ -4198,6 +4224,7 @@ class Monitor:
         raw_sec = report.get("secrets") if isinstance(report, dict) else None
         findings = raw_sec.get("findings") if isinstance(raw_sec, dict) else None  # kept apart: the tidy-up below drops them
         report = agentlib.normalize_report(report)
+        self.bw_merge(agent, report, now)
         sent_to = str(report.get("sent_to") or "")[:200]
         if sent_to.startswith("http://") and self.tls_builtin():
             host = (urlparse(sent_to).hostname or "").lower()
@@ -4670,6 +4697,71 @@ class Monitor:
         if not self._a1m or self._a1m[0] != key:
             self._a1m = (key, a1lib.match(d.get("endpoints") or [], hosts))
         return self._a1m[1]
+
+    # ---- Backup windows (backupwin.py) ----
+    def bw_merge(self, agent: dict, report: dict, now: float) -> None:
+        """A Veeam server's backup windows, from its agent's report: kept (8 days) and saved when they change."""
+        data = ((report.get("checks") or {}).get("backups") or {}).get("windows")
+        if not isinstance(data, dict) or not bwlib.merge(self.bw, str(agent.get("id")), data, now):
+            return
+        self._bwi = None
+        try:
+            tmp = BW_PATH.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.bw))
+            tmp.replace(BW_PATH)
+        except OSError as e:
+            log.warning("Couldn't save the backup windows: %s", e)
+
+    def _bw_vm(self, h: Host) -> str | None:
+        """The VM (as Veeam names it) that's this device: by its name, its agent's computer name or its host name."""
+        if not self.bw["vms"]:
+            return None
+        if self._bwi is None:
+            self._bwi = bwlib.index(self.bw)
+        ag = (self.agents.agents.get(h.agent_id) or {}) if self.agents and h.agent_id else {}
+        for n in (h.name, ag.get("hostname"), h.host):
+            k = self._bwi.get(bwlib.short(n or ""))
+            if k:
+                return k
+        return None
+
+    def bw_windows(self, h: Host, now: float | None = None) -> tuple[list, dict | None]:
+        """A device's backup windows (oldest first) and its usual one."""
+        vk = self._bw_vm(h)
+        if not vk:
+            return [], None
+        now = now or time.time()
+        wins = bwlib.windows(self.bw, vk, now)
+        return wins, bwlib.usual(wins, now)
+
+    def backup_label(self, h: Host, t: float, now: float | None = None) -> str | None:
+        """Why a device was being backed up at time t ("File servers backup"), or None."""
+        now = now or time.time()
+        wins, u = self.bw_windows(h, now)
+        return bwlib.label_at(wins, u, t, now) if wins else None
+
+    def backup_view(self, h: Host) -> dict | None:
+        """For the device's details: its last backup, the one running now and its usual time."""
+        now = time.time()
+        wins, u = self.bw_windows(h, now)
+        if not wins:
+            return None
+        return {**bwlib.describe(wins, u, now), "vm": (self.bw["vms"].get(self._bw_vm(h) or "") or {}).get("name")}
+
+    def bw_settings(self, h: Host, now: float, report: dict | None = None) -> dict:
+        """For evaluate(): the device's backup windows, and (a Hyper-V host) each VM's."""
+        wins, u = self.bw_windows(h, now)
+        out = {"windows": wins, "usual": u, "now": now} if wins else {"now": now}
+        vms = (((report or h.agent_report) or {}).get("checks") or {}).get("hyperv")
+        if isinstance(vms, list) and self.bw["vms"]:
+            idx = self._bwi if self._bwi is not None else bwlib.index(self.bw)
+            out["vms"] = {}
+            for v in vms:
+                k = idx.get(bwlib.short(v.get("name") or "")) if isinstance(v, dict) else None
+                if k:
+                    w = bwlib.windows(self.bw, k, now)
+                    out["vms"][bwlib.vm_key(v.get("name"))] = {"windows": w, "usual": bwlib.usual(w, now)}
+        return out
 
     def action1_check(self, h: Host) -> dict | None:
         """The "Updates (Action1)" agent check, for a device Action1 manages."""
@@ -6439,6 +6531,7 @@ class Monitor:
             settings["cpu_recent"] = self.metrics.recent(h.key, "cpu", received - n * 330, received, n)
         except sqlite3.Error:
             settings["cpu_recent"] = []
+        settings["backup"] = {**self.bw_settings(h, time.time(), report), "at": received}   # when it (or its VMs) was being backed up
         bk = (report.get("checks") or {}).get("backups")
         if isinstance(bk, dict) and any(agentlib.is_policy(j) for j in bk.get("jobs") or []):
             # A backup server's agent policies: their computers' backups, from those computers' own agents
@@ -6781,6 +6874,11 @@ class Monitor:
 
     def details(self, h: Host, include_security: bool) -> dict:
         r = dict(self._without(h.agent_report or {}, self._unwatched_now(h)))   # services no longer watched: gone already
+        lab = lambda t: self.backup_label(h, t)  # noqa: E731
+        for k in ("dfsr", "sysvol"):  # partner connections interrupted and restored: one muted line each
+            dv = (r.get("checks") or {}).get(k)
+            if isinstance(dv, dict) and dv.get("events"):
+                r["checks"] = {**r["checks"], k: {**dv, "rows": agentlib.dfsr_rows(dv["events"], lab)}}
         bk = (r.get("checks") or {}).get("backups")
         if bk:  # each job's state as the check sees it, for the Backups tab
             now, forgot = time.time(), self._host_settings(h).get("backup_forgot") or {}
@@ -6887,6 +6985,7 @@ class Monitor:
                 "hardware": self.hardware(h.agent_id).get("hw"),
                 "mgmt": self.mgmt_view(h),
                 "action1": self.a1_matches().get(h.key),
+                "backup": self.backup_view(h),
                 # Every service it has, and which are watched: for everyone (Settings), here, or picked automatically
                 "service_list": {"list": (self.service_list(h.agent_id).get("list") or []),
                                  "here": list((self.agent_settings["hosts"].get(h.key) or {}).get("watch") or []),
@@ -7047,7 +7146,7 @@ class Monitor:
                 "firetv": h.ft_data,
                 "starlink_source": h.sl_source, "starlink_addr": h.sl_addr, "starlink_cookie_set": bool(h.sl_cookie),
                 "starlink_dish": h.sl_dish, "starlink_dish_name": h.sl_dish_name, "starlink": h.sl_data,
-                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "via_agent": h.via_agent,
+                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "via_agent": h.via_agent, "backup_note": h.backup_note,
                 "ip_range": ranges.name_of(h.ip), "parent": h.parent if h.parent in self.hosts else "", "unreachable": h.unreachable,
                 "upstream_down": self.hosts[h.upstream_down].name if h.upstream_down in self.hosts else None,
                 "alert_held": bool(h.alert_held),
@@ -8323,6 +8422,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 if f:
                     fc[s] = f
         out["forecast"] = fc
+        if metricslib.RANGES[rng] <= 8 * 86400:  # backup windows in the range, shaded on the graph
+            wins, _ = monitor.bw_windows(h, now)
+            out["backups"] = [[w[0], w[1] or now, w[2]] for w in wins if (w[1] or now) >= out.get("start", now - metricslib.RANGES[rng])]
         return web.json_response(out)
 
     async def reset(req):

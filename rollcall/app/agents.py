@@ -567,6 +567,12 @@ def normalize_report(r) -> dict:
         for j in b["jobs"]:
             j["runs"] = [str(x) for x in _as_list(j.get("runs")) if x][-12:]
             j["issue"] = _veeam_issue(j.get("issue")) if j.get("result") in ("Warning", "Failed") else None
+        w = _as_dict(b.get("windows"))   # Veeam backup windows (Windows agent 1.0.70+): each VM's, and jobs running now
+        if w or "windows" in b:
+            b["windows"] = {"windows": [{**{k: str(x.get(k) or "")[:100] for k in ("vm", "job")}, **{k: str(x.get(k) or "")[:30] for k in ("start", "end", "state")}}
+                                        for x in _as_list(w.get("windows")) if isinstance(x, dict) and x.get("vm") and _ts(x.get("end"))][-400:],
+                            "running": [{"job": str(x.get("job") or "")[:100], "start": str(x.get("start") or "")[:30]}
+                                        for x in _as_list(w.get("running")) if isinstance(x, dict) and _ts(x.get("start"))][:40]}
     if "storage" in c:
         st = c["storage"] = _as_dict(c["storage"])
         for k in ("physical", "virtual", "volumes", "dyn_disks", "drives"):
@@ -763,6 +769,61 @@ def apply_sec_filters(items: list, filters: list, alert_ids: set) -> None:
         else:
             item.pop("filtered", None)
             item.pop("filter_id", None)
+
+
+# Events a VM logs while its snapshot is taken or removed (a few seconds' freeze): the disk retrying or resetting, VSS and
+# volume shadow copy warnings, the clock jumping, SQL Server freezing its writes, DFS-R losing its partners for a moment.
+# In a backup window they're labelled and don't alert (backupwin.py).
+SNAPSHOT_NOISE = [("disk", {153, 129}), ("storvsc", {129}), ("lsi_sas", {129}), ("vmscsi", {129}), ("pvscsi", {129}), ("vhdmp", {129}),
+                  ("volsnap", None), ("vss", None), ("vmicvss", None), ("integration-vss", None), ("time-service", {50}), ("w32time", {50}),
+                  ("mssql", {833, 3197, 3198}), ("sqlwriter", None), ("dfsr", {5002, 5008, 5014})]
+
+
+def snapshot_noise(source, event_id) -> bool:
+    src = str(source or "").lower()
+    try:
+        i = int(event_id or 0)
+    except (TypeError, ValueError):
+        return False
+    return any(k in src and (ids is None or i in ids) for k, ids in SNAPSHOT_NOISE)
+
+
+def backup_label(settings: dict, t) -> str | None:
+    """Why the device was being backed up at time t (backupwin.py), from evaluate()'s settings, or None."""
+    import backupwin
+    b = (settings or {}).get("backup") or {}
+    tt = _ts(t) if not isinstance(t, (int, float)) else t
+    if not b.get("windows") or not tt:
+        return None
+    return backupwin.label_at(b["windows"], b.get("usual"), tt, b.get("now") or _now())
+
+
+def backup_checkpoints_left(vms: list, settings: dict, now: float) -> list[str]:
+    """Hyper-V VMs with a backup's checkpoint (a "Recovery" one, or named after Veeam or a backup) still there after
+    the backup finished: it should have been merged away, and left alone it grows until the disk fills. With Veeam's
+    windows (backupwin.py): once the VM's backup has ended; without, once the checkpoint is 6 hours old."""
+    import backupwin
+    out = []
+    vmb = ((settings or {}).get("backup") or {}).get("vms") or {}
+    for v in vms:
+        if not v.get("checkpoints") or not v.get("oldest_checkpoint"):
+            continue
+        names = " ".join(v.get("checkpoint_names") or [])
+        if "recovery" not in str(v.get("checkpoint_type") or "").lower() and not re.search(r"(?i)veeam|backup", names):
+            continue
+        made = _ts(v.get("oldest_checkpoint")) or now
+        b = vmb.get(backupwin.vm_key(v.get("name")))
+        if b and b.get("windows"):
+            if backupwin.label_at(b["windows"], None, now, now):
+                continue   # being backed up now
+            last = next((w for w in reversed(b["windows"]) if w[1]), None)
+            if not last or made > last[1] or now - made < 3600:
+                continue   # made after its last backup (something else), or too new to say
+            out.append(f"{v['name']}: the checkpoint from its backup is still there"
+                       + (f" ({last[2]} finished {time.strftime('%d %b %H:%M', time.localtime(last[1]))})" if last[2] else ""))
+        elif now - made > 6 * 3600:
+            out.append(f"{v['name']}: a backup checkpoint from {time.strftime('%d %b %H:%M', time.localtime(made))} is still there")
+    return out
 
 
 def _watch_match(entries, source: str, event_id: int) -> bool:
@@ -1637,6 +1698,71 @@ DFSR_EVENT_NAMES = {6404: "a replicated folder's local path is invalid or can't 
                     4202: "staging space above its limit", 4206: "couldn't clean up staging space"}
 
 
+PARTNER_DOWN, PARTNER_UP = {5002, 5008, 5014}, {5004}
+BLIP_BACK = 3600      # an interruption followed by "restored" within this: a blip, not a problem (longer: shown as one)
+BLIP_GROUP = 10 * 60  # blips this close together are one line
+
+
+def dfsr_rows(events: list, label=None) -> list[dict]:
+    """DFS-R's events for the details, newest first, with each partner connection that was interrupted and then
+    restored (5014/5002/5008, then 5004) folded into one muted line, and the interruptions within a few minutes of each
+    other into one, with any other restores at the same time: {"time", "id", "kind": "blip"|"restored"|"event", "partners",
+    "count" (interrupted), "restored" (restored without their interruption listed), "back_s", "during", "event"}.
+    label(t): why the server was being backed up at t (backupwin.py), or None."""
+    ev = sorted((e for e in events or [] if isinstance(e, dict)), key=lambda e: _ts(e.get("time")) or 0)
+    used, blips = set(), []
+    for i, e in enumerate(ev):
+        if e.get("id") not in PARTNER_DOWN:
+            continue
+        t = _ts(e.get("time")) or 0
+        up = next((j for j in range(i + 1, len(ev)) if j not in used and ev[j].get("id") in PARTNER_UP
+                   and (not e.get("partner") or not ev[j].get("partner") or ev[j]["partner"] == e["partner"])
+                   ), None)
+        if up is None:
+            continue
+        used |= {i, up}
+        blips.append((t, _ts(ev[up].get("time")) or t, e, ev[up]))
+    rows = []
+    for t, back, e, u in blips:
+        r = rows[-1] if rows and rows[-1]["kind"] == "blip" and t - rows[-1]["_t"] <= BLIP_GROUP else None
+        if not r:
+            r = {"kind": "blip", "_t": t, "time": e.get("time"), "id": e.get("id"), "partners": [], "count": 0, "restored": 0, "back_s": 0, "ids": []}
+            rows.append(r)
+        r["count"] += 1
+        r["back_s"] = max(r["back_s"], int(back - t))
+        r["ids"] = sorted(set(r["ids"]) | {e.get("id")})
+        for p in (e.get("partner"), u.get("partner")):
+            if p and p not in r["partners"]:
+                r["partners"].append(p)
+    # Restores whose interruption isn't in the list (older than it, or not logged): grouped the same way
+    for i, e in enumerate(ev):
+        if i in used or e.get("id") not in PARTNER_UP:
+            continue
+        t = _ts(e.get("time")) or 0
+        def fits(x):   # with interruptions just before it (or other restores at the same time)
+            if x["kind"] == "blip":
+                return 0 <= t - x["_t"] <= BLIP_GROUP + x["back_s"]
+            return x["kind"] == "restored" and abs(t - x["_t"]) <= BLIP_GROUP
+        r = next((x for x in rows if fits(x)), None)
+        if not r:
+            r = {"kind": "restored", "_t": t, "time": e.get("time"), "id": 5004, "partners": [], "count": 0, "restored": 0, "back_s": 0, "ids": [5004]}
+            rows.append(r)
+        r["restored"] += 1
+        if e.get("partner") and e["partner"] not in r["partners"]:
+            r["partners"].append(e["partner"])
+        used.add(i)
+    for i, e in enumerate(ev):
+        if i not in used:
+            rows.append({"kind": "event", "_t": _ts(e.get("time")) or 0, "time": e.get("time"), "id": e.get("id"), "event": e})
+    for r in rows:
+        partner = r["kind"] in ("blip", "restored") or r["id"] in PARTNER_DOWN
+        r["during"] = label(r["_t"]) if label and partner else None
+    rows.sort(key=lambda r: -r["_t"])
+    for r in rows:
+        r.pop("_t", None)
+    return rows
+
+
 def dfsr_errors(v: dict, now: float, ign: "Ignore | None" = None) -> list[dict]:
     """DFS-R errors (not warnings) from the last 24 hours that alert: not ignored by ID, and not about a
     folder that's been back to normal for over an hour since."""
@@ -2041,7 +2167,12 @@ def resources_state(report: dict, opts: dict, settings: dict) -> tuple[str, str]
     if cpu is not None:
         n = lim["cpu_reports"]
         recent = [float(x) for x in (settings.get("cpu_recent") or [cpu])][:n]
-        if lim["cpu_warn"] and len(recent) >= n and all(x >= lim["cpu_warn"] for x in recent):
+        busy = lim["cpu_warn"] and len(recent) >= n and all(x >= lim["cpu_warn"] for x in recent)
+        b = settings.get("backup") or {}
+        why = backup_label(settings, b.get("at") or b.get("now")) if busy else None
+        if why:   # busy while it's being backed up: expected, shown but not alerted
+            info.append(f"CPU {cpu:g}% during the {why}")
+        elif busy:
             level = level if level == CRIT else WARN
             bad.append(f"CPU {cpu:g}%, at {lim['cpu_warn']:g}% or more in the last {n} report{'s' if n > 1 else ''}")
         else:
@@ -2252,9 +2383,11 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         vms = [v for v in vms if not ign.has("vm", v.get("name"))]
         bad = [v for v in vms if "critical" in (v.get("state") or "").lower()]
         running = sum(1 for v in vms if (v.get("state") or "").lower() == "running")
-        checks.append(_check("hyperv", "Hyper-V", CRIT if bad else OK,
-                             ("Critical state: " + ", ".join(f"{v['name']} ({v['state']})" for v in bad)) if bad
-                             else f"{running} of {len(vms)} VMs running"))
+        left = backup_checkpoints_left(vms, settings, now)
+        detail = ("Critical state: " + ", ".join(f"{v['name']} ({v['state']})" for v in bad)) if bad else f"{running} of {len(vms)} VMs running"
+        if left:
+            detail += "; " + "; ".join(left)
+        checks.append(_check("hyperv", "Hyper-V", CRIT if bad else WARN if left else OK, detail))
 
     if isinstance(rc.get("firewall"), dict):
         checks.append(firewall_check(rc["firewall"], ign))
@@ -2518,6 +2651,11 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     for e in report.get("elog_alerts") or []:  # other event logs chosen in Settings: their IDs set to alert
         if not ign.has("event", e.get("id")):
             notable["events"].append({**e, "alert": True})
+    for e in notable["events"]:  # the usual noise of a snapshot, while it was being backed up: shown, not alerted
+        if snapshot_noise(e.get("source") or e.get("log"), e.get("id")):
+            why = backup_label(settings, e.get("time"))
+            if why:
+                e["alert"], e["backup"] = False, why
 
     sec = report.get("security") or {}
     alert_ids = set(int(i) for i in opts.get("agent_security_alert_ids", DEFAULT_SECURITY_ALERT_IDS))
