@@ -112,6 +112,10 @@ The ✎ on the open tab edits it, deletes it or moves it left or right. **A–Z*
 - **Agent details** (devices with an agent): the agent's own tabs. See [Windows agent](#windows-agent).
 - **SNMP**, **Logs** and **Home Assistant**, when those are set up for the device.
 
+**Name** is the computer's own name, with its full DNS name in small type under it when that's longer. A device Veeam backs up has a **Backup window** section: see [Backup windows](#backup-windows).
+
+**On a phone**, tables of three columns or more show each row as a block (the first column as its heading, then the rest with their names), and nothing scrolls sideways. **On a big screen**, a window whose contents don't fit (a long address, a wide table) widens to the screen, and a device's **Logs** use the whole window.
+
 **Notes.** The top of every device's Overview has a **Notes** box for your own free text: where it lives, who to call, the button you hold for ten seconds when it hangs. Admins and editors choose **Add notes** or **Edit**; anyone who can open Rollcall can read them, with who last changed them and when. Plain text, up to 4,000 characters. They're saved with the device, so they're in exports and backups, editing the device leaves them alone, and the search box finds devices by what's in their notes.
 
 Along the bottom are **Check now**, **Pause** / **Resume** and **Edit**. Edit opens on top of Details, and Details refreshes when you save or cancel. It closes if you delete the device.
@@ -120,7 +124,13 @@ Along the bottom are **Check now**, **Pause** / **Resume** and **Edit**. Edit op
 
 ![Adding a device: name, address and the services to check](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/add.png)
 
-- **Manage → Add device** opens a form with the name, the IP address or hostname, a checkbox for each service preset (showing the ports it checks), custom checks, SNMP, syslog, a linked Home Assistant device, other addresses and the monitoring schedule.
+- **Manage → Add device** opens a form in four tabs:
+  - **Device:** the name, the IP address or hostname, other addresses, the devices behind it, and its make and model.
+  - **Checks:** a tick box for each service preset (showing the ports it checks), grouped by kind. Each group folds away, with how many it has and how many are ticked; **Expand all** / **Collapse all**, and the search box opens the groups with a match. The settings a ticked check needs (SNMP, syslog, an API key, a sign-in) appear under it, and custom checks are at the bottom. The tab's name shows how many checks are ticked.
+  - **Home Assistant:** a linked Home Assistant device and sensors as checks.
+  - **Schedule and alerts:** when it's monitored, and its alerts.
+
+  A setting with a problem opens its tab when you save, so you're taken to it.
 - **Edit** on a row, or at the bottom of Details, opens the same form. **Delete** and **Reset uptime** for that device are in the form too.
 - The **i** next to a setting explains it: hover over it, tap it or tab to it. The Home Assistant parts are tick boxes: **Link a Home Assistant device** and **Add Home Assistant sensors as checks** open their searches when ticked; unticking the device unlinks it.
 - Changes apply straight away, with no add-on restart.
@@ -971,7 +981,7 @@ Other hardware RAID controllers aren't covered; use the vendor's own alerting.
 
 **Failed logons** are grouped by account and source. Each group shows Windows' reason (e.g. "user name doesn't exist", "wrong password", "account locked out"), the logon type, the method (NTLM, Kerberos) and the client's device name. A user name sent with the domain already in it reads e.g. `contoso\svc_backup (with domain CONTOSO)`, which usually means a saved credential is typed wrongly.
 
-**Details** shows system info, CPU and memory, roles, disk bars, role services, other stopped services, IIS app pools, AD replication partners, DHCP scopes, Hyper-V VMs, printers, RDS sessions, Defender status, the last 24 hours of System and Application errors, and how long each agent run takes (**Agent run**: total time, CPU, peak memory and a breakdown by step). Hyper-V VMs show their uptime, CPU, memory and checkpoints (agent 1.0.58 on; checkpoints older than a week are highlighted). Failed logons and security events are at the top of the **Security** tab, with BitLocker, certificates and the Administrators group; LAPS is on the **Domain** tab, and known vulnerabilities on the **Vulnerabilities** tab. Security events and the Administrators group are shown to admins only.
+**Details** shows system info, CPU and memory, roles, disk bars, role services, other stopped services, IIS app pools, AD replication partners, DHCP scopes, Hyper-V VMs, printers, RDS sessions, Defender status, the last 24 hours of System and Application errors (the whole message, agent 1.0.71 on: a long one shows its first line, click it for the rest), and how long each agent run takes (**Agent run**: total time, CPU, peak memory and a breakdown by step). Hyper-V VMs show their uptime, CPU, memory and checkpoints (agent 1.0.58 on; checkpoints older than a week are highlighted). Failed logons and security events are at the top of the **Security** tab, with BitLocker, certificates and the Administrators group; LAPS is on the **Domain** tab, and known vulnerabilities on the **Vulnerabilities** tab. Security events and the Administrators group are shown to admins only.
 
 In Details, **Group Policy** and **Time** are on their own **Domain** tab (and, from 1.94.2, **Domain security** on the PDC emulator). **Microsoft Defender** (Security tab) shows when the last quick and full scans finished (agent 1.0.52 or later). While a device is down, off schedule or its agent has stopped reporting, **Signed in** says nobody (it's off) or not known (no recent report), rather than showing who was signed in at its last report; the same goes for the **Signed-in user** line under the name.
 
@@ -1288,7 +1298,7 @@ Keep filters narrow. "Added to Administrators, by anyone" would hide exactly the
   - A `*` matches any part of a name: `service:GoogleUpdaterService*` covers every version of a service whose name includes its version (it comes back under a new name after each update). **Ignore all versions**, next to **Ignore** on such a service, adds that for you, and the matches show as **Ignored (all versions)**.
 - `agent_watch_services`: services to watch on every server, even manual-start ones (e.g. `AcmeBackupAgent`).
   - **Pick from a list** (Windows agent 1.0.69, Linux 1.0.27): agents send the names of every service their computer has (only when the list changes), so Settings (**Agents → Extra services to watch**) lists them to tick, with how many devices have each, searchable. Type others, by their service name, in the box under the list.
-  - **On one server only:** in its details, **Services → All services**, search for it and tick **Watch here**. Services already watched (picked automatically, or on every server from Settings) say so. It alerts when it isn't running, on that server, from the agent's next report.
+  - **On one server only:** in its details, **Services → All services**, search for it and tick **Watch here**. Services already watched (picked automatically, or on every server from Settings) say so. It alerts when it isn't running, on that server, from the agent's next report. Unticking it (here, or taking it off the Settings list) stops its alert straight away.
 - `agent_event_alerts` / `agent_security_alerts`: turn those alert types off.
 
 Pausing a device silences its agent alerts too.
