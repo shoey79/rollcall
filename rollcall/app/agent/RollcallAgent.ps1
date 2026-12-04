@@ -68,7 +68,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.70'
+$AgentVersion = '1.0.71'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -139,6 +139,15 @@ function Measure-Step([string]$Name, [scriptblock]$Block) {
 function ConvertTo-UtcString($Date) {
     if ($null -eq $Date) { return $null }
     return ([DateTime]$Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
+function Limit-Lines([string]$Text, [int]$Max = 2000) {
+    # Like Limit-Text, but keeps the line breaks (an event's message, shown whole when expanded)
+    if (-not $Text) { return '' }
+    $t = (($Text -replace "`r", '') -split "`n" | ForEach-Object { ($_ -replace '[ \t]+', ' ').TrimEnd() }) -join "`n"
+    $t = ($t -replace "`n{3,}", "`n`n").Trim()
+    if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max - 1) + [char]0x2026 }
+    return $t
 }
 
 function Limit-Text([string]$Text, [int]$Max = 300) {
@@ -914,7 +923,7 @@ function Get-EventReport($State, [DateTime]$Since) {
                         level   = if ($e.Level -eq 1) { 'Critical' } else { 'Error' }
                         id      = [int]$e.Id
                         source  = [string]$e.ProviderName
-                        message = Limit-Text (Get-EventMessage $e) 300
+                        message = Limit-Lines (Hide-Secrets (Get-EventMessage $e)) 2000   # whole, lines kept, passwords hidden
                     })
             }
         } catch { Add-CollectorError "events-$log" $_ }

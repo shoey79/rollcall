@@ -3196,6 +3196,16 @@ document.getElementById("dlg").addEventListener("close", async () => {
 const detDlg = document.getElementById("detDlg");
 detDlg.addEventListener("close", () => document.querySelectorAll("#detBody .notesbox.editing").forEach(x => x.classList.remove("editing")));
 let detKey = null;
+// An event's message: short ones as they are; a long or several-line one as its first line (or first 160 characters),
+// clicked to show the whole of it
+function foldMsg(m) {
+  m = String(m || "");
+  const lines = m.split(/\r?\n/), first = lines[0];
+  if (m.length <= 200 && lines.length === 1) return esc(m);
+  const cut = first.length > 160, head = cut ? first.slice(0, 160).replace(/\s+\S*$/, "") + "…" : first;
+  const rest = cut ? m : lines.slice(1).join("\n").trim();   // the first line is already there, unless it was cut short
+  return `<details class="fold elmsg"><summary>${esc(head)}</summary><div class="msg" style="white-space:pre-wrap">${esc(rest)}</div></details>`;
+}
 // A computer's name: its own (NetBIOS) name, with the full DNS name under it, small, when that's longer
 function nameFqdn(host, fqdn) {
   const name = host || fqdn || "", short = /^[\d.]+$/.test(name) ? name : name.split(".")[0];
@@ -4012,7 +4022,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   const evs = (hist.events || []).slice().reverse();
   html += ackBar("events", "alert-worthy event(s)");
   html += sect(linux ? "Journal errors (last 24 h)" : "System and Application errors (last 24 h)", tbl(["Time", "Log", "Level", "Source", "ID", "Message", ""], evs.map(x =>
-    `<tr class="${findIgnore("event", x.id) ? "dim" : alertCls(x, "events")}"><td>${when(x.time)}</td><td>${esc(x.log)}</td><td>${esc(x.level)}</td><td>${esc(x.source)}</td><td>${x.id || ""}</td><td class="msg">${esc(x.message)}${x.backup ? ` <span class="bwtag" title="Usual during a snapshot, so it didn't alert">during ${esc(x.backup)}</span>` : ""}</td>
+    `<tr class="${findIgnore("event", x.id) ? "dim" : alertCls(x, "events")}"><td>${when(x.time)}</td><td>${esc(x.log)}</td><td>${esc(x.level)}</td><td>${esc(x.source)}</td><td>${x.id || ""}</td><td class="msg">${foldMsg(x.message)}${x.backup ? ` <span class="bwtag" title="Usual during a snapshot, so it didn't alert">during ${esc(x.backup)}</span>` : ""}</td>
      <td>${x.id ? ignBtn("event", String(x.id), "event ID " + x.id) : ""}</td></tr>`)) ||
     `<p class="empty-note">No new errors in the last 24 hours.</p>`);
   html += hiddenNote(hist.hidden_by_rules);
