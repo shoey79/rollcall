@@ -194,6 +194,15 @@ def test_snapshot_noise_resources_and_checkpoints():
     hv = next(c for c in agentlib.evaluate({"hostname": "HV01", "os_family": "windows", "checks": {"hyperv": vms}}, {**main.DEFAULTS}, now=now, settings=hs)["checks"]
               if c["key"] == "hyperv")
     assert hv["level"] == agentlib.WARN and "FS02: the checkpoint from its backup is still there (File servers finished" in hv["detail"] and "FS03" not in hv["detail"]
+    # Replicas keep their restore points as checkpoints on purpose; and a VM without backup windows is left alone
+    reps = [{"name": "FS02_replica", "state": "Off", "checkpoints": 7, "oldest_checkpoint": Z(now - 34 * 3600), "checkpoint_type": "Recovery",
+             "checkpoint_names": ["Veeam Replica Restore Point"]},
+            {"name": "FS02", "state": "Off", "replication": "Normal", "checkpoints": 3, "oldest_checkpoint": Z(last[0] + 60), "checkpoint_type": "Recovery",
+             "checkpoint_names": ["Restore point"]},
+            {"name": "APP09", "state": "Running", "checkpoints": 1, "oldest_checkpoint": Z(now - 34 * 3600), "checkpoint_type": "Recovery",
+             "checkpoint_names": ["APP09 - Backup"]}]
+    assert agentlib.backup_checkpoints_left(reps, hs, now) == []
+    assert agentlib.backup_checkpoints_left(reps[2:], {}, now) == []
     hs["backup"]["vms"]["fs02"]["windows"] = w2   # being backed up again now: expected
     hv = next(c for c in agentlib.evaluate({"hostname": "HV01", "os_family": "windows", "checks": {"hyperv": vms}}, {**main.DEFAULTS}, now=now, settings=hs)["checks"]
               if c["key"] == "hyperv")

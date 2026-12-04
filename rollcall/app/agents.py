@@ -800,8 +800,9 @@ def backup_label(settings: dict, t) -> str | None:
 
 def backup_checkpoints_left(vms: list, settings: dict, now: float) -> list[str]:
     """Hyper-V VMs with a backup's checkpoint (a "Recovery" one, or named after Veeam or a backup) still there after
-    the backup finished: it should have been merged away, and left alone it grows until the disk fills. With Veeam's
-    windows (backupwin.py): once the VM's backup has ended; without, once the checkpoint is 6 hours old."""
+    the backup finished: it should have been merged away, and left alone it grows until the disk fills. Only for VMs
+    Veeam backs up (backupwin.py), once their backup has ended. Replicas keep their restore points as checkpoints on
+    purpose, so they're left alone, and so is any VM Rollcall has no backup windows for."""
     import backupwin
     out = []
     vmb = ((settings or {}).get("backup") or {}).get("vms") or {}
@@ -809,6 +810,8 @@ def backup_checkpoints_left(vms: list, settings: dict, now: float) -> list[str]:
         if not v.get("checkpoints") or not v.get("oldest_checkpoint"):
             continue
         names = " ".join(v.get("checkpoint_names") or [])
+        if re.search(r"(?i)replica", f"{v.get('name')} {names}") or str(v.get("replication") or "").strip() not in ("", "NotApplicable"):
+            continue   # a replica: its restore points are checkpoints by design
         if "recovery" not in str(v.get("checkpoint_type") or "").lower() and not re.search(r"(?i)veeam|backup", names):
             continue
         made = _ts(v.get("oldest_checkpoint")) or now
@@ -821,8 +824,6 @@ def backup_checkpoints_left(vms: list, settings: dict, now: float) -> list[str]:
                 continue   # made after its last backup (something else), or too new to say
             out.append(f"{v['name']}: the checkpoint from its backup is still there"
                        + (f" ({last[2]} finished {time.strftime('%d %b %H:%M', time.localtime(last[1]))})" if last[2] else ""))
-        elif now - made > 6 * 3600:
-            out.append(f"{v['name']}: a backup checkpoint from {time.strftime('%d %b %H:%M', time.localtime(made))} is still there")
     return out
 
 
