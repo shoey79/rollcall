@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Documentation and screenshots brought up to date**, again, the last lot having aged about as well as milk. New screenshots of the Overview's grouped alerts, Details, the Add device form's tabs, security filters, Vulnerabilities and Agents, plus new ones for backup windows, DFS-R during a backup, the Events tab's full messages, the Sophos firewall's Email view and Search logs. The guide now covers the device form's tabs, how Details behaves on phones and big screens, computer names, full event messages and unticking a watched service; the README lists Action1 and MECM, backup windows, Search logs and WordPress on Linux.
+
 ## 1.113.0 - 2026-12-04
 
 - **Maintenance, from an independent security and performance review of 1.112.2.** Nothing here was on fire; it was mostly Rollcall doing sensible things in the most laborious way available.
