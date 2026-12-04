@@ -16,7 +16,7 @@ configuration:
     description: How long to wait for a port, web page, SIP or certificate check to answer.
   service_concurrency:
     name: Service checks at once
-    description: How many port, web page, SIP and other service checks can run at the same time, across all devices (8 to 512).
+    description: How many port, web page, SIP and other service checks can run at the same time, across all devices (8 to 512). The rest wait their turn, so many devices due together don't open hundreds of connections at once.
   history_days:
     name: Keep history for (days)
     description: How long check results and syslog messages are kept, from 1 to 90 days.
