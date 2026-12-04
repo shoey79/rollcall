@@ -28,6 +28,10 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
+- System files: after a Repair, "restart the device to finish" stays until the next scan, even after several
+  restarts. Compare with the device's boot time (uptime): restarted since the repair finished means it's done; say
+  so (e.g. "Repaired; restarted since") (owner's request, 4 Dec).
+
 ## Requested features (not started)
 
 - WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
