@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.113.0 - 2026-12-04
 
 - **Maintenance, from an independent security and performance review of 1.112.2.** Nothing here was on fire; it was mostly Rollcall doing sensible things in the most laborious way available.
   - **History saves:** every ping and service result was saved to disk on its own. The history database now runs in WAL mode (safe if the add-on stops at any moment), and each device's results are saved together in one transaction: all of them or none, so a save cut off part-way leaves the database as it was. Far fewer writes, which an SD card will appreciate.
