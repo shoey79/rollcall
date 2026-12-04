@@ -571,6 +571,8 @@ Messages are matched to the device by the address they come from, including its 
 
 #### Sophos Firewall: email and attacks
 
+![A Sophos firewall's Email view: spam it quarantined, with the top senders and reasons](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/firewall-email.png)
+
 A Sophos Firewall (SFOS: XG and XGS) sending its logs by syslog also gets **Email** and **Attacks** views on its **Logs** tab, beside **Messages**, once it has logged any. They're built from the firewall's own key="value" log lines:
 
 - **Email:** mail its email protection logged (Anti-Spam and Anti-Virus, SMTP): time, sender, recipient, subject, reason (e.g. Spam, or the virus found), action (e.g. Quarantine or Reject), size, and the sending server, address and country.
@@ -983,6 +985,8 @@ Other hardware RAID controllers aren't covered; use the vendor's own alerting.
 
 **Details** shows system info, CPU and memory, roles, disk bars, role services, other stopped services, IIS app pools, AD replication partners, DHCP scopes, Hyper-V VMs, printers, RDS sessions, Defender status, the last 24 hours of System and Application errors (the whole message, agent 1.0.71 on: a long one shows its first line, click it for the rest), and how long each agent run takes (**Agent run**: total time, CPU, peak memory and a breakdown by step). Hyper-V VMs show their uptime, CPU, memory and checkpoints (agent 1.0.58 on; checkpoints older than a week are highlighted). Failed logons and security events are at the top of the **Security** tab, with BitLocker, certificates and the Administrators group; LAPS is on the **Domain** tab, and known vulnerabilities on the **Vulnerabilities** tab. Security events and the Administrators group are shown to admins only.
 
+![The Events tab: a long NETLOGON message opened to read in full](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/events.png)
+
 In Details, **Group Policy** and **Time** are on their own **Domain** tab (and, from 1.94.2, **Domain security** on the PDC emulator). **Microsoft Defender** (Security tab) shows when the last quick and full scans finished (agent 1.0.52 or later). While a device is down, off schedule or its agent has stopped reporting, **Signed in** says nobody (it's off) or not known (no recent report), rather than showing who was signed in at its last report; the same goes for the **Signed-in user** line under the name.
 
 ### Ignores and exceptions
@@ -993,6 +997,8 @@ In Details, **Group Policy** and **Time** are on their own **Domain** tab (and, 
 - Filter by kind or by typing (a device, a check, a person). **Export CSV** and **Print** take what's shown. Click a device to open it, and undo each where it was set.
 
 ### Search logs
+
+![Search logs: every device's errors in one search, with filters, counts per hour and the commonest events](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/search-logs.png)
 
 **Manage → Search logs** searches every device's logs at once, newest first: the events and errors agents report, other event logs you've brought in (AppLocker and the like), security events and failed logons, Defender detections, syslog, and the Sophos firewall's mail and attacks. Admins and editors only; security events and failed logons for Home Assistant admins only, as on each device's page.
 
@@ -1745,6 +1751,8 @@ Paused time doesn't count towards uptime, and pauses survive an add-on restart. 
 
 ### Backup windows
 
+![A file server's Backup window section: its last backup and its usual time](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/backup-window.png)
+
 Snapshots freeze a VM for a moment, and every night the servers being backed up show it: a missed ping, DFS-R losing its partners ("connection to a partner interrupted", then "restored"), disk retries, VSS warnings. Rollcall knows when each server is being backed up, so these don't alert.
 
 - **Where it comes from:** the Windows agent on a Veeam Backup & Replication server (agent 1.0.70+) reads when each job started (event 110 in the *Veeam Backup* log) and when each VM's part of it finished (event 150). That stretch is the VM's backup window: its snapshot is taken and removed in between. Rollcall keeps eight days of them.
@@ -1754,6 +1762,8 @@ Snapshots freeze a VM for a moment, and every night the servers being backed up 
   - A device that stops answering stays **amber** ("being backed up; re-checking") for up to 20 minutes instead of going down. Still not answering after that, it alerts as usual.
   - Events a snapshot causes are shown with a *during backup* tag and don't alert: disk retries and resets (153, 129), VSS and volume shadow copy, the clock jumping (Time-Service 50), SQL Server freezing its writes (833, 3197, 3198), DFS-R partner interruptions (5002, 5008, 5014).
   - A busy CPU doesn't turn **Resources** amber.
+![DFS-R's partners interrupted and restored during the backup, folded into one muted line](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/backup-dfsr.png)
+
 - **DFS-R's events** fold each interruption and its restore into one muted line (several partners at once, one line), with the backup it happened in. One that took over an hour to come back stays highlighted, and one that never came back still turns the check amber after an hour.
 - **Hyper-V hosts:** a VM's backup checkpoint (a *Recovery* checkpoint, or one named after Veeam or a backup) still there after its backup finished turns **Hyper-V** amber: it should have been merged away, and left alone it grows until the disk fills. Only for VMs Rollcall has Veeam's backup windows for; replicas (Veeam's or Hyper-V Replica's), whose restore points are checkpoints by design, are left alone.
 - **See it:** the device's Overview has a **Backup window** section (being backed up now, the last backup and the usual time), and its CPU, memory and other graphs shade when it was being backed up (24 hours and 7 days).
