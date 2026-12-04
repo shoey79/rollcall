@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Maintenance, from an independent security and performance review of 1.112.2.** Nothing here was on fire; it was mostly Rollcall doing sensible things in the most laborious way available.
+  - **History saves:** every ping and service result was saved to disk on its own. The history database now runs in WAL mode (safe if the add-on stops at any moment), and each device's results are saved together in one transaction: all of them or none, so a save cut off part-way leaves the database as it was. Far fewer writes, which an SD card will appreciate.
+  - **Service checks at once:** pings were limited to 32 at a time, but each device's port, web, SIP and other checks then all ran at once, so many devices due together could open hundreds of connections in the same moment. They now share one limit, 64 by default (**Settings → Timing → Service checks at once**, 8 to 512); the rest wait their turn.
+  - **File permissions:** the data folder (the agents' enrolment key and token hashes, saved passwords, device inventories, security events) is now readable by the add-on only. Files are made that way as they're written, and anything already there is put right when the add-on starts.
+  - **Request size:** the dashboard accepted request bodies of up to 512 MB everywhere, for the sake of one import. Now 4 MB; an export being imported still streams in, with its own 1 GB cap.
+  - **Pruning old history:** the hourly tidy-up read the whole history table to find the old rows. It now goes straight to them: about six times quicker on a large install, with no extra index (one was tried and measured; it made the database a third bigger and every save slower).
+
 ## 1.112.2 - 2026-12-04
 
 - **Event messages you can read to the end.** The Events tab's System and Application errors stopped each message at 300 characters, generally just before the useful bit. The agent (Windows agent 1.0.71) now sends the whole message, with its line breaks and with anything that looks like a password hidden, and a long one shows its first line: click it for the rest.

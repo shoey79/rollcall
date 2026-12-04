@@ -1872,6 +1872,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `ping_count` | 3 | Ping packets per check; any reply means up |
 | `ping_timeout` | 2 | Seconds to wait for each packet |
 | `service_timeout` | 5 | Seconds to wait for a port, web, SIP or certificate check |
+| `service_concurrency` | 64 | Service checks (port, web, SIP, SNMP...) running at once across all devices, 8 to 512; the rest wait their turn |
 | `history_days` | 7 | How long results and syslog messages are kept (1–90) |
 | `metrics_days` | 365 | How long agents' disk, network, CPU and memory history is kept for graphs (7–1825) |
 | **Notifications** | | |
@@ -2026,7 +2027,7 @@ content: >
 
 ### Files
 
-In the add-on's data folder (included in Home Assistant backups):
+In the add-on's data folder (included in Home Assistant backups). Everything in it is readable by the add-on only (files 0600, folders 0700): set as each file is written, and put right when the add-on starts. The history database (`ping_monitor.db`) runs in WAL mode, so `ping_monitor.db-wal` and `-shm` beside it are part of it.
 
 | File | Holds |
 |---|---|
