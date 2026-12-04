@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.112.1 - 2026-12-04
+
+- **Fix:** 1.112.0's new Hyper-V check decided that replica VMs' checkpoints were backups someone forgot to tidy up, and said so. They're the replicas' restore points, kept on purpose. Replicas (Veeam's or Hyper-V Replica's) are now left alone, and the check only looks at VMs Rollcall has Veeam backup windows for, once their backup has finished, rather than guessing from a checkpoint's age.
+
 ## 1.112.0 - 2026-12-04
 
 - **Backup windows.** Every night Veeam snapshots the file servers, they freeze for a moment, and Rollcall dutifully reported each one as though it were news: DFS-R "connection to a partner interrupted", a run of "restored", the odd missed ping. Rollcall now knows when each server is being backed up, and treats what a snapshot causes as expected.
