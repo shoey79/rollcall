@@ -32,7 +32,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 6. [Linux agent](#linux-agent) (with Proxmox), [OpenWrt agent](#openwrt-agent) and [pfSense, OPNsense and FreeBSD agent](#pfsense-opnsense-and-freebsd-agent)
 7. [Known vulnerabilities](#known-vulnerabilities): CVE alerts for Windows, Linux, other Windows programs and WordPress, [WordPress sites](#wordpress-sites), and [offline use](#offline-use)
 8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens
-9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging, pausing, schedules
+9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging, pausing, backup windows, schedules
 10. [Administration](#administration): settings, what's new, who can change things, the database, export and import, hints for errors, security
 11. [Reference](#reference): every option, ports, sensors and events, files
 12. [Troubleshooting](#troubleshooting)
@@ -1733,6 +1733,22 @@ Choose **Pause** on a row, or in Details, before rebooting or working on a machi
 
 Paused time doesn't count towards uptime, and pauses survive an add-on restart. An agent isn't flagged for not reporting while its server is paused, and gets a full `agent_stale_minutes` after the pause ends. To pause a whole tab at once, see [Tabs](#tabs).
 
+### Backup windows
+
+Snapshots freeze a VM for a moment, and every night the servers being backed up show it: a missed ping, DFS-R losing its partners ("connection to a partner interrupted", then "restored"), disk retries, VSS warnings. Rollcall knows when each server is being backed up, so these don't alert.
+
+- **Where it comes from:** the Windows agent on a Veeam Backup & Replication server (agent 1.0.70+) reads when each job started (event 110 in the *Veeam Backup* log) and when each VM's part of it finished (event 150). That stretch is the VM's backup window: its snapshot is taken and removed in between. Rollcall keeps eight days of them.
+- **Matching:** a VM goes with the device whose name, agent computer name or host name is the VM's name (without a domain, or its first word: *FS01 - File server* is FS01).
+- **Its usual time:** a VM backed up at about the same time on at least 3 of the last 7 days has a usual window. That counts too, so a blip just after midnight is understood before the Veeam server's next report says the job has started.
+- **What changes, while it's being backed up and for 15 minutes after:**
+  - A device that stops answering stays **amber** ("being backed up; re-checking") for up to 20 minutes instead of going down. Still not answering after that, it alerts as usual.
+  - Events a snapshot causes are shown with a *during backup* tag and don't alert: disk retries and resets (153, 129), VSS and volume shadow copy, the clock jumping (Time-Service 50), SQL Server freezing its writes (833, 3197, 3198), DFS-R partner interruptions (5002, 5008, 5014).
+  - A busy CPU doesn't turn **Resources** amber.
+- **DFS-R's events** fold each interruption and its restore into one muted line (several partners at once, one line), with the backup it happened in. One that took over an hour to come back stays highlighted, and one that never came back still turns the check amber after an hour.
+- **Hyper-V hosts:** a VM's backup checkpoint (a *Recovery* checkpoint, or one named after Veeam or a backup) still there after its backup finished turns **Hyper-V** amber: it should have been merged away, and left alone it grows until the disk fills. Without Veeam's windows, once it's 6 hours old.
+- **See it:** the device's Overview has a **Backup window** section (being backed up now, the last backup and the usual time), and its CPU, memory and other graphs shade when it was being backed up (24 hours and 7 days).
+- **Not covered:** a failed or warning backup job still alerts on the Veeam server as before. Veeam Agent backups of physical computers, and VMware snapshots, aren't windows yet.
+
 ### Monitoring schedules
 
 By default every device is monitored all the time. For one that's only meant to be on at certain times, open **Edit → Monitoring schedule**, choose **Only at set times** and add one or more windows, each with its days and times, e.g. Mon–Fri 07:00–19:00, or Sat 22:00–06:00 for an overnight job. A window can run past midnight; it belongs to the day it starts.
@@ -2018,6 +2034,7 @@ In the add-on's data folder (included in Home Assistant backups):
 | `views.json` | Tabs |
 | `agents.json` | Agent approvals, token hashes and the enrolment key |
 | `agent_settings.json` | Ignores, thresholds, acknowledgements, agent addresses |
+| `backup_windows.json` | When each server was being backed up, from Veeam servers' agents (8 days) |
 | `vulns/` | Downloaded vulnerability data (Microsoft, CISA, OSV.dev), refreshed daily |
 | `secrets/` | Where each agent's password scan found passwords: path, line, kind, setting name and length (never the passwords) |
 | `icons/` | Uploaded icons |

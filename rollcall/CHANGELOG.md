@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.112.0 - 2026-12-04
+
+- **Backup windows.** Every night Veeam snapshots the file servers, they freeze for a moment, and Rollcall dutifully reported each one as though it were news: DFS-R "connection to a partner interrupted", a run of "restored", the odd missed ping. Rollcall now knows when each server is being backed up, and treats what a snapshot causes as expected.
+  - The Windows agent on a Veeam Backup & Replication server (agent 1.0.70) reads when each job started and when each VM's part of it finished, from the *Veeam Backup* event log (events 110 and 150). VMs are matched to devices by name. A VM backed up at about the same time on most nights also gets a usual window, so the blip at 00:03 is understood before the Veeam server's next report arrives.
+  - While it's being backed up, and for 15 minutes after: a device that stops answering stays amber for up to 20 minutes instead of alerting; disk retries and resets, VSS warnings, clock jumps, SQL Server's frozen writes and DFS-R partner interruptions are tagged *during backup* and don't alert; a busy CPU doesn't turn Resources amber. Anything still wrong after that alerts as usual.
+  - DFS-R's events fold each "interrupted" and its "restored" into one muted line, all the partners at once, with the backup it happened in. A partner that took over an hour to come back stays highlighted.
+  - Hyper-V hosts: a backup's checkpoint still there after the backup finished turns Hyper-V amber, before it quietly eats the disk.
+  - Each device's Overview has a **Backup window** section (being backed up now, last backup, usual time), and its graphs shade when it was being backed up.
+
 ## 1.111.3 - 2026-12-03
 
 - **A device's Logs use the whole window.** On a big screen the Logs view now stretches to fill it, so the Sophos firewall's **Email** and **Attacks** tables show whole senders, recipients and subjects instead of a column of words one per line and a scroll bar along the bottom. On a phone (or a narrow window) each row becomes a little block instead: subject first, then when, who from, who to, why and what happened, with nothing cut off. The **Messages** list does the same, and the per-day count stops falling off the end of its bar.
