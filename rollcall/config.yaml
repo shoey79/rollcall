@@ -32,6 +32,7 @@ options:
   ping_count: 3
   ping_timeout: 2
   service_timeout: 5
+  service_concurrency: 64
   history_days: 7
   metrics_days: 365
   notify_services: []
@@ -151,6 +152,7 @@ schema:
   ping_count: int(1,10)
   ping_timeout: int(1,10)
   service_timeout: int(1,30)
+  service_concurrency: int(8,512)?
   history_days: int(1,90)
   metrics_days: int(7,1825)?
   notify_services:

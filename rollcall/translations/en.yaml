@@ -14,6 +14,9 @@ configuration:
   service_timeout:
     name: Service check timeout (seconds)
     description: How long to wait for a port, web page, SIP or certificate check to answer.
+  service_concurrency:
+    name: Service checks at once
+    description: How many port, web page, SIP and other service checks can run at the same time, across all devices (8 to 512).
   history_days:
     name: Keep history for (days)
     description: How long check results and syslog messages are kept, from 1 to 90 days.

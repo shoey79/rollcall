@@ -21,6 +21,7 @@ import ipaddress
 import json
 import logging
 import os
+import signal
 import re
 import secrets
 import base64
@@ -68,6 +69,7 @@ import jellyfin as jflib
 import vmware as vmlib
 import opnsense as opnlib
 import oslife
+import privfile
 import wordpress as wplib
 import action1 as a1lib
 import backupwin as bwlib
@@ -103,9 +105,7 @@ def write_options_file(options: dict) -> None:
     options saved through its API (the dashboard's Settings, the Configuration tab) don't reach it until a restart,
     so reading it after a save gave the old values (a setting changed back to how it was at start-up "saved" but
     didn't change, and exports carried old settings)."""
-    tmp = OPTIONS_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(options, indent=2))
-    tmp.replace(OPTIONS_PATH)
+    privfile.write(OPTIONS_PATH, json.dumps(options, indent=2))
 DB_PATH = Path(os.environ.get("PM_DB", "/data/ping_monitor.db"))
 WEB_DIR = Path(__file__).parent / "web"
 PORT = int(os.environ.get("PM_PORT", "8099"))
@@ -157,6 +157,7 @@ SH_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.sh"  # OpenW
 BSD_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent-freebsd.sh"  # pfSense / OPNsense / FreeBSD
 WINGET_PATH = Path(os.environ.get("PM_WINGET", str(DB_PATH.parent / "winget-source2.msix")))  # the winget catalogue, refreshed daily
 VULN_DIR = Path(os.environ.get("PM_VULNS", str(DB_PATH.parent / "vulns")))  # vulnerability data, refreshed daily
+DASHBOARD_BODY_MAX = 4 * 1024 * 1024   # largest request body the dashboard reads whole
 BW_PATH = DB_PATH.parent / "backup_windows.json"   # when each server was being backed up (backupwin.py)
 BACKUP_HOLD = 20 * 60  # a device that stops answering while it's being backed up: amber, not down, for up to this long
 OFFLINE_PATH = DB_PATH.parent / "offline.json"  # the last offline data bundle imported: when it was made and imported
@@ -210,6 +211,7 @@ DEFAULTS = {
     "ping_count": 3,
     "ping_timeout": 2,
     "service_timeout": 5,
+    "service_concurrency": 64,
     "history_days": 7,
     "metrics_days": 365,
     "notify_services": [],
@@ -1103,11 +1105,28 @@ def iso(ts: float | None) -> str | None:
 # Storage
 # --------------------------------------------------------------------------
 class Store:
-    """Check results. `host` is the host key, or `<host>__<service>` for services."""
+    """Check results. `host` is the host key, or `<host>__<service>` for services.
+
+    The database is in WAL mode (writes go to a log beside it, so a save doesn't rewrite the database each time, and a
+    write cut off part-way is rolled back when it's next opened), with synchronous=NORMAL: safe against the add-on
+    stopping at any moment, and on a power cut the last second or so of results may be lost but never half of one.
+    Results are kept in memory as they come in and saved together in one transaction (all of them or none): after
+    each device's check, every second from the monitoring loop, before anything reads them, and at shutdown."""
+
+    INSERT = "INSERT INTO checks (host, ts, ok, latency) VALUES (?, ?, ?, ?)"
+    MAX_PENDING = 5000   # more than this waiting: saved straight away
 
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
+        self.pending: list[tuple] = []
+        try:
+            mode = self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            self.db.execute("PRAGMA synchronous=NORMAL")
+            if str(mode).lower() != "wal":
+                log.warning("The history database couldn't use WAL mode (it's in %s mode); carrying on", mode)
+        except sqlite3.Error as e:
+            log.warning("Couldn't set the history database's journal mode: %s", e)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS checks ("
             " host TEXT NOT NULL, ts REAL NOT NULL, ok INTEGER NOT NULL, latency REAL)"
@@ -1116,20 +1135,51 @@ class Store:
         self.db.commit()
 
     def add(self, key: str, ts: float, ok: bool | int, latency: float | None) -> None:
-        self.db.execute(
-            "INSERT INTO checks (host, ts, ok, latency) VALUES (?, ?, ?, ?)",
-            (key, ts, int(ok), latency),
-        )
-        self.db.commit()
+        self.pending.append((key, ts, int(ok), latency))
+        if len(self.pending) >= self.MAX_PENDING:
+            self.flush()
+
+    def flush(self) -> int:
+        """Save the results waiting, in one transaction: all of them, or (if it fails) none, and the database is as it
+        was. Returns how many were saved."""
+        if not self.pending:
+            return 0
+        rows, self.pending = self.pending, []
+        try:
+            with self.db:   # commits, or rolls back on an error
+                self.db.executemany(self.INSERT, rows)
+        except sqlite3.Error as e:
+            log.warning("Couldn't save %d check results: %s", len(rows), e)
+            return 0
+        return len(rows)
+
+    def close(self) -> None:
+        """At shutdown: save what's waiting and fold the WAL back into the database."""
+        self.flush()
+        try:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.db.close()
+        except sqlite3.Error:
+            pass
 
     def prune(self, before: float) -> None:
-        cur = self.db.execute("DELETE FROM checks WHERE ts < ?", (before,))
+        """Delete results older than `before`. Rows go in as they happen, so the old ones are the first rows: find
+        where the ones to keep start (a few rows in, not a scan of the table) and delete up to there by row number.
+        Measured at 10 million rows: 0.54 s scanning the table every hour, 0.09 s like this, with no index on the
+        time (which would make the database a third bigger and every save slower)."""
+        self.flush()
+        first = self.db.execute("SELECT rowid FROM checks WHERE ts >= ? ORDER BY rowid LIMIT 1", (before,)).fetchone()
+        if first:
+            cur = self.db.execute("DELETE FROM checks WHERE rowid < ? AND ts < ?", (first[0], before))
+        else:
+            cur = self.db.execute("DELETE FROM checks WHERE ts < ?", (before,))
         self.db.commit()
         if cur.rowcount:
             log.debug("Pruned %d old check rows", cur.rowcount)
 
     def clear(self, host: str | None = None) -> int:
         """Delete history for one host (and its services), or everything."""
+        self.flush()
         if host is None:
             cur = self.db.execute("DELETE FROM checks")
         else:
@@ -1143,6 +1193,7 @@ class Store:
 
     def rows(self, key: str, since: float) -> list[tuple[float, int]]:
         """Checks since `since`, plus the one just before it (state carried in)."""
+        self.flush()
         prev = self.db.execute(
             "SELECT ts, ok FROM checks WHERE host = ? AND ts < ? ORDER BY ts DESC LIMIT 1",
             (key, since),
@@ -1154,6 +1205,7 @@ class Store:
         return prev + rest
 
     def recent(self, key: str, n: int = 2) -> list[tuple[float, int, float | None]]:
+        self.flush()
         return self.db.execute(
             "SELECT ts, ok, latency FROM checks WHERE host = ? ORDER BY ts DESC LIMIT ?",
             (key, n),
@@ -2040,6 +2092,10 @@ class Monitor:
         self.interval = int(opts["interval"])
         self.retry_interval = int(opts["retry_interval"])
         self.svc_timeout = float(opts.get("service_timeout") or 5)
+        # Service checks (port, web page, SIP, SNMP...) running at once, across all devices: a lot of devices due
+        # together queue here instead of opening hundreds of connections at the same moment
+        self.probe_sem = asyncio.Semaphore(self._probe_limit())
+        self.probes_now = self.probes_peak = 0
         self.max_gap = max(self.interval, self.retry_interval) * 2 + 60
         self.click_url: str | None = None   # set in main() once the slug is known
         self.sem = asyncio.Semaphore(32)
@@ -2132,9 +2188,7 @@ class Monitor:
 
     @staticmethod
     def _write_hosts(entries: list[dict]) -> None:
-        tmp = HOSTS_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(entries, indent=2))
-        tmp.replace(HOSTS_PATH)
+        privfile.write(HOSTS_PATH, json.dumps(entries, indent=2))
 
     def _save_hosts(self) -> None:
         self._write_hosts([self._entry(h) for h in self.hosts.values()])
@@ -2783,6 +2837,8 @@ class Monitor:
                 notes.append(f"{moved} device(s) will be checked sooner to match the new interval")
         if "service_timeout" in changed:
             self.svc_timeout = float(self.opts.get("service_timeout") or 5)
+        if "service_concurrency" in changed:   # checks already running finish under the old limit
+            self.probe_sem = asyncio.Semaphore(self._probe_limit())
         if "log_level" in changed:
             logging.getLogger().setLevel(getattr(logging, str(self.opts["log_level"]).upper(), logging.INFO))
         if "history_days" in changed and int(changed["history_days"]) < int(old.get("history_days") or 0):
@@ -2888,6 +2944,7 @@ class Monitor:
                     await self.settle_held(h, now)
             if self.agents:
                 await self.check_stale_agents(now)
+            self.store.flush()   # results from checks that finished this second, in one transaction
         return last_publish, last_prune
 
     async def check(self, h: Host) -> None:
@@ -3070,9 +3127,27 @@ class Monitor:
             h.next_due = time.time() + self.interval
         finally:
             h.checking = False
+            self.store.flush()   # this device's results (and its services'), in one transaction
+
+    def _probe_limit(self) -> int:
+        try:
+            return max(8, min(512, int(self.opts.get("service_concurrency") or 64)))
+        except (TypeError, ValueError):
+            return 64
 
     async def check_services(self, h: Host, now: float) -> None:
         async def run_one(s: Service):
+            if s.kind in ("syslog", "reading"):   # worked out from what's already here: nothing to wait for
+                return await probe(s)
+            async with self.probe_sem:
+                self.probes_now += 1
+                self.probes_peak = max(self.probes_peak, self.probes_now)
+                try:
+                    return await probe(s)
+                finally:
+                    self.probes_now -= 1
+
+        async def probe(s: Service):
             if s.kind == "ha":
                 return await self.ha_check(s)
             if s.kind == "snmp":
@@ -4357,10 +4432,7 @@ class Monitor:
         self.want_secrets.discard(agent["id"])
         try:
             SECRETS_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = self._sec_path(agent["id"]).with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._sec[agent["id"]], separators=(",", ":")))
-            os.chmod(tmp, 0o600)
-            tmp.replace(self._sec_path(agent["id"]))
+            privfile.write(self._sec_path(agent["id"]), json.dumps(self._sec[agent["id"]], separators=(",", ":")))
         except OSError as err:
             log.warning("Couldn't save the password scan findings for %s: %s", agent.get("hostname"), err)
         if len(clean) != before:
@@ -4501,9 +4573,7 @@ class Monitor:
         try:
             SOFTWARE_DIR.mkdir(parents=True, exist_ok=True)
             p = self._sw_path(agent["id"]).with_suffix(".services.json")
-            tmp = p.with_suffix(".svtmp")
-            tmp.write_text(json.dumps(rec, separators=(",", ":")))
-            tmp.replace(p)
+            privfile.write(p, json.dumps(rec, separators=(",", ":")))
         except OSError as err:
             log.warning("Couldn't save the service list for %s: %s", agent.get("hostname"), err)
 
@@ -4605,9 +4675,7 @@ class Monitor:
         try:
             SOFTWARE_DIR.mkdir(parents=True, exist_ok=True)
             p = self._sw_path(agent["id"]).with_suffix(".hardware.json")
-            tmp = p.with_suffix(".hwtmp")
-            tmp.write_text(json.dumps(rec, separators=(",", ":")))
-            tmp.replace(p)
+            privfile.write(p, json.dumps(rec, separators=(",", ":")))
         except OSError as err:
             log.warning("Couldn't save the hardware specs for %s: %s", agent.get("hostname"), err)
         if old and (old.get("memory") or {}).get("modules") != hw["memory"]["modules"]:
@@ -4623,9 +4691,7 @@ class Monitor:
         try:
             SOFTWARE_DIR.mkdir(parents=True, exist_ok=True)
             p = self._sw_path(agent["id"]).with_suffix(".wordpress.json")
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(wp, separators=(",", ":")))
-            tmp.replace(p)
+            privfile.write(p, json.dumps(wp, separators=(",", ":")))
         except OSError as err:
             log.warning("Couldn't save the WordPress list for %s: %s", agent.get("hostname"), err)
         if [(w["site"], w["path"]) for w in clean] != [(w["site"], w["path"]) for w in old.get("sites") or []]:
@@ -4706,9 +4772,7 @@ class Monitor:
             return
         self._bwi = None
         try:
-            tmp = BW_PATH.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.bw))
-            tmp.replace(BW_PATH)
+            privfile.write(BW_PATH, json.dumps(self.bw))
         except OSError as e:
             log.warning("Couldn't save the backup windows: %s", e)
 
@@ -4803,9 +4867,7 @@ class Monitor:
         self.a1.update(data=d, error="")
         try:
             VULN_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = VULN_DIR / "action1.json.tmp"
-            tmp.write_text(json.dumps(d, separators=(",", ":")))
-            tmp.replace(VULN_DIR / "action1.json")
+            privfile.write(VULN_DIR / "action1.json", json.dumps(d, separators=(",", ":")))
         except OSError as err:
             log.warning("Couldn't save the Action1 endpoints: %s", err)
         if not old:
@@ -4922,9 +4984,7 @@ class Monitor:
         self.want_apps.discard(agent["id"])
         try:
             SOFTWARE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = self._sw_path(agent["id"]).with_suffix(".tmp")
-            tmp.write_text(json.dumps(sw, separators=(",", ":")))
-            tmp.replace(self._sw_path(agent["id"]))
+            privfile.write(self._sw_path(agent["id"]), json.dumps(sw, separators=(",", ":")))
         except OSError as err:
             log.warning("Couldn't save the software list for %s: %s", agent.get("hostname"), err)
         n = len(changes) - len(old.get("changes") or [])
@@ -5874,9 +5934,7 @@ class Monitor:
 
     def _save_discovery(self) -> None:
         try:
-            tmp = DISCOVERY_PATH.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.discovery))
-            tmp.replace(DISCOVERY_PATH)
+            privfile.write(DISCOVERY_PATH, json.dumps(self.discovery))
         except OSError as err:
             log.warning("Couldn't save the network scan: %s", err)
 
@@ -6111,9 +6169,7 @@ class Monitor:
 
     # -- per-server agent settings (ignores, disk thresholds) -------------------
     def _save_agent_settings(self) -> None:
-        tmp = AGENT_SETTINGS.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.agent_settings, indent=2))
-        tmp.replace(AGENT_SETTINGS)
+        privfile.write(AGENT_SETTINGS, json.dumps(self.agent_settings, indent=2))
 
     def _host_settings(self, h: Host) -> dict:
         hs = self.agent_settings["hosts"].get(h.key) or {}
@@ -9384,7 +9440,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    app = web.Application(middlewares=[ingress_only, no_store], client_max_size=512 * 1024 * 1024)  # imports
+    # Request bodies read whole (settings, devices, a piece of an upload, a picture) are at most 4 MB. An export being
+    # imported comes in 1 MB pieces (import/chunk), or streams straight to disk with its own 1 GB cap (import), so
+    # nothing needs more (security and performance review of 1.112.2: was 512 MB for every request)
+    app = web.Application(middlewares=[ingress_only, no_store], client_max_size=DASHBOARD_BODY_MAX)
     app.router.add_get("/api/presets", presets)
     app.router.add_post("/api/hosts", editor_only(add_host))
     app.router.add_put("/api/hosts/{key}", editor_only(update_host))
@@ -9589,9 +9648,7 @@ def load_views() -> list[dict]:
 
 
 def save_views(views: list[dict]) -> None:
-    tmp = VIEWS_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(views, indent=2))
-    tmp.replace(VIEWS_PATH)
+    privfile.write(VIEWS_PATH, json.dumps(views, indent=2))
 
 
 # --------------------------------------------------------------------------
@@ -9729,10 +9786,10 @@ def apply_pending_restore() -> None:
     for name, path in targets.items():
         if path.exists():
             shutil.move(str(path), keep / name)
-        for extra in ("-wal", "-shm", "-journal"):
+        for extra in ("-wal", "-shm", "-journal"):   # kept with the old copy: a WAL can hold its last results
             side = Path(str(path) + extra)
             if side.exists():
-                side.unlink()
+                shutil.move(str(side), keep / (name + extra))
         staged = RESTORE_DIR / name
         if staged.exists():
             shutil.move(str(staged), path)
@@ -10280,6 +10337,14 @@ async def main() -> None:
     watchdog = watchdoglib.Watchdog(log)
     watchdog_task = watchdog.start()  # says where the add-on is stuck if something holds it up  # noqa: F841
     apply_pending_restore()
+    # Everything in the data folder is for Rollcall's eyes only: files it makes from now on, and those already there
+    os.umask(0o077)
+    try:
+        fixed = await asyncio.to_thread(privfile.tighten, DB_PATH.parent)
+        if fixed:
+            log.info("Made %d file(s) and folder(s) in the data folder readable by Rollcall only", fixed)
+    except OSError as e:
+        log.warning("Couldn't check the data folder's permissions: %s", e)
     new_install = not HOSTS_PATH.exists() and not AGENTS_PATH.exists()  # for defaults that differ for new installs
     try:  # made once (the first start of 1.92.1), then kept; a few seconds to make, so not on the first download
         fresh = not UPDATE_KEY_PATH.exists()
@@ -10288,6 +10353,17 @@ async def main() -> None:
     except Exception as err:  # noqa: BLE001
         log.error("Couldn't make or read the key that signs agent updates (%s): agents won't be offered updates", err)
     store = Store(DB_PATH)
+
+    def stopping(*_):   # the Supervisor stopping the add-on: save the results waiting first
+        try:
+            store.close()
+        finally:
+            os._exit(0)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            asyncio.get_running_loop().add_signal_handler(sig, stopping)
+        except (NotImplementedError, RuntimeError):
+            pass
     async with ClientSession(timeout=ClientTimeout(total=15)) as session:
         ha = HomeAssistant(session)
         monitor = Monitor(opts, store, ha)

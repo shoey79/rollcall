@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import privfile
 import logging
 import fnmatch
 import math
@@ -77,9 +78,7 @@ class AgentStore:
 
     def save(self) -> None:
         self.data["rejected"] = sorted(self.rejected)[-1000:]
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=2))
-        tmp.replace(self.path)
+        privfile.write(self.path, json.dumps(self.data, indent=2))
         self._index()
 
     # -- enrolment key ------------------------------------------------------
@@ -189,9 +188,7 @@ class AgentStore:
 
     # -- reports -----------------------------------------------------------------
     def save_report(self, aid: str, data: dict) -> None:
-        tmp = self.reports_dir / f"{aid}.tmp"
-        tmp.write_text(json.dumps(data))
-        tmp.replace(self.reports_dir / f"{aid}.json")
+        privfile.write(self.reports_dir / f"{aid}.json", json.dumps(data))
 
     def load_report(self, aid: str) -> dict | None:
         try:
