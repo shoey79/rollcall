@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.112.2 - 2026-12-04
+
+- **Event messages you can read to the end.** The Events tab's System and Application errors stopped each message at 300 characters, generally just before the useful bit. The agent (Windows agent 1.0.71) now sends the whole message, with its line breaks and with anything that looks like a password hidden, and a long one shows its first line: click it for the rest.
 
 - **Long computer names stay in their own column.** A device's **Name** in its details showed the full DNS name, and a long one (`workstation-finance-07.branch-office-north.corp.example.local`) ran straight over the field next to it. It now shows the computer's own name, with the full DNS name in small type under it, and any long value in those details panels wraps in its own column instead of trampling its neighbour.
 

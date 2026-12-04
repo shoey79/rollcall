@@ -28,10 +28,6 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- System and Application errors (Events tab): the agent cuts each message at 300 characters and the table can't
-  expand it. Send the full message (with secrets hidden, as Other event logs do) and fold long ones into an
-  expandable row (owner's request, 4 Dec).
-
 ## Requested features (not started)
 
 - WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
@@ -45,4 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Details Name: computer name with the full DNS name under it; long values wrap in their own column.
+(none)
