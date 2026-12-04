@@ -376,6 +376,7 @@ ul.tight{margin:4px 0 8px;padding-left:20px}
 .sect h3{font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--text);margin:0 0 8px;font-weight:700}
 .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 18px;font-size:13px}
 .kv div span{display:block;color:var(--muted);font-size:11px}
+.kv>div{min-width:0;overflow-wrap:anywhere}  /* a long name or path wraps in its own column, never over the next */
 .pills{display:flex;flex-wrap:wrap;gap:5px}
 .pill{font-size:12px;padding:2px 9px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--card));border:1px solid var(--line)}
 .checklist .acked{opacity:.7}
@@ -3195,6 +3196,13 @@ document.getElementById("dlg").addEventListener("close", async () => {
 const detDlg = document.getElementById("detDlg");
 detDlg.addEventListener("close", () => document.querySelectorAll("#detBody .notesbox.editing").forEach(x => x.classList.remove("editing")));
 let detKey = null;
+// A computer's name: its own (NetBIOS) name, with the full DNS name under it, small, when that's longer
+function nameFqdn(host, fqdn) {
+  const name = host || fqdn || "", short = /^[\d.]+$/.test(name) ? name : name.split(".")[0];
+  if (!short) return "—";
+  const long = fqdn || (name !== short ? name : ""), full = long && long.toLowerCase() !== short.toLowerCase() ? long : "";
+  return esc(short) + (full ? `<br><small class="muted" title="${esc(full)}">${esc(full)}</small>` : "");
+}
 const when = iso => iso ? new Date(iso).toLocaleString([], {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "—";
 // DFS-R's events for its table: [row class, time, what, where]. A partner connection interrupted and restored soon after
 // is one muted line (several at once, one line), labelled when the server was being backed up then.
@@ -3384,7 +3392,7 @@ function renderDetails(d) {
   const mem = r.mem_total_mb ? Math.round(100 * (1 - r.mem_free_mb / r.mem_total_mb)) : null, gone = agentGone(d);
   html += sect("System", `<div class="kv">
     <div><span>Operating system</span>${esc(r.os || "—")}</div>
-    <div><span>Name</span>${esc(r.fqdn || r.hostname || "—")}</div>
+    <div><span>Name</span>${nameFqdn(r.hostname, r.fqdn)}</div>
     ${(() => { // Make and model (or the VM it is), whatever the line under its name shows
       const hh = (data.hosts || []).find(x => x.key === detKey), a = hh && hh.agent, virt = hh && virtOf(hh);
       const hw = !hh ? "" : virt ? hwText(hh) : [a && a.hw_vendor, a && a.hw_model].filter(Boolean).join(" ");
