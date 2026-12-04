@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Long computer names stay in their own column.** A device's **Name** in its details showed the full DNS name, and a long one (`workstation-finance-07.branch-office-north.corp.example.local`) ran straight over the field next to it. It now shows the computer's own name, with the full DNS name in small type under it, and any long value in those details panels wraps in its own column instead of trampling its neighbour.
+
 ## 1.112.1 - 2026-12-04
 
 - **Fix:** 1.112.0's new Hyper-V check decided that replica VMs' checkpoints were backups someone forgot to tidy up, and said so. They're the replicas' restore points, kept on purpose. Replicas (Veeam's or Hyper-V Replica's) are now left alone, and the check only looks at VMs Rollcall has Veeam backup windows for, once their backup has finished, rather than guessing from a checkpoint's age.
