@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.113.1 - 2026-12-05
+
+- **Veeam: a full-ish repository isn't a failed backup.** Once a backup repository drops below Veeam's free-space threshold, every job writing to it finishes "with warnings", and Rollcall dutifully went amber about each one every night, as though the backups hadn't happened. When the run's only warning is *Backup repository is getting low on free disk space*, the job now shows as Warning with a note and doesn't alert. Any other warning still does, and a repository that actually runs out fails the job, which is red as ever.
 
 - **System files: restarted means restarted.** After a **Repair**, the section kept saying "restart the device to finish" until the next weekly scan, however many times the device had been restarted in the meantime. It now checks the device's uptime: restarted since the repair finished, it says *restarted since, so it's done*.
 
