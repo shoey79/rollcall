@@ -119,7 +119,7 @@ def test_computers_filled_in_from_their_own_agents():
            "finished": T(-200), "last_success": T(-200)}
     pc = {"source": "Veeam Agent", "id": "agent:Laptops - PC01.example.local", "name": "Laptops - PC01.example.local",
           "type": "Agent backup (this device)", "result": "Warning", "finished": T(-8), "last_success": T(-8),
-          "detail": "Backup repository is getting low on free disk space", "runs": [T(-32), T(-8)]}
+          "detail": "Changed block tracking cannot be enabled", "runs": [T(-32), T(-8)]}
     other = {**pc, "name": "Servers - SRV01.example.local"}
     jobs = agentlib.policy_computers([pol], [("PC01", [pc]), ("SRV01", [other])])
     kids = [j for j in jobs if j.get("from_device")]
