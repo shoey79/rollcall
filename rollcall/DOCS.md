@@ -1681,6 +1681,16 @@ For a message every user sees when they sign in, Group Policy's *Interactive log
 - **Recovery** ("back up") notifications are sent if `notify_recovery` is on.
 - **Red notifies; amber doesn't.** Most problems go red only if they're still there at the next check, so a single blip doesn't alert.
 
+### Voice announcements
+
+A phone notification read out by a speaker ("red circle, SRV01 is down, SRV01, 192.168.1.10, is DOWN, no reply to ping on two consecutive checks...") is no use in a kitchen. **Settings → Alerts → Voice announcements** says a short sentence instead: *"Rollcall: SRV01 is down."*
+
+- **Speakers:** an Alexa through the Alexa Media Player integration (`notify.alexa_media_kitchen`, said as an announcement: its chime, then the words), any media player (`media_player.lounge_speaker`, spoken with the text-to-speech engine you pick, e.g. `tts.google_translate_en_com` or `tts.piper`), or a Home Assistant Voice device (`assist_satellite.office`). Rollcall suggests the ones Home Assistant has. **Announce a test** tries them, whatever the time.
+- **Which devices:** only those with **Announce on speakers** ticked (Edit, **Schedule and alerts**), so the house hears about what matters and nothing else.
+- **What:** problems only (a device down, a check gone red), not amber warnings or update notices; **Announce when things come back** adds recoveries. Alerts within 20 seconds of each other are one announcement (*"Rollcall: two alerts. SRV01 is down and NAS01's Disk D, 96 percent full."*), the first four by name and the rest counted.
+- **When:** **Announce from** and **Announce until** (07:00 to 22:00 to start with; past midnight works, and both blank is any time). Outside them nothing is said; phone and email alerts carry on as usual. Pausing, maintenance and devices set never to alert apply as everywhere else.
+- An Alexa set up as a phone notification (`notify_services`) still reads the whole notification: take it off that list once it's a speaker here.
+
 ### Email alerts
 
 Set up under **Manage → Settings → Alerts → Email**. One list of addresses gets everything. Alerts that arrive within a minute of each other come in one email.
@@ -1900,6 +1910,10 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `notify_services` | `[]` | `notify.*` services to alert, without the `notify.` prefix |
 | `persistent_notification` | true | A bell notification in Home Assistant while something is down |
 | `notify_recovery` | true | Also notify when something comes back |
+| `voice_targets` | [] | Speakers for voice announcements: `notify.alexa_media_…`, `media_player.…` or `assist_satellite.…` |
+| `voice_tts` | "" | Text-to-speech entity media players speak with, e.g. `tts.piper` |
+| `voice_from` / `voice_to` | 07:00 / 22:00 | The hours announcements are made in (HH:MM; both blank: any time) |
+| `voice_recovery` | false | Also announce when things come back |
 | `notification_url` | blank | Where tapping a notification goes; blank opens this dashboard |
 | `maintenance_minutes` | 30 | Default time limit when pausing a device |
 | **Email alerts** | | |

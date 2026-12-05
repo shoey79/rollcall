@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Voice announcements.** An Alexa set up as a notification read the whole thing out, emoji, IP address and all, which is a lot to take in while making a cup of tea. **Settings → Alerts → Voice announcements** now says a short sentence instead: *"Rollcall: SRV01 is down."*
+  - On an Alexa (Alexa Media Player, as an announcement), any media player through text-to-speech, or a Home Assistant Voice device. Rollcall suggests the speakers Home Assistant has, and **Announce a test** tries them.
+  - Only for the devices you tick (**Announce on speakers**, in Edit, Schedule and alerts), since most of the house doesn't care that the print server sneezed.
+  - Only problems, and recoveries if you want them; alerts close together are one announcement; and only between the hours you set (07:00 to 22:00 to start with). Phone and email alerts carry on as before.
+
 ## 1.113.2 - 2026-12-05
 
 - **Fix:** 1.113.1's "a repository low on space isn't a failed backup" covered jobs on the Veeam server but not a Veeam Agent backup reported by the computer it backs up, which gives its reason in a different place, so that one kept warning. It's covered now.
