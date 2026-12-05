@@ -2099,7 +2099,8 @@ REPO_SPACE = re.compile(r"(?i)\brepositor(y|ies)\b.*\b(low on (free )?(disk )?sp
 def repo_space_only(j: dict) -> str | None:
     """When a job's warning is only its repository running low on space: that line, else None."""
     iss = j.get("issue") or {}
-    lines = [x.get("text") or "" for x in iss.get("log") or []]
+    lines = [str(j.get("detail") or "")]   # Veeam Agent jobs (on the computer itself) give the reason here
+    lines += [x.get("text") or "" for x in iss.get("log") or []]
     lines += [x.get("reason") or "" for x in iss.get("objects") or [] if x.get("reason")]
     lines += [d for x in iss.get("objects") or [] for d in x.get("details") or []]
     lines = [x.strip() for x in lines if x and x.strip()]

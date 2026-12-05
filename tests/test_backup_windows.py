@@ -268,5 +268,11 @@ def test_a_warning_only_about_repository_space_doesnt_alert():
     assert agentlib.backup_job_state(job2, now) == (agentlib.WARN, "finished with warnings")
     job3 = {**job, "issue": {**job["issue"], "objects": [{"name": "FS01", "status": "Warning", "reason": "Failed to truncate SQL logs", "details": []}]}}
     assert agentlib.backup_job_state(job3, now)[0] == agentlib.WARN
+    # A Veeam Agent job on the computer itself gives its reason as the job's detail, not the run's log
+    own = {"source": "Veeam Agent", "name": "PC01 - PC01.contoso.local", "type": "Agent backup", "result": "Warning",
+           "finished": Z(now - 3600), "last_success": Z(now - 3600), "from_device": True,
+           "detail": "Backup repository is getting low on free disk space (803.4 GB free of 18.0 TB)"}
+    assert agentlib.backup_job_state(own, now)[0] == agentlib.OK
+    assert agentlib.backup_job_state({**own, "detail": "Failed to create snapshot"}, now) == (agentlib.WARN, "finished with warnings")
     # A failed job is still red, whatever it says about space
     assert agentlib.backup_job_state({**job, "result": "Failed"}, now)[0] == agentlib.CRIT
