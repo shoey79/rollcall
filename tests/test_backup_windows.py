@@ -248,3 +248,25 @@ def test_missed_pings_while_backed_up_stay_amber(tmp_path, monkeypatch):
     (tmp_path / "again").mkdir()
     m2, _ = monitor(tmp_path / "again", monkeypatch, [{"id": "fs01", "name": "FS01", "host": "10.0.1.21", "checks": []}])
     assert "fs01" in m2.bw["vms"]
+
+
+def test_a_warning_only_about_repository_space_doesnt_alert():
+    """Owner's request, 5 Dec: Veeam warns on every run once its repository is below its free-space threshold, though
+    the backups themselves worked. A warning that says only that is shown, not alerted; any other warning still is."""
+    now = time.time()
+    job = {"source": "Backup & Replication", "name": "Servers nightly", "type": "Backup", "result": "Warning",
+           "finished": Z(now - 3600), "last_success": Z(now - 3600), "runs": [Z(now - 3600 - d * 86400) for d in range(4)],
+           "issue": {"session": "s1", "source": "Veeam PowerShell", "objects": [{"name": "FS01", "status": "Success", "reason": "", "details": []}],
+                     "log": [{"status": "Warning", "text": "Backup repository is getting low on free disk space (803.4 GB free of 18.0 TB)"}]}}
+    lvl, why = agentlib.backup_job_state(job, now)
+    assert lvl == agentlib.OK and why == "backed up; warning only that the repository is low on space (803.4 GB free of 18.0 TB)"
+    rep = agentlib.normalize_report({"hostname": "VBR01", "os_family": "windows", "checks": {"backups": {"jobs": [job]}}})
+    bk = next(c for c in agentlib.evaluate(rep, {}, now=now, settings={})["checks"] if c["key"] == "backups")
+    assert bk["level"] == agentlib.OK
+    # Another warning as well: alerts as before
+    job2 = {**job, "issue": {**job["issue"], "log": job["issue"]["log"] + [{"status": "Warning", "text": "Changed block tracking cannot be enabled"}]}}
+    assert agentlib.backup_job_state(job2, now) == (agentlib.WARN, "finished with warnings")
+    job3 = {**job, "issue": {**job["issue"], "objects": [{"name": "FS01", "status": "Warning", "reason": "Failed to truncate SQL logs", "details": []}]}}
+    assert agentlib.backup_job_state(job3, now)[0] == agentlib.WARN
+    # A failed job is still red, whatever it says about space
+    assert agentlib.backup_job_state({**job, "result": "Failed"}, now)[0] == agentlib.CRIT

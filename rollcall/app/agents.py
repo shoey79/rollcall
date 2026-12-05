@@ -2090,6 +2090,23 @@ def backup_jobs_view(jobs: list, forgot: dict | None = None, acked: dict | None 
     return out
 
 
+# Veeam warns on every run once a backup repository's free space drops below its threshold, though the backup itself
+# worked ("Backup repository is getting low on free disk space (803.4 GB free of 18.0 TB)"). A warning that says only
+# that isn't a failed backup: shown, not alerted (owner's request, 5 Dec). Running out altogether fails the job.
+REPO_SPACE = re.compile(r"(?i)\brepositor(y|ies)\b.*\b(low on (free )?(disk )?space|running (low|out) of (free )?(disk )?space|free (disk )?space is (low|below))")
+
+
+def repo_space_only(j: dict) -> str | None:
+    """When a job's warning is only its repository running low on space: that line, else None."""
+    iss = j.get("issue") or {}
+    lines = [x.get("text") or "" for x in iss.get("log") or []]
+    lines += [x.get("reason") or "" for x in iss.get("objects") or [] if x.get("reason")]
+    lines += [d for x in iss.get("objects") or [] for d in x.get("details") or []]
+    lines = [x.strip() for x in lines if x and x.strip()]
+    hits = [x for x in lines if REPO_SPACE.search(x)]
+    return hits[0] if hits and len(hits) == len(lines) else None
+
+
 def backup_job_state(j: dict, now: float) -> tuple[str, str]:
     """(level, why) for one Veeam job: its last result, and whether it's overdue."""
     res = (j.get("result") or "").lower()
@@ -2117,6 +2134,9 @@ def backup_job_state(j: dict, now: float) -> tuple[str, str]:
     if res == "warning":
         if j.get("acked"):  # acknowledged: green until a later run warns or fails again (owner's request, 26 Nov)
             return OK, "warning acknowledged"
+        space = repo_space_only(j)
+        if space:   # the backup worked; its repository is getting full: said, not alerted
+            return OK, f"backed up; warning only that the repository is low on space ({re.sub(r'(?i)^.*?space\s*', '', space).strip(' ()') or space})"
         return WARN, "finished with warnings"
     return OK, ""
 
