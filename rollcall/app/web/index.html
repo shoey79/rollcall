@@ -1151,6 +1151,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
           <p class="hint" style="margin:4px 0 0">Port and web checks still need the device to be reachable from Home Assistant.</p>
         </div>
         <label class="schedopt" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><input type="checkbox" id="fNoAlerts"> <span><b>Never alert for this device</b>: no phone or Home Assistant notifications for it at all; the dashboard still shows its status and checks</span></label>
+        <label class="schedopt"><input type="checkbox" id="fVoice"> <span><b>Announce on speakers</b>: when it goes down or a check goes red, say so on the speakers in Settings, <b>Voice announcements</b> (in the hours set there). For the things worth hearing about in the house.</span></label>
         <label class="schedopt"><input type="checkbox" id="fCritical"> <span><b>Critical</b>: when it goes down or a check goes red, the phone notification is a critical alert that sounds even when the phone is on silent (Home Assistant app only; "back up" messages stay normal)</span></label>
       </fieldset>
       </div>
@@ -2544,10 +2545,13 @@ function stField(f) {
   else
     input = `<input id="${id}" value="${esc(v)}" ${f.max_length ? `maxlength="${f.max_length}"` : ""} autocomplete="off" spellcheck="false"${f.type === "file" ? ' list="stSslFiles"' : ""}${f.key === "email_digest_time" ? ' placeholder="e.g. 08:00 (blank: none)"' : ""}${dis}>`;
   let sugg = "";
-  if (f.key === "notify_services") {
-    const have = new Set(v || []), more = (ST.meta.notify_services || []).filter(s => !have.has(s));
-    if (more.length) sugg = `<div class="st-sugg">${more.slice(0, 12).map(s => `<button type="button" data-add="${esc(s)}" title="Add ${esc(s)}">+ ${esc(s)}</button>`).join("")}</div>`;
+  if (f.key === "notify_services" || f.key === "voice_targets") {
+    const have = new Set(v || []), more = (f.key === "voice_targets" ? ST.meta.speakers || [] : (ST.meta.notify_services || []).filter(s => !s.startsWith("alexa_media")))
+      .filter(s => !have.has(s));
+    if (more.length) sugg = `<div class="st-sugg">${more.slice(0, 12).map(s => `<button type="button" data-add="${esc(s)}" data-addto="${f.key}" title="Add ${esc(s)}">+ ${esc(s)}</button>`).join("")}</div>`;
   }
+  if (f.key === "voice_tts" && !v && (ST.meta.tts || []).length)
+    sugg = `<div class="st-sugg">${ST.meta.tts.slice(0, 8).map(s => `<button type="button" data-setto="voice_tts" data-val="${esc(s)}" title="Use ${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
   if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs" || input.includes("st-svclist"))  // holds labels of its own
     return `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}"><span>${esc(f.label)}</span>${help}${input}${err}</div>`;
   return `<label class="${cls}" data-f="${f.key}" for="${id}">${esc(f.label)}${help}${input}${sugg}${err}</label>`;
@@ -2573,6 +2577,11 @@ function stNote(group) {  // a section's own note, under its heading
   if (group === "logging") return `<div class="st-note"><b>Look up a name</b>: what Rollcall makes of a name (a device, or your mail server), with the DNS settings it uses and how long the lookup took. Rollcall runs in its own container, so this can differ from what Home Assistant's terminal shows.
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><input id="stLookupName" placeholder="mail.example.local" style="flex:1;min-width:180px" autocomplete="off" spellcheck="false"><button type="button" class="mini primary" id="stLookup">Look up</button></div>
       <div id="stLookupOut" class="hint" style="margin:6px 0 0"></div></div>`;
+  if (group === "voice") {
+    const n = (ST.meta.voice_devices || 0);
+    return `<p class="st-note">A short sentence on your speakers, instead of the phone notification read out: <i>"Rollcall: SRV01 is down."</i> Several at once are one announcement. Only devices with <b>Announce on speakers</b> ticked (Edit, <b>Schedule and alerts</b>) are announced${n ? ` (${n} now)` : ", and none are yet"}; only problems (red), and recoveries if you choose. Phone and email alerts carry on as before.</p>` +
+      `<div class="st-note" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="mini primary" id="stVoiceTest">Announce a test</button><span id="stVoiceTestNote" class="hint" style="margin:0">On the speakers listed here, now, whatever the hours.</span></div>`;
+  }
   if (group === "access" && !ST.meta.can_admin) return `<p class="st-note">Only Home Assistant administrators can change who can make changes.</p>`;
   if (group === "hints") return `<p class="st-note">Every amber or red check with a well-known error code shows 💡 <b>What this usually means</b>, from a table built into Rollcall: free, and nothing leaves your network.</p>` +
     `<p class="st-note"><b>Hints from AI</b> are optional and off unless turned on here. They add an <b>Ask</b> button for errors the table doesn't cover, answered by the provider you choose: <b>Claude</b> (Anthropic), <b>ChatGPT</b> (OpenAI) or <b>Gemini</b> (Google), with your own API key for it. Only the check and its error are sent, with computer, account and domain names and addresses replaced by stand-ins (each hint shows exactly what was sent). Security events, account lists and anything from password scanning are never sent. It only asks when someone clicks, and the same error is only asked about once.</p>` +
@@ -2890,8 +2899,29 @@ document.getElementById("stBody").addEventListener("click", async e => {
     tb.disabled = false;
     return;
   }
+  const vt = e.target.closest("#stVoiceTest");
+  if (vt) {
+    const note = document.getElementById("stVoiceTestNote");
+    vt.disabled = true; note.className = "hint"; note.textContent = "Announcing…";
+    const values = {voice_targets: ST.vals.voice_targets || [], voice_tts: ST.vals.voice_tts || ""};
+    try {
+      const r = await fetch("api/voice/test", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({values})});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { note.className = "hint bad"; note.textContent = "Not announced: " + (j.error || noAnswer(r)); }
+      else {
+        const res = Object.entries(j.results || {}), bad = res.filter(([, why]) => why);
+        note.className = "hint " + (bad.length ? "bad" : "ok");
+        note.textContent = bad.length ? bad.map(([t, why]) => `${t}: ${why}`).join("; ") : `✓ Sent to ${res.map(([t]) => t).join(", ")}. You should hear it in a moment.`;
+      }
+    } catch (err) { note.className = "hint bad"; note.textContent = "Not announced: " + err.message; }
+    vt.disabled = false;
+    return;
+  }
+  const st = e.target.closest("button[data-setto]");
+  if (st) { e.preventDefault(); ST.vals[st.dataset.setto] = st.dataset.val; return stRender(); }
   const b = e.target.closest("button[data-add]"); if (!b) return;
   e.preventDefault();
+  if (b.dataset.addto === "voice_targets") { ST.vals.voice_targets = [...(ST.vals.voice_targets || []), b.dataset.add]; return stRender(); }
   ST.vals.notify_services = [...(ST.vals.notify_services || []), b.dataset.add];
   stRender();
 });
@@ -7542,7 +7572,7 @@ const dlg = document.getElementById("dlg");
 const form = document.getElementById("hostForm");
 const fName = document.getElementById("fName"), fHost = document.getElementById("fHost");
 // "Never alert" and "Critical" can't both be on
-function syncCritical() { const n = document.getElementById("fNoAlerts"), c = document.getElementById("fCritical"); c.disabled = n.checked; if (n.checked) c.checked = false; }
+function syncCritical() { const n = document.getElementById("fNoAlerts"); for (const c of [document.getElementById("fCritical"), document.getElementById("fVoice")]) { c.disabled = n.checked; if (n.checked) c.checked = false; } }
 document.getElementById("fNoAlerts").addEventListener("change", syncCritical);
 fHost.addEventListener("input", hostViaHint);
 let PRESETS = null, ALIASES = {}, editing = null;
@@ -7970,6 +8000,7 @@ async function openDialog(h) {
   setSchedMode(h && h.expect_off ? "ondemand" : h && h.schedule ? "times" : "always");
   document.getElementById("fNoAlerts").checked = !!(h && h.no_alerts);
   document.getElementById("fCritical").checked = !!(h && h.critical);
+  document.getElementById("fVoice").checked = !!(h && h.voice);
   syncCritical();
   const cb = h && ["ping", "agent"].includes(h.check_by) ? h.check_by : "auto";
   form.querySelectorAll('input[name="checkBy"]').forEach(r => r.checked = r.value === cb);
@@ -8043,7 +8074,8 @@ form.addEventListener("submit", async e => {
     check_by: (form.querySelector('input[name="checkBy"]:checked') || {}).value || "auto",
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,
-    no_alerts: document.getElementById("fNoAlerts").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked};
+    no_alerts: document.getElementById("fNoAlerts").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
+    voice: document.getElementById("fVoice").checked && !document.getElementById("fNoAlerts").checked};
   body.ha_device = linkedDevs.length ? linkedDevs[0].id : ""; body.ha_device_name = linkedDevs.length ? linkedDevs[0].name : "";
   body.ha_more = linkedDevs.slice(1).map(x => ({id: x.id, name: x.name}));
   body.checks = body.checks.filter(c => c.toLowerCase() !== "hadev:device");

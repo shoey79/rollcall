@@ -27,6 +27,7 @@ SECTIONS = [
     ("maint", "checks", "Maintenance", "How long Pause lasts unless you choose otherwise."),
     ("internet", "checks", "Internet access", "For a network without the internet: nothing is downloaded, and nothing warns that it can't be."),
     ("phone", "alerts", "Phone and Home Assistant", "Notifications to your phone through the Home Assistant app, and in Home Assistant itself."),
+    ("voice", "alerts", "Voice announcements", "Short spoken alerts on speakers (Alexa, Google, Sonos, Home Assistant Voice), for the devices you choose, at the times you choose."),
     ("email", "alerts", "Email", "Alerts by email, through your own mail server or Microsoft 365."),
     ("joining", "agents", "Joining and reporting", "New agents, and when one that's gone quiet or slow counts as a problem."),
     ("port", "agents", "Agent port", "How agents reach Rollcall: plain HTTP, Rollcall's own HTTPS (Manage, Agents), or your own certificate here."),
@@ -69,6 +70,11 @@ _SPEC: dict[str, tuple] = {
     "persistent_notification": ("phone", "bool", None),
     "notify_recovery": ("phone", "bool", None),
     "notification_url": ("phone", "str", 500),
+    "voice_targets": ("voice", "strs", None),
+    "voice_tts": ("voice", "str", 200),
+    "voice_from": ("voice", "str", 5),
+    "voice_to": ("voice", "str", 5),
+    "voice_recovery": ("voice", "bool", None),
     "email_send": ("email", "choice", ("off", "smtp", "microsoft365")),
     "email_to": ("email", "strs", None),
     "email_from": ("email", "str", 200),
@@ -187,6 +193,11 @@ LABELS: dict[str, tuple[str, str]] = {
     "email_warnings": ("Amber warnings and events", "As they happen: late backups, log and security events, threats Defender removed. Untick to get them in the daily summary instead."),
     "email_digest": ("Daily summary", "Once a day: everything that's amber or red, plus warnings and events not already emailed."),
     "email_digest_time": ("Daily summary at", "HH:MM in Home Assistant's time zone, e.g. 08:00."),
+    "voice_targets": ("Speakers", "What to announce on: an Alexa (notify.alexa_media_kitchen, from the Alexa Media Player integration), a media player (media_player.lounge_speaker, spoken with the text-to-speech below) or a Home Assistant Voice device (assist_satellite.office). Only devices with \"Announce on speakers\" ticked are announced, and only when they go down or a check goes red."),
+    "voice_tts": ("Text-to-speech for media players", "The text-to-speech entity media players speak with, e.g. tts.google_translate_en_com or tts.piper. Not needed for Alexa or Home Assistant Voice."),
+    "voice_from": ("Announce from", "HH:MM: no announcements before this (phone and email alerts carry on). Blank, with \"until\" blank, is any time."),
+    "voice_to": ("Announce until", "HH:MM: no announcements after this, e.g. 22:00. A window past midnight works too (22:00 to 07:00)."),
+    "voice_recovery": ("Announce when things come back", "Also say when a device or check that was announced as down is working again."),
     "email_about_devices": ("Devices not responding", "A device that stops replying, and when it's back."),
     "email_about_services": ("Service checks", "Ports, websites, certificates, SIP and Home Assistant sensors."),
     "email_about_network": ("SNMP and syslog", "Firewalls, VPNs, switches, iDRACs and syslog alerts."),
@@ -370,6 +381,8 @@ def clean(changes: dict) -> tuple[dict, dict]:
                 if not isinstance(v, str) or len(v) > extra or not v.isprintable():
                     raise ValueError(f"Must be up to {extra} ordinary characters")
                 v = v.strip()
+                if key in ("voice_from", "voice_to") and v and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", v):
+                    raise ValueError(f"{key}: a time like 07:00")
                 if key == "email_digest_time" and v and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", v):
                     raise ValueError("Must be a time like 08:00, or blank for none")
                 if key == "email_from" and v and not EMAIL_RE.match(v):

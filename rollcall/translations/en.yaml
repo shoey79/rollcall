@@ -32,6 +32,21 @@ configuration:
   notify_recovery:
     name: Notify when things come back
     description: Also send a notification when something that was down is working again.
+  voice_targets:
+    name: "Speakers"
+    description: "What to announce on: an Alexa (notify.alexa_media_kitchen, from the Alexa Media Player integration), a media player (media_player.lounge_speaker, spoken with the text-to-speech below) or a Home Assistant Voice device (assist_satellite.office). Only devices with \"Announce on speakers\" ticked are announced, and only when they go down or a check goes red."
+  voice_tts:
+    name: "Text-to-speech for media players"
+    description: "The text-to-speech entity media players speak with, e.g. tts.google_translate_en_com or tts.piper. Not needed for Alexa or Home Assistant Voice."
+  voice_from:
+    name: "Announce from"
+    description: "HH:MM: no announcements before this (phone and email alerts carry on). Blank, with \"until\" blank, is any time."
+  voice_to:
+    name: "Announce until"
+    description: "HH:MM: no announcements after this, e.g. 22:00. A window past midnight works too (22:00 to 07:00)."
+  voice_recovery:
+    name: "Announce when things come back"
+    description: "Also say when a device or check that was announced as down is working again."
   email_send:
     name: "Send email with"
     description: "\"smtp\": any mail server, such as an internal relay (e.g. an Exchange receive connector that allows Home Assistant's address) or one that needs a user name and password. \"microsoft365\": Microsoft 365 through Microsoft Graph, with an app registration. \"off\": no email."

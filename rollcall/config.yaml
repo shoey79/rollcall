@@ -38,6 +38,11 @@ options:
   notify_services: []
   persistent_notification: true
   notify_recovery: true
+  voice_targets: []
+  voice_tts: ""
+  voice_from: "07:00"
+  voice_to: "22:00"
+  voice_recovery: false
   log_level: info
   maintenance_minutes: 30
   notification_url: ""
@@ -159,6 +164,12 @@ schema:
     - str
   persistent_notification: bool
   notify_recovery: bool
+  voice_targets:
+    - str?
+  voice_tts: str?
+  voice_from: str?
+  voice_to: str?
+  voice_recovery: bool?
   log_level: list(debug|info|warning|error)
   maintenance_minutes: int(1,1440)
   notification_url: str?

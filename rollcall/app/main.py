@@ -72,6 +72,7 @@ import oslife
 import privfile
 import wordpress as wplib
 import action1 as a1lib
+import voice as voicelib
 import backupwin as bwlib
 import thirdparty as tplib
 import plex as pxlib
@@ -217,6 +218,11 @@ DEFAULTS = {
     "notify_services": [],
     "persistent_notification": True,
     "notify_recovery": True,
+    "voice_targets": [],
+    "voice_tts": "",
+    "voice_from": "07:00",
+    "voice_to": "22:00",
+    "voice_recovery": False,
     "log_level": "info",
     "ingress_only": True,
     "maintenance_minutes": 30,
@@ -892,6 +898,8 @@ def validate_entry(raw: dict) -> dict:
         entry["no_alerts"] = True
     elif raw.get("critical"):
         entry["critical"] = True  # its "down" alerts get through a silenced phone
+    if raw.get("voice") and not raw.get("no_alerts"):
+        entry["voice"] = True  # its alerts are announced on speakers
     if "syslog_alert" in raw:
         try:
             lvl = int(raw.get("syslog_alert"))
@@ -1905,6 +1913,7 @@ class Host:
     startup_end: float | None = None   # when the current start-up allowance ends (None: not starting up)
     no_alerts: bool = False            # show its status, never notify
     critical: bool = False             # its problem alerts are critical notifications on phones
+    voice: bool = False                # its alerts are announced on speakers (Settings, Voice announcements)
     off_schedule: bool = False         # outside its monitoring schedule right now
     reachable: bool | None = None      # answered its last ping (shown while off schedule)
     check_by: str = "auto"             # how to tell it's up: "auto" (ping, or a recent agent report), "ping" or "agent"
@@ -2052,6 +2061,8 @@ class Monitor:
         except (OSError, ValueError):
             pass
         self._a1m: tuple | None = None   # (what it was worked out from, {host key: endpoint})
+        self.voice_q: list[str] = []         # announcements gathered (voice_alert)
+        self._voice_task: asyncio.Task | None = None
         self.bw: dict = bwlib.new_store()  # backup windows from Veeam servers' agents (backupwin.py)
         try:
             d = json.loads(BW_PATH.read_text())
@@ -2248,6 +2259,7 @@ class Monitor:
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
+        h.voice = bool(entry.get("voice")) and not h.no_alerts
         h.snmp_community = entry.get("snmp_community") or None
         h.check_by = entry.get("check_by") if entry.get("check_by") in ("ping", "agent") else "auto"
         h.icon = str(entry.get("icon") or "") if ICON_REF.match(str(entry.get("icon") or "")) else ""
@@ -2326,6 +2338,7 @@ class Monitor:
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
+        h.voice = bool(entry.get("voice")) and not h.no_alerts
         if entry.get("snmp_community"):  # blank keeps the one already set
             h.snmp_community = entry["snmp_community"]
         if "ilo_user" in entry:
@@ -3974,6 +3987,43 @@ class Monitor:
                     data.update(ttl=0, priority="high", channel="alarm_stream")
                 payload["data"] = data
             await self.ha.service("notify", svc, payload)
+        self.voice_alert(title, tag, level)
+
+    # -- Voice announcements (voice.py) ------------------------------------
+    def voice_alert(self, title: str, tag: str | None, level: str) -> None:
+        """An alert to say on the speakers, if its device is one chosen for them, it's a problem (or a recovery, if
+        chosen) and it's within the hours set. Gathered for a few seconds, so several at once are one announcement."""
+        if not self.opts.get("voice_targets") or not tag or not tag.startswith("ping_monitor_"):
+            return
+        h = self.hosts.get(tag[len("ping_monitor_"):].split("__")[0])
+        if not h or not h.voice or h.no_alerts:
+            return
+        ok = level == "ok" or title.startswith(("🟢", "✅"))
+        if (ok and not self.opts.get("voice_recovery")) or (not ok and level != "red") or not voicelib.allowed(self.opts):
+            return
+        self.voice_q.append(voicelib.spoken(title, ok))
+        if not self._voice_task or self._voice_task.done():
+            self._voice_task = asyncio.create_task(self._voice_later())
+
+    async def _voice_later(self) -> None:
+        await asyncio.sleep(voicelib.GATHER)
+        items, self.voice_q = self.voice_q, []
+        text = voicelib.sentence(items)
+        if text:
+            await self.announce(text)
+
+    async def announce(self, text: str, targets: list | None = None) -> dict:
+        """Say something on each speaker: {target: None if it went, else why not}."""
+        out = {}
+        for t in targets if targets is not None else self.opts.get("voice_targets") or []:
+            call = voicelib.call_for(t, text, str(self.opts.get("voice_tts") or "").strip())
+            if not call:
+                out[t] = "a media player needs the text-to-speech entity set" if str(t).startswith("media_player.") else "not a speaker Rollcall knows"
+                continue
+            out[t] = await self.ha.run_service(*call)
+            if out[t]:
+                log.warning("Couldn't announce on %s: %s", t, out[t])
+        return out
 
     # -- Agents ------------------------------------------------------------
     LEVEL_STATUS = {agentlib.OK: GREEN, agentlib.WARN: AMBER, agentlib.CRIT: RED}
@@ -7102,7 +7152,7 @@ class Monitor:
                 "off_schedule": h.off_schedule,
                 "schedule": "whenever it's on" if h.expect_off else describe_schedule(h.schedule),
                 "alerts": not h.no_alerts,
-                "critical": h.critical,
+                "critical": h.critical, "voice_announce": h.voice,
                 "upstream_device": self.hosts[h.parent].name if h.parent in self.hosts else None,
                 "unreachable": h.unreachable,
                 "services": {s.label: s.status for s in h.services + h.agent_checks},
@@ -7184,7 +7234,7 @@ class Monitor:
                 "maint_until": h.maint_until, "maint_seen_down": h.maint_seen_down,
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
                 ("Checked whenever it's on" if h.expect_off else None),
-                "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "critical": h.critical,
+                "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "critical": h.critical, "voice": h.voice,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "starting_up": bool(h.schedule and not h.off_schedule and h.status == MAINT and not h.maint_until)
                 or bool(startup_until(h, time.time()) and h.status in (GREEN, DEGRADED)),
@@ -7556,7 +7606,15 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         for d in services if isinstance(services, list) else []:
             if isinstance(d, dict) and d.get("domain") == "notify":
                 notify = sorted(s for s in (d.get("services") or {}) if s not in ("send_message", "persistent_notification"))
+        # Speakers and voices for Voice announcements: Alexa (Alexa Media Player's notify services), media players,
+        # Home Assistant Voice devices, and the text-to-speech engines
+        states = await monitor.ha.get_json("/states")
+        ents = [str(x.get("entity_id") or "") for x in states if isinstance(x, dict)] if isinstance(states, list) else []
+        speakers = [f"notify.{n}" for n in notify if n.startswith("alexa_media") and n != "alexa_media"] + sorted(
+            e for e in ents if e.startswith(("media_player.", "assist_satellite.")))
+        tts = sorted(e for e in ents if e.startswith("tts."))
         return web.json_response({
+            "speakers": speakers[:200], "tts": tts[:50], "voice_devices": sum(1 for h in monitor.hosts.values() if h.voice),
             "groups": [{"key": k, "label": v} for k, v in settingslib.GROUPS],
             "sections": settingslib.sections(),
             "fields": settingslib.fields(),
@@ -7609,6 +7667,28 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": "nothing to dismiss"}, status=400)
         user = await access.who(req)
         return web.json_response({"ok": True, "n": monitor.dismiss_acks(items, bool(body.get("undo")), user.get("display"))})
+
+    async def voice_test(req):
+        """Say a test announcement on the speakers in the dialog (saved or not), whatever the time."""
+        try:
+            body = await req.json()
+        except (json.JSONDecodeError, ValueError):
+            body = {}
+        vals = body.get("values") if isinstance(body, dict) and isinstance(body.get("values"), dict) else {}
+        vals = {k: v for k, v in vals.items() if k in ("voice_targets", "voice_tts")}
+        cleaned, errors = settingslib.clean(vals)
+        if errors:
+            return web.json_response({"error": "Fix these first: " + "; ".join(f"{k}: {v}" for k, v in errors.items())}, status=400)
+        targets = cleaned.get("voice_targets", monitor.opts.get("voice_targets")) or []
+        if not targets:
+            return web.json_response({"error": "Add a speaker first."}, status=400)
+        old = monitor.opts.get("voice_tts")
+        monitor.opts["voice_tts"] = cleaned.get("voice_tts", old)
+        try:
+            res = await monitor.announce("Rollcall: this is a test announcement. Alerts for the devices you choose will sound like this.", targets)
+        finally:
+            monitor.opts["voice_tts"] = old
+        return web.json_response({"results": res})
 
     async def email_test(req):
         """Send a test email with the settings in the dialog (saved or not), so they can be tried first."""
@@ -9548,6 +9628,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/agents/servers", editor_only(agents_servers))
     app.router.add_post("/api/agents/networks", editor_only(agents_networks))
     app.router.add_post("/api/email/test", editor_only(email_test))
+    app.router.add_post("/api/voice/test", editor_only(voice_test))
     app.router.add_post("/api/lookup", editor_only(name_lookup))
     app.router.add_get("/api/log", editor_only(addon_log))
     app.router.add_get("/api/database", editor_only(database_info))
