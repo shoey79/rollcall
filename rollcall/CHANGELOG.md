@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.114.0 - 2026-12-05
 
 - **Voice announcements.** An Alexa set up as a notification read the whole thing out, emoji, IP address and all, which is a lot to take in while making a cup of tea. **Settings → Alerts → Voice announcements** now says a short sentence instead: *"Rollcall: SRV01 is down."*
   - On an Alexa (Alexa Media Player, as an announcement), any media player through text-to-speech, or a Home Assistant Voice device. Rollcall suggests the speakers Home Assistant has, and **Announce a test** tries them.
