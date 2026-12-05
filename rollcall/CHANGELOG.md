@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fix:** 1.113.1's "a repository low on space isn't a failed backup" covered jobs on the Veeam server but not a Veeam Agent backup reported by the computer it backs up, which gives its reason in a different place, so that one kept warning. It's covered now.
+
 ## 1.113.1 - 2026-12-05
 
 - **Veeam: a full-ish repository isn't a failed backup.** Once a backup repository drops below Veeam's free-space threshold, every job writing to it finishes "with warnings", and Rollcall dutifully went amber about each one every night, as though the backups hadn't happened. When the run's only warning is *Backup repository is getting low on free disk space*, the job now shows as Warning with a note and doesn't alert. Any other warning still does, and a repository that actually runs out fails the job, which is red as ever.
