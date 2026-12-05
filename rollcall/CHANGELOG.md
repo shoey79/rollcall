@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.113.2 - 2026-12-05
 
 - **Fix:** 1.113.1's "a repository low on space isn't a failed backup" covered jobs on the Veeam server but not a Veeam Agent backup reported by the computer it backs up, which gives its reason in a different place, so that one kept warning. It's covered now.
 
