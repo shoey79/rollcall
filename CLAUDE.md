@@ -49,5 +49,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Agent service (Windows agent 1.0.72, built 6 Dec): connection kept open (WebSocket, or posts), Restarting hold,
-  faster gone, Check now runs the agent. Also privfile.py works on Windows again (the Windows tests' add-on).
+(none)

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.115.0 - 2026-12-06
 
 - **Agent service (Windows, agent 1.0.72).** Rollcall used to find out a server had gone the way you find out a friend has moved house: by noticing they haven't been in touch for a while. Now each Windows agent can also run a small service that keeps a connection open to Rollcall, so it hears straight away.
   - **Gone, faster:** a device whose service drops off without a word (and no report since) is amber after about 90 seconds and down after 6 minutes, even if it doesn't answer ping, instead of the 10 to 15 minutes the agent's reports alone take.
