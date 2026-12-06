@@ -28,6 +28,11 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
+- Backup job overdue after an acknowledgement (6 Dec): a job whose last run's warning was acknowledged, and which then
+  hasn't run for days, alerts "no successful run for N h" (agents.py backup_job_state checks overdue before the ack),
+  but the row still shows Acknowledged / Undo, so the new state can't be acknowledged. Fix: the overdue state gets its
+  own Acknowledge (until a new run arrives), and the row shows which state is acknowledged.
+
 ## Requested features (not started)
 
 - WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
