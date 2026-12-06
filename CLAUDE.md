@@ -34,7 +34,10 @@ Remove each line once it's released.
   own Acknowledge (until a new run arrives), and the row shows which state is acknowledged. The owner's case is a
   Veeam Agent job on a laptop that's rarely connected and only run by hand: also add a per-job "Runs by hand" choice
   on the row (no overdue alert; failed or warning runs still alert). The agent reads Veeam Agent jobs from its event
-  log only, so it can't see the job's schedule; detecting manual jobs automatically would need a real install.
+  log only, so it can't see the job's schedule. Better: the Veeam server's agent already reads each agent policy
+  (Get-VeeamPolicyScript); add whether it has a schedule (Get-VBRComputerBackupJob, property name to confirm with
+  the owner's output), skip the overdue check for an unscheduled policy's computers, and match a computer's own
+  Veeam Agent job ("<policy> - <computer>") to that policy across devices to do the same there.
 
 ## Requested features (not started)
 
