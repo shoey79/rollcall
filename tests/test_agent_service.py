@@ -49,6 +49,23 @@ def test_states_and_verdicts():
     assert L.verdict({**lost, "lost_at": now - L.LOST_DOWN - 1}, now, now - 10) == (None, None)
 
 
+def test_what_the_service_listens_for():
+    w = L.watch([4740, 4720, 4625, "x"], ["Kernel-Power:41", "6008", "disk:7", "nonsense"],
+                [{"log": "Microsoft-Windows-AppLocker/EXE and DLL", "alert": [8004, 8007]}, {"log": "Other", "alert": []},
+                 {"log": "security", "alert": [1]}], 20)
+    logs = {x["log"]: x for x in w["logs"]}
+    assert logs["Security"]["ids"] == [4740, 4720]                     # failed logons are counted, not one each
+    assert logs["System"] == {"log": "System", "ids": [41, 6008, 7], "critical": True}
+    assert logs["Application"] == {"log": "Application", "ids": [], "critical": True}
+    assert logs[L.DEFENDER_LOG]["ids"] == [1116, 1117]
+    assert logs["Microsoft-Windows-AppLocker/EXE and DLL"]["ids"] == [8004, 8007] and "Other" not in logs
+    assert len(w["logs"]) == 5 and w["logons"] == 20                    # "security" again: not twice
+    assert L.watch([], [], [], 0)["logons"] == 0 and "Security" not in {x["log"] for x in L.watch([], [], [], 0)["logs"]}
+    got = L.clean_status({"watching": 6, "last_run": {"why": "Security event 4740", "ago_s": 42}})
+    assert got == {"watching": 6, "last_run": {"why": "Security event 4740", "ago_s": 42}}
+    assert "last_run" not in L.clean_status({"last_run": {"why": 5}})
+
+
 def test_status_is_cleaned():
     got = L.clean_status({"type": "status", "cpu": 250, "mem": -3, "up_s": 3600.7, "service": "1.0.0" * 9, "agent": 5,
                           "evil": "x" * 9999, "cpu_extra": True})
@@ -93,9 +110,11 @@ def test_setting_reaches_the_agent(tmp_path):
         assert reply["service"] == {"on": False}                                 # off unless chosen
         hkey = _host(addon)["key"]
         st, raw = call(addon.ui + f"/api/hosts/{hkey}/agent/service", {"mode": "on"}, UI)
-        assert st == 200 and json.loads(raw)["service"] == {"on": True}, raw
+        assert st == 200 and json.loads(raw)["service"]["on"] is True, raw
         st, raw = call(addon.agent_url + "/agent/report", {**base, "agent_version": "1.0.72", "checks": {}}, auth)
-        assert json.loads(raw)["service"] == {"on": True}
+        got = json.loads(raw)["service"]
+        assert got["on"] is True and got["watch"]["logons"] == 20, got           # and what to listen for
+        assert {"log": "Security", "ids": [4740, 4720, 4726, 4728, 4732, 4756, 1102, 4719]} in got["watch"]["logs"]
         det = json.loads(call(addon.ui + f"/api/hosts/{hkey}/details", None, UI)[1])
         assert det["settings"]["service"]["mode"] == "on" and det["settings"]["service"]["default"] == "off"
         assert call(addon.ui + f"/api/hosts/{hkey}/agent/service", {"mode": "sometimes"}, UI)[0] == 400
@@ -104,7 +123,7 @@ def test_setting_reaches_the_agent(tmp_path):
         st, body = call(addon.ui + "/api/settings", {"values": {"agent_service": "servers"}}, UI)
         assert st == 200, body
         st, raw = call(addon.agent_url + "/agent/report", {**base, "agent_version": "1.0.72", "checks": {}}, auth)
-        assert json.loads(raw)["service"] == {"on": True}
+        assert json.loads(raw)["service"]["on"] is True
         # A stranger can't connect
         assert call(addon.agent_url + "/agent/live", {"type": "status"}, {"Authorization": "Bearer " + "0" * 64})[0] == 401
     finally:
@@ -218,7 +237,8 @@ def test_the_service_code_under_mono(tmp_path):
     (tmp_path / "RollcallService.cs").write_text(service_source())
     exe = tmp_path / "svc" / "RollcallService.exe"
     b = subprocess.run(["mcs", "-langversion:5", "-target:exe", "-r:System.ServiceProcess.dll", "-r:System.Web.Extensions.dll",
-                        "-r:System.Core.dll", "-out:" + str(exe), str(tmp_path / "RollcallService.cs")], capture_output=True, text=True)
+                        "-r:System.Core.dll", "-r:Microsoft.CSharp.dll", "-out:" + str(exe), str(tmp_path / "RollcallService.cs"),
+                        str(ROOT / "tests" / "stubs" / "EventingStub.cs")], capture_output=True, text=True)
     assert b.returncode == 0, b.stdout + b.stderr
     addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
     proc = None
@@ -226,12 +246,14 @@ def test_the_service_code_under_mono(tmp_path):
         hkey = _host(addon)["key"]
         (tmp_path / "svc" / "service.json").write_text(json.dumps({"token": tok, "servers": ["http://127.0.0.1:9", addon.agent_url],
                                                                     "pin": "", "pin_port": 0, "ignore_cert": False,
-                                                                    "task": "Rollcall Agent", "agent": "1.0.72"}))
+                                                                    "task": "Rollcall Agent", "agent": "1.0.73",
+                                                                    "watch": {"logs": [{"log": "Security", "ids": [4740]}], "logons": 5}}))
         proc = subprocess.Popen(["mono", str(exe), "--console", str(tmp_path / "svc")], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        assert _wait(lambda: ((_host(addon)["agent"].get("live") or {}).get("state") == "live"), 40), \
+        assert _wait(lambda: ((_host(addon)["agent"].get("live") or {}).get("status") or {}).get("service"), 40), \
             (tmp_path / "svc" / "service.log").read_text() if (tmp_path / "svc" / "service.log").exists() else "no log"
-        assert _host(addon)["agent"]["live"]["status"].get("service") == "1.0.0"
+        assert _host(addon)["agent"]["live"]["status"].get("service") == "1.1.0"
+        assert _host(addon)["agent"]["live"]["status"].get("watching") == 0    # no event logs under Mono
         assert json.loads(call(addon.ui + f"/api/check/{hkey}", {}, UI)[1]).get("agent") == "asked"
         log = tmp_path / "svc" / "service.log"
         assert _wait(lambda: "Couldn't start the task 'Rollcall Agent'" in log.read_text(), 10), log.read_text()
@@ -241,6 +263,7 @@ def test_the_service_code_under_mono(tmp_path):
         assert _host(addon)["agent"]["live"]["state"] == "restarting"
         text = log.read_text()
         assert "Connected to " + addon.agent_url in text and "Couldn't keep a connection to http://127.0.0.1:9" in text
+        assert "Couldn't watch the Security log" in text
         assert "Windows is shutting down or restarting: told Rollcall" in text and tok not in text
     finally:
         if proc and proc.poll() is None:
@@ -302,11 +325,11 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         addon.api(f"/api/hosts/{hkey}/agent/service", {"mode": "on"}, "POST")
         run()
         log = agent.log()
-        assert "Built the agent service 1.0.0" in log and "Installed the agent service" in log, log[-3000:]
+        assert "Built the agent service 1.1.0" in log and "Installed the agent service" in log, log[-3000:]
         assert svc_state() == "running", (svc_state(), log[-2000:])
-        assert _wait(lambda: (next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"].get("live") or {}).get("state") == "live", 60), service_log()
+        assert _wait(lambda: ((next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"].get("live") or {}).get("status") or {}).get("service"), 60), service_log()
         live = next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"]["live"]
-        assert live["via"] == "ws" and live["status"].get("service") == "1.0.0" and "up_s" in live["status"] and "mem" in live["status"], live
+        assert live["via"] == "ws" and live["status"].get("service") == "1.1.0" and "up_s" in live["status"] and "mem" in live["status"], live
         assert "service.json" in [p.name for p in agent.data.iterdir()]
 
         # Check now: the service starts the agent's task, and a new report arrives
@@ -316,7 +339,34 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         assert "Rollcall asked for the checks now: started the task 'Rollcall Agent'" in service_log()
         # The report says how the service is doing
         det = addon.api(f"/api/hosts/{hkey}/details")
-        assert det["report"]["service"] == {"on": True, "running": True, "version": "1.0.0", "error": ""}, det["report"].get("service")
+        assert det["report"]["service"] == {"on": True, "running": True, "version": "1.1.0", "error": ""}, det["report"].get("service")
+
+        # Live event watching: a watched System event, and failed logons past the threshold (3 here), each start the
+        # agent's run straight away (once the minute since the last one is up)
+        st, body = call(addon.ui + "/api/settings", {"values": {"agent_event_watch": ["Kernel-Power:41", "RollcallTest:999"],
+                                                                "agent_failed_logons": 3}}, UI)
+        assert st == 200, body
+        run()   # the reply carries the new list; the agent writes it for the service
+        assert _wait(lambda: "(and 3 failed logons in 5 minutes)" in service_log(), 60), service_log()   # the new list, picked up
+        assert "Watching for what Rollcall alerts on in: Security, System, Application" in service_log()
+        before = addon.agent()["last_report"]
+        r = subprocess.run(["eventcreate.exe", "/L", "SYSTEM", "/T", "ERROR", "/SO", "RollcallTest", "/ID", "999",
+                            "/D", "A made-up event for Rollcall's tests"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert _wait(lambda: "System event 999: started the task 'Rollcall Agent'" in service_log(), 120), service_log()
+        assert _wait(lambda: (addon.agent()["last_report"] or 0) > before, 180), agent.log()[-2000:]
+        live = next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"]["live"]
+        assert live["status"]["watching"] >= 3, live
+        assert _wait(lambda: ((next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"]["live"]["status"]
+                               .get("last_run") or {}).get("why")) == "System event 999", 60)
+        # Failed logons: Windows records them once auditing them is on
+        subprocess.run(["auditpol.exe", "/set", "/subcategory:{0CCE9215-69AE-11D9-BED3-505054503030}", "/failure:enable"], capture_output=True)
+        import ctypes
+        from ctypes import wintypes
+        for _ in range(3):
+            h = wintypes.HANDLE()
+            ctypes.windll.advapi32.LogonUserW("rollcall-nobody", ".", "not-the-password", 2, 0, ctypes.byref(h))
+        assert _wait(lambda: "3 failed logons in 5 minutes: started the task 'Rollcall Agent'" in service_log(), 150), service_log()
 
         # Stopped: it says goodbye; the next run starts it again
         subprocess.run(["sc.exe", "stop", "RollcallAgent"], capture_output=True)

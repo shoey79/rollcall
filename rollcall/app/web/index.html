@@ -6045,6 +6045,10 @@ function serviceSection(cf, rep, ver) {
     inner += `<div class="kv"><div><span>Connection</span>${conn}</div>`;
     if (st === "live" && (sx.up_s != null || sx.cpu != null || sx.mem != null))
       inner += `<div><span>Right now</span>${[sx.cpu != null ? `CPU ${sx.cpu}%` : "", sx.mem != null ? `memory ${sx.mem}%` : "", sx.up_s != null ? `up ${up(sx.up_s)}` : ""].filter(Boolean).join(" · ")} <small class="muted">every 30 seconds</small></div>`;
+    if (st === "live" && sx.watching != null)
+      inner += `<div><span>Event logs</span>${sx.watching ? `Listening for what Rollcall alerts on <small class="muted">starts the agent's run as soon as one is written</small>` : `<span class="muted">Not listening (needs agent 1.0.73 or later, or none of the logs are here)</span>`}</div>`;
+    if (st === "live" && sx.last_run && sx.last_run.why)
+      inner += `<div><span>Last early run</span>${esc(sx.last_run.why)} <small class="muted">${sx.last_run.ago_s != null ? esc(ago(Date.now() / 1000 - sx.last_run.ago_s, Date.now() / 1000)) : ""}</small></div>`;
     if (rep && rep.error) inner += `<div><span>Last run</span><b class="old">${esc(rep.error)}</b></div>`;
     if (sx.service || (rep && rep.version)) inner += `<div><span>Version</span>${esc(sx.service || rep.version)}</div>`;
     inner += `</div>`;
@@ -6053,7 +6057,7 @@ function serviceSection(cf, rep, ver) {
       <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all Windows devices", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
       <option value="on"${cf.mode === "on" ? " selected" : ""}>On</option><option value="off"${cf.mode === "off" ? " selected" : ""}>Off</option></select></label>
       <button type="button" class="mini" data-svcsave>Save</button></div>`;
-  return sect("Agent service", inner + `<p class="hint">A small Windows service the agent builds from code inside itself and installs, beside its scheduled task. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a restart Windows announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. The only thing it accepts from Rollcall is that request. The checks still run every 5 minutes, as before.</p>`);
+  return sect("Agent service", inner + `<p class="hint">A small Windows service the agent builds from code inside itself and installs, beside its scheduled task. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a restart Windows announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also listens to the event logs for what Rollcall alerts on (security events, failed logons past the threshold, watched System events, Defender finding something, and chosen logs' alerting IDs) and starts the agent's run the moment one is written, so the alert comes within a minute or so. The only thing it accepts from Rollcall is the request to run the checks. The checks still run every 5 minutes, as before.</p>`);
 }
 document.getElementById("detBody").addEventListener("click", async e => {
   const sv = e.target.closest("[data-svcsave]");

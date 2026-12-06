@@ -184,7 +184,7 @@ configuration:
     description: How many reports in a row the CPU must be that busy. Agents report every 5 minutes, and each reading is a moment, so one spike doesn't count.
   agent_failed_logons:
     name: Failed logons that count as an attack
-    description: This many failed logons in one agent report turns the Security check red.
+    description: This many failed logons in one agent report turns the Security check red. With the agent service on, this many in 5 minutes also starts the agent's run straight away.
   agent_laps_overdue_days:
     name: LAPS overdue (days)
     description: The LAPS check goes red once a password rotation is this many days overdue.

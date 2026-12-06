@@ -7,6 +7,10 @@ still does all the checks, every 5 minutes, as before. The service only keeps a 
 - a small status every 30 seconds: how long Windows has been up, CPU and memory;
 - a goodbye when it stops: Windows shutting down or restarting, going to sleep, or the service being stopped.
 
+It also watches the event logs for what Rollcall alerts on (agent 1.0.73 on; watch() below says what): when one of
+those events is written, it starts the agent's run straight away, so the alert comes within a minute or so instead of
+at the next 5-minute run. The agent still reads and judges the events, as it always has.
+
 From that, Rollcall knows within about a minute when a computer has gone (even one that doesn't answer ping), and a
 restart it was told about is "Restarting", not down, for up to RESTART_HOLD. The connection works both ways, but
 only for one thing Rollcall can ask: "run your checks now" (Check now). Nothing else is ever sent to it.
@@ -29,6 +33,9 @@ RUN_GAP = 60              # Check now asks the service to run the checks at most
 MAX_MSG = 16 * 1024       # the biggest message a service sends is a few hundred bytes
 
 BYE_REASONS = {"shutdown", "sleep", "stopped"}
+DEFENDER_LOG = "Microsoft-Windows-Windows Defender/Operational"
+DEFENDER_IDS = [1116, 1117]   # malware found; action taken
+MAX_IDS = 60                  # a log's event IDs the service listens for
 if os.environ.get("PM_LIVE_TIMES"):  # for testing: hold,amber,down in seconds
     RESTART_HOLD, LOST_AMBER, LOST_DOWN = (int(x) for x in os.environ["PM_LIVE_TIMES"].split(","))
 
@@ -53,6 +60,12 @@ def clean_status(msg: dict) -> dict:
         v = msg.get(k)
         if isinstance(v, str) and v:
             out[k] = v[:20]
+    w = _num(msg.get("watching"), 0, 1000)
+    if w is not None:
+        out["watching"] = int(w)
+    nudge = clean_nudge(msg)
+    if nudge:
+        out["last_run"] = nudge
     return out
 
 
@@ -107,6 +120,42 @@ def verdict(rec: dict | None, now: float, agent_seen: float | None) -> tuple[str
         if gone >= LOST_AMBER:
             return "amber", since
     return None, None
+
+
+def _ids(values) -> list[int]:
+    out: list[int] = []
+    for v in values or []:
+        s = str(v).strip().rpartition(":")[2].strip()  # "Kernel-Power:41": the ID (the agent checks the source)
+        if s.isdigit() and 0 < int(s) < 65536 and int(s) not in out:
+            out.append(int(s))
+    return out[:MAX_IDS]
+
+
+def watch(security_ids, event_watch, chosen: list[dict], failed_logons: int) -> dict:
+    """What the agent service listens for, from what Rollcall alerts on: the Security log's alerting IDs, failed
+    logons (counted: a run once there are as many in 5 minutes as the threshold), Critical events and watched IDs in
+    the System log, Critical ones in Application, Defender finding something, and chosen logs' alerting IDs."""
+    logs = []
+    sec = [i for i in _ids(security_ids) if i != 4625]
+    if sec:
+        logs.append({"log": "Security", "ids": sec})
+    logs.append({"log": "System", "ids": _ids(event_watch), "critical": True})
+    logs.append({"log": "Application", "ids": [], "critical": True})
+    logs.append({"log": DEFENDER_LOG, "ids": list(DEFENDER_IDS)})
+    for c in chosen or []:
+        ids = _ids(c.get("alert"))
+        if ids and c.get("log") and not any(x["log"].lower() == str(c["log"]).lower() for x in logs):
+            logs.append({"log": str(c["log"])[:200], "ids": ids})
+    return {"logs": logs, "logons": max(0, int(failed_logons or 0))}
+
+
+def clean_nudge(msg: dict) -> dict | None:
+    """The status's note of the last time the service started the agent's run early, and why."""
+    n = msg.get("last_run")
+    if not isinstance(n, dict) or not isinstance(n.get("why"), str):
+        return None
+    ago = _num(n.get("ago_s"), 0, 30 * 86400)
+    return {"why": n["why"][:120], "ago_s": int(ago) if ago is not None else None}
 
 
 def view(rec: dict | None, now: float) -> dict | None:

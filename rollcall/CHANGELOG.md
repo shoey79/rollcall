@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The agent service now listens to the event logs (Windows agent 1.0.73).** A lockout, someone added to Domain Admins or the Security log being cleared used to wait politely for the next 5-minute run before anyone heard about it. Now the service hears it as it's written and starts the agent's run there and then, so the alert arrives within a minute or so.
+  - It listens for what Rollcall already alerts on: the Security log's alerting IDs, failed logons (once there are as many in 5 minutes as your threshold, not one run per mistyped password), Critical and watched System events, Critical Application events, Defender finding something, and the alerting IDs of other event logs you've chosen. Change those settings and the service follows at the next report.
+  - The agent still reads and reports the events as it always has; the service just says "now". Early runs are at most one a minute, and 12 an hour, so a chatty log can't keep the agent permanently busy.
+  - The device's **Agent service** section shows whether it's listening, and the last run it started early and why.
+
 ## 1.115.0 - 2026-12-06
 
 - **Agent service (Windows, agent 1.0.72).** Rollcall used to find out a server had gone the way you find out a friend has moved house: by noticing they haven't been in touch for a while. Now each Windows agent can also run a small service that keeps a connection open to Rollcall, so it hears straight away.

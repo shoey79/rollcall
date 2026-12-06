@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.72'
+$AgentVersion = '1.0.73'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -4314,22 +4314,27 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # stopped, rebuilt when this script brings a new version, removed when it's turned off. The service keeps a
 # connection open to Rollcall, so Rollcall knows within a minute or two when this computer has gone, and that a
 # restart Windows announced is a restart. The only thing it accepts from Rollcall is "run the checks now", which
-# starts this agent's own scheduled task. The checks themselves stay here, in this script.
+# starts this agent's own scheduled task. It also listens to the event logs for what Rollcall alerts on (1.0.73),
+# and starts that task straight away when one of those events is written, so the alert comes within a minute or so.
+# The checks, and the reading of the events, stay here, in this script.
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.0.0'
+$ServiceVersion = '1.1.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
 // with the C# compiler that comes with Windows, and installs it when it's turned on in Rollcall. It keeps a
 // connection open to Rollcall and sends a small status every 30 seconds, and a goodbye when Windows shuts down or
-// restarts, goes to sleep, or the service is stopped. The only thing it accepts from Rollcall is "run the checks
-// now", which starts the agent's own scheduled task. It reads its settings (Rollcall's addresses and this agent's
+// restarts, goes to sleep, or the service is stopped. It also listens to the event logs for what Rollcall alerts on
+// (the list comes from Rollcall, in service.json) and, when one of those events is written, starts the agent's own
+// scheduled task straight away, which reads and reports it as usual. The only thing it accepts from Rollcall is "run
+// the checks now", which starts that task too. It reads its settings (Rollcall's addresses and this agent's
 // token) from service.json beside it, which the agent writes; the folder is open to SYSTEM and Administrators only.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
 using System.IO;
 using System.Net;
 using System.Net.Security;
@@ -4345,8 +4350,18 @@ using System.Web.Script.Serialization;
 
 namespace Rollcall
 {
+    class WatchLog
+    {
+        public string Log = "";
+        public List<int> Ids = new List<int>();
+        public bool Critical;
+    }
+
     class LiveConfig
     {
+        public List<WatchLog> Watch = new List<WatchLog>();
+        public int Logons;
+        public string WatchKey = "";
         public string Token = "";
         public List<string> Servers = new List<string>();
         public string Pin = "";
@@ -4360,7 +4375,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -4375,6 +4390,15 @@ namespace Rollcall
         Thread worker;
         DateTime lastRun = DateTime.MinValue;
         string lastProblem = "";
+        // Event log watching, and starting the agent's run early
+        readonly object runLock = new object();
+        readonly List<EventLogWatcher> watchers = new List<EventLogWatcher>();
+        readonly Queue<DateTime> logonFails = new Queue<DateTime>(), earlyRuns = new Queue<DateTime>();
+        string watchKey = null, runWhy = "", lastWhy = "";
+        int logonThreshold;
+        DateTime runDue = DateTime.MinValue, logonTold = DateTime.MinValue, lastWhyAt = DateTime.MinValue;
+        Timer runTimer;
+        const int RunGap = 60, EarlyPerHour = 12, LogonWindow = 300;
         ulong lastIdle, lastKernel, lastUser;
 
         public AgentService(string dir)
@@ -4419,13 +4443,14 @@ namespace Rollcall
         protected override void OnStart(string[] args)
         {
             Log("Started (version " + Version + ")");
+            runTimer = new Timer(RunTick, null, 2000, 2000);
             worker = new Thread(Loop);
             worker.IsBackground = true;
             worker.Start();
         }
 
-        protected override void OnStop() { Goodbye("stopped", true); }
-        protected override void OnShutdown() { Goodbye("shutdown", true); }
+        protected override void OnStop() { Goodbye("stopped", true); StopWatchers(); }
+        protected override void OnShutdown() { Goodbye("shutdown", true); StopWatchers(); }
 
         protected override bool OnPowerEvent(PowerBroadcastStatus status)
         {
@@ -4555,24 +4580,147 @@ namespace Rollcall
             Dictionary<string, object> m;
             try { m = json.Deserialize<Dictionary<string, object>>(text); } catch { return; }
             object kind;
-            if (m != null && m.TryGetValue("type", out kind) && (kind as string) == "run") RunChecks();
+            if (m != null && m.TryGetValue("type", out kind) && (kind as string) == "run") RequestRun("Rollcall asked for the checks now", false);
         }
 
-        void RunChecks()
+        // ---- starting the agent's run -----------------------------------------------------------------------------
+        // At most once a minute: a request inside the minute waits for the end of it (so nothing is missed), and a
+        // run already going is waited for. Runs started by events: at most EarlyPerHour an hour, so a log that
+        // fills with a watched event can't keep the agent running.
+        void RequestRun(string why, bool early)
+        {
+            lock (runLock)
+            {
+                if (runDue != DateTime.MinValue) return;  // one is coming already, and will read this too
+                DateTime now = DateTime.UtcNow;
+                if (early)
+                {
+                    while (earlyRuns.Count > 0 && (now - earlyRuns.Peek()).TotalHours >= 1) earlyRuns.Dequeue();
+                    if (earlyRuns.Count >= EarlyPerHour)
+                    {
+                        Problem("More than " + EarlyPerHour + " early runs in an hour: leaving the rest to the agent's usual runs");
+                        return;
+                    }
+                    earlyRuns.Enqueue(now);
+                }
+                DateTime at = lastRun.AddSeconds(RunGap);
+                runDue = at > now ? at : now;
+                runWhy = why;
+            }
+        }
+
+        void RunTick(object state)
+        {
+            string why = null;
+            lock (runLock)
+            {
+                if (runDue != DateTime.MinValue && DateTime.UtcNow >= runDue) { why = runWhy; runDue = DateTime.MinValue; }
+            }
+            if (why == null) return;
+            if (StartTask(why) == "running")
+                lock (runLock) { if (runDue == DateTime.MinValue) { runDue = DateTime.UtcNow.AddSeconds(15); runWhy = why; } }
+        }
+
+        string StartTask(string why)
         {
             LiveConfig c = cfg;
-            if (c == null || string.IsNullOrEmpty(c.Task)) return;
-            if ((DateTime.UtcNow - lastRun).TotalSeconds < 60) return;
-            lastRun = DateTime.UtcNow;
+            if (c == null || string.IsNullOrEmpty(c.Task)) return "none";
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"),
-                    "/Run /TN \"" + c.Task.Replace("\"", "") + "\"");
-                psi.UseShellExecute = false; psi.CreateNoWindow = true;
-                using (Process p = Process.Start(psi)) { p.WaitForExit(30000); }
-                Log("Rollcall asked for the checks now: started the task '" + c.Task + "'");
+                // Through the Task Scheduler itself: it says whether the task is already running (a run started
+                // now would be dropped) in any language, as schtasks.exe's text doesn't
+                dynamic sched = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
+                sched.Connect();
+                dynamic task = sched.GetFolder("\\").GetTask(c.Task);
+                if ((int)task.State == 4) return "running";
+                task.Run(null);
+                lastRun = DateTime.UtcNow;
+                lastWhy = why; lastWhyAt = lastRun;
+                Log(why + ": started the task '" + c.Task + "'");
+                return "started";
             }
-            catch (Exception e) { Log("Couldn't start the task '" + c.Task + "': " + Why(e)); }
+            catch (Exception e) { Log("Couldn't start the task '" + c.Task + "': " + Why(e)); lastRun = DateTime.UtcNow; return "failed"; }
+        }
+
+        // ---- watching the event logs ------------------------------------------------------------------------------
+        void SyncWatchers(LiveConfig c)
+        {
+            if (c.WatchKey == watchKey) return;
+            StopWatchers();
+            watchKey = c.WatchKey;
+            logonThreshold = c.Logons;
+            List<string> names = new List<string>();
+            foreach (WatchLog w in c.Watch)
+            {
+                List<string> parts = new List<string>();
+                for (int i = 0; i < w.Ids.Count; i += 20)  // a query holds only so many conditions
+                {
+                    List<string> one = new List<string>();
+                    foreach (int id in w.Ids.GetRange(i, Math.Min(20, w.Ids.Count - i))) one.Add("EventID=" + id);
+                    parts.Add("(" + string.Join(" or ", one.ToArray()) + ")");
+                }
+                if (w.Critical) parts.Add("(Level=1)");
+                bool any = false;
+                foreach (string p in parts) any |= Watch(w.Log, "*[System[" + p + "]]");
+                if (any) names.Add(w.Log);
+            }
+            if (logonThreshold > 0 && Watch("Security", "*[System[(EventID=4625)]]") && !names.Contains("Security")) names.Add("Security");
+            if (names.Count > 0) Log("Watching for what Rollcall alerts on in: " + string.Join(", ", names.ToArray())
+                + (logonThreshold > 0 ? " (and " + logonThreshold + " failed logons in 5 minutes)" : ""));
+        }
+
+        bool Watch(string log, string query)
+        {
+            try
+            {
+                EventLogWatcher w = new EventLogWatcher(new EventLogQuery(log, PathType.LogName, query));
+                w.EventRecordWritten += OnEvent;
+                w.Enabled = true;
+                watchers.Add(w);
+                return true;
+            }
+            catch (EventLogNotFoundException) { return false; }  // not every computer has every log
+            catch (Exception e) { Log("Couldn't watch the " + log + " log: " + Why(e)); return false; }
+        }
+
+        void StopWatchers()
+        {
+            foreach (EventLogWatcher w in watchers) { try { w.Enabled = false; w.Dispose(); } catch { } }
+            watchers.Clear();
+        }
+
+        void OnEvent(object sender, EventRecordWrittenEventArgs a)
+        {
+            EventRecord r = a.EventRecord;
+            if (r == null) return;
+            try
+            {
+                int id = r.Id;
+                string log = r.LogName ?? "";
+                if (id == 4625 && log == "Security")
+                {
+                    // Failed logons: counted, and a run once there are as many in 5 minutes as Rollcall's threshold
+                    lock (runLock)
+                    {
+                        DateTime now = DateTime.UtcNow;
+                        logonFails.Enqueue(now);
+                        while (logonFails.Count > 0 && (now - logonFails.Peek()).TotalSeconds > LogonWindow) logonFails.Dequeue();
+                        if (logonThreshold <= 0 || logonFails.Count < logonThreshold || (now - logonTold).TotalSeconds < LogonWindow) return;
+                        logonTold = now;
+                    }
+                    RequestRun(logonFails.Count + " failed logons in 5 minutes", true);
+                    return;
+                }
+                RequestRun(Short(log) + " event " + id, true);
+            }
+            catch { }
+            finally { r.Dispose(); }
+        }
+
+        static string Short(string log)
+        {
+            if (log.StartsWith("Microsoft-Windows-")) log = log.Substring(18);
+            return log.EndsWith("/Operational") ? log.Substring(0, log.Length - 12) : log;
         }
 
         void Goodbye(string reason, bool final)
@@ -4638,7 +4786,7 @@ namespace Rollcall
                 Dictionary<string, object> r = null;
                 try { r = json.Deserialize<Dictionary<string, object>>(rd.ReadToEnd()); } catch { }
                 object run;
-                if (r != null && r.TryGetValue("run", out run) && run is bool && (bool)run) RunChecks();
+                if (r != null && r.TryGetValue("run", out run) && run is bool && (bool)run) RequestRun("Rollcall asked for the checks now", false);
             }
         }
 
@@ -4648,6 +4796,13 @@ namespace Rollcall
             Dictionary<string, object> m = new Dictionary<string, object>();
             m["type"] = kind; m["service"] = Version; m["agent"] = c.Agent;
             try { m["up_s"] = (long)(GetTickCount64() / 1000); } catch { }
+            m["watching"] = watchers.Count;
+            if (lastWhy != "")
+            {
+                Dictionary<string, object> lr = new Dictionary<string, object>();
+                lr["why"] = lastWhy; lr["ago_s"] = (long)(DateTime.UtcNow - lastWhyAt).TotalSeconds;
+                m["last_run"] = lr;
+            }
             try { double cpu = Cpu(); if (cpu >= 0) m["cpu"] = Math.Round(cpu, 1); } catch { }
             try
             {
@@ -4708,8 +4863,32 @@ namespace Rollcall
                         if (s != null && (s.StartsWith("http://") || s.StartsWith("https://")) && c.Servers.Count < 8 && !c.Servers.Contains(s)) c.Servers.Add(s);
                     }
                 }
+                if (m.TryGetValue("watch", out v) && v is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> wd = (Dictionary<string, object>)v;
+                    c.WatchKey = json.Serialize(wd);
+                    object lv;
+                    if (wd.TryGetValue("logons", out lv) && lv is int) c.Logons = Math.Max(0, (int)lv);
+                    if (wd.TryGetValue("logs", out lv) && lv is System.Collections.ArrayList)
+                    {
+                        foreach (object o in (System.Collections.ArrayList)lv)
+                        {
+                            Dictionary<string, object> d = o as Dictionary<string, object>;
+                            if (d == null || c.Watch.Count >= 30) continue;
+                            WatchLog w = new WatchLog();
+                            w.Log = Text(d, "log");
+                            object x;
+                            if (d.TryGetValue("critical", out x) && x is bool) w.Critical = (bool)x;
+                            if (d.TryGetValue("ids", out x) && x is System.Collections.ArrayList)
+                                foreach (object i in (System.Collections.ArrayList)x)
+                                    if (i is int && (int)i > 0 && (int)i < 65536 && w.Ids.Count < 60 && !w.Ids.Contains((int)i)) w.Ids.Add((int)i);
+                            if (w.Log.Length > 0 && w.Log.IndexOfAny(new char[] { '<', '>', '"', '\'' }) < 0 && (w.Ids.Count > 0 || w.Critical)) c.Watch.Add(w);
+                        }
+                    }
+                }
                 if (c.Token.Length < 32 || c.Servers.Count == 0) { Problem("The settings in " + cfgPath + " have no token or address"); cfg = null; return null; }
                 cfg = c;
+                SyncWatchers(c);
                 return c;
             }
             catch (Exception e) { Problem("Couldn't read " + cfgPath + ": " + Why(e)); cfg = null; return null; }
@@ -4814,7 +4993,7 @@ function Build-AgentService([string]$Source, [string]$Exe) {
     $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
     $cp = New-Object System.CodeDom.Compiler.CompilerParameters
     $cp.GenerateExecutable = $true; $cp.GenerateInMemory = $false; $cp.OutputAssembly = $tmp; $cp.CompilerOptions = '/optimize'
-    foreach ($r in 'System.dll', 'System.Core.dll', 'System.ServiceProcess.dll', 'System.Web.Extensions.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
+    foreach ($r in 'System.dll', 'System.Core.dll', 'System.ServiceProcess.dll', 'System.Web.Extensions.dll', 'Microsoft.CSharp.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
     $res = $provider.CompileAssemblyFromSource($cp, $Source)
     $errs = @($res.Errors | Where-Object { -not $_.IsWarning })
     if ($errs.Count) { throw ("couldn't build the agent service: " + (($errs | Select-Object -First 3 | ForEach-Object { "line $($_.Line): $($_.ErrorText)" }) -join '; ')) }
@@ -4822,13 +5001,14 @@ function Build-AgentService([string]$Source, [string]$Exe) {
     Move-Item -Path $tmp -Destination $Exe -Force
 }
 
-function Write-ServiceConfig($State) {
-    # Rollcall's addresses (the one that worked first), Rollcall's HTTPS key, this agent's token and its task's name.
-    # Written only when something changes, so the service doesn't reconnect for nothing.
+function Write-ServiceConfig($State, $Watch) {
+    # Rollcall's addresses (the one that worked first), Rollcall's HTTPS key, this agent's token, its task's name, and
+    # what to listen for in the event logs (from Rollcall: what it alerts on). Written only when something changes, so
+    # the service doesn't reconnect for nothing.
     $path = Join-Path $DataPath 'service.json'
     $servers = @(@($script:ActiveServer) + @(Get-ServerList) | Where-Object { $_ } | Select-Object -Unique)
     $text = [ordered]@{ token = [string]$State.token; servers = $servers; pin = [string]$script:TlsPinNow; pin_port = [int]$script:TlsPortNow
-        ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion } | ConvertTo-Json -Compress
+        ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion; watch = $Watch } | ConvertTo-Json -Compress -Depth 6
     $had = $null; if (Test-Path $path) { try { $had = [IO.File]::ReadAllText($path) } catch { } }
     if ($had -ne $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 }
@@ -4875,7 +5055,7 @@ function Sync-AgentService($State, $Conf) {
             $State.svc_hash = $hash
             Write-AgentLog $(if ($new) { "Built the agent service $ServiceVersion" } else { "Rebuilt the agent service ($ServiceVersion)" })
         }
-        Write-ServiceConfig $State
+        Write-ServiceConfig $State $Conf.watch
         $bin = '"' + $exe + '"'
         $installed = $false
         if (-not $svc) {

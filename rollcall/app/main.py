@@ -4630,7 +4630,12 @@ class Monitor:
             on = dflt == "all" or (dflt == "servers" and not ws) or (dflt == "workstations" and ws)
         else:
             on = mode == "on"
-        return {"on": bool(on)}
+        if not on:
+            return {"on": False}
+        # What it listens for in the event logs (agent 1.0.73 on): what Rollcall alerts on
+        return {"on": True, "watch": agentlive.watch(self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS),
+                                                      self.opts.get("agent_event_watch", agentlib.DEFAULT_EVENT_WATCH),
+                                                      eventlogs.chosen(self.opts), int(self.opts.get("agent_failed_logons", 20)))}
 
     def set_service(self, h: Host, mode: str, who: str | None) -> None:
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
