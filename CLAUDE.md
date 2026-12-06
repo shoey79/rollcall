@@ -49,5 +49,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Agent service listens to the event logs (Windows agent 1.0.73, service 1.1.0, built 6 Dec): starts the agent's run
-  when an alerting event is written; watch list from Rollcall in the service reply.
+(none)
