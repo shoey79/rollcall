@@ -31,7 +31,10 @@ Remove each line once it's released.
 - Backup job overdue after an acknowledgement (6 Dec): a job whose last run's warning was acknowledged, and which then
   hasn't run for days, alerts "no successful run for N h" (agents.py backup_job_state checks overdue before the ack),
   but the row still shows Acknowledged / Undo, so the new state can't be acknowledged. Fix: the overdue state gets its
-  own Acknowledge (until a new run arrives), and the row shows which state is acknowledged.
+  own Acknowledge (until a new run arrives), and the row shows which state is acknowledged. The owner's case is a
+  Veeam Agent job on a laptop that's rarely connected and only run by hand: also add a per-job "Runs by hand" choice
+  on the row (no overdue alert; failed or warning runs still alert). The agent reads Veeam Agent jobs from its event
+  log only, so it can't see the job's schedule; detecting manual jobs automatically would need a real install.
 
 ## Requested features (not started)
 
