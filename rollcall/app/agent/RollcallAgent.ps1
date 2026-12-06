@@ -22,7 +22,10 @@
         passwords themselves.
 
     It runs every 5 minutes as a SYSTEM scheduled task and sends a small
-    JSON report to the add-on. It never accepts commands from the add-on.
+    JSON report to the add-on. It never accepts commands from the add-on. Where
+    the agent service is turned on in Rollcall, it also installs a small service
+    that keeps a connection open to Rollcall; the only thing that service accepts
+    is a request to run this task's checks now.
 
     First run: the server asks to join, and an admin approves it in the
     Rollcall dashboard (Agents). Until then reports are refused.
@@ -68,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.71'
+$AgentVersion = '1.0.72'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -218,6 +221,9 @@ function Read-State {
             }
             if ($raw.integrity -and $raw.integrity.at) { $state.integrity = @{ at = [string]$raw.integrity.at; first = [bool]$raw.integrity.first; what = @($raw.integrity.what | Where-Object { $_ } | ForEach-Object { [string]$_ }) } }
             if ($raw.perm_checked) { $state.perm_checked = $true }
+            if ($raw.svc_hash) { $state.svc_hash = [string]$raw.svc_hash }
+            if ($raw.service) { $state.service = [ordered]@{ on = [bool]$raw.service.on; running = [bool]$raw.service.running; version = [string]$raw.service.version }
+                if ($raw.service.error) { $state.service.error = [string]$raw.service.error } }
             if ($raw.tls) { $state.tls = @{ port = [int]$raw.tls.port; pin = [string]$raw.tls.pin; off = [bool]$raw.tls.off } }
             if ($raw.messages_log) { $state.messages_log = @($raw.messages_log | Where-Object { $_ -and $_.id } | Select-Object -Last 20 | ForEach-Object {
                     $e = [ordered]@{ id = [string]$_.id; sessions = [int]$_.sessions }; if ($_.error) { $e.error = [string]$_.error }; $e }) }
@@ -4302,6 +4308,601 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 }
 
 # ---------------------------------------------------------------------------
+# The agent service (1.0.72; agentlive.py in the add-on). Where it's turned on in Rollcall, this agent builds a small
+# Windows service from the source below, with the C# compiler that comes with Windows (nothing is downloaded, and
+# the source is part of this signed script), installs it, and looks after it after every report: started if it has
+# stopped, rebuilt when this script brings a new version, removed when it's turned off. The service keeps a
+# connection open to Rollcall, so Rollcall knows within a minute or two when this computer has gone, and that a
+# restart Windows announced is a restart. The only thing it accepts from Rollcall is "run the checks now", which
+# starts this agent's own scheduled task. The checks themselves stay here, in this script.
+# ---------------------------------------------------------------------------
+$ServiceName = 'RollcallAgent'
+$ServiceExe = 'RollcallService.exe'
+$ServiceVersion = '1.0.0'
+
+function Get-ServiceSource { return @'
+// The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
+// with the C# compiler that comes with Windows, and installs it when it's turned on in Rollcall. It keeps a
+// connection open to Rollcall and sends a small status every 30 seconds, and a goodbye when Windows shuts down or
+// restarts, goes to sleep, or the service is stopped. The only thing it accepts from Rollcall is "run the checks
+// now", which starts the agent's own scheduled task. It reads its settings (Rollcall's addresses and this agent's
+// token) from service.json beside it, which the agent writes; the folder is open to SYSTEM and Administrators only.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.WebSockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.ServiceProcess;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace Rollcall
+{
+    class LiveConfig
+    {
+        public string Token = "";
+        public List<string> Servers = new List<string>();
+        public string Pin = "";
+        public int PinPort;
+        public bool IgnoreCert;
+        public string Task = "";
+        public string Agent = "";
+        public DateTime Stamp;
+        public string Key() { return Token + "|" + string.Join(",", Servers.ToArray()) + "|" + Pin + "|" + PinPort + "|" + IgnoreCert; }
+    }
+
+    public class AgentService : ServiceBase
+    {
+        public const string Version = "1.0.0";
+        const int StatusEvery = 30, PostEvery = 60;
+
+        readonly string cfgPath, logPath;
+        readonly object logLock = new object(), sendLock = new object(), byeLock = new object();
+        readonly ManualResetEvent wake = new ManualResetEvent(false);
+        readonly Random rnd = new Random();
+        readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        volatile LiveConfig cfg;
+        volatile bool stopping, sleeping;
+        volatile ClientWebSocket ws;
+        bool console;
+        Thread worker;
+        DateTime lastRun = DateTime.MinValue;
+        string lastProblem = "";
+        ulong lastIdle, lastKernel, lastUser;
+
+        public AgentService(string dir)
+        {
+            ServiceName = "RollcallAgent";
+            CanStop = true; CanShutdown = true; CanHandlePowerEvent = true; AutoLog = false;
+            cfgPath = Path.Combine(dir, "service.json");
+            logPath = Path.Combine(dir, "service.log");
+        }
+
+        public static void Main(string[] args)
+        {
+            if (args.Length > 0 && args[0] == "--version") { Console.WriteLine(Version); return; }
+            string dir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            ServicePointManager.Expect100Continue = false;
+            if (args.Length > 0 && args[0] == "--console")
+            {
+                // For troubleshooting, as an administrator: the same as the service, in this window, until "stop"
+                AgentService con = new AgentService(args.Length > 1 ? args[1] : dir);
+                con.console = true;
+                ServicePointManager.ServerCertificateValidationCallback = con.CheckCertificate;
+                con.OnStart(args);
+                Console.WriteLine("Running. Type stop (or shutdown, sleep, wake) and Enter.");
+                string line;
+                while ((line = Console.ReadLine()) != null)
+                {
+                    line = line.Trim();
+                    if (line == "stop") { con.Goodbye("stopped", true); return; }
+                    if (line == "shutdown") { con.Goodbye("shutdown", true); return; }
+                    if (line == "sleep") con.Goodbye("sleep", false);
+                    if (line == "wake") con.OnPowerEvent(PowerBroadcastStatus.ResumeSuspend);
+                }
+                con.Goodbye("stopped", true);
+                return;
+            }
+            AgentService svc = new AgentService(dir);
+            ServicePointManager.ServerCertificateValidationCallback = svc.CheckCertificate;
+            ServiceBase.Run(svc);
+        }
+
+        protected override void OnStart(string[] args)
+        {
+            Log("Started (version " + Version + ")");
+            worker = new Thread(Loop);
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        protected override void OnStop() { Goodbye("stopped", true); }
+        protected override void OnShutdown() { Goodbye("shutdown", true); }
+
+        protected override bool OnPowerEvent(PowerBroadcastStatus status)
+        {
+            if (status == PowerBroadcastStatus.Suspend) Goodbye("sleep", false);
+            else if (status == PowerBroadcastStatus.ResumeSuspend || status == PowerBroadcastStatus.ResumeAutomatic)
+            {
+                if (sleeping) Log("Woke up: connecting again");
+                sleeping = false;
+                wake.Set();
+            }
+            return true;
+        }
+
+        // ---- the connection ---------------------------------------------------------------------------------------
+        void Loop()
+        {
+            // Not every computer at the same moment (after Rollcall restarts, or a power cut)
+            Pause(rnd.Next(1000, 8000));
+            int fails = 0;
+            DateTime wsAgain = DateTime.MinValue;
+            while (!stopping)
+            {
+                if (sleeping) { Pause(60000); continue; }
+                LiveConfig c = LoadConfig();
+                if (c == null) { Pause(30000); continue; }
+                bool wsTried = false, wsDone = false;
+                if (DateTime.UtcNow >= wsAgain)
+                {
+                    foreach (string srv in c.Servers)
+                    {
+                        if (stopping || sleeping) break;
+                        wsTried = true;
+                        try { RunWebSocket(c, srv); wsDone = true; break; }
+                        catch (Exception e) { Problem("Couldn't keep a connection to " + srv + ": " + Why(e)); }
+                    }
+                }
+                if (wsDone) { fails = 0; Pause(rnd.Next(2000, 6000)); continue; }
+                if (stopping || sleeping) continue;
+                // No WebSocket: post the status instead (something in between may not carry WebSockets)
+                bool posted = false;
+                foreach (string srv in c.Servers)
+                {
+                    try { Post(c, srv, Status(c, "status"), 15000); posted = true; Problem(""); break; }
+                    catch (Exception e) { Problem("Couldn't reach " + srv + ": " + Why(e)); }
+                }
+                if (posted)
+                {
+                    fails = 0;
+                    // Rollcall answers posts but not WebSockets: try a WebSocket again in 10 minutes
+                    if (wsTried) { wsAgain = DateTime.UtcNow.AddMinutes(10); Log("Posting the status every minute instead of keeping a connection open"); }
+                    Pause(PostEvery * 1000);
+                    continue;
+                }
+                wsAgain = DateTime.MinValue;  // Rollcall itself isn't there: try everything again next time
+                fails++;
+                Pause((Math.Min(300, 5 << Math.Min(fails, 6)) + rnd.Next(0, 10)) * 1000);
+            }
+        }
+
+        void RunWebSocket(LiveConfig c, string srv)
+        {
+            Uri u = new Uri(srv.TrimEnd('/') + "/agent/live");
+            Uri wsUri = new Uri((u.Scheme == "https" ? "wss" : "ws") + "://" + u.Authority + u.PathAndQuery);
+            ClientWebSocket sock = new ClientWebSocket();
+            try
+            {
+                sock.Options.SetRequestHeader("Authorization", "Bearer " + c.Token);
+                sock.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                using (CancellationTokenSource cts = new CancellationTokenSource(15000))
+                    sock.ConnectAsync(wsUri, cts.Token).Wait();
+                ws = sock;
+                Log("Connected to " + srv);
+                lastProblem = "";
+                Send(sock, Status(c, "hello"));
+                Task recv = Task.Factory.StartNew(delegate { Receive(sock); }, TaskCreationOptions.LongRunning);
+                DateTime next = DateTime.UtcNow.AddSeconds(StatusEvery);
+                while (!stopping && !sleeping && sock.State == WebSocketState.Open && !recv.IsCompleted)
+                {
+                    LiveConfig now = LoadConfig();
+                    if (now == null || now.Key() != c.Key()) { Log("Settings changed: connecting again"); break; }
+                    c = now;
+                    if (DateTime.UtcNow >= next) { Send(sock, Status(c, "status")); next = DateTime.UtcNow.AddSeconds(StatusEvery); }
+                    Pause(1000);
+                }
+                if (!stopping && !sleeping)
+                {
+                    if (sock.State == WebSocketState.Open) Close(sock);
+                    else Log("Connection to " + srv + " ended" + (sock.CloseStatusDescription != null ? " (" + sock.CloseStatusDescription + ")" : ""));
+                }
+            }
+            finally
+            {
+                lock (byeLock) { if (ws == sock) ws = null; }
+                try { sock.Dispose(); } catch { }
+            }
+        }
+
+        void Receive(ClientWebSocket sock)
+        {
+            byte[] buf = new byte[8192];
+            try
+            {
+                while (sock.State == WebSocketState.Open)
+                {
+                    MemoryStream ms = new MemoryStream();
+                    WebSocketReceiveResult r;
+                    do
+                    {
+                        r = sock.ReceiveAsync(new ArraySegment<byte>(buf), CancellationToken.None).Result;
+                        if (r.MessageType == WebSocketMessageType.Close)
+                        {
+                            try { sock.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).Wait(2000); } catch { }
+                            return;
+                        }
+                        ms.Write(buf, 0, r.Count);
+                        if (ms.Length > 65536) return;
+                    } while (!r.EndOfMessage);
+                    if (r.MessageType == WebSocketMessageType.Text) Handle(Encoding.UTF8.GetString(ms.ToArray()));
+                }
+            }
+            catch (Exception) { }
+            wake.Set();
+        }
+
+        void Handle(string text)
+        {
+            Dictionary<string, object> m;
+            try { m = json.Deserialize<Dictionary<string, object>>(text); } catch { return; }
+            object kind;
+            if (m != null && m.TryGetValue("type", out kind) && (kind as string) == "run") RunChecks();
+        }
+
+        void RunChecks()
+        {
+            LiveConfig c = cfg;
+            if (c == null || string.IsNullOrEmpty(c.Task)) return;
+            if ((DateTime.UtcNow - lastRun).TotalSeconds < 60) return;
+            lastRun = DateTime.UtcNow;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"),
+                    "/Run /TN \"" + c.Task.Replace("\"", "") + "\"");
+                psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                using (Process p = Process.Start(psi)) { p.WaitForExit(30000); }
+                Log("Rollcall asked for the checks now: started the task '" + c.Task + "'");
+            }
+            catch (Exception e) { Log("Couldn't start the task '" + c.Task + "': " + Why(e)); }
+        }
+
+        void Goodbye(string reason, bool final)
+        {
+            lock (byeLock)
+            {
+                if (final) stopping = true; else sleeping = true;
+                LiveConfig c = cfg;
+                ClientWebSocket sock = ws;
+                bool told = false;
+                if (c != null && sock != null && sock.State == WebSocketState.Open)
+                {
+                    try { Send(sock, Bye(reason)); told = true; } catch { }
+                    Close(sock);
+                }
+                else if (c != null)
+                {
+                    foreach (string srv in c.Servers)
+                    {
+                        try { Post(c, srv, Bye(reason), 3000); told = true; break; } catch { }
+                    }
+                }
+                Log((reason == "shutdown" ? "Windows is shutting down or restarting" : reason == "sleep" ? "Windows is going to sleep" : "Stopping")
+                    + (told ? ": told Rollcall" : ": couldn't tell Rollcall"));
+                wake.Set();
+            }
+            if (final && worker != null) worker.Join(5000);
+        }
+
+        void Send(ClientWebSocket sock, Dictionary<string, object> msg)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(json.Serialize(msg));
+            lock (sendLock)
+            {
+                using (CancellationTokenSource cts = new CancellationTokenSource(5000))
+                    sock.SendAsync(new ArraySegment<byte>(data), WebSocketMessageType.Text, true, cts.Token).Wait();
+            }
+        }
+
+        static void Close(ClientWebSocket sock)
+        {
+            try
+            {
+                using (CancellationTokenSource cts = new CancellationTokenSource(2000))
+                    sock.CloseAsync(WebSocketCloseStatus.NormalClosure, "", cts.Token).Wait();
+            }
+            catch { }
+        }
+
+        void Post(LiveConfig c, string srv, Dictionary<string, object> msg, int timeoutMs)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(srv.TrimEnd('/') + "/agent/live");
+            req.Method = "POST"; req.Timeout = timeoutMs; req.ReadWriteTimeout = timeoutMs;
+            req.ContentType = "application/json; charset=utf-8";
+            req.Headers["Authorization"] = "Bearer " + c.Token;
+            req.ServerCertificateValidationCallback = CheckCertificate;
+            byte[] data = Encoding.UTF8.GetBytes(json.Serialize(msg));
+            req.ContentLength = data.Length;
+            using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            using (StreamReader rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                Dictionary<string, object> r = null;
+                try { r = json.Deserialize<Dictionary<string, object>>(rd.ReadToEnd()); } catch { }
+                object run;
+                if (r != null && r.TryGetValue("run", out run) && run is bool && (bool)run) RunChecks();
+            }
+        }
+
+        // ---- what it sends --------------------------------------------------------------------------------------
+        Dictionary<string, object> Status(LiveConfig c, string kind)
+        {
+            Dictionary<string, object> m = new Dictionary<string, object>();
+            m["type"] = kind; m["service"] = Version; m["agent"] = c.Agent;
+            try { m["up_s"] = (long)(GetTickCount64() / 1000); } catch { }
+            try { double cpu = Cpu(); if (cpu >= 0) m["cpu"] = Math.Round(cpu, 1); } catch { }
+            try
+            {
+                MemoryStatus ms = new MemoryStatus(); ms.Length = (uint)Marshal.SizeOf(typeof(MemoryStatus));
+                if (GlobalMemoryStatusEx(ref ms)) m["mem"] = (int)ms.MemoryLoad;
+            }
+            catch { }
+            return m;
+        }
+
+        static Dictionary<string, object> Bye(string reason)
+        {
+            Dictionary<string, object> m = new Dictionary<string, object>();
+            m["type"] = "bye"; m["reason"] = reason;
+            return m;
+        }
+
+        double Cpu()
+        {
+            // Busy share of all processors since the last status, from GetSystemTimes (no performance counters,
+            // whose names change with Windows' language)
+            ulong idle, kernel, user;
+            if (!GetSystemTimes(out idle, out kernel, out user)) return -1;
+            double result = -1;
+            if (lastKernel != 0)
+            {
+                double total = (kernel - lastKernel) + (user - lastUser), busy = total - (idle - lastIdle);
+                if (total > 0) result = Math.Max(0, Math.Min(100, 100.0 * busy / total));
+            }
+            lastIdle = idle; lastKernel = kernel; lastUser = user;
+            return result;
+        }
+
+        // ---- settings, certificates, log ------------------------------------------------------------------------
+        LiveConfig LoadConfig()
+        {
+            try
+            {
+                DateTime stamp = File.GetLastWriteTimeUtc(cfgPath);
+                LiveConfig had = cfg;
+                if (had != null && had.Stamp == stamp) return had;
+                if (!File.Exists(cfgPath)) { Problem("No settings yet (" + cfgPath + "): the agent writes them at its next run"); cfg = null; return null; }
+                Dictionary<string, object> m = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(cfgPath));
+                LiveConfig c = new LiveConfig();
+                c.Stamp = stamp;
+                c.Token = Text(m, "token");
+                c.Pin = Text(m, "pin");
+                c.Task = Text(m, "task");
+                c.Agent = Text(m, "agent");
+                object v;
+                if (m.TryGetValue("pin_port", out v) && v is int) c.PinPort = (int)v;
+                if (m.TryGetValue("ignore_cert", out v) && v is bool) c.IgnoreCert = (bool)v;
+                if (m.TryGetValue("servers", out v) && v is System.Collections.ArrayList)
+                {
+                    foreach (object o in (System.Collections.ArrayList)v)
+                    {
+                        string s = o as string;
+                        if (s != null && (s.StartsWith("http://") || s.StartsWith("https://")) && c.Servers.Count < 8 && !c.Servers.Contains(s)) c.Servers.Add(s);
+                    }
+                }
+                if (c.Token.Length < 32 || c.Servers.Count == 0) { Problem("The settings in " + cfgPath + " have no token or address"); cfg = null; return null; }
+                cfg = c;
+                return c;
+            }
+            catch (Exception e) { Problem("Couldn't read " + cfgPath + ": " + Why(e)); cfg = null; return null; }
+        }
+
+        static string Text(Dictionary<string, object> m, string k)
+        {
+            object v;
+            return m.TryGetValue(k, out v) && v is string ? (string)v : "";
+        }
+
+        public bool CheckCertificate(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors)
+        {
+            // Rollcall's own HTTPS: exactly its key, as the agent checks it. Anything else: a certificate Windows
+            // trusts (or none checked, if the agent was installed with -IgnoreCertificate).
+            LiveConfig c = cfg;
+            HttpWebRequest req = sender as HttpWebRequest;
+            int port = req != null ? req.RequestUri.Port : -1;
+            if (c != null && c.Pin.Length > 0 && port == c.PinPort) return cert != null && PinOf(cert) == c.Pin;
+            if (errors == SslPolicyErrors.None) return true;
+            return c != null && c.IgnoreCert;
+        }
+
+        // A P-256 key's SubjectPublicKeyInfo: this header, then the 65-byte point (as Rollcall hashes it)
+        static readonly byte[] SpkiHeader = { 0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00 };
+        static readonly byte[] P256 = { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
+
+        static string PinOf(X509Certificate cert)
+        {
+            X509Certificate2 c = new X509Certificate2(cert);
+            byte[] key = c.PublicKey.EncodedKeyValue.RawData, prm = c.PublicKey.EncodedParameters.RawData;
+            if (c.PublicKey.Oid.Value != "1.2.840.10045.2.1" || key.Length != 65 || prm.Length != P256.Length) return "";
+            for (int i = 0; i < P256.Length; i++) if (prm[i] != P256[i]) return "";
+            byte[] all = new byte[SpkiHeader.Length + key.Length];
+            Buffer.BlockCopy(SpkiHeader, 0, all, 0, SpkiHeader.Length);
+            Buffer.BlockCopy(key, 0, all, SpkiHeader.Length, key.Length);
+            using (SHA256 sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(all));
+        }
+
+        void Pause(int ms)
+        {
+            wake.WaitOne(ms);
+            wake.Reset();
+        }
+
+        void Problem(string text)
+        {
+            // Logged when it changes, not every time it's retried
+            if (text == lastProblem) return;
+            lastProblem = text;
+            if (text != "") Log(text);
+        }
+
+        static string Why(Exception e)
+        {
+            while ((e is AggregateException || e is System.Reflection.TargetInvocationException) && e.InnerException != null) e = e.InnerException;
+            string s = e.Message;
+            if (e.InnerException != null && e.InnerException.Message != s) s += " (" + e.InnerException.Message + ")";
+            return s;
+        }
+
+        void Log(string text)
+        {
+            lock (logLock)
+            {
+                try
+                {
+                    FileInfo f = new FileInfo(logPath);
+                    if (f.Exists && f.Length > 262144) { File.Copy(logPath, logPath + ".old", true); File.Delete(logPath); }
+                    File.AppendAllText(logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + text + "\r\n");
+                    if (console) Console.WriteLine(text);
+                }
+                catch { }
+            }
+        }
+
+        // ---- Windows ---------------------------------------------------------------------------------------------
+        [StructLayout(LayoutKind.Sequential)]
+        struct MemoryStatus
+        {
+            public uint Length, MemoryLoad;
+            public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
+
+        [DllImport("kernel32.dll")]
+        static extern ulong GetTickCount64();
+    }
+}
+'@ }
+
+function Build-AgentService([string]$Source, [string]$Exe) {
+    # Built beside the old one, then swapped in, so a failed build leaves the old one
+    if ($PSVersionTable.PSVersion.Major -ge 6) { throw 'the agent service is built with Windows PowerShell 5.1 (powershell.exe), which runs the scheduled task' }
+    $tmp = "$Exe.new"
+    Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+    $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
+    $cp = New-Object System.CodeDom.Compiler.CompilerParameters
+    $cp.GenerateExecutable = $true; $cp.GenerateInMemory = $false; $cp.OutputAssembly = $tmp; $cp.CompilerOptions = '/optimize'
+    foreach ($r in 'System.dll', 'System.Core.dll', 'System.ServiceProcess.dll', 'System.Web.Extensions.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
+    $res = $provider.CompileAssemblyFromSource($cp, $Source)
+    $errs = @($res.Errors | Where-Object { -not $_.IsWarning })
+    if ($errs.Count) { throw ("couldn't build the agent service: " + (($errs | Select-Object -First 3 | ForEach-Object { "line $($_.Line): $($_.ErrorText)" }) -join '; ')) }
+    if (-not (Test-Path $tmp)) { throw "couldn't build the agent service: nothing was written (antivirus?)" }
+    Move-Item -Path $tmp -Destination $Exe -Force
+}
+
+function Write-ServiceConfig($State) {
+    # Rollcall's addresses (the one that worked first), Rollcall's HTTPS key, this agent's token and its task's name.
+    # Written only when something changes, so the service doesn't reconnect for nothing.
+    $path = Join-Path $DataPath 'service.json'
+    $servers = @(@($script:ActiveServer) + @(Get-ServerList) | Where-Object { $_ } | Select-Object -Unique)
+    $text = [ordered]@{ token = [string]$State.token; servers = $servers; pin = [string]$script:TlsPinNow; pin_port = [int]$script:TlsPortNow
+        ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion } | ConvertTo-Json -Compress
+    $had = $null; if (Test-Path $path) { try { $had = [IO.File]::ReadAllText($path) } catch { } }
+    if ($had -ne $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
+}
+
+function Wait-ServiceStatus([string]$Status, [int]$Seconds = 20) {
+    for ($i = 0; $i -lt $Seconds * 2; $i++) {
+        $s = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        if (-not $s -or [string]$s.Status -eq $Status) { return }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+function Remove-AgentService {
+    $ErrorActionPreference = 'Continue'
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($svc) {
+        if ([string]$svc.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue; Wait-ServiceStatus 'Stopped' }
+        $null = & sc.exe delete $ServiceName 2>&1
+    }
+    foreach ($f in $ServiceExe, "$ServiceExe.new", 'service.json') { Remove-Item -Path (Join-Path $DataPath $f) -Force -ErrorAction SilentlyContinue }
+}
+
+function Sync-AgentService($State, $Conf) {
+    # After each report: what Rollcall says (on or off) put into effect. Never fails a run; what happened goes in the
+    # next report.
+    if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { return }
+    if ($script:LegacyLayout) { return }  # not until it has moved to the new name
+    $on = [bool]($Conf -and $Conf.on)
+    $exe = Join-Path $DataPath $ServiceExe
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $on) {
+        if ($svc -or (Test-Path $exe)) { Remove-AgentService; Write-AgentLog 'The agent service was turned off in Rollcall: removed it' }
+        $State.service = $null; $State.svc_hash = $null
+        return
+    }
+    $st = [ordered]@{ on = $true; running = $false; version = $ServiceVersion }
+    try {
+        $src = Get-ServiceSource
+        $hash = Get-TextHash $src
+        if (-not (Test-Path $exe) -or $State.svc_hash -ne $hash) {
+            $new = -not (Test-Path $exe)
+            if ($svc -and [string]$svc.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force -ErrorAction Stop; Wait-ServiceStatus 'Stopped' }
+            Build-AgentService $src $exe
+            $State.svc_hash = $hash
+            Write-AgentLog $(if ($new) { "Built the agent service $ServiceVersion" } else { "Rebuilt the agent service ($ServiceVersion)" })
+        }
+        Write-ServiceConfig $State
+        $bin = '"' + $exe + '"'
+        $installed = $false
+        if (-not $svc) {
+            $null = New-Service -Name $ServiceName -BinaryPathName $bin -DisplayName 'Rollcall Agent service' -StartupType Automatic -Description 'Keeps a connection open to Rollcall, so it knows straight away when this computer restarts or goes. The Rollcall Agent scheduled task still does the checks.' -ErrorAction Stop
+            $null = & sc.exe failure $ServiceName reset= 86400 actions= restart/60000/restart/60000/restart/300000 2>&1
+            Write-AgentLog 'Installed the agent service'
+            $installed = $true
+        } else {
+            $path = $null; try { $path = [string](Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction Stop).PathName } catch { }
+            if ($path -and $path -ne $bin) { $null = & sc.exe config $ServiceName binPath= $bin 2>&1; Write-AgentLog "The agent service now runs from $exe" }
+        }
+        $svc = Get-Service -Name $ServiceName -ErrorAction Stop
+        if ([string]$svc.Status -ne 'Running') {
+            Start-Service -Name $ServiceName -ErrorAction Stop
+            Wait-ServiceStatus 'Running' 15
+            if (-not $installed) { Write-AgentLog "The agent service wasn't running: started it" }
+        }
+        $st.running = ([string](Get-Service -Name $ServiceName).Status -eq 'Running')
+        if (-not $st.running) { $st.error = 'it was started but stopped again; see service.log in the agent folder' }
+    } catch {
+        $st.error = Limit-Text ([string]$_.Exception.Message) 300
+        Write-AgentLog "WARN Agent service: $($st.error)"
+    }
+    $State.service = $st
+}
+
+# ---------------------------------------------------------------------------
 # The move to Rollcall's own names (1.0.60): C:\ProgramData\PingMonitor\PingMonitorAgent.ps1 and the task
 # "Ping Monitor Agent" become C:\ProgramData\Rollcall\RollcallAgent.ps1 and "Rollcall Agent". An agent that
 # updated itself in the old place copies itself, its token and its state across and starts the new task; the old
@@ -4451,6 +5052,7 @@ function Invoke-AgentRun([switch]$ReportOnly) {
         if ($script:Route) { $script:RouteSide = Get-RouteSide $script:Route }  # the network may have changed while waiting
     }
     $report = Get-Report $state $extra
+    if ($state.service) { $report.service = $state.service }  # how the agent service was, after the last report
     if ($ReportOnly -or $ShowReport) { $report | ConvertTo-Json -Depth 10; return }
 
     $res = Send-Json '/agent/report' $report $state.token
@@ -4569,6 +5171,10 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     }
     Register-StartupTask
     Set-TaskTimeLimit
+    $svcConf = if ($res.body) { $res.body.service } else { $null }
+    if ($svcConf -or $state.service -or $state.svc_hash) {
+        try { Sync-AgentService $state $svcConf; Save-State $state } catch { Write-AgentLog "WARN Agent service: $($_.Exception.Message)" }
+    }
     if ($script:LegacyLayout) { Move-ToNewName $state; try { Save-State $state } catch { } }
     else { Remove-OldName $state }
     $wasChecked = [bool]$state.perm_checked
@@ -4697,6 +5303,7 @@ function Register-StartupTask {
 }
 
 function Uninstall-Agent {
+    if ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) { Remove-AgentService }  # running from the agent's folder: before it goes
     & schtasks.exe /Delete /TN $TaskName /F 2>$null | Out-Null
     Stop-AgentProcess (Get-AgentProcess)  # a run still going (or stuck) would otherwise carry on, holding the lock
     $ErrorActionPreference = 'Continue'

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Agent service (Windows, agent 1.0.72).** Rollcall used to find out a server had gone the way you find out a friend has moved house: by noticing they haven't been in touch for a while. Now each Windows agent can also run a small service that keeps a connection open to Rollcall, so it hears straight away.
+  - **Gone, faster:** a device whose service drops off without a word (and no report since) is amber after about 90 seconds and down after 6 minutes, even if it doesn't answer ping, instead of the 10 to 15 minutes the agent's reports alone take.
+  - **Restarting, not down:** when Windows says it's shutting down or restarting, the device shows as **Restarting**, without an alert, for up to 15 minutes. Patch night gets a lot quieter.
+  - **Check now** also asks the agent to run its checks straight away, so a fix can be confirmed without staring at the clock for five minutes.
+  - The checks still run every 5 minutes in the scheduled task, as before. The agent builds the service from code inside itself, with the compiler Windows already has, so nothing is downloaded; it installs it, starts it again if it stops, updates it and removes it, all on its own. The only thing the service accepts from Rollcall is "run your checks now".
+  - Off to start with: turn it on for some or all Windows devices in **Settings → Agents → Joining and reporting → Agent service**, or for one device in its details (**Agent** tab). The device's **Agent service** section shows the connection, its CPU, memory and uptime, and anything that stopped it.
+
 ## 1.114.0 - 2026-12-05
 
 - **Voice announcements.** An Alexa set up as a notification read the whole thing out, emoji, IP address and all, which is a lot to take in while making a cup of tea. **Settings → Alerts → Voice announcements** now says a short sentence instead: *"Rollcall: SRV01 is down."*

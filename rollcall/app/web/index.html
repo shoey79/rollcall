@@ -1260,7 +1260,9 @@ function statusLabel(h) {
   if (h.off_schedule) return h.expect_off ? "Off" : h.reachable ? "On · off schedule" : "Off schedule";
   if (h.starting_up) return "Starting up";
   if (h.unreachable) return "Unreachable";
-  if (h.check_by === "agent" && h.status === "amber") return "Report late";
+  if (h.live_hold && h.status === "amber") return "Restarting";
+  const lost = h.agent && h.agent.live && h.agent.live.state === "lost";
+  if (h.check_by === "agent" && h.status === "amber") return lost ? "Connection lost" : "Report late";
   if (h.check_by === "agent" && h.status === "red") return "Not reporting";
   if (h.via_agent && h.status === "green") return "Up (agent)";
   return LABEL[h.status];
@@ -1736,10 +1738,16 @@ function alerts() {
         detail: `Stopped answering in its maintenance window; alerts if it isn't back by ${new Date(h.mecm_hold * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`, since: h.last_change});
       continue;
     }
+    if (h.status === "amber" && h.live_hold) {  // its agent service said Windows was restarting: expected, for now
+      out.push({h, sev: 4, dot: "maintenance", check: null, title: "Restarting",
+        detail: `Its agent service said Windows was shutting down or restarting; alerts if it isn't back by ${new Date(h.live_hold * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`, since: h.last_change});
+      continue;
+    }
     if (h.status === "red" || h.status === "amber") {
       out.push({h, sev: h.status === "red" ? 0 : 2, dot: h.status, check: null,
         title: h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Powered off (${h.mgmt.kind || "iDRAC"})` : "Not responding") : "Missed a check",
         detail: h.check_by === "agent" ? (h.agent && h.agent.last_seen ? `Last report ${ago(h.agent.last_seen, data.now)}` : "No report yet")
+            + (h.agent && h.agent.live && h.agent.live.state === "lost" ? `; its agent service lost its connection ${ago(h.agent.live.since, data.now)}, without a word` : "")
           : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its ${h.mgmt.kind || "iDRAC"}, ${h.mgmt.name}, says it's powered off`
             : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its ${h.mgmt.kind || "iDRAC"} says it's powered on (hung, or off the network)` : ""}`)
           : h.backup_note ? `Didn't reply while it's being backed up (${h.backup_note}); re-checking, and only alerting if it isn't back soon after` : "Didn't reply to the last check; re-checking",
@@ -3182,8 +3190,12 @@ async function resumeHost(key) {
   load();
 }
 async function checkHost(key) {
-  await fetch("api/check/" + encodeURIComponent(key), {method: "POST"});
+  const r = await fetch("api/check/" + encodeURIComponent(key), {method: "POST"});
+  const j = r.ok ? await r.json().catch(() => ({})) : {};
   setTimeout(load, 1500); setTimeout(load, 6000);
+  // Its agent service was asked to run the checks too: the report arrives in a minute or so
+  if (j.agent) for (const ms of [40000, 90000]) setTimeout(() => { load(); if (detKey === key && detMode === "agent" && detDlg.open) openDetails(key); }, ms);
+  return j;
 }
 // Check now / Pause / Resume in the Details dialog, for whichever device it's showing.
 function renderDetActions() {
@@ -3206,7 +3218,11 @@ document.getElementById("detActions").addEventListener("click", async e => {
   if (b.hasAttribute("data-dedit")) { editFromDetails = true; return openDialog(h); }
   if (b.hasAttribute("data-dpause")) await pauseHost(h.key, h.name);
   else if (b.hasAttribute("data-dresume")) { b.disabled = true; await resumeHost(h.key); }
-  else if (b.hasAttribute("data-dcheck")) { b.disabled = true; b.textContent = "Queued"; await checkHost(h.key); }
+  else if (b.hasAttribute("data-dcheck")) {
+    b.disabled = true; b.textContent = "Queued";
+    const j = await checkHost(h.key);
+    if (j && j.agent) { b.textContent = "Queued, and the agent asked to report"; b.title = "Its agent service is starting the agent's checks; the new report arrives in a minute or so"; }
+  }
   renderDetActions();
 });
 // Edit opened from Details sits on top of it; when it closes, Details shows the saved changes
@@ -4265,6 +4281,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         ${scope === "host" ? `<button type="button" class="mini edit-only" data-ign-all="${esc(e)}">Apply to all servers</button>` : ""}
         <button type="button" class="mini danger edit-only" data-unign="${esc(e)}" data-scope="${scope}">Stop ignoring</button></div>`}</td></tr>`;
   })));
+  if (!linux && !sh && st.service) html += serviceSection(st.service, r.service, r.agent_version);
   const tm = Object.entries(r.timings || {}).sort((a, b) => b[1] - a[1]);
   if (tm.length || r.run_ms) {
     const secs = ms => ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s";
@@ -6009,7 +6026,44 @@ function sfcSection(sf, cf, chk, ver) {
       <button type="button" class="mini" data-sfcsave>Save</button> ${running || (pending && since < 900) || (fixPending && rsince < 900) ? `<button type="button" class="mini primary" data-sfcrun disabled>${running ? "Running" : "Asked"}</button>` : `<button type="button" class="mini primary" data-sfcrun>Run now</button>`}</div>`;
   return sect("System files", inner + `<p class="hint">The check is a read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects. Only <b>Repair</b> changes anything, and only when you press it.</p>`);
 }
+// The agent service (Windows agent 1.0.72 on): its connection to Rollcall, and this device's choice
+function serviceSection(cf, rep, ver) {
+  const old = ver && cmpVer("1.0.72", ver) > 0, lv = cf.live, now = Date.now() / 1000;
+  const hm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const when = ts => now - ts < 86400 ? hm(ts) : new Date(ts * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  const up = s => (s >= 86400 ? Math.floor(s / 86400) + " d " + Math.floor(s % 86400 / 3600) + " h" : s >= 3600 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : Math.floor(s / 60) + " min").replace(/ /g, "\u00a0");
+  let inner = "";
+  if (old) inner += `<p class="empty-note">Needs Windows agent 1.0.72 or later (this one is ${esc(ver)}); it updates itself.</p>`;
+  else {
+    const st = lv && lv.state, sx = (lv && lv.status) || {};
+    const conn = st === "live" ? `<span class="okc">✓ Connected</span> <small class="muted">since ${esc(when(lv.connected_at))}, ${lv.via === "post" ? "posting its status every minute (something on the way doesn't carry a connection kept open)" : "connection kept open"}</small>`
+      : st === "restarting" ? `<b>Restarting</b> <small class="muted">said so at ${esc(hm(lv.since))}; alerts if it isn't back by ${esc(hm(lv.hold_until))}</small>`
+      : st === "asleep" ? `Asleep <small class="muted">since ${esc(when(lv.since))}</small>`
+      : st === "stopped" ? `Stopped <small class="muted">at ${esc(when(lv.since))}${cf.on ? "; the agent starts it again at its next run" : ""}</small>`
+      : st === "lost" ? `<b class="old">Connection lost</b> <small class="muted">at ${esc(when(lv.since))}, without a word</small>`
+      : cf.on ? `Not connected yet <small class="muted">the agent installs it at its next report, within 5 minutes</small>` : "Off for this device";
+    inner += `<div class="kv"><div><span>Connection</span>${conn}</div>`;
+    if (st === "live" && (sx.up_s != null || sx.cpu != null || sx.mem != null))
+      inner += `<div><span>Right now</span>${[sx.cpu != null ? `CPU ${sx.cpu}%` : "", sx.mem != null ? `memory ${sx.mem}%` : "", sx.up_s != null ? `up ${up(sx.up_s)}` : ""].filter(Boolean).join(" · ")} <small class="muted">every 30 seconds</small></div>`;
+    if (rep && rep.error) inner += `<div><span>Last run</span><b class="old">${esc(rep.error)}</b></div>`;
+    if (sx.service || (rep && rep.version)) inner += `<div><span>Version</span>${esc(sx.service || rep.version)}</div>`;
+    inner += `</div>`;
+  }
+  if (data && data.can_edit && !old) inner += `<div class="sfcset svcset"><label>This device <select class="svcmode">
+      <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all Windows devices", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
+      <option value="on"${cf.mode === "on" ? " selected" : ""}>On</option><option value="off"${cf.mode === "off" ? " selected" : ""}>Off</option></select></label>
+      <button type="button" class="mini" data-svcsave>Save</button></div>`;
+  return sect("Agent service", inner + `<p class="hint">A small Windows service the agent builds from code inside itself and installs, beside its scheduled task. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a restart Windows announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. The only thing it accepts from Rollcall is that request. The checks still run every 5 minutes, as before.</p>`);
+}
 document.getElementById("detBody").addEventListener("click", async e => {
+  const sv = e.target.closest("[data-svcsave]");
+  if (sv && detMode !== "snmp") {
+    sv.disabled = true;
+    const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/service", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({mode: sv.closest(".svcset").querySelector(".svcmode").value})});
+    if (!r.ok) { sv.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+    return openDetails(detKey, ["agent", "Agent service"]);
+  }
   const g = e.target.closest("[data-sfcign], [data-sfcunign]");
   if (g && detMode !== "snmp") {
     g.disabled = true;

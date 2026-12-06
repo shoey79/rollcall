@@ -108,6 +108,7 @@ options:
   action1_org: ""
   agent_secret_scan: "off"
   secret_ignore_folders: []
+  agent_service: "off"
   agent_sfc: "off"
   agent_sfc_day: sunday
   agent_sfc_hour: 3
@@ -241,6 +242,7 @@ schema:
   agent_secret_scan: list(off|servers|workstations|all)
   secret_ignore_folders:
     - str
+  agent_service: list(off|servers|workstations|all)
   agent_sfc: list(off|servers|workstations|all)
   agent_sfc_day: list(monday|tuesday|wednesday|thursday|friday|saturday|sunday)
   agent_sfc_hour: int(0,23)

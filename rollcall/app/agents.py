@@ -407,6 +407,10 @@ def normalize_report(r) -> dict:
         fl["count"] = 0
     if "secrets" in r:
         r["secrets"] = clean_secret_status(r["secrets"])
+    if "service" in r:  # Windows agent 1.0.72+: how its agent service is doing (agentlive.py)
+        g = _as_dict(r["service"])
+        r["service"] = {"on": g.get("on") is True, "running": g.get("running") is True,
+                        "version": str(g.get("version") or "")[:20], "error": str(g.get("error") or "")[:300]}
     c = r["checks"] = _as_dict(r.get("checks"))
     if "iis" in c:
         iis = c["iis"] = _as_dict(c["iis"])

@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 import agents as agentlib
 import updatesign
@@ -74,6 +74,7 @@ import wordpress as wplib
 import action1 as a1lib
 import voice as voicelib
 import backupwin as bwlib
+import agentlive
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
@@ -282,6 +283,7 @@ DEFAULTS = {
     "agent_secret_scan": "off",
     "agent_sfc": "off", "agent_sfc_day": "sunday", "agent_sfc_hour": 3, "agent_sfc_dism": False,
     "agent_sfc_ignore": ["LServer_PKConfig.xml", "tls_branding_config.xml"],
+    "agent_service": "off",
     "name_line": "auto",
     "ip_ranges": [],
     "agent_exchange_queue_warn": 250,
@@ -1896,6 +1898,7 @@ class Host:
     failures: int = 0
     fail_since: float | None = None    # when it first stopped answering (this time)
     backup_note: str = ""              # missing checks while being backed up: which backup (held amber, not down)
+    live_hold: float | None = None     # its agent service said Windows was restarting: amber, not down, until then
     latency: float | None = None
     last_check: float | None = None
     last_change: float | None = None
@@ -2053,6 +2056,9 @@ class Monitor:
         self.want_hw: set = set()    # agents whose hardware specs Rollcall is missing
         self._svc: dict = {}         # agent id -> every service its computer has, as last sent
         self.want_svc: set = set()   # agents whose service list Rollcall is missing
+        self.live: dict[str, dict] = {}      # agent id -> its agent service's connection (agentlive.py)
+        self.live_ws: dict[str, web.WebSocketResponse] = {}
+        self.live_run_asked: dict[str, float] = {}  # Check now for a service that posts: told with its next post
         self.want_wp: set = set()    # agents whose WordPress list Rollcall is missing
         self.wpdata = wplib.Data(VULN_DIR / "wordpress", log)
         self.a1: dict = {"data": None, "error": "", "tried": None}   # Action1: its endpoints as last read (action1.py)
@@ -2972,15 +2978,26 @@ class Monitor:
                     late, stale = (int(x) for x in os.environ["PM_AGENT_LATE"].split(","))
                 ok, latency, ip = age is not None and age <= late, None, await self._agent_host_ip(h)
                 h.ip = ip or h.ip
-                h.via_agent = ok
                 h.last_check = now
                 h.latency = None
                 h.failures = 0 if ok else (1 if age is None or age <= stale else 2)  # never reported: amber, not a down alert
                 if not ok and h.agent_seen and not h.fail_since:
                     h.fail_since = h.agent_seen + late   # late since then
+                reason = "agent_never" if age is None else "agent_late"
+                # Its agent service (agentlive.py), where it has one, knows sooner: connected is up; gone without a
+                # word (and no report since) is amber, then down, within minutes; a restart it announced is held.
+                lv, lv_since = agentlive.verdict(self.live.get(h.agent_id or ""), now, h.agent_seen)
+                if lv == "up":
+                    ok, h.failures = True, 0
+                elif lv in ("hold", "amber", "down"):
+                    ok, h.failures = False, 2 if lv == "down" else 1
+                    h.fail_since = h.fail_since if h.fail_since and h.fail_since <= (lv_since or now) else lv_since
+                    if lv == "down":
+                        said = ((self.live.get(h.agent_id or "") or {}).get("bye") or {}).get("reason")
+                        reason = "restart_timeout" if said == "shutdown" else "agent_gone"
+                h.via_agent = ok
                 old = h.status
                 pinged = ok
-                reason = "agent_never" if age is None else "agent_late"
             else:
                 async with self.sem:
                     ip = await resolve(h.host)
@@ -3003,6 +3020,14 @@ class Monitor:
                 # doesn't answer ping (e.g. a laptop reporting over the internet, or ICMP blocked).
                 h.via_agent = bool(not ok and h.check_by == "auto" and h.agent_id and h.agent_seen
                                    and now - h.agent_seen <= AGENT_FRESH)
+                lv, lv_since = agentlive.verdict(self.live.get(h.agent_id or ""), now, h.agent_seen) if h.agent_id else (None, None)
+                if not ok and h.check_by == "auto" and h.agent_id:
+                    # Its agent service: connected means it's there (as a fresh report does); gone without a word,
+                    # with no report since, means the last report no longer counts
+                    if lv == "up":
+                        h.via_agent = True
+                    elif lv in ("amber", "down", "hold"):
+                        h.via_agent = False
                 if h.via_agent:
                     ok = True
                 h.last_check = now
@@ -3012,6 +3037,10 @@ class Monitor:
                     h.fail_since = now
                 old = h.status
                 reason = "unresolved" if ip is None else ("down_agent" if h.check_by == "auto" and h.agent_id else "down")
+                if not ok and lv == "down" and ((self.live.get(h.agent_id or "") or {}).get("bye") or {}).get("reason") == "shutdown":
+                    reason = "restart_timeout"
+                elif not ok and reason == "down_agent" and lv in ("amber", "down") and h.agent_seen and now - h.agent_seen <= AGENT_FRESH:
+                    reason = "down_gone"  # a recent report, but its agent service has gone since
 
             on, since, _next = schedule_state(h.schedule, now)
             if h.expect_off:
@@ -3066,6 +3095,14 @@ class Monitor:
                     h.failures = 0 if ok else 2  # past its start-up allowance: alert straight away
                     reason = "down" if ok else "sched_timeout"
                 new = GREEN if ok else AMBER if h.failures == 1 else RED
+            h.live_hold = None
+            if not ok and new in (AMBER, RED) and lv == "hold":
+                # Its agent service said Windows was shutting down or restarting: amber ("Restarting"), not down,
+                # until RESTART_HOLD after it said so. Not back by then, it's down as usual.
+                rec = self.live.get(h.agent_id or "") or {}
+                h.live_hold = float((rec.get("bye") or {}).get("at") or now) + agentlive.RESTART_HOLD
+                if new == RED and h.status != RED:
+                    new = AMBER
             if ok:
                 h.fail_since, h.backup_note = None, ""
             elif new in (AMBER, RED) and h.status != RED:
@@ -3108,6 +3145,10 @@ class Monitor:
                 await self.reevaluate(h)  # allowance over: anything the agent still finds wrong alerts now
             if h.maint_until and not h.maint_seen_down:
                 h.next_due = min(h.next_due, now + 5)  # paused until it's back: check often, so a quick restart isn't missed
+            if h.live_hold:
+                h.next_due = min(h.next_due, h.live_hold + 1)  # restarting, as its agent service said: down once the hold ends
+            elif lv == "amber" and lv_since:
+                h.next_due = min(h.next_due, lv_since + agentlive.LOST_DOWN + 1)  # gone without a word: down on time
             nxt = schedule_state(h.schedule, now)[2] if h.schedule else None
             if nxt and now < nxt < h.next_due:
                 h.next_due = nxt + 1  # check as soon as its window opens or closes
@@ -3854,6 +3895,9 @@ class Monitor:
             "down_agent": "No reply to ping, and its agent hasn't reported for over 10 minutes.",
             "agent_late": f"Its agent hasn't reported for over {max(int(self.opts['agent_stale_minutes']), 12)} minutes.",
             "agent_never": "Its agent hasn't reported yet.",
+            "down_gone": "No reply to ping, and its agent service lost its connection to Rollcall without a word.",
+            "agent_gone": "Its agent service lost its connection to Rollcall without a word, and the agent hasn't reported since.",
+            "restart_timeout": f"Its agent service said Windows was shutting down or restarting, and it isn't back after {agentlive.RESTART_HOLD // 60} minutes.",
             "after_window": "It stopped answering during its maintenance window (MECM) and wasn't back when the window ended.",
         }.get(reason, "No reply to ping on two consecutive checks.")
         p = self.hosts.get(h.parent) if h.parent else None
@@ -4321,6 +4365,7 @@ class Monitor:
 
     async def revoke_agent(self, aid: str) -> dict:
         agent = self.agents.revoke(aid)
+        await self.live_drop(aid)
         for h in list(self.hosts.values()):
             if h.agent_id == aid:
                 for s in h.agent_checks:
@@ -4569,6 +4614,143 @@ class Monitor:
             return
         log.info("%s: system file check %s by %s", h.name, "asked to repair" if repair else "asked to run now" if run_now else f"set to {mode or 'as before'}"
                  + ("" if dism is None else f", DISM {'on' if dism else 'off'}"), who or "someone")
+
+    # -- the agent service (Windows agent 1.0.72 on; agentlive.py) -------------------------------------------------
+    def service_config(self, agent: dict) -> dict:
+        """Whether a Windows agent runs the agent service: the add-on option picks the devices (like the system file
+        check), and each device's details can turn it on or off. The service's code comes inside the agent script,
+        which is signed, so this only says whether to install it."""
+        h = self.hosts.get(agent.get("host_key") or "")
+        if not h or agent.get("os_family") not in (None, "windows") or agent.get("agent_kind") == "sh":
+            return {"on": False}
+        mode = ((self.agent_settings["hosts"].get(h.key) or {}).get("service") or {}).get("mode") or "default"
+        if mode == "default":
+            dflt = str(self.opts.get("agent_service", "off"))
+            ws = (h.agent_report or {}).get("workstation") is True
+            on = dflt == "all" or (dflt == "servers" and not ws) or (dflt == "workstations" and ws)
+        else:
+            on = mode == "on"
+        return {"on": bool(on)}
+
+    def set_service(self, h: Host, mode: str, who: str | None) -> None:
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        if mode == "default":
+            hs.pop("service", None)
+        else:
+            hs["service"] = {"mode": mode}
+        self._save_agent_settings()
+        log.info("%s: agent service set to %s by %s", h.name, {"default": "as the add-on option says"}.get(mode, mode), who or "someone")
+
+    def _live_host(self, agent: dict) -> Host | None:
+        return self.hosts.get(agent.get("host_key") or "")
+
+    def _live_recheck(self, agent: dict) -> None:
+        """Something changed on the connection: look at the device again now, not at its next check."""
+        h = self._live_host(agent)
+        if h and not h.checking:
+            h.next_due = 0
+
+    async def live_open(self, agent: dict, ws: web.WebSocketResponse) -> None:
+        old = self.live_ws.get(agent["id"])
+        if old is not None and old is not ws:
+            await old.close(code=4000, message=b"replaced by a newer connection")
+        now = time.time()
+        prev = self.live.get(agent["id"]) or {}
+        self.live_ws[agent["id"]] = ws
+        self.live[agent["id"]] = {"via": "ws", "connected": True, "since": now, "seen": now, "status": prev.get("status") or {}}
+        if agentlive.state(prev, now)[0] != "live":
+            log.info("%s: agent service connected%s", agent.get("hostname"),
+                     " again" if prev else "")
+        self._live_recheck(agent)
+
+    async def live_message(self, agent: dict, ws: web.WebSocketResponse, msg: dict) -> None:
+        rec = self.live.get(agent["id"])
+        if not rec or self.live_ws.get(agent["id"]) is not ws:
+            return
+        now = time.time()
+        rec["seen"] = now
+        kind = msg.get("type")
+        if kind in ("hello", "status"):
+            rec["status"] = agentlive.clean_status(msg)
+        elif kind == "bye":
+            self._live_bye(agent, rec, msg, now)
+
+    def _live_bye(self, agent: dict, rec: dict, msg: dict, now: float) -> None:
+        reason = agentlive.bye_reason(msg)
+        rec["bye"] = {"reason": reason, "at": now}
+        log.info("%s: agent service %s", agent.get("hostname"), {"shutdown": "says Windows is shutting down or restarting",
+                 "sleep": "says Windows is going to sleep"}.get(reason, "was stopped"))
+        self._live_recheck(agent)
+
+    async def live_closed(self, agent: dict, ws: web.WebSocketResponse) -> None:
+        if self.live_ws.get(agent["id"]) is not ws:
+            return  # replaced by a newer connection
+        del self.live_ws[agent["id"]]
+        rec = self.live.get(agent["id"])
+        if not rec:
+            return
+        rec["connected"] = False
+        if not rec.get("bye"):
+            rec["lost_at"] = time.time()
+            log.info("%s: agent service connection lost", agent.get("hostname"))
+            h = self._live_host(agent)
+            if h:  # look again once it has been gone long enough to count
+                h.next_due = min(h.next_due, rec["lost_at"] + agentlive.LOST_AMBER + 1)
+
+    def live_post(self, agent: dict, msg: dict) -> dict:
+        """A service that can't keep a WebSocket open posts its status every minute instead."""
+        now = time.time()
+        prev = self.live.get(agent["id"]) or {}
+        if self.live_ws.get(agent["id"]):
+            rec = prev  # it has a WebSocket too (an old post arriving late): the WebSocket is what counts
+        else:
+            fresh = agentlive.state(prev, now)[0] != "live" or prev.get("via") != "post"
+            rec = {"via": "post", "connected": False, "since": now if fresh else prev.get("since", now), "seen": now,
+                   "status": prev.get("status") or {}}
+            self.live[agent["id"]] = rec
+            if fresh:
+                log.info("%s: agent service reporting by post (no WebSocket)", agent.get("hostname"))
+                self._live_recheck(agent)
+        if msg.get("type") == "bye":
+            self._live_bye(agent, rec, msg, now)
+        else:
+            rec["status"] = agentlive.clean_status(msg)
+        asked = self.live_run_asked.pop(agent["id"], 0)
+        return {"ok": True, "run": bool(asked and now - asked < 300)}
+
+    async def live_run(self, h: Host) -> str | None:
+        """Check now: ask the device's agent service to run the checks (at most once a minute). "asked" when sent
+        over its WebSocket, "queued" when it'll get it with its next post, None without a connection."""
+        aid = h.agent_id
+        rec = self.live.get(aid or "")
+        if not aid or agentlive.state(rec, time.time())[0] != "live":
+            return None
+        now = time.time()
+        if now - float(rec.get("run_at") or 0) < agentlive.RUN_GAP:
+            return "asked"
+        ws = self.live_ws.get(aid)
+        if ws is not None and not ws.closed:
+            try:
+                await ws.send_json({"type": "run"})
+            except (ConnectionError, RuntimeError) as err:
+                log.debug("%s: couldn't ask the agent service to run: %s", h.name, err)
+                return None
+            rec["run_at"] = now
+            log.info("%s: asked its agent service to run the checks now", h.name)
+            return "asked"
+        self.live_run_asked[aid] = now
+        rec["run_at"] = now
+        return "queued"
+
+    async def live_drop(self, aid: str) -> None:
+        """An agent that has been revoked: close its service's connection."""
+        ws = self.live_ws.pop(aid, None)
+        self.live.pop(aid, None)
+        if ws is not None:
+            await ws.close(code=4001, message=b"revoked")
+
+    def live_view(self, h: Host) -> dict | None:
+        return agentlive.view(self.live.get(h.agent_id or ""), time.time()) if h.agent_id else None
 
     async def set_secret_scan(self, h: Host, mode: str, paths: list, hours: int, who: str | None) -> None:
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
@@ -6922,6 +7104,7 @@ class Monitor:
             mem = round(100 * (1 - (r.get("mem_free_mb") or 0) / r["mem_total_mb"]), 1)
         rec = (self.agents.agents.get(h.agent_id) if self.agents else None) or {}
         return {"id": h.agent_id, "last_seen": h.agent_seen, "version": r.get("agent_version"),
+                "live": self.live_view(h),
                 "ip_change": self.ip_change(h),
                 "sent_to": rec.get("sent_to"), "source_ip": rec.get("source_ip"), "forwarded_for": rec.get("forwarded_for"),
                 "roles": r.get("roles") or [], "os": r.get("os"), "uptime_s": r.get("uptime_s"),
@@ -7060,6 +7243,9 @@ class Monitor:
                     "resources": hs.get("resources") or {}, "res_limits": agentlib.resource_limits(self.opts, {"resources": hs.get("resources") or {}})}
         if (self.agents.agents.get(h.agent_id) or {}).get("os_family") != "linux":
             settings["sfc"] = self._host_settings(h)["sfc"]  # the System files section: its schedule, this device's choice, Run now
+            settings["service"] = {**self.service_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
+                                   "mode": (hs.get("service") or {}).get("mode") or "default",
+                                   "default": str(self.opts.get("agent_service", "off")), "live": self.live_view(h)}
         if include_security and hs.get("domain_seen") is not None:
             dseen = hs["domain_seen"]
             dm = (r.get("checks") or {}).get("domain")
@@ -7252,7 +7438,7 @@ class Monitor:
                 "firetv": h.ft_data,
                 "starlink_source": h.sl_source, "starlink_addr": h.sl_addr, "starlink_cookie_set": bool(h.sl_cookie),
                 "starlink_dish": h.sl_dish, "starlink_dish_name": h.sl_dish_name, "starlink": h.sl_data,
-                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "via_agent": h.via_agent, "backup_note": h.backup_note,
+                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "via_agent": h.via_agent, "backup_note": h.backup_note, "live_hold": h.live_hold,
                 "ip_range": ranges.name_of(h.ip), "parent": h.parent if h.parent in self.hosts else "", "unreachable": h.unreachable,
                 "upstream_down": self.hosts[h.upstream_down].name if h.upstream_down in self.hosts else None,
                 "alert_held": bool(h.alert_held),
@@ -8111,6 +8297,21 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         await monitor.set_sfc(h, mode, dism, body.get("run_now") is True, user.get("display"), repair=repair)
         return web.json_response({"ok": True})
 
+    async def agent_service(req):
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        mode = body.get("mode")
+        if mode not in ("default", "on", "off"):
+            return web.json_response({"error": "mode is default, on or off"}, status=400)
+        ag = monitor.agents.agents.get(h.agent_id) if h.agent_id else None
+        if not ag or ag.get("os_family") not in (None, "windows") or ag.get("agent_kind") == "sh":
+            return web.json_response({"error": "only a Windows agent can run the agent service"}, status=400)
+        user = await access.who(req)
+        monitor.set_service(h, mode, user.get("display"))
+        return web.json_response({"ok": True, "service": monitor.service_config({**ag, "host_key": h.key})})
+
     async def whats_new_seen(req):
         wn = getattr(monitor, "whats_new", None)
         user = await access.who(req)
@@ -8532,7 +8733,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         h.check_asked = time.time()
         h.next_due = 0
         h.snmp_rediscover = True     # someone wants it fresh: re-read the port names too (normally every 6 hours)
-        return web.json_response({"queued": h.key})
+        # With an agent service connected, its agent runs the checks now too (at most once a minute)
+        agent = await monitor.live_run(h)
+        return web.json_response({"queued": h.key, **({"agent": agent} if agent else {})})
 
     async def host_metrics(req):
         """History for graphs: ?series=disk|C:|used,disk|C:|size&range=30d (24h, 7d, 30d, 90d, 1y).
@@ -9607,6 +9810,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/ip-change", editor_only(host_ip_change))
     app.router.add_post("/api/whats-new/seen", admin_only(whats_new_seen))
     app.router.add_post("/api/hosts/{key}/agent/sfc", editor_only(agent_sfc))
+    app.router.add_post("/api/hosts/{key}/agent/service", editor_only(agent_service))
     app.router.add_post("/api/hosts/{key}/agent/watch", editor_only(agent_watch))
     app.router.add_get("/api/exceptions", editor_only(exceptions))
     app.router.add_get("/api/action1", editor_only(action1_status))
@@ -10100,6 +10304,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         resp["secret_scan"] = monitor.secret_scan_config(agent)
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["sfc"] = monitor.sfc_config(agent)  # Windows agent 1.0.59 on
+            resp["service"] = monitor.service_config(agent)  # Windows agent 1.0.72 on: whether to run the agent service
         if agent["id"] in monitor.want_secrets:
             resp["send_secrets"] = True
         monitor.rollout_seen(agent, body)
@@ -10168,11 +10373,51 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     async def ping_view(_req):
         return web.json_response({"ok": True, "service": "ping-monitor-agent-api"})
 
+    async def live(req):
+        """The agent service's connection (agentlive.py): a WebSocket kept open, or, where something in between won't
+        carry one, a post of its status every minute. Approved agents only, by their token, as for reports."""
+        auth = req.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        state, agent = store.lookup(token)
+        if state != "approved":
+            return web.json_response({"error": "unknown agent"}, status=401)
+        if req.method == "POST":
+            if (req.content_length or 0) > agentlive.MAX_MSG:
+                return web.json_response({"error": "too big"}, status=413)
+            body = await read_json(req)
+            return web.json_response(monitor.live_post(agent, body))
+        ws = web.WebSocketResponse(heartbeat=agentlive.KEEPALIVE, max_msg_size=agentlive.MAX_MSG)
+        if not ws.can_prepare(req).ok:
+            return web.json_response({"error": "expected a WebSocket"}, status=400)
+        await ws.prepare(req)
+        await monitor.live_open(agent, ws)
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    try:
+                        data = json.loads(msg.data)
+                    except ValueError:
+                        continue
+                    if isinstance(data, dict):
+                        await monitor.live_message(agent, ws, data)
+                elif msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            await monitor.live_closed(agent, ws)
+        return ws
+
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app.router.add_post("/agent/enrol", enrol)
     app.router.add_post("/agent/report", report)
     app.router.add_get("/agent/ping", ping_view)
     app.router.add_get("/agent/update", update)
+    app.router.add_get("/agent/live", live)
+    app.router.add_post("/agent/live", live)
+
+    async def close_live(_app):  # the services reconnect once Rollcall is back
+        for ws in list(monitor.live_ws.values()):
+            await ws.close(code=1001, message=b"Rollcall is stopping")
+    app.on_shutdown.append(close_live)
     return app
 
 

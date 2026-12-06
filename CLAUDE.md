@@ -34,6 +34,14 @@ Remove each line once it's released.
   volumes. Leave on the list until asked.
 - Action1: maintenance windows / scheduled restarts and update history (not in the first version; the API's schedule
   format needs a real Action1 setup to build against). Leave on the list until asked.
+- Relay for remote networks (6 Dec): a nominated machine at a remote site, most likely Windows, running as a service.
+  It connects outbound to Rollcall, does ping, port and web checks, SNMP and syslog locally, and can pass agent
+  reports on. Needs relay-offline handling (one alert, its devices unknown) and a token for each relay. Turned on
+  from Rollcall: the PowerShell agent then fetches, checks, installs and updates the service itself. Design
+  only; leave on the list until asked.
+- Agent service, later steps (6 Dec): live event log and service watching through the agent service, and the relay
+  above built on it. Leave on the list until asked.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -41,4 +49,5 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- Agent service (Windows agent 1.0.72, built 6 Dec): connection kept open (WebSocket, or posts), Restarting hold,
+  faster gone, Check now runs the agent. Also privfile.py works on Windows again (the Windows tests' add-on).

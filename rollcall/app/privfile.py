@@ -16,9 +16,11 @@ def write(path: Path, data: str | bytes) -> None:
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
     raw = data.encode() if isinstance(data, str) else data
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, FILE)
+    # O_BINARY: on Windows (only the tests run there) a file opened without it turns \n into \r\n as it's written
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), FILE)
     try:
-        os.fchmod(fd, FILE)   # a .tmp left over from before keeps its old mode otherwise
+        if hasattr(os, "fchmod"):  # not on Windows, which has no such modes anyway
+            os.fchmod(fd, FILE)    # a .tmp left over from before keeps its old mode otherwise
         with os.fdopen(fd, "wb") as f:
             fd = -1
             f.write(raw)
