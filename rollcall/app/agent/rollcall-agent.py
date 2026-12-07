@@ -17,8 +17,9 @@ timer) it reports:
   - updates: pending and security packages, last apt run, reboot required
   - hardware specs: processors, memory modules (from dmidecode, if installed), disks
     and the BIOS version, daily.
-  - WordPress sites served by Apache or nginx (and under /var/www): the WordPress
-    version and each plugin's and theme's version, read from their files.
+  - WordPress sites served by Apache or nginx (and under /var/www), and in Docker or
+    Podman containers (their web folder on this computer): the WordPress version and
+    each plugin's and theme's version, read from their files.
     wp-config.php and the database are never opened.
   - if turned on in the dashboard: files with passwords left in them. Only where they
     are is sent (file, line, setting name, length), never the passwords themselves.
@@ -55,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.27"
+AGENT_VERSION = "1.0.28"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1691,6 +1692,51 @@ def web_roots(configs=WP_CONFIGS, folders=WP_FOLDERS):
     return out
 
 
+# WordPress in containers (1.0.28): the official image keeps the site in /var/www/html, in a volume or a folder on
+# this computer. docker (or podman) inspect says which; the files are read there, as for any other site. Only the
+# containers' settings are read, never anything inside them, and nothing is run in them.
+WP_DOCKER_DESTS = ("/var/www/html", "/var/www", "/usr/src/wordpress")
+WP_DOCKER_VOLUMES = ("/var/lib/docker/volumes", "/var/lib/containers/storage/volumes")
+
+
+def docker_roots(inspected=None, volumes=WP_DOCKER_VOLUMES):
+    """[(site, "/", host folder)] for running containers' web folders: the site is the container's name (a compose
+    project's service as "project/service"). inspected: docker inspect's output, for tests. Without docker or podman,
+    the volumes folders' WordPress volumes, by volume name."""
+    out, seen = [], set()
+    batches = [inspected] if inspected is not None else []
+    if inspected is None:
+        for cli in ("docker", "podman"):
+            rc, ids, _ = run([cli, "ps", "-q", "--no-trunc"], timeout=20)
+            ids = ids.split()[:100] if rc == 0 else []
+            if not ids:
+                continue
+            rc, text, _ = run([cli, "inspect"] + ids, timeout=30)
+            try:
+                batches.append(json.loads(text) if rc == 0 else [])
+            except ValueError:
+                pass
+    for data in batches:
+        for c in data if isinstance(data, list) else []:
+            if not isinstance(c, dict):
+                continue
+            labels = (c.get("Config") or {}).get("Labels") or {}
+            proj, svc = labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
+            name = "%s/%s" % (proj, svc) if proj and svc else str(c.get("Name") or "").lstrip("/")
+            for m in c.get("Mounts") or []:
+                src, dest = str(m.get("Source") or ""), str(m.get("Destination") or "").rstrip("/")
+                if dest in WP_DOCKER_DESTS and src and os.path.isdir(src) and src not in seen:
+                    seen.add(src)
+                    out.append((name[:120] or "container", "/", src))
+    if inspected is None and not batches:
+        for base in volumes:
+            for d in sorted(glob.glob(os.path.join(base, "*", "_data")))[:200]:
+                if d not in seen and os.path.isfile(os.path.join(d, "wp-includes", "version.php")):
+                    seen.add(d)
+                    out.append((os.path.basename(os.path.dirname(d)), "/", d))
+    return out
+
+
 def wordpress_sites(state, now=None, roots=None):
     """WordPress installs in the folders Apache and nginx serve (and the usual web folders), each folder and up to
     two levels below it. Looked for hourly; in between the last result is reused."""
@@ -1698,7 +1744,7 @@ def wordpress_sites(state, now=None, roots=None):
     if roots is None and state.get("wp_cache") is not None and 0 <= now - state.get("wp_at", 0) < 3600:
         return state["wp_cache"]
     found, seen = [], set()
-    for site, url, root in web_roots() if roots is None else roots:
+    for site, url, root in (web_roots() + docker_roots()) if roots is None else roots:
         root = root.rstrip("/") or "/"
         if root == "/" or not os.path.isdir(root):
             continue

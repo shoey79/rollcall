@@ -30,8 +30,6 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
-  volumes. Leave on the list until asked.
 - Action1: maintenance windows / scheduled restarts and update history (not in the first version; the API's schedule
   format needs a real Action1 setup to build against). Leave on the list until asked.
 - Relay, later steps (7 Dec): SNMP through the relay, and other agents reporting through it. The first version
@@ -55,3 +53,5 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 - Relay (built 7 Dec, service 1.3.0): device setting relay (Checked from); Rollcall sends probe requests (ping, tcp,
   http) over the service's WebSocket and uses the answers; relay passes on syslog (UDP 514, firewall rule by the agent);
   relay not connected: the device is unknown, no alert.
+- WordPress in Docker/Podman (built 7 Dec, Linux agent 1.0.28): docker_roots() from inspect's mounts to /var/www/html;
+  fallback to Docker's volumes folder.

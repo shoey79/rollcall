@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **WordPress in Docker and Podman containers (Linux agent 1.0.28).** Containerised WordPress sites used to be invisible to the agent, hiding in volumes like a cat in a cardboard box. It now asks Docker (or Podman) where each running container keeps its web folder on the server, and reads the versions there like any other site, named after the compose service or container. Nothing is run inside the containers.
+
 - **Relays: checking devices on networks Home Assistant can't reach.** A Windows device with the agent service on can now check the devices around it: pings, ports, web pages and their syslog, over the connection it already keeps open, so a branch office needs no VPN and no holes in its firewall. Choose it under **Checked from** on each device there. If the relay drops off, its devices show as not checked rather than all going red at once, so one dead branch link no longer looks like the end of the world (it only looks like a dead branch link).
 
 - **Watched services, live.** With the agent service connected, a watched Windows service stopping, or any service crashing, starts the agent's run straight away, so the alert arrives within a minute or so instead of at the next 5-minute run (agent service 1.2.0, which the agent builds itself).

@@ -122,3 +122,29 @@ def test_sent_only_when_changed(monkeypatch):
 def test_reply_handling_in_the_source():
     src = (ROOT / "rollcall" / "app" / "agent" / "rollcall-agent.py").read_text()
     assert 'state["wp_sent"] = report["wp_hash"]' in src and 'get("send_wordpress")' in src
+
+
+def test_wordpress_in_docker_containers(tmp_path):
+    """Containers (owner's request, 27 Nov; 1.0.28): the web folder each one keeps on this computer, from docker's
+    own inspect output, read like any other site; the site named after the compose service or the container."""
+    vol = tmp_path / "volumes" / "shop_wp_data" / "_data"
+    make_wp(vol, "6.7.1", {"woocommerce": ("WooCommerce", "9.4.0")}, {"twentytwentyfive": ("Twenty Twenty-Five", "1.0", None)})
+    bind = tmp_path / "opt" / "blog" / "html"
+    make_wp(bind, "6.6.2", {}, {})
+    other = tmp_path / "opt" / "db"
+    other.mkdir(parents=True)
+    inspected = [
+        {"Name": "/shop-wordpress-1", "Config": {"Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "wordpress"}},
+         "Mounts": [{"Type": "volume", "Source": str(vol), "Destination": "/var/www/html"}]},
+        {"Name": "/blog", "Config": {"Labels": {}}, "Mounts": [{"Type": "bind", "Source": str(bind), "Destination": "/var/www/html/"}]},
+        {"Name": "/db", "Config": {}, "Mounts": [{"Type": "bind", "Source": str(other), "Destination": "/var/lib/mysql"}]},
+        {"Name": "/gone", "Mounts": [{"Source": str(tmp_path / "nope"), "Destination": "/var/www/html"}]},
+    ]
+    roots = AG.docker_roots(inspected)
+    assert roots == [("shop/wordpress", "/", str(vol)), ("blog", "/", str(bind))]
+    sites = {s["site"]: s for s in AG.wordpress_sites({}, roots=roots)}
+    assert sites["shop/wordpress"]["version"] == "6.7.1" and sites["shop/wordpress"]["path"] == "/"
+    assert [p["slug"] for p in sites["shop/wordpress"]["plugins"]] == ["woocommerce"]
+    assert sites["blog"]["version"] == "6.6.2"
+    # Without docker or podman: WordPress volumes in Docker's volumes folder, by volume name
+    assert AG.docker_roots(None, volumes=(str(tmp_path / "volumes"),)) == [("shop_wp_data", "/", str(vol))] or AG.shutil.which("docker")
