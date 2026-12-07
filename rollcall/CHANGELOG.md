@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.118.0 - 2026-12-07
 
 - **Relays say what they did with syslog.** A relay used to pass syslog on in dignified silence. Now its service log notes the first message from each sender. Its details (**Agent → Agent service**) show whether it's listening, how many messages it passed on, how many were filed, and which senders' messages weren't filed because no device checked from it has that address. Rollcall's own log says the same, once an hour per address.
 
