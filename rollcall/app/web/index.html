@@ -1148,7 +1148,9 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
           <label class="schedopt"><input type="radio" name="checkBy" value="auto" checked> <span><b>Automatic</b>: up while it answers ping or, if it has an agent, while the agent has reported in the last 10 minutes. Suits laptops that are sometimes on the internet. Without an agent, this is the same as ping.</span></label>
           <label class="schedopt"><input type="radio" name="checkBy" value="ping"> <span><b>Ping only</b>: the fastest down alerts (a minute or two) for servers that are always on the network</span></label>
           <label class="schedopt"><input type="radio" name="checkBy" value="agent"> <span><b>Agent only</b>: never pinged; up while reports arrive, amber when one is late, down after <span class="stalemin">15</span> minutes without one</span></label>
-          <p class="hint" style="margin:4px 0 0">Port and web checks still need the device to be reachable from Home Assistant.</p>
+          <p class="hint" style="margin:4px 0 0">Port and web checks still need the device to be reachable from Home Assistant, unless it's checked from a relay (below).</p>
+          <label class="field" style="margin-top:8px">Checked from <select id="fRelay"><option value="">Home Assistant (Rollcall itself)</option></select></label>
+          <p class="hint" id="relayHint" style="margin:4px 0 0">For a device on another network Home Assistant can't reach: a Windows device there with the agent service on can check it instead. Rollcall still decides when; the relay pings it, checks its ports and web pages, and passes on its syslog, over the connection the agent service already keeps open, so nothing needs opening at either end. If the relay isn't connected, this device shows as not checked rather than down, and doesn't alert.</p>
         </div>
         <label class="schedopt" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><input type="checkbox" id="fNoAlerts"> <span><b>Never alert for this device</b>: no phone or Home Assistant notifications for it at all; the dashboard still shows its status and checks</span></label>
         <label class="schedopt"><input type="checkbox" id="fVoice"> <span><b>Announce on speakers</b>: when it goes down or a check goes red, say so on the speakers in Settings, <b>Voice announcements</b> (in the hours set there). For the things worth hearing about in the house.</span></label>
@@ -1260,6 +1262,7 @@ function statusLabel(h) {
   if (h.off_schedule) return h.expect_off ? "Off" : h.reachable ? "On · off schedule" : "Off schedule";
   if (h.starting_up) return "Starting up";
   if (h.unreachable) return "Unreachable";
+  if (h.relay && h.status === "unknown") return "Relay not connected";
   if (h.live_hold && h.status === "amber") return "Restarting";
   const lost = h.agent && h.agent.live && h.agent.live.state === "lost";
   if (h.check_by === "agent" && h.status === "amber") return lost ? "Connection lost" : "Report late";
@@ -6062,6 +6065,7 @@ function serviceSection(cf, rep, ver) {
     if (st === "live" && sx.last_run && sx.last_run.why)
       inner += `<div><span>Last early run</span>${esc(sx.last_run.why)} <small class="muted">${sx.last_run.ago_s != null ? esc(ago(Date.now() / 1000 - sx.last_run.ago_s, Date.now() / 1000)) : ""}</small></div>`;
     if (rep && rep.error) inner += `<div><span>Last run</span><b class="old">${esc(rep.error)}</b></div>`;
+    if ((cf.relay_for || []).length) inner += `<div><span>Relay for</span>${cf.relay_for.map(esc).join(", ")} <small class="muted">checked from here, on this device's network</small></div>`;
     if (sx.service || (rep && rep.version)) inner += `<div><span>Version</span>${esc(sx.service || rep.version)}</div>`;
     inner += `</div>`;
   }
@@ -8074,6 +8078,10 @@ async function openDialog(h) {
   syncCritical();
   const cb = h && ["ping", "agent"].includes(h.check_by) ? h.check_by : "auto";
   form.querySelectorAll('input[name="checkBy"]').forEach(r => r.checked = r.value === cb);
+  const rsel = document.getElementById("fRelay"), rl = ((data && data.relays) || []).filter(x => !h || x.key !== h.key);
+  rsel.innerHTML = `<option value="">Home Assistant (Rollcall itself)</option>` + rl.map(x => `<option value="${esc(x.key)}">${esc(x.name)}${x.live ? "" : " (not connected just now)"}</option>`).join("")
+    + (h && h.relay && !rl.some(x => x.key === h.relay) ? `<option value="${esc(h.relay)}">${esc(h.relay)} (its agent service is off)</option>` : "");
+  rsel.value = (h && h.relay) || "";
   form.querySelectorAll(".stalemin").forEach(el => el.textContent = Math.max(12, (data && data.agent_stale_minutes) || 15));
   document.getElementById("fSysAlert").value = String(h && h.syslog_alert != null ? h.syslog_alert : 3);
   document.getElementById("fSysWords").value = h && h.syslog_keywords ? h.syslog_keywords.join(", ") : "";
@@ -8142,6 +8150,7 @@ form.addEventListener("submit", async e => {
     parent: document.getElementById("fParent").value, mgmt: document.getElementById("fMgmt").value,
     ...(editing && downDirty ? {downstream: [...document.querySelectorAll("#downList input:checked")].map(x => x.value)} : {}),
     check_by: (form.querySelector('input[name="checkBy"]:checked') || {}).value || "auto",
+    relay: document.getElementById("fRelay").value,
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,
     no_alerts: document.getElementById("fNoAlerts").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,

@@ -1280,6 +1280,16 @@ An optional small Windows service (agent 1.0.72 or later) that keeps a connectio
 - **Its log:** `service.log` in `C:\ProgramData\Rollcall`. To watch it work, as an administrator, stop the service and run `RollcallService.exe --console` in that folder (type `stop` to end it), then start the service again.
 - **Things to know:** it needs Windows 8 or Server 2012 or later for the connection kept open (older ones post every minute). Windows' Fast Startup turns "Shut down" into a kind of hibernation without telling services, so a laptop shut down that way shows as lost rather than restarting; restarts always say so. The program is built on each computer and isn't code-signed, so where AppLocker, WDAC or strict antivirus rules apply it may need allowing; if it's blocked, the agent says so in the device's details.
 
+### Relays: devices on networks Home Assistant can't reach
+
+A Windows device with the [agent service](#agent-service) on can check devices on its own network for Rollcall: a branch office's switch, printer or server, say, without a VPN to it or anything opened in its firewall.
+
+- **Setting it up:** turn the agent service on for a Windows device at that site, then on each device to be checked from there choose it under **Checked from** (device form, **Tell it's up by**).
+- **What it does:** Rollcall still decides when each check is due and what the answer means; the relay only does the asking, on its network, over the connection its agent service already keeps open. It looks names up with its own DNS, pings, checks TCP ports and web pages (a status below 500 is up, as for Rollcall's own web check), and, when any of its devices has a syslog check, receives syslog on UDP 514 and passes it on. The agent adds a Windows Firewall rule letting the service receive syslog, and removes it when it's no longer needed.
+- **When the relay isn't connected,** its devices show **Relay not connected**, aren't counted as down and don't alert; the relay itself alerts as usual if it goes.
+- **What it accepts:** a relay only checks when Rollcall has made it one, and only pings, connects to ports and asks for web pages' status. Other checks of a relayed device (SNMP, certificates, add-on specific ones) are still done from Home Assistant, so need it to be reachable.
+- The relay's details (**Agent → Agent service**) list the devices it checks.
+
 ### Tuning
 
 **From Details (admins):**

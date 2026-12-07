@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Relays: checking devices on networks Home Assistant can't reach.** A Windows device with the agent service on can now check the devices around it: pings, ports, web pages and their syslog, over the connection it already keeps open, so a branch office needs no VPN and no holes in its firewall. Choose it under **Checked from** on each device there. If the relay drops off, its devices show as not checked rather than all going red at once, so one dead branch link no longer looks like the end of the world (it only looks like a dead branch link).
+
 - **Watched services, live.** With the agent service connected, a watched Windows service stopping, or any service crashing, starts the agent's run straight away, so the alert arrives within a minute or so instead of at the next 5-minute run (agent service 1.2.0, which the agent builds itself).
 
 - **Live CPU and memory.** With the agent service connected, the Overview's CPU and memory come from the last 30 seconds (marked **live**) instead of a report up to 5 minutes old. Each 5-minute point on the graphs is now the average of those readings, keeping the lowest and highest, so a spike between reports no longer slips through unseen. The Agent service section's "Right now" row went: it was saying the same thing twice.

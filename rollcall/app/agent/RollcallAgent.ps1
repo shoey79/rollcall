@@ -4349,7 +4349,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.2.0'
+$ServiceVersion = '1.3.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -4358,7 +4358,8 @@ function Get-ServiceSource { return @'
 // restarts, goes to sleep, or the service is stopped. It also listens to the event logs for what Rollcall alerts on
 // (the list comes from Rollcall, in service.json) and, when one of those events is written, starts the agent's own
 // scheduled task straight away, which reads and reports it as usual. The only thing it accepts from Rollcall is "run
-// the checks now", which starts that task too. It reads its settings (Rollcall's addresses and this agent's
+// the checks now", which starts that task too; and, where Rollcall has made this computer a relay for devices on its
+// network, checks of those devices (ping, a TCP port, a web page's status) and their syslog, passed on to Rollcall. It reads its settings (Rollcall's addresses and this agent's
 // token) from service.json beside it, which the agent writes; the folder is open to SYSTEM and Administrators only.
 using System;
 using System.Collections.Generic;
@@ -4367,6 +4368,8 @@ using System.Diagnostics.Eventing.Reader;
 using System.IO;
 using System.Net;
 using System.Net.Security;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -4390,6 +4393,8 @@ namespace Rollcall
     {
         public List<WatchLog> Watch = new List<WatchLog>();
         public List<string> Services = new List<string>();
+        public bool Relay, RelaySyslog;
+        public int SyslogPort = 514;
         public int Logons;
         public string WatchKey = "";
         public string Token = "";
@@ -4405,7 +4410,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.3.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -4429,6 +4434,12 @@ namespace Rollcall
         DateTime runDue = DateTime.MinValue, logonTold = DateTime.MinValue, lastWhyAt = DateTime.MinValue;
         Timer runTimer;
         const int RunGap = 60, EarlyPerHour = 12, LogonWindow = 300;
+        // Relay: checks Rollcall asks for, a few at a time; syslog received here, passed on every 2 seconds
+        readonly SemaphoreSlim probeSlots = new SemaphoreSlim(16);
+        readonly object syslogLock = new object();
+        readonly List<Dictionary<string, object>> syslogLines = new List<Dictionary<string, object>>();
+        UdpClient syslogSock;
+        Thread syslogThread;
         ulong lastIdle, lastKernel, lastUser;
 
         public AgentService(string dir)
@@ -4609,8 +4620,14 @@ namespace Rollcall
         {
             Dictionary<string, object> m;
             try { m = json.Deserialize<Dictionary<string, object>>(text); } catch { return; }
-            object kind;
+            object kind = null;
             if (m != null && m.TryGetValue("type", out kind) && (kind as string) == "run") RequestRun("Rollcall asked for the checks now", false);
+            if (m != null && (kind as string) == "probe")
+            {
+                LiveConfig c = cfg;
+                if (c == null || !c.Relay) return;   // only a computer Rollcall has made a relay does checks for it
+                ThreadPool.QueueUserWorkItem(delegate { Probe(m); });
+            }
         }
 
         // ---- starting the agent's run -----------------------------------------------------------------------------
@@ -4641,6 +4658,7 @@ namespace Rollcall
 
         void RunTick(object state)
         {
+            try { FlushSyslog(); } catch { }
             string why = null;
             lock (runLock)
             {
@@ -4670,6 +4688,170 @@ namespace Rollcall
                 return "started";
             }
             catch (Exception e) { Log("Couldn't start the task '" + c.Task + "': " + Why(e)); lastRun = DateTime.UtcNow; return "failed"; }
+        }
+
+        // ---- relay: checks of devices on this network --------------------------------------------------------------
+        void Probe(Dictionary<string, object> m)
+        {
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["type"] = "probe_result"; r["id"] = m.ContainsKey("id") ? m["id"] : 0; r["ok"] = false;
+            if (!probeSlots.Wait(30000)) { r["detail"] = "the relay is busy"; Reply(r); return; }
+            try
+            {
+                string kind = m.ContainsKey("kind") ? m["kind"] as string : null;
+                int timeout = Math.Max(1000, Math.Min(60000, m.ContainsKey("timeout_ms") && m["timeout_ms"] is int ? (int)m["timeout_ms"] : 5000));
+                string host = m.ContainsKey("host") ? m["host"] as string : null;
+                if (kind == "http")
+                {
+                    string url = m.ContainsKey("url") ? m["url"] as string : null;
+                    if (url == null || url.Length > 2000 || !(url.StartsWith("http://") || url.StartsWith("https://"))) { r["detail"] = "not a web address"; return; }
+                    ProbeHttp(url, timeout, r);
+                    return;
+                }
+                if (host == null || host.Length == 0 || host.Length > 255 || !IsHostName(host)) { r["detail"] = "not a host name or address"; return; }
+                IPAddress ip = Resolve(host);
+                if (ip == null) { r["detail"] = "can't resolve " + host; return; }
+                r["ip"] = ip.ToString();
+                if (kind == "ping")
+                {
+                    int count = Math.Max(1, Math.Min(5, m.ContainsKey("count") && m["count"] is int ? (int)m["count"] : 2));
+                    int each = Math.Max(500, Math.Min(5000, timeout / count));
+                    long total = 0; int got = 0;
+                    using (Ping p = new Ping())
+                        for (int i = 0; i < count; i++)
+                        {
+                            try { PingReply pr = p.Send(ip, each); if (pr.Status == IPStatus.Success) { got++; total += pr.RoundtripTime; } } catch { }
+                        }
+                    r["ok"] = got > 0;
+                    if (got > 0) r["ms"] = Math.Round((double)total / got, 1);
+                    r["detail"] = got > 0 ? ip + " replied" : "no reply from " + ip;
+                }
+                else if (kind == "tcp")
+                {
+                    int port = m.ContainsKey("port") && m["port"] is int ? (int)m["port"] : 0;
+                    if (port < 1 || port > 65535) { r["detail"] = "not a port"; return; }
+                    Stopwatch sw = Stopwatch.StartNew();
+                    using (TcpClient tc = new TcpClient(ip.AddressFamily))
+                    {
+                        try
+                        {
+                            Task t = tc.ConnectAsync(ip, port);
+                            if (!t.Wait(timeout)) r["detail"] = "timed out";
+                            else { r["ok"] = true; r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1); r["detail"] = "port " + port + " answered"; }
+                        }
+                        catch (Exception e) { r["detail"] = Why(e).ToLowerInvariant(); }
+                    }
+                }
+                else r["detail"] = "not a check the relay does";
+            }
+            catch (Exception e) { r["detail"] = Why(e); }
+            finally { probeSlots.Release(); Reply(r); }
+        }
+
+        static void ProbeHttp(string url, int timeout, Dictionary<string, object> r)
+        {
+            // A GET, reading only the status, as Rollcall's own web check does: below 500 is up (a login page, a
+            // redirect or 401 included). Any certificate: this checks the site answers, not who it is.
+            Stopwatch sw = Stopwatch.StartNew();
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET"; req.Timeout = timeout; req.ReadWriteTimeout = timeout; req.AllowAutoRedirect = false;
+            req.UserAgent = "Rollcall relay";
+            req.ServerCertificateValidationCallback = delegate { return true; };
+            HttpWebResponse resp = null;
+            try { resp = (HttpWebResponse)req.GetResponse(); }
+            catch (WebException e)
+            {
+                resp = e.Response as HttpWebResponse;
+                if (resp == null) { r["detail"] = e.Status == WebExceptionStatus.Timeout ? "timed out" : Why(e).ToLowerInvariant(); return; }
+            }
+            using (resp)
+            {
+                int code = (int)resp.StatusCode;
+                r["ok"] = code < 500;
+                if (code < 500) r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+                r["detail"] = "HTTP " + code;
+            }
+        }
+
+        static bool IsHostName(string h)
+        {
+            foreach (char ch in h) if (!(char.IsLetterOrDigit(ch) || ch == '.' || ch == '-' || ch == ':' || ch == '_')) return false;
+            return true;
+        }
+
+        static IPAddress Resolve(string host)
+        {
+            IPAddress ip;
+            if (IPAddress.TryParse(host, out ip)) return ip;
+            try
+            {
+                IPAddress[] all = Dns.GetHostAddresses(host);
+                foreach (IPAddress a in all) if (a.AddressFamily == AddressFamily.InterNetwork) return a;
+                return all.Length > 0 ? all[0] : null;
+            }
+            catch { return null; }
+        }
+
+        void Reply(Dictionary<string, object> r)
+        {
+            ClientWebSocket sock = ws;
+            if (sock == null || sock.State != WebSocketState.Open) return;
+            try { Send(sock, r); } catch { }
+        }
+
+        void SyncSyslog(LiveConfig c)
+        {
+            bool want = c.Relay && c.RelaySyslog;
+            if (want && syslogSock == null)
+            {
+                try
+                {
+                    syslogSock = new UdpClient(new IPEndPoint(IPAddress.Any, c.SyslogPort));
+                    syslogThread = new Thread(SyslogLoop); syslogThread.IsBackground = true; syslogThread.Start();
+                    Log("Receiving syslog (UDP " + c.SyslogPort + ") for Rollcall, as a relay");
+                }
+                catch (Exception e) { Problem("Couldn't receive syslog on UDP 514 (something else using it?): " + Why(e)); syslogSock = null; }
+            }
+            else if (!want && syslogSock != null)
+            {
+                try { syslogSock.Close(); } catch { }
+                syslogSock = null;
+                Log("Stopped receiving syslog");
+            }
+        }
+
+        void SyslogLoop()
+        {
+            UdpClient sock = syslogSock;
+            while (sock != null && sock == syslogSock && !stopping)
+            {
+                try
+                {
+                    IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
+                    byte[] data = sock.Receive(ref from);
+                    Dictionary<string, object> ln = new Dictionary<string, object>();
+                    ln["from"] = from.Address.ToString();
+                    ln["text"] = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 8192));
+                    lock (syslogLock) { if (syslogLines.Count < 2000) syslogLines.Add(ln); }
+                }
+                catch (Exception) { if (sock != syslogSock) return; Thread.Sleep(200); }
+            }
+        }
+
+        void FlushSyslog()
+        {
+            List<Dictionary<string, object>> batch;
+            lock (syslogLock)
+            {
+                if (syslogLines.Count == 0) return;
+                ClientWebSocket sock = ws;
+                if (sock == null || sock.State != WebSocketState.Open) { if (syslogLines.Count > 1500) syslogLines.RemoveRange(0, syslogLines.Count - 1500); return; }
+                batch = new List<Dictionary<string, object>>(syslogLines.GetRange(0, Math.Min(500, syslogLines.Count)));
+                syslogLines.RemoveRange(0, batch.Count);
+            }
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "syslog"; msg["lines"] = batch;
+            Reply(msg);
         }
 
         // ---- watching the event logs ------------------------------------------------------------------------------
@@ -4942,8 +5124,17 @@ namespace Rollcall
                     }
                 }
                 if (c.Token.Length < 32 || c.Servers.Count == 0) { Problem("The settings in " + cfgPath + " have no token or address"); cfg = null; return null; }
+                if (m.TryGetValue("relay", out v) && v is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> rd = (Dictionary<string, object>)v;
+                    object rv;
+                    c.Relay = rd.TryGetValue("on", out rv) && rv is bool && (bool)rv;
+                    c.RelaySyslog = rd.TryGetValue("syslog", out rv) && rv is bool && (bool)rv;
+                    if (rd.TryGetValue("port", out rv) && rv is int && (int)rv > 0 && (int)rv < 65536) c.SyslogPort = (int)rv;  // tests
+                }
                 cfg = c;
                 SyncWatchers(c);
+                SyncSyslog(c);
                 return c;
             }
             catch (Exception e) { Problem("Couldn't read " + cfgPath + ": " + Why(e)); cfg = null; return null; }
@@ -5056,14 +5247,15 @@ function Build-AgentService([string]$Source, [string]$Exe) {
     Move-Item -Path $tmp -Destination $Exe -Force
 }
 
-function Write-ServiceConfig($State, $Watch) {
+function Write-ServiceConfig($State, $Watch, $Relay) {
     # Rollcall's addresses (the one that worked first), Rollcall's HTTPS key, this agent's token, its task's name, and
     # what to listen for in the event logs (from Rollcall: what it alerts on). Written only when something changes, so
     # the service doesn't reconnect for nothing.
     $path = Join-Path $DataPath 'service.json'
     $servers = @(@($script:ActiveServer) + @(Get-ServerList) | Where-Object { $_ } | Select-Object -Unique)
     $text = [ordered]@{ token = [string]$State.token; servers = $servers; pin = [string]$script:TlsPinNow; pin_port = [int]$script:TlsPortNow
-        ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion; watch = $Watch } | ConvertTo-Json -Compress -Depth 6
+        ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion; watch = $Watch
+        relay = [ordered]@{ on = [bool]($Relay -and $Relay.on); syslog = [bool]($Relay -and $Relay.syslog) } } | ConvertTo-Json -Compress -Depth 6
     $had = $null; if (Test-Path $path) { try { $had = [IO.File]::ReadAllText($path) } catch { } }
     if ($had -ne $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 }
@@ -5076,6 +5268,18 @@ function Wait-ServiceStatus([string]$Status, [int]$Seconds = 20) {
     }
 }
 
+function Set-RelayFirewall([bool]$On, [string]$Exe) {
+    # A relay receiving its network's syslog: Windows' firewall lets the service have UDP 514 (and only it)
+    $name = 'Rollcall relay (syslog)'
+    $have = $null; try { $have = Get-NetFirewallRule -DisplayName $name -ErrorAction Stop } catch { }
+    if ($On -and -not $have) {
+        try { $null = New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol UDP -LocalPort 514 -Program $Exe -Action Allow -Profile Any -ErrorAction Stop
+              Write-AgentLog 'Let the agent service receive syslog (UDP 514) as a relay' } catch { Write-AgentLog "WARN Couldn't open UDP 514 for the relay: $($_.Exception.Message)" }
+    } elseif (-not $On -and $have) {
+        try { Remove-NetFirewallRule -DisplayName $name -ErrorAction Stop } catch { }
+    }
+}
+
 function Remove-AgentService {
     $ErrorActionPreference = 'Continue'
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -5084,6 +5288,7 @@ function Remove-AgentService {
         $null = & sc.exe delete $ServiceName 2>&1
     }
     foreach ($f in $ServiceExe, "$ServiceExe.new", 'service.json') { Remove-Item -Path (Join-Path $DataPath $f) -Force -ErrorAction SilentlyContinue }
+    Set-RelayFirewall $false
 }
 
 function Sync-AgentService($State, $Conf) {
@@ -5110,7 +5315,8 @@ function Sync-AgentService($State, $Conf) {
             $State.svc_hash = $hash
             Write-AgentLog $(if ($new) { "Built the agent service $ServiceVersion" } else { "Rebuilt the agent service ($ServiceVersion)" })
         }
-        Write-ServiceConfig $State $Conf.watch
+        Write-ServiceConfig $State $Conf.watch $Conf.relay
+        Set-RelayFirewall ([bool]($Conf.relay -and $Conf.relay.syslog)) (Join-Path $DataPath $ServiceExe)
         $bin = '"' + $exe + '"'
         $installed = $false
         if (-not $svc) {

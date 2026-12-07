@@ -287,7 +287,7 @@ def test_the_service_code_under_mono(tmp_path):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert _wait(lambda: ((_host(addon)["agent"].get("live") or {}).get("status") or {}).get("service"), 40), \
             (tmp_path / "svc" / "service.log").read_text() if (tmp_path / "svc" / "service.log").exists() else "no log"
-        assert _host(addon)["agent"]["live"]["status"].get("service") == "1.2.0"
+        assert _host(addon)["agent"]["live"]["status"].get("service") == "1.3.0"
         assert _host(addon)["agent"]["live"]["status"].get("watching") == 0    # no event logs under Mono
         assert json.loads(call(addon.ui + f"/api/check/{hkey}", {}, UI)[1]).get("agent") == "asked"
         log = tmp_path / "svc" / "service.log"
@@ -360,11 +360,11 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         addon.api(f"/api/hosts/{hkey}/agent/service", {"mode": "on"}, "POST")
         run()
         log = agent.log()
-        assert "Built the agent service 1.2.0" in log and "Installed the agent service" in log, log[-3000:]
+        assert "Built the agent service 1.3.0" in log and "Installed the agent service" in log, log[-3000:]
         assert svc_state() == "running", (svc_state(), log[-2000:])
         assert _wait(lambda: ((next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"].get("live") or {}).get("status") or {}).get("service"), 60), service_log()
         live = next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"]["live"]
-        assert live["via"] == "ws" and live["status"].get("service") == "1.2.0" and "up_s" in live["status"] and "mem" in live["status"], live
+        assert live["via"] == "ws" and live["status"].get("service") == "1.3.0" and "up_s" in live["status"] and "mem" in live["status"], live
         assert "service.json" in [p.name for p in agent.data.iterdir()]
 
         # Check now: the service starts the agent's task, and a new report arrives
@@ -374,7 +374,7 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         assert "Rollcall asked for the checks now: started the task 'Rollcall Agent'" in service_log()
         # The report says how the service is doing
         det = addon.api(f"/api/hosts/{hkey}/details")
-        assert det["report"]["service"] == {"on": True, "running": True, "version": "1.2.0", "error": ""}, det["report"].get("service")
+        assert det["report"]["service"] == {"on": True, "running": True, "version": "1.3.0", "error": ""}, det["report"].get("service")
 
         # Live event watching: a watched System event, and failed logons past the threshold (3 here), each start the
         # agent's run straight away (once the minute since the last one is up)
@@ -418,6 +418,22 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
             assert _wait(lambda: "The service 'Print Spooler' changed state: started the task 'Rollcall Agent'" in service_log(), 120), service_log()
         finally:
             subprocess.run(["sc.exe", "start", "Spooler"], capture_output=True)
+
+        # A relay: a device checked from this computer's agent service (Windows' own ping and port check)
+        uiport = int(addon.ui.rsplit(":", 1)[1].split("/")[0])
+        st, raw = call(addon.ui + "/api/hosts", {"name": "REMOTE01", "host": "127.0.0.1", "relay": hkey,
+                                                "checks": [f"Web=tcp:{uiport}"]}, UI, "POST")
+        assert st in (200, 201), raw
+        run()   # the reply makes it a relay; the agent writes that for the service
+        assert _wait(lambda: '"relay":{"on":true' in (agent.data / "service.json").read_text(encoding="utf-8-sig"), 30)
+        def remote():
+            return next(h for h in addon.api("/api/status")["hosts"] if h["name"] == "REMOTE01")
+        end = time.time() + 120
+        while time.time() < end and not (remote()["status"] == "green" and any(x.get("status") == "green" for x in remote().get("services") or [])):
+            call(addon.ui + f"/api/check/{remote()['key']}", {}, UI)
+            time.sleep(5)
+        assert remote()["status"] == "green", (remote(), service_log()[-2000:])
+        assert any(x.get("label") == "Web" and x.get("status") == "green" for x in remote().get("services") or []), remote()
 
         # Stopped: it says goodbye; the next run starts it again
         subprocess.run(["sc.exe", "stop", "RollcallAgent"], capture_output=True)

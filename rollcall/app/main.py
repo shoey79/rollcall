@@ -950,6 +950,11 @@ def validate_entry(raw: dict) -> dict:
         if cb not in ("auto", "ping", "agent"):
             raise ValueError("check_by must be auto, ping or agent")
         entry["check_by"] = cb
+    if "relay" in raw:  # checked from another device's agent service, on its network (relay.py)
+        rl = str(raw.get("relay") or "").strip()
+        if rl and (len(rl) > 64 or not re.fullmatch(r"[A-Za-z0-9_.:-]+", rl)):
+            raise ValueError("relay must be a device's ID")
+        entry["relay"] = rl
     if "icon" in raw:
         icon = str(raw.get("icon") or "")
         if icon and not ICON_REF.match(icon):
@@ -1921,6 +1926,8 @@ class Host:
     off_schedule: bool = False         # outside its monitoring schedule right now
     reachable: bool | None = None      # answered its last ping (shown while off schedule)
     check_by: str = "auto"             # how to tell it's up: "auto" (ping, or a recent agent report), "ping" or "agent"
+    relay: str = ""                    # checked from this device's agent service, on its own network (relay.py)
+    relay_down: bool = False           # its relay isn't connected: not checked just now (no alert)
     via_agent: bool = False            # up only because its agent is reporting (no ping reply)
     icon: str = ""                     # "b:<built-in>" or "u:<uploaded file>"; blank = pick from what it is
     model: str = ""                    # make and model, e.g. "Dell PowerEdge R720xd"
@@ -2060,6 +2067,8 @@ class Monitor:
         self.live: dict[str, dict] = {}      # agent id -> its agent service's connection (agentlive.py)
         self.live_ws: dict[str, web.WebSocketResponse] = {}
         self.live_run_asked: dict[str, float] = {}
+        self.probe_wait: dict[int, tuple[str, asyncio.Future]] = {}   # relay probes waiting for their answer
+        self._probe_n = 0
         self._sfc_tick = 0.0  # Check now for a service that posts: told with its next post
         self.want_wp: set = set()    # agents whose WordPress list Rollcall is missing
         self.wpdata = wplib.Data(VULN_DIR / "wordpress", log)
@@ -2221,6 +2230,7 @@ class Monitor:
                 **({"no_alerts": True} if h.no_alerts else {}),
                 **({"critical": True} if h.critical else {}),
                 **({"check_by": h.check_by} if h.check_by != "auto" else {}),
+                **({"relay": h.relay} if h.relay else {}),
                 **({"icon": h.icon} if h.icon else {}),
                 **({"model": h.model} if h.model else {}),
                 **({"subtitle": h.subtitle} if h.subtitle else {}),
@@ -2270,6 +2280,7 @@ class Monitor:
         h.voice = bool(entry.get("voice")) and not h.no_alerts
         h.snmp_community = entry.get("snmp_community") or None
         h.check_by = entry.get("check_by") if entry.get("check_by") in ("ping", "agent") else "auto"
+        h.relay = str(entry.get("relay") or "")
         h.icon = str(entry.get("icon") or "") if ICON_REF.match(str(entry.get("icon") or "")) else ""
         h.model = str(entry.get("model") or "")[:64]
         h.subtitle = entry.get("subtitle") if entry.get("subtitle") in SUBTITLES else ""
@@ -2406,6 +2417,10 @@ class Monitor:
                 h.sl_data = None
         if "check_by" in entry:
             h.check_by = entry["check_by"]
+            h.next_due = 0
+        if "relay" in entry:
+            h.relay = entry["relay"]
+            h.relay_down = False
             h.next_due = 0
         if "icon" in entry:
             h.icon = entry["icon"]
@@ -3006,6 +3021,28 @@ class Monitor:
                 h.via_agent = ok
                 old = h.status
                 pinged = ok
+            elif h.relay:
+                # Checked from its relay, on its own network: the relay looks the name up and pings it there
+                r = await self.relay_probe(h, {"kind": "ping", "host": h.host, "count": int(self.opts["ping_count"])},
+                                           int(self.opts["ping_count"]) * int(self.opts["ping_timeout"]) + 2)
+                h.relay_down = r is None
+                ok, latency = bool(r and r["ok"]), (r or {}).get("ms")
+                ip = (r or {}).get("ip") or h.ip
+                if ip:
+                    h.ip = ip
+                now = time.time()
+                pinged = ok
+                if pinged:
+                    h.ping_seen = now
+                h.via_agent = False
+                lv, lv_since = (None, None)
+                h.last_check = now
+                h.latency = latency if ok else None
+                h.failures = 0 if ok or h.relay_down else h.failures + 1
+                if h.failures == 1:
+                    h.fail_since = now
+                old = h.status
+                reason = "down"
             else:
                 async with self.sem:
                     ip = await resolve(h.host)
@@ -3121,7 +3158,9 @@ class Monitor:
                 if why and new == RED and now - (h.fail_since or now) < BACKUP_HOLD:
                     new = AMBER
 
-            self.store.add(h.key, now, MAINT_OK if new == MAINT else ok, latency)
+            if h.relay and h.relay_down:
+                new = UNKNOWN   # its relay isn't connected: not checked just now; no alert, and not counted as down
+            self.store.add(h.key, now, MAINT_OK if new in (MAINT, UNKNOWN) else ok, latency)
 
             # Services are only checked while the box itself is answering pings.
             # If it's down or paused, their state is cleared so they start fresh.
@@ -3232,6 +3271,18 @@ class Monitor:
                 return await self.starlink_check(h)
             if s.kind == "firetv":
                 return await self.firetv_check(h, s)
+            if h.relay and s.kind in ("tcp", "http", "https", "ping"):
+                # Checked from its relay, on its own network
+                if s.kind == "tcp":
+                    msg = {"kind": "tcp", "host": s.target or h.host, "port": s.port}
+                elif s.kind == "ping":
+                    msg = {"kind": "ping", "host": s.target or h.host, "count": int(self.opts["ping_count"])}
+                else:
+                    msg = {"kind": "http", "url": s.url.replace("{host}", h.host)}
+                r = await self.relay_probe(h, msg, self.svc_timeout)
+                if r is None:
+                    return False, None, "its relay isn't connected just now", "warn"
+                return r["ok"], r.get("ms"), r.get("detail") or ("answered" if r["ok"] else "no answer")
             if s.kind == "reading":  # from the source's latest reading: nothing extra is asked of the device
                 src, _, rid = (s.entity or "").partition(".")
                 ok, txt = readlib.judge(readlib.lookup(h, src, rid), s.op, s.value)
@@ -4687,7 +4738,14 @@ class Monitor:
         return {"on": True, "watch": agentlive.watch(self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS),
                                                       self.opts.get("agent_event_watch", agentlib.DEFAULT_EVENT_WATCH),
                                                       eventlogs.chosen(self.opts), int(self.opts.get("agent_failed_logons", 20)),
-                                                      self._watch_display(agent))}
+                                                      self._watch_display(agent)),
+                # A relay for devices on its network (agent 1.0.74 on): it checks them when Rollcall asks, and passes
+                # on their syslog if any of them has a syslog check
+                "relay": self._relay_conf(h)}
+
+    def _relay_conf(self, h: Host) -> dict:
+        mine = [x for x in self.hosts.values() if x.relay == h.key]
+        return {"on": bool(mine), "syslog": any(s.kind == "syslog" for x in mine for s in x.services)}
 
     def _watch_display(self, agent: dict) -> list[str]:
         """A device's watched services by the name Windows logs their changes under (display name, where known)."""
@@ -4737,6 +4795,12 @@ class Monitor:
             rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
         elif kind == "bye":
             self._live_bye(agent, rec, msg, now)
+        elif kind == "probe_result":   # a relay's answer to a check Rollcall asked it for (relay below)
+            w = self.probe_wait.get(msg.get("id") if isinstance(msg.get("id"), int) else -1)
+            if w and w[0] == agent["id"] and not w[1].done():
+                w[1].set_result(agentlive.clean_probe(msg))
+        elif kind == "syslog":         # syslog a relay received on its network, passed on
+            self.relay_syslog(agent, msg)
 
     def _live_bye(self, agent: dict, rec: dict, msg: dict, now: float) -> None:
         reason = agentlive.bye_reason(msg)
@@ -4812,6 +4876,60 @@ class Monitor:
         self.live.pop(aid, None)
         if ws is not None:
             await ws.close(code=4001, message=b"revoked")
+
+    # -- relays: devices checked from another device's agent service, on its network --------------------------------
+    def relay_for(self, h: Host) -> tuple[Host | None, web.WebSocketResponse | None]:
+        rh = self.hosts.get(h.relay) if h.relay else None
+        aid = rh.agent_id if rh else None
+        ws = self.live_ws.get(aid or "")
+        if not ws or ws.closed or agentlive.state(self.live.get(aid or ""), time.time())[0] != "live":
+            return rh, None
+        return rh, ws
+
+    async def relay_probe(self, h: Host, msg: dict, timeout: float) -> dict | None:
+        """One check done by h's relay: {"kind": "ping"|"tcp"|"http", ...}. Its answer (agentlive.clean_probe), or
+        None when the relay isn't connected or didn't answer in time."""
+        rh, ws = self.relay_for(h)
+        if ws is None or rh is None:
+            return None
+        self._probe_n += 1
+        pid = self._probe_n
+        fut = asyncio.get_running_loop().create_future()
+        self.probe_wait[pid] = (rh.agent_id or "", fut)
+        try:
+            await ws.send_json({**msg, "type": "probe", "id": pid, "timeout_ms": int(timeout * 1000)})
+            return await asyncio.wait_for(fut, timeout + 10)
+        except (asyncio.TimeoutError, ConnectionError, RuntimeError):
+            return None
+        finally:
+            self.probe_wait.pop(pid, None)
+
+    def relay_syslog(self, agent: dict, msg: dict) -> None:
+        """Syslog a relay passed on: as if it had arrived here from that device's address."""
+        rh = self._live_host(agent)
+        if not rh or not any(x.relay == rh.key for x in self.hosts.values()):
+            return  # only a device that is a relay for something
+        for ln in (msg.get("lines") or [])[:500]:
+            if not isinstance(ln, dict):
+                continue
+            ip, text = str(ln.get("from") or ""), ln.get("text")
+            if not _is_ip(ip) or not isinstance(text, str) or not text:
+                continue
+            try:
+                m = sysloglib.parse(text.encode("utf-8", "replace")[:8192])
+            except Exception:  # noqa: BLE001
+                continue
+            self.on_syslog(ip, m)
+
+    def relays(self) -> list[dict]:
+        """Devices that can be a relay: those whose agent service is on (for the device form's Checked from)."""
+        out = []
+        for h in self.hosts.values():
+            ag = self.agents.agents.get(h.agent_id) if h.agent_id else None
+            if ag and self.service_config({**ag, "host_key": h.key}).get("on"):
+                out.append({"key": h.key, "name": h.name, "live": agentlive.state(self.live.get(h.agent_id), time.time())[0] == "live",
+                            "for": sorted(x.name for x in self.hosts.values() if x.relay == h.key)})
+        return sorted(out, key=lambda x: x["name"].lower())
 
     def live_view(self, h: Host) -> dict | None:
         return agentlive.view(self.live.get(h.agent_id or ""), time.time()) if h.agent_id else None
@@ -7353,7 +7471,8 @@ class Monitor:
             settings["sfc"] = {**settings["sfc"], "group": self.sfc_group(h), "spread": int(self.opts.get("agent_sfc_spread", 120) or 0)}
             settings["service"] = {**self.service_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                                    "mode": (hs.get("service") or {}).get("mode") or "default",
-                                   "default": str(self.opts.get("agent_service", "off")), "live": self.live_view(h)}
+                                   "default": str(self.opts.get("agent_service", "off")), "live": self.live_view(h),
+                                   "relay_for": sorted(x.name for x in self.hosts.values() if x.relay == h.key)}
         if include_security and hs.get("domain_seen") is not None:
             dseen = hs["domain_seen"]
             dm = (r.get("checks") or {}).get("domain")
@@ -7547,7 +7666,8 @@ class Monitor:
                 "firetv": h.ft_data,
                 "starlink_source": h.sl_source, "starlink_addr": h.sl_addr, "starlink_cookie_set": bool(h.sl_cookie),
                 "starlink_dish": h.sl_dish, "starlink_dish_name": h.sl_dish_name, "starlink": h.sl_data,
-                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "via_agent": h.via_agent, "backup_note": h.backup_note, "live_hold": h.live_hold,
+                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "via_agent": h.via_agent, "backup_note": h.backup_note, "live_hold": h.live_hold, "relay": h.relay,
+                "relay_name": (self.hosts[h.relay].name if h.relay in self.hosts else h.relay) if h.relay else "",
                 "ip_range": ranges.name_of(h.ip), "parent": h.parent if h.parent in self.hosts else "", "unreachable": h.unreachable,
                 "upstream_down": self.hosts[h.upstream_down].name if h.upstream_down in self.hosts else None,
                 "alert_held": bool(h.alert_held),
@@ -7572,6 +7692,7 @@ class Monitor:
             })
         self.syslog_sweep()
         return {"now": time.time(), "interval": self.interval,
+                "relays": self.relays(),
                 "agent_stale_minutes": int(self.opts.get("agent_stale_minutes", 15)), "laps_overdue_days": int(self.opts.get("agent_laps_overdue_days", 3)), "bitlocker_require": str(self.opts.get("agent_bitlocker_require", "workstations")), "cert_warn_days": int(self.opts.get("cert_warn_days", 30)), "cert_crit_days": int(self.opts.get("cert_crit_days", 7)), "sql_backup_hours": int(self.opts.get("agent_sql_backup_hours", 36)), "exchange_queue_warn": int(self.opts.get("agent_exchange_queue_warn", 250)), "time_warn": int(self.opts.get("agent_time_warn_seconds", 60)), "time_crit": int(self.opts.get("agent_time_crit_seconds", 240)), "mem_warn": int(self.opts.get("agent_memory_warn", 90)), "mem_crit": int(self.opts.get("agent_memory_crit", 95)), "cpu_warn": int(self.opts.get("agent_cpu_warn", 90)), "name_line": str(self.opts.get("name_line", "auto")),
                 "syslog_port": self.syslog_port, "syslog_unknown": [{k: v for k, v in u.items() if k != "held"} for u in sorted(self.syslog_unknown.values(), key=lambda u: -u["last"])[:20]],
                 "retry_interval": self.retry_interval,

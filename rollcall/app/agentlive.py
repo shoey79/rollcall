@@ -168,6 +168,18 @@ def clean_nudge(msg: dict) -> dict | None:
     return {"why": n["why"][:120], "ago_s": int(ago) if ago is not None else None}
 
 
+def clean_probe(msg: dict) -> dict:
+    """A relay's answer to one check, checked and bounded."""
+    import ipaddress
+    ms = _num(msg.get("ms"), 0, 600000)
+    ip = str(msg.get("ip") or "")
+    try:
+        ip = str(ipaddress.ip_address(ip)) if ip else ""
+    except ValueError:
+        ip = ""
+    return {"ok": msg.get("ok") is True, "ms": ms, "detail": str(msg.get("detail") or "")[:200], "ip": ip}
+
+
 def add_sample(acc: dict | None, status: dict) -> dict:
     """The agent service's CPU and memory readings since the last report, for that report's graph point."""
     acc = dict(acc or {})

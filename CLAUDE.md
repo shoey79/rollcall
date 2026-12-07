@@ -34,11 +34,8 @@ Remove each line once it's released.
   volumes. Leave on the list until asked.
 - Action1: maintenance windows / scheduled restarts and update history (not in the first version; the API's schedule
   format needs a real Action1 setup to build against). Leave on the list until asked.
-- Relay for remote networks (6 Dec): a nominated machine at a remote site, most likely Windows, running as a service.
-  It connects outbound to Rollcall, does ping, port and web checks, SNMP and syslog locally, and can pass agent
-  reports on. Needs relay-offline handling (one alert, its devices unknown) and a token for each relay. Turned on
-  from Rollcall: the PowerShell agent then fetches, checks, installs and updates the service itself. Design
-  only; leave on the list until asked.
+- Relay, later steps (7 Dec): SNMP through the relay, and other agents reporting through it. The first version
+  (ping, TCP, web, syslog) is built. Leave on the list until asked.
 
 ## Built, waiting for release
 
@@ -55,3 +52,6 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 - Live figures (built 7 Dec): Overview CPU/memory from the agent service while connected; graph points are the
   average (lowest, highest) of its readings since the last report.
 - Watched services live (built 7 Dec, service 1.2.0): 7036 for watched services (by display name), 7031/7034 for any.
+- Relay (built 7 Dec, service 1.3.0): device setting relay (Checked from); Rollcall sends probe requests (ping, tcp,
+  http) over the service's WebSocket and uses the answers; relay passes on syslog (UDP 514, firewall rule by the agent);
+  relay not connected: the device is unknown, no alert.
