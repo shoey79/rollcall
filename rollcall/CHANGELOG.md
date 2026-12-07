@@ -9,6 +9,11 @@
   - A Linux device can be a relay: pings, ports, web pages, SNMP and syslog for the devices around it, with UDP 514 opened in ufw or firewalld where either is on.
   - Turned on as on Windows, per device or with `agent_service`, which now covers both (Linux devices count as servers). If you'd set it to `servers` or `all`, your Linux servers join in at their next report, so you may want to try one first.
 
+- **Menus tidied.** A few things had ended up wherever there was room at the time:
+  - **Checked from** has moved to the **Device** tab of a device's Edit, beside Upstream device. It's about where the device is on the network, and it was hiding under Schedule and alerts. When no device can be a relay yet, it says how to make one.
+  - Settings → Agents has its own **Agent service and relays** section, and the system file check has its own section, **System file check (Windows)**, instead of sharing one with LAPS and BitLocker.
+  - A device whose agent service is on but isn't relaying for anything now explains, in its **Agent service** section, how to make it a relay.
+
 ## 1.118.0 - 2026-12-07
 
 - **Relays say what they did with syslog.** A relay used to pass syslog on in dignified silence. Now its service log notes the first message from each sender. Its details (**Agent → Agent service**) show whether it's listening, how many messages it passed on, how many were filed, and which senders' messages weren't filed because no device checked from it has that address. Rollcall's own log says the same, once an hour per address.
