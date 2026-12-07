@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Relays say what they did with syslog.** A relay used to pass syslog on in dignified silence. Now its service log notes the first message from each sender. Its details (**Agent → Agent service**) show whether it's listening, how many messages it passed on, how many were filed, and which senders' messages weren't filed because no device checked from it has that address. Rollcall's own log says the same, once an hour per address.
+
 - **SNMP through relays (agent service 1.4.0).** A device checked from a relay now has its SNMP checked from there too, so switches, firewalls, iDRACs and UPSes on the far side of a relay get their ports, sensors and readings without SNMP having to cross the internet (which, to be fair, it was never dressed for). Rollcall still builds every request itself, v3's encryption included; the relay only carries the packets to the device's SNMP port and back, and sends UDP nowhere else.
 
 ## 1.117.1 - 2026-12-07

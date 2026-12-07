@@ -4471,6 +4471,8 @@ namespace Rollcall
         readonly object syslogLock = new object();
         readonly List<Dictionary<string, object>> syslogLines = new List<Dictionary<string, object>>();
         UdpClient syslogSock;
+        long syslogIn;
+        readonly HashSet<string> syslogFrom = new HashSet<string>();
         Thread syslogThread;
         ulong lastIdle, lastKernel, lastUser;
 
@@ -4890,7 +4892,14 @@ namespace Rollcall
                     Dictionary<string, object> ln = new Dictionary<string, object>();
                     ln["from"] = from.Address.ToString();
                     ln["text"] = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 8192));
-                    lock (syslogLock) { if (syslogLines.Count < 2000) syslogLines.Add(ln); }
+                    bool first;
+                    lock (syslogLock)
+                    {
+                        if (syslogLines.Count < 2000) syslogLines.Add(ln);
+                        syslogIn++;
+                        first = syslogFrom.Count < 200 && syslogFrom.Add(from.Address.ToString());
+                    }
+                    if (first) Log("Syslog: the first message from " + from.Address + ", passed on to Rollcall");
                 }
                 catch (Exception) { if (sock != syslogSock) return; Thread.Sleep(200); }
             }
@@ -5086,6 +5095,12 @@ namespace Rollcall
             m["type"] = kind; m["service"] = Version; m["agent"] = c.Agent;
             try { m["up_s"] = (long)(GetTickCount64() / 1000); } catch { }
             m["watching"] = watchers.Count;
+            if (c.Relay && c.RelaySyslog)
+            {
+                Dictionary<string, object> sl = new Dictionary<string, object>();
+                sl["listening"] = syslogSock != null; sl["in"] = syslogIn;
+                m["syslog"] = sl;
+            }
             if (lastWhy != "")
             {
                 Dictionary<string, object> lr = new Dictionary<string, object>();

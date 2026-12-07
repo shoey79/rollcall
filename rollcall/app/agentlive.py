@@ -63,6 +63,13 @@ def clean_status(msg: dict) -> dict:
     w = _num(msg.get("watching"), 0, 1000)
     if w is not None:
         out["watching"] = int(w)
+    sl = msg.get("syslog")   # a relay's syslog: received since it started (agent service 1.4.0)
+    if isinstance(sl, dict):
+        n = _num(sl.get("in"), 0, 10 ** 12)
+        if n is not None:
+            out["syslog_in"] = int(n)
+        if isinstance(sl.get("listening"), bool):
+            out["syslog_listening"] = sl["listening"]
     nudge = clean_nudge(msg)
     if nudge:
         out["last_run"] = nudge

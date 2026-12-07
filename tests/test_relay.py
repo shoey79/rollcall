@@ -105,6 +105,14 @@ def test_the_relay_is_asked_and_its_answers_count(tmp_path):
                 await ws.send_json({"type": "syslog", "lines": [{"from": "192.168.2.10", "text": "<11>Jan 1 00:00:00 REMOTE01 app: disk failure"}]})
                 det = await asyncio.to_thread(_wait, lambda: json.loads(call(addon.ui + f"/api/hosts/{remote()['key']}/syslog", None, UI)[1]).get("rows"), 10)
                 assert det, "relayed syslog not filed"
+                # From an address no device here has: not filed, but said (Rollcall's log, and the relay's details)
+                await ws.send_json({"type": "syslog", "lines": [{"from": "192.168.2.99", "text": "<14>Jan 1 00:00:00 PRN01 printer: hello"}]})
+                await ws.send_json({"type": "status", "service": "1.4.0", "syslog": {"listening": True, "in": 2}})
+                await asyncio.sleep(1)
+                sv = json.loads((await asyncio.to_thread(call, addon.ui + f"/api/hosts/{srv}/details", None, UI))[1])["settings"]["service"]
+                assert sv["relay_syslog"]["in"] == 2 and sv["relay_syslog"]["filed"] == 1, sv["relay_syslog"]
+                assert sv["relay_syslog"]["unmatched"] == [{"ip": "192.168.2.99", "count": 1}]
+                assert sv["live"]["status"]["syslog_listening"] is True and sv["live"]["status"]["syslog_in"] == 2
                 # The relay goes: the device isn't checked (unknown), no alert
                 await ws.close()
                 await asyncio.to_thread(call, addon.ui + f"/api/check/{remote()['key']}", {}, UI)
@@ -112,6 +120,7 @@ def test_the_relay_is_asked_and_its_answers_count(tmp_path):
         asyncio.run(scenario())
         log = (tmp_path / "addon" / "addon.log").read_text()
         assert "REMOTE01" in log and "is down" not in log
+        assert "(relay): syslog from 192.168.2.99, but no device checked from this relay has that address" in log
     finally:
         addon.stop()
 
@@ -246,6 +255,7 @@ def test_the_real_service_as_a_relay(tmp_path):
         u.sendto(b"<11>Jan 1 00:00:00 REMOTE01 app: disk failure", ("127.0.0.1", sport))
         u.close()
         assert _wait(lambda: json.loads(call(addon.ui + f"/api/hosts/{remote()['key']}/syslog", None, UI)[1]).get("rows"), 15), log.read_text()
+        assert "Syslog: the first message from 127.0.0.1, passed on to Rollcall" in log.read_text()
         # SNMP, sent on by the real service to the (made-up) device's SNMP port
         end = time.time() + 60
         snmp = {}

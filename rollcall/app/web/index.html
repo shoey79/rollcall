@@ -6066,6 +6066,10 @@ function serviceSection(cf, rep, ver) {
       inner += `<div><span>Last early run</span>${esc(sx.last_run.why)} <small class="muted">${sx.last_run.ago_s != null ? esc(ago(Date.now() / 1000 - sx.last_run.ago_s, Date.now() / 1000)) : ""}</small></div>`;
     if (rep && rep.error) inner += `<div><span>Last run</span><b class="old">${esc(rep.error)}</b></div>`;
     if ((cf.relay_for || []).length) inner += `<div><span>Relay for</span>${cf.relay_for.map(esc).join(", ")} <small class="muted">checked from here, on this device's network</small></div>`;
+    if ((cf.relay_for || []).length && (cf.relay_syslog || (lv && lv.status && lv.status.syslog_listening != null))) {
+      const rs = cf.relay_syslog, sx2 = (lv && lv.status) || {};
+      inner += `<div><span>Syslog</span>${sx2.syslog_listening === false ? `<b class="old">Not listening</b> <small class="muted">see service.log on this device</small>` : "Listening on UDP 514"}${rs ? ` · ${rs.in} passed on, ${rs.filed} filed${rs.last_from ? ` <small class="muted">last from ${esc(rs.last_from)} ${esc(ago(rs.last_at, Date.now() / 1000))}</small>` : ""}` : sx2.syslog_listening ? ` · <small class="muted">nothing received yet</small>` : ""}${rs && rs.unmatched.length ? `<br><small class="old">Not filed (no device checked from here, with Syslog ticked, has the address): ${rs.unmatched.map(u => esc(u.ip) + " ×" + u.count).join(", ")}</small>` : ""}</div>`;
+    }
     if (sx.service || (rep && rep.version)) inner += `<div><span>Version</span>${esc(sx.service || rep.version)}</div>`;
     inner += `</div>`;
   }

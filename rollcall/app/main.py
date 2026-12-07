@@ -2068,6 +2068,7 @@ class Monitor:
         self.live_ws: dict[str, web.WebSocketResponse] = {}
         self.live_run_asked: dict[str, float] = {}
         self.probe_wait: dict[int, tuple[str, asyncio.Future]] = {}   # relay probes waiting for their answer
+        self.relay_syslog_stats: dict[str, dict] = {}   # relay's device key -> syslog it passed on (since Rollcall started)
         self._probe_n = 0
         self._sfc_tick = 0.0  # Check now for a service that posts: told with its next post
         self.want_wp: set = set()    # agents whose WordPress list Rollcall is missing
@@ -4945,7 +4946,32 @@ class Monitor:
                 m = sysloglib.parse(text.encode("utf-8", "replace")[:8192])
             except Exception:  # noqa: BLE001
                 continue
+            st = self.relay_syslog_stats.setdefault(rh.key, {"in": 0, "filed": 0, "unmatched": {}})
+            st["in"] += 1
+            st["last_from"], st["last_at"] = ip, time.time()
+            h = self._syslog_target(ip, rh.key)
+            if h and any(s.kind == "syslog" for s in h.services):
+                st["filed"] += 1
+            else:
+                # Nothing to file it under: say so (once an hour for each address), so it isn't lost without a word
+                u = st["unmatched"].setdefault(ip, {"count": 0, "told": 0})
+                u["count"] += 1
+                u["last"] = time.time()
+                if time.time() - u["told"] > 3600:
+                    u["told"] = time.time()
+                    log.info("%s (relay): syslog from %s, but %s", rh.name, ip,
+                             f"Syslog isn't ticked for {h.name}" if h else
+                             "no device checked from this relay has that address (its address in Rollcall is the one the relay pings)")
+                if len(st["unmatched"]) > 50:
+                    st["unmatched"].pop(min(st["unmatched"], key=lambda k: st["unmatched"][k].get("last", 0)))
             self.on_syslog(ip, m, rh.key)
+
+    def _relay_syslog_view(self, key: str) -> dict | None:
+        st = self.relay_syslog_stats.get(key)
+        if not st:
+            return None
+        return {"in": st["in"], "filed": st["filed"], "last_from": st.get("last_from"), "last_at": st.get("last_at"),
+                "unmatched": sorted(({"ip": ip, "count": u["count"]} for ip, u in st["unmatched"].items()), key=lambda x: -x["count"])[:10]}
 
     def relays(self) -> list[dict]:
         """Devices that can be a relay: those whose agent service is on (for the device form's Checked from)."""
@@ -7498,7 +7524,8 @@ class Monitor:
             settings["service"] = {**self.service_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                                    "mode": (hs.get("service") or {}).get("mode") or "default",
                                    "default": str(self.opts.get("agent_service", "off")), "live": self.live_view(h),
-                                   "relay_for": sorted(x.name for x in self.hosts.values() if x.relay == h.key)}
+                                   "relay_for": sorted(x.name for x in self.hosts.values() if x.relay == h.key),
+                                   "relay_syslog": self._relay_syslog_view(h.key)}
         if include_security and hs.get("domain_seen") is not None:
             dseen = hs["domain_seen"]
             dm = (r.get("checks") or {}).get("domain")

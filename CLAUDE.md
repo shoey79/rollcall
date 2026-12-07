@@ -46,3 +46,5 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 
 - SNMP through relays (built 7 Dec, service 1.4.0, agent 1.0.76): snmp.Session(relay=) sends each packet as a "udp"
   probe; the relay only sends UDP to udp_ports (the SNMP port, when a relayed device has an SNMP check).
+- Relay syslog diagnostics (built 7 Dec): service logs each new sender, status syslog.in/listening; Rollcall counts
+  passed on / filed / unmatched per relay (relay_syslog_stats) and logs unmatched hourly per address.
