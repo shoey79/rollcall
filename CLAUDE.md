@@ -38,6 +38,12 @@ Remove each line once it's released.
   (Get-VeeamPolicyScript); add whether it has a schedule (Get-VBRComputerBackupJob, property name to confirm with
   the owner's output), skip the overdue check for an unscheduled policy's computers, and match a computer's own
   Veeam Agent job ("<policy> - <computer>") to that policy across devices to do the same there.
+- Scheduled system file checks all at once (7 Dec): every device starts SFC at agent_sfc_hour on agent_sfc_day, so
+  several VMs on one physical server max out its disks. Fix: a queue per Hyper-V host (vm_hosts() knows which VMs
+  are on which host): one VM's check at a time, the next told to start when Rollcall sees the previous one's result
+  (or after a time limit), through the agent service where connected, otherwise in the next report reply. Devices
+  not on a known host: spread over a window by a steady offset per device. Optionally hold a start while the device's
+  disk is busy. (sfc.exe's own priority doesn't help: TrustedInstaller does the work.)
 
 ## Requested features (not started)
 
