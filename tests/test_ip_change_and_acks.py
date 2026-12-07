@@ -105,6 +105,65 @@ def test_backup_warning_acknowledged_until_next_run(tmp_path, monkeypatch):
     assert "backup_ack" not in m.agent_settings["hosts"]["srv"]
 
 
+def test_overdue_job_acknowledged_and_runs_by_hand(tmp_path, monkeypatch):
+    """A job whose warning was acknowledged, that then hasn't run for days, can have that acknowledged too (until it
+    runs again); and a job marked as run by hand never alerts for not running, though a failed run still does."""
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "pc", "name": "PC01", "host": "10.0.1.20", "checks": []}])
+    h = m.hosts["pc"]
+    iso = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ts))  # noqa: E731
+    old = time.time() - 9 * 86400
+    job = {"name": "PC01 - PC01.example.local", "source": "Veeam Agent", "id": "agent:PC01", "result": "Warning",
+           "finished": iso(old), "last_success": iso(old), "detail": "Backup repository is getting low on free disk space"}
+    h.agent_report = {"checks": {"backups": {"jobs": [job]}}}
+
+    async def reevaluate(_h):
+        pass
+    m.reevaluate = reevaluate
+    key = agentlib.backup_job_key(job)
+    assert asyncio.run(m.ack_backup_job(h, key, "admin"))                       # the warning, as before
+    hs = lambda: m.agent_settings["hosts"]["pc"]  # noqa: E731
+    view = lambda j: agentlib.backup_jobs_view([dict(j)], None, hs().get("backup_ack"), hs().get("backup_manual"))[0]  # noqa: E731
+    lv, why = agentlib.backup_job_state(view(job), time.time())
+    assert lv == agentlib.WARN and why.startswith("no successful run for")       # overdue: the warning's ack doesn't cover it
+    assert asyncio.run(m.ack_backup_job(h, key, "admin", what="overdue"))
+    v = view(job)
+    assert v["overdue_acked"]["by"] == "admin" and agentlib.backup_job_state(v, time.time())[0] == agentlib.OK
+    newer = {**job, "result": "Success", "finished": iso(time.time() - 3600), "last_success": iso(time.time() - 3600)}
+    assert not view(newer).get("overdue_acked")                                   # it ran again: the next gap is new
+    assert asyncio.run(m.ack_backup_job(h, key, "admin", undo=True, what="overdue"))
+    assert agentlib.backup_job_state(view(job), time.time())[0] == agentlib.WARN
+
+    # Runs by hand: never overdue; a failed run still alerts
+    assert asyncio.run(m.manual_backup_job(h, key, True, "admin"))
+    assert view(job)["manual"] and agentlib.backup_job_state(view(job), time.time())[0] == agentlib.OK
+    failed = {**job, "result": "Failed", "detail": "Disk full"}
+    assert agentlib.backup_job_state(view(failed), time.time())[0] == agentlib.CRIT
+    assert asyncio.run(m.manual_backup_job(h, key, False, "admin")) and "backup_manual" not in hs()
+    assert not asyncio.run(m.manual_backup_job(h, "agent:NOPE", True, "admin"))
+
+
+def test_unscheduled_veeam_policy_means_run_by_hand():
+    """The Veeam server's agent says a policy has no schedule: its computers' backups there, and each computer's own
+    Veeam Agent job ("<policy> - <computer>") on its own device, aren't alerted for not having run lately."""
+    iso = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ts))  # noqa: E731
+    old = iso(time.time() - 10 * 86400)
+    server = {"checks": {"backups": {"jobs": [
+        {"source": "Backup & Replication", "name": "Laptops", "type": "Windows Agent Policy", "result": "Success", "finished": old, "scheduled": False},
+        {"source": "Backup & Replication", "name": "Laptops\\PC01", "type": "Agent backup", "result": "Success", "finished": old, "last_success": old, "scheduled": False},
+        {"source": "Backup & Replication", "name": "Servers", "type": "Windows Agent Policy", "result": "Success", "finished": old, "scheduled": True}]}}}
+    unsched = agentlib.unscheduled_policies([server, {}, None])
+    assert unsched == {"Laptops"}
+    own = {"source": "Veeam Agent", "name": "Laptops - PC01.example.local", "result": "Success", "finished": old, "last_success": old}
+    other = {**own, "name": "Servers - SRV01.example.local"}
+    v = agentlib.backup_jobs_view([own, other], None, None, None, unsched)
+    assert v[0]["manual"] == {"policy": True} and agentlib.backup_job_state(v[0], time.time())[0] == agentlib.OK
+    assert "manual" not in v[1] and agentlib.backup_job_state(v[1], time.time())[0] == agentlib.WARN
+    kid = agentlib.backup_jobs_view(server["checks"]["backups"]["jobs"], None, None, None, unsched)
+    assert next(j for j in kid if j["name"].endswith("PC01"))["manual"] == {"policy": True}
+    # Not known (an older agent, or Veeam's PowerShell didn't say): nothing changes
+    assert agentlib.unscheduled_policies([{"checks": {"backups": {"jobs": [{"name": "Laptops", "result": "Success"}]}}}]) == set()
+
+
 def test_security_alerts_kept_until_acknowledged(tmp_path, monkeypatch):
     m, _ = monitor(tmp_path, monkeypatch, [{"id": "srv", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
     h = m.hosts["srv"]

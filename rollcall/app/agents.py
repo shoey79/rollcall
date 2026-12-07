@@ -2048,7 +2048,18 @@ def policy_computers(jobs: list, others: list) -> list:
     return out
 
 
-def backup_jobs_view(jobs: list, forgot: dict | None = None, acked: dict | None = None) -> list:
+def unscheduled_policies(reports) -> set:
+    """Veeam agent policies that, by their Veeam servers' agents, have no schedule (agent 1.0.74 on)."""
+    out = set()
+    for r in reports:
+        for j in ((((r or {}).get("checks") or {}).get("backups") or {}).get("jobs") or []):
+            if j.get("scheduled") is False and "\\" not in str(j.get("name") or "") and j.get("name"):
+                out.add(str(j["name"]))
+    return out
+
+
+def backup_jobs_view(jobs: list, forgot: dict | None = None, acked: dict | None = None, manual: dict | None = None,
+                     unscheduled: set | None = None) -> list:
     """Veeam jobs as the checks should judge them.
 
     A backup copy job that copies several source jobs logs each source's copy as its own job,
@@ -2065,6 +2076,19 @@ def backup_jobs_view(jobs: list, forgot: dict | None = None, acked: dict | None 
         a = (acked or {}).get(backup_job_key(j))
         if a and str(j.get("result") or "").lower() == "warning" and str(a.get("finished") or "") == str(j.get("finished") or ""):
             j["acked"] = {"by": a.get("by") or "", "at": a.get("at")}  # this run's warning: seen (backup_job_state)
+        o = (acked or {}).get("overdue:" + backup_job_key(j))
+        if o and str(o.get("finished") or "") == str(j.get("finished") or ""):
+            j["overdue_acked"] = {"by": o.get("by") or "", "at": o.get("at")}  # overdue, and seen: until it runs again
+        mh = (manual or {}).get(backup_job_key(j))
+        if mh:
+            j["manual"] = {"by": mh.get("by") or "", "at": mh.get("at")}       # run by hand: no overdue alert
+        elif j.get("scheduled") is False:
+            j["manual"] = {"policy": True}   # a Veeam agent policy (or its computer) with no schedule: run by hand
+        elif unscheduled and str(j.get("source") or "") == "Veeam Agent":
+            # A computer's own Veeam Agent job, "<policy> - <computer>", from a policy the Veeam server says isn't scheduled
+            nm = str(j.get("name") or "").lower()
+            if any(nm.startswith(p.lower() + " - ") for p in unscheduled):
+                j["manual"] = {"policy": True}
         if str(j.get("type") or "").startswith("Retry of "):
             j["type"] = j["type"][len("Retry of "):]
         out.append(j)
@@ -2127,6 +2151,8 @@ def backup_job_state(j: dict, now: float) -> tuple[str, str]:
             return WARN, "missed its scheduled run"
     elif j.get("policy") is not None:
         pass  # an agent policy: its own sessions only push settings; its computers are judged one by one
+    elif j.get("manual") or j.get("overdue_acked"):
+        pass  # run by hand (or its being overdue acknowledged, until it runs again): not expected on a schedule
     elif not j.get("copies"):  # a copy job with per-source copies is judged by them (backup_jobs_view)
         last = _ts(j.get("last_success")) or _ts(j.get("finished"))
         runs = sorted(t for t in (_ts(x) for x in j.get("runs") or []) if t)

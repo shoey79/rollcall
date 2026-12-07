@@ -28,17 +28,6 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Backup job overdue after an acknowledgement (6 Dec): a job whose last run's warning was acknowledged, and which then
-  hasn't run for days, alerts "no successful run for N h" (agents.py backup_job_state checks overdue before the ack),
-  but the row still shows Acknowledged / Undo, so the new state can't be acknowledged. Fix: the overdue state gets its
-  own Acknowledge (until a new run arrives), and the row shows which state is acknowledged. The owner's case is a
-  Veeam Agent job on a laptop that's rarely connected and only run by hand: also add a per-job "Runs by hand" choice
-  on the row (no overdue alert; failed or warning runs still alert). The agent reads Veeam Agent jobs from its event
-  log only, so it can't see the job's schedule. Better: the Veeam server's agent already reads each agent policy
-  (Get-VeeamPolicyScript); add whether it has a schedule (Get-VBRComputerBackupJob, property name to confirm with
-  the owner's output), skip the overdue check for an unscheduled policy's computers, and match a computer's own
-  Veeam Agent job ("<policy> - <computer>") to that policy across devices to do the same there.
-
 ## Requested features (not started)
 
 - WordPress in Docker containers on Linux (later step of WordPress on Linux, 27 Nov): files are in the containers'
@@ -65,3 +54,6 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 
 - System file checks take turns (Windows agent 1.0.74, built 7 Dec): one at a time per Hyper-V host, others spread
   (agent_sfc_spread); Rollcall's go (sfcqueue.py); SFC starts straight after the reply that asks.
+- Backup jobs (built 7 Dec): overdue gets its own Acknowledge; Runs by hand per job; unscheduled Veeam agent policies
+  (agent 1.0.74 reads ScheduleEnabled or similar; property name still to confirm with the owner's output) count as run
+  by hand, also for each computer's own Veeam Agent job.

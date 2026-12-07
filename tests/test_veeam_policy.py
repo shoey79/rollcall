@@ -58,6 +58,8 @@ function Get-VBRComputerBackupJobSession { [CmdletBinding()] param($Name)
     [pscustomobject]@{ Name = 'Laptops - PC02.example.local'; Result = 'Success'; EndTime = (& $d -50) },
     [pscustomobject]@{ Name = 'Laptops - PC02.example.local'; Result = 'Failed'; EndTime = (& $d -3) },
     [pscustomobject]@{ Name = 'Laptops - PC03.example.local'; Result = 'None'; EndTime = [DateTime]::MinValue }) }  # running
+function Get-VBRComputerBackupJob { [CmdletBinding()] param($Name)
+  @([pscustomobject]@{ Name = 'Laptops'; ScheduleEnabled = $false }) | Where-Object { $_.Name -eq $Name } }
 $out = @{}
 $st = @{ veeam = $null; veeam_cursor = $null }
 $out.ps = @(Get-VeeamJobs $st)
@@ -65,7 +67,7 @@ $null = @(Get-VeeamJobs $st); $out.calls = $script:calls          # read at most
 # Backup & Replication 13: in PowerShell 7, with a stand-in module there
 $mods = Join-Path ([IO.Path]::GetTempPath()) ("veeamfake" + [guid]::NewGuid().ToString('N'))
 $md = Join-Path $mods 'Veeam.Backup.PowerShell'; New-Item -ItemType Directory -Path $md -Force | Out-Null
-Set-Content -Path (Join-Path $md 'Veeam.Backup.PowerShell.psm1') -Encoding UTF8 -Value ((Get-Command Get-VBRComputerBackupJobSession).ScriptBlock.Ast.Extent.Text + "`nExport-ModuleMember -Function *")
+Set-Content -Path (Join-Path $md 'Veeam.Backup.PowerShell.psm1') -Encoding UTF8 -Value ((Get-Command Get-VBRComputerBackupJobSession).ScriptBlock.Ast.Extent.Text + "`n" + (Get-Command Get-VBRComputerBackupJob).ScriptBlock.Ast.Extent.Text + "`nExport-ModuleMember -Function *")
 $env:PSModulePath = $mods + [IO.Path]::PathSeparator + $env:PSModulePath
 Remove-Item Function:\Import-Module
 $script:needs = '99.0'
@@ -91,6 +93,8 @@ def test_the_agent_lists_each_computers_backups():
         assert pc1["result"] == "Warning" and pc1["type"] == "Agent backup" and len(pc1["runs"]) == 2
         assert pc2["result"] == "Failed" and pc2["last_success"] < pc2["finished"]
         assert pc1["id"] == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\\PC01.example.local"
+        # 1.0.74: the policy has no schedule, so it and its computers say so (run by hand: no overdue alert)
+        assert jobs["Laptops"]["scheduled"] is False and pc1["scheduled"] is False
         # The add-on: the policy is judged by its computers, not its 8-day-old settings session
         now = time.time()
         view = {j["name"]: j for j in agentlib.backup_jobs_view(out[key])}

@@ -194,6 +194,7 @@ function Read-State {
             # Agent policies' computers (read hourly), other backup products' history, and the last signed serial
             if ($raw.veeam_policy) { $state.veeam_policy = [string]$raw.veeam_policy; $state.veeam_policy_key = [string]$raw.veeam_policy_key
                 try { $state.veeam_policy_checked = [int64]$raw.veeam_policy_checked } catch { } }
+            if ($raw.veeam_policy_sched) { $state.veeam_policy_sched = [string]$raw.veeam_policy_sched }
             foreach ($p in @($raw.PSObject.Properties | Where-Object { $_.Name -like 'bp_*' })) { $state[$p.Name] = [string]$p.Value }
             if ($raw.sig_serial) { try { $state.sig_serial = [int64]$raw.sig_serial } catch { } }
             if ($raw.sfc_job) { $state.sfc_job = [string]$raw.sfc_job }
@@ -2703,7 +2704,20 @@ Import-Module Veeam.Backup.PowerShell -ErrorAction Stop -WarningAction SilentlyC
 $since = (Get-Date).AddDays(-14)
 $all = $null
 $out = @()
+$sched = @()
 foreach ($n in @($Names -split "`n" | Where-Object { $_ })) {
+    # Whether the policy runs on a schedule (1.0.74): an unscheduled one's computers back up only when someone runs it,
+    # so not having run lately isn't a problem. Only a clear answer counts.
+    $on = $null
+    try {
+        $pj = @(Get-VBRComputerBackupJob -Name $n -ErrorAction Stop | Where-Object { [string]$_.Name -eq $n }) | Select-Object -First 1
+        if ($pj) {
+            foreach ($pn in 'ScheduleEnabled', 'IsScheduleEnabled', 'EnableSchedule', 'JobScheduleEnabled') {
+                if ($pj.PSObject.Properties[$pn] -and $pj.$pn -is [bool]) { $on = [bool]$pj.$pn; break }
+            }
+        }
+    } catch { }
+    $sched += [ordered]@{ policy = $n; scheduled = $on }
     $rows = @{}
     $sess = @()
     try { $sess = @(Get-VBRComputerBackupJobSession -Name "$n*" -ErrorAction Stop) } catch {
@@ -2740,7 +2754,7 @@ foreach ($n in @($Names -split "`n" | Where-Object { $_ })) {
     foreach ($r in $rows.Values) { $out += [ordered]@{ policy = $n; computer = $r.computer; result = $r.result; finished = $r.finished
         last_success = $r.last_success; runs = @($r.runs); from = $(if ($r.from) { $r.from } else { 'sessions' }) } }
 }
-[ordered]@{ computers = @($out) }
+[ordered]@{ computers = @($out); schedules = @($sched) }
 '@ }
 
 function Invoke-VeeamScript([string]$Script, [string]$Arg) {
@@ -2768,12 +2782,19 @@ function Get-VeeamPolicyComputers($State, [string[]]$Policies) {
     if (-not $Policies.Count) { return @() }
     $nowSecs = [int64]([DateTime]::UtcNow - [DateTime]'1970-01-01').TotalSeconds
     $key = $Policies -join "`n"
+    $script:veeamPolicySched = @{}
+    if ($State.veeam_policy_sched) { try { foreach ($x in @(ConvertFrom-Json $State.veeam_policy_sched)) { if ($x -and $null -ne $x.scheduled) { $script:veeamPolicySched[[string]$x.policy] = [bool]$x.scheduled } } } catch { } }
     if ($State.veeam_policy -and $State.veeam_policy_key -eq $key -and ($nowSecs - [int64]$State.veeam_policy_checked) -lt 3600) {
         try { return @(@(ConvertFrom-Json $State.veeam_policy) | Where-Object { $_ }) } catch { }
     }
     $rows = @()
     try {
         $r = Invoke-VeeamScript (Get-VeeamPolicyScript) $key
+        if ($r) {
+            $script:veeamPolicySched = @{}
+            foreach ($x in @($r.schedules)) { if ($x -and $null -ne $x.scheduled) { $script:veeamPolicySched[[string]$x.policy] = [bool]$x.scheduled } }
+            $State.veeam_policy_sched = (ConvertTo-Json @(foreach ($k in $script:veeamPolicySched.Keys) { [ordered]@{ policy = $k; scheduled = $script:veeamPolicySched[$k] } }) -Compress)
+        }
         if ($r) { $rows = @(@($r.computers) | Where-Object { $_ } | ForEach-Object { [ordered]@{ policy = [string]$_.policy; computer = [string]$_.computer
             result = [string]$_.result; finished = (ConvertTo-IsoText $_.finished); last_success = (ConvertTo-IsoText $_.last_success)
             runs = @(@($_.runs) | Where-Object { $_ } | ForEach-Object { ConvertTo-IsoText $_ }); from = [string]$_.from } }) }
@@ -2966,11 +2987,14 @@ function Get-VeeamJobs($State) {
     if ($pol.Count) {
         foreach ($c in @(Get-VeeamPolicyComputers $State @($pol | ForEach-Object { [string]$_.name }))) {
             $p = $pol | Where-Object { [string]$_.name -eq [string]$c.policy } | Select-Object -First 1
-            $list += [ordered]@{ source = 'Backup & Replication'; id = "$(if ($p) { $p.id } else { $c.policy })\$($c.computer)"
+            $item = [ordered]@{ source = 'Backup & Replication'; id = "$(if ($p) { $p.id } else { $c.policy })\$($c.computer)"
                 name = "$($c.policy)\$($c.computer)"; type = 'Agent backup'; result = $c.result; finished = $c.finished; retry = $false
                 detail = $(if ($c.from -eq 'restore points') { 'from its restore points' } else { '' }); last_success = $c.last_success
                 session = $c.finished; runs = @($c.runs); issue = $null }
+            if ($script:veeamPolicySched -and $script:veeamPolicySched.ContainsKey([string]$c.policy)) { $item.scheduled = $script:veeamPolicySched[[string]$c.policy] }
+            $list += $item
         }
+        foreach ($p in $pol) { if ($script:veeamPolicySched -and $script:veeamPolicySched.ContainsKey([string]$p.name)) { $p.scheduled = $script:veeamPolicySched[[string]$p.name] } }
     }
     return $list
 }

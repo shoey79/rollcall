@@ -4134,10 +4134,12 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       return `<tr class="${rowCls(bad, "backup", x.name)}"><td><b>${esc(x.name)}</b><br><small class="muted">${esc(x.source === "Microsoft 365" ? "Microsoft 365 · " : "")}${esc(x.type || "")}${x.from_device ? ` · reported by ${esc(x.from_device)}'s own agent` : ""}${x.source === "Microsoft 365" && x.enabled === false ? " · disabled" : ""}</small></td>
         <td>${res(x)}${x.issue && (x.issue.objects.length || x.issue.log.length) ? ` <button type="button" class="mini" data-bkwhy="${i}" aria-expanded="false" title="What went wrong in this run">Why?</button>` : ""}${x._level === "ok" && /repository is low on space/.test(x._why || "") ? `<br><small class="muted">The backup worked: the warning is only its repository getting full, so it doesn't alert</small>` : ""}${x.retry ? `<br><small class="muted">will be retried</small>` : ""}${x.detail && x.result !== "Success" ? `<br><small>${esc(x.detail)}</small>` : ""}${x.superseded ? `<br><small class="muted">${esc(x.detail)}</small>` : ""}${x.policy != null ? `<br><small class="muted">${x.policy ? `Backs up ${x.policy} computer${x.policy === 1 ? "" : "s"}, each listed and checked on its own; this run is the policy's settings being sent to them` : "This run is the policy's settings being sent to its computers, not their backups, so it isn't judged by its age. Their backups show here once Veeam's PowerShell lists them, or their own Rollcall agents report them"}</small>` : x.copies ? `<br><small class="muted">Copies ${x.copies} source job${x.copies === 1 ? "" : "s"}, each listed and checked on its own</small>` : ""}</td>
         <td>${ago2(x.finished)}${x.next_run ? `<br><small class="muted">next ${when(x.next_run)}</small>` : ""}</td>
-        <td>${x.source === "Microsoft 365" ? "" : ago2(x.last_success)}${x._why && /no successful|missed/.test(x._why) ? `<br><b class="old">${esc(x._why)}</b>` : ""}</td>
+        <td>${x.source === "Microsoft 365" ? "" : ago2(x.last_success)}${x._why && /no successful|missed/.test(x._why) ? `<br><b class="old">${esc(x._why)}</b>${data && data.can_edit ? ` <button type="button" class="mini primary" data-bkack="${esc(x.id || x.name)}" data-what="overdue" title="Seen it: no alert for its not running until it runs again">Acknowledge</button>` : ""}` : ""}${x.overdue_acked ? `<br><span class="ignored" title="Acknowledged${x.overdue_acked.by ? " by " + esc(x.overdue_acked.by) : ""}; no alert for its not running until it runs again">Not running: acknowledged</span>${data && data.can_edit ? ` <button type="button" class="mini" data-bkack="${esc(x.id || x.name)}" data-what="overdue" data-undo="1">Undo</button>` : ""}` : ""}${x.manual ? `<br><small class="muted">${x.manual.policy ? "Its Veeam policy has no schedule, so it only runs when someone starts it: not alerted for not having run lately" : "Run by hand: not expected on a schedule"}</small>` : ""}</td>
         <td>${/^warning$/i.test(x.result || "") && data && data.can_edit ? (x.acked
-          ? `<span class="ignored" title="Acknowledged${x.acked.by ? " by " + esc(x.acked.by) : ""}; back if the next run warns or fails">Acknowledged</span> <button type="button" class="mini" data-bkack="${esc(x.id || x.name)}" data-undo="1">Undo</button> `
-          : `<button type="button" class="mini primary" data-bkack="${esc(x.id || x.name)}" title="Seen it: green until the next run, which brings it back if that warns or fails too">Acknowledge</button> `) : ""}${ignBtn("backup", x.name, "job " + x.name)}${x.source !== "Microsoft 365" && data && data.can_edit ? ` <button type="button" class="mini" data-bkforget="${esc(x.id || x.name)}" data-bkname="${esc(x.name)}" title="Retired on purpose? Remove it from the list; it comes back if it runs again">Forget</button>` : ""}</td></tr>`
+          ? `<span class="ignored" title="Acknowledged${x.acked.by ? " by " + esc(x.acked.by) : ""}; back if the next run warns or fails">Warning acknowledged</span> <button type="button" class="mini" data-bkack="${esc(x.id || x.name)}" data-undo="1">Undo</button> `
+          : `<button type="button" class="mini primary" data-bkack="${esc(x.id || x.name)}" title="Seen it: green until the next run, which brings it back if that warns or fails too">Acknowledge</button> `) : ""}${x.source !== "Microsoft 365" && x.policy == null && !(x.manual && x.manual.policy) && data && data.can_edit ? (x.manual
+          ? `<button type="button" class="mini" data-bkmanual="${esc(x.id || x.name)}" data-on="0" title="Marked as run by hand${x.manual.by ? " by " + esc(x.manual.by) : ""}. Back on a schedule: alerts again when it hasn't run for a while">On a schedule</button> `
+          : `<button type="button" class="mini" data-bkmanual="${esc(x.id || x.name)}" data-on="1" title="Only ever run by hand? Then it doesn't alert for not having run lately. A failed or warning run still alerts">Runs by hand</button> `) : ""}${ignBtn("backup", x.name, "job " + x.name)}${x.source !== "Microsoft 365" && data && data.can_edit ? ` <button type="button" class="mini" data-bkforget="${esc(x.id || x.name)}" data-bkname="${esc(x.name)}" title="Retired on purpose? Remove it from the list; it comes back if it runs again">Forget</button>` : ""}</td></tr>`
         + (x.issue && (x.issue.objects.length || x.issue.log.length) ? `<tr class="bkwhyrow" data-bkwhyrow="${i}" hidden><td colspan="5">${why(x)}</td></tr>` : "");
     })) : `<p class="empty-note">No backup job has finished in the last 30 days.</p>`);
     const fg = Object.entries(st.backup_forgot || {});
@@ -5874,8 +5876,17 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (k && detMode !== "snmp") {
     k.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/backup-ack", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({id: k.dataset.bkack, undo: k.dataset.undo === "1"})});
+      body: JSON.stringify({id: k.dataset.bkack, undo: k.dataset.undo === "1", what: k.dataset.what || "warning"})});
     if (!r.ok) { k.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+    await openDetails(detKey, ["backups"]); setTimeout(load, 1500);
+    return;
+  }
+  const mb = e.target.closest("[data-bkmanual]");
+  if (mb && detMode !== "snmp") {
+    mb.disabled = true;
+    const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/backup-manual", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id: mb.dataset.bkmanual, on: mb.dataset.on === "1"})});
+    if (!r.ok) { mb.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
     await openDetails(detKey, ["backups"]); setTimeout(load, 1500);
     return;
   }

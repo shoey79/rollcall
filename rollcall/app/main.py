@@ -6295,7 +6295,7 @@ class Monitor:
         ign = agentlib.Ignore(list(self.opts.get("agent_ignore") or []) + list(hs.get("ignore") or [])
                               + list(self.agent_settings.get("global_ignore") or []))
         now, changed = time.time(), False
-        for j in agentlib.backup_jobs_view(jobs, hs.get("backup_forgot"), hs.get("backup_ack")):
+        for j in agentlib.backup_jobs_view(jobs, hs.get("backup_forgot"), hs.get("backup_ack"), hs.get("backup_manual"), self.unscheduled_policies()):
             if ign.has("backup", j.get("name")):
                 continue
             level, why = agentlib.backup_job_state(j, now)
@@ -6464,7 +6464,7 @@ class Monitor:
         return {"ignore": list(self.agent_settings.get("global_ignore") or []) + list(hs.get("ignore") or []),
                 "disks": dict(hs.get("disks") or {}), "domain_changes": list(hs.get("domain_changes") or []),
                 "nic_watch": dict(hs.get("nic_watch") or {}), "backup_forgot": dict(hs.get("backup_forgot") or {}),
-                "backup_ack": dict(hs.get("backup_ack") or {}),
+                "backup_ack": dict(hs.get("backup_ack") or {}), "backup_manual": dict(hs.get("backup_manual") or {}),
                 "sfc_ignore": list((hs.get("sfc") or {}).get("ignore") or []),
                 "resources": dict(hs.get("resources") or {}),
                 "secret_findings": list(self.secret_findings(h.agent_id).get("findings") or []),
@@ -6592,7 +6592,11 @@ class Monitor:
                 add("Security filter", n, f.get("note") or f.get("reason") or f.get("kind") or "filter",
                     ", ".join(f"{kk} {f[kk]}" for kk in ("events", *agentlib.SEC_FILTER_FIELDS) if f.get(kk))[:300], f.get("by_user"), f.get("at"), key=k, where="Security")
             for jk, a in (hs.get("backup_ack") or {}).items():
-                add("Acknowledged", n, f"Backup job {a.get('name') or jk}", "warning acknowledged until it runs again", a.get("by"), a.get("at"), key=k, where="Backups")
+                od = jk.startswith("overdue:")
+                add("Acknowledged", n, f"Backup job {a.get('name') or (jk[8:] if od else jk)}",
+                    "not running acknowledged until it runs again" if od else "warning acknowledged until it runs again", a.get("by"), a.get("at"), key=k, where="Backups")
+            for jk, a in (hs.get("backup_manual") or {}).items():
+                add("Backup job run by hand", n, a.get("name") or jk, "no alert for not having run lately", a.get("by"), a.get("at"), key=k, where="Backups")
             for jk, a in (hs.get("backup_forgot") or {}).items():
                 add("Backup job hidden", n, a.get("name") or jk, "retired: hidden until it runs again", "", a.get("at"), key=k, where="Backups")
             sf = hs.get("sfc") or {}
@@ -6751,26 +6755,58 @@ class Monitor:
         self.publish_soon(h)
         return True
 
-    async def ack_backup_job(self, h: Host, key: str, who: str | None, undo: bool = False) -> bool:
+    async def ack_backup_job(self, h: Host, key: str, who: str | None, undo: bool = False, what: str = "warning") -> bool:
         """Acknowledge a backup job's warning: green until its next run, which brings it back if it warns or fails
-        again. Tied to the run (when it finished), so a later warning is new."""
+        again. Tied to the run (when it finished), so a later warning is new. what="overdue": its not having run for
+        a while, seen: no "no successful run" alert until it runs again."""
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
         acks = hs.setdefault("backup_ack", {})
+        slot = "overdue:" + key if what == "overdue" else key
         if undo:
-            if not acks.pop(key, None):
+            if not acks.pop(slot, None):
                 return False
         else:
             jobs = (((h.agent_report or {}).get("checks") or {}).get("backups") or {}).get("jobs") or []
             j = next((x for x in jobs if agentlib.backup_job_key(x) == key), None)
-            if not j or str(j.get("result") or "").lower() != "warning":
+            if not j or (what != "overdue" and str(j.get("result") or "").lower() != "warning"):
                 return False
-            acks[key] = {"finished": j.get("finished") or "", "by": who or "", "at": int(time.time())}
+            acks[slot] = {"finished": j.get("finished") or "", "by": who or "", "at": int(time.time())}
             while len(acks) > 300:
                 acks.pop(min(acks, key=lambda k: acks[k].get("at") or 0))
         if not acks:
             hs.pop("backup_ack", None)
         self._save_agent_settings()
-        log.info("%s: backup job %s warning %s%s", h.name, key, "un-acknowledged" if undo else "acknowledged", f" by {who}" if who else "")
+        log.info("%s: backup job %s %s %s%s", h.name, key, "not running" if what == "overdue" else "warning",
+                 "un-acknowledged" if undo else "acknowledged", f" by {who}" if who else "")
+        await self.reevaluate(h)
+        return True
+
+    def unscheduled_policies(self) -> set:
+        """Veeam agent policies with no schedule, from every Veeam server's agent (cached for a minute)."""
+        now = time.time()
+        if now - getattr(self, "_unsched_at", 0) > 60:
+            self._unsched = agentlib.unscheduled_policies(h.agent_report for h in list(self.hosts.values()) if h.agent_report)
+            self._unsched_at = now
+        return self._unsched
+
+    async def manual_backup_job(self, h: Host, key: str, on: bool, who: str | None) -> bool:
+        """A job that's only ever run by hand: never "no successful run for N h" (failed or warning runs still alert)."""
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        mh = hs.setdefault("backup_manual", {})
+        if on:
+            jobs = (((h.agent_report or {}).get("checks") or {}).get("backups") or {}).get("jobs") or []
+            j = next((x for x in jobs if agentlib.backup_job_key(x) == key), None)
+            if not j:
+                return False
+            mh[key] = {"name": str(j.get("name") or "")[:200], "by": who or "", "at": int(time.time())}
+            while len(mh) > 300:
+                mh.pop(min(mh, key=lambda k: mh[k].get("at") or 0))
+        elif not mh.pop(key, None):
+            return False
+        if not mh:
+            hs.pop("backup_manual", None)
+        self._save_agent_settings()
+        log.info("%s: backup job %s %s%s", h.name, key, "run by hand" if on else "on a schedule again", f" (by {who})" if who else "")
         await self.reevaluate(h)
         return True
 
@@ -7228,7 +7264,7 @@ class Monitor:
         if bk:  # each job's state as the check sees it, for the Backups tab
             now, forgot = time.time(), self._host_settings(h).get("backup_forgot") or {}
             r["checks"] = {**r["checks"], "backups": {**bk, "jobs": [
-                {**j, "_level": lv, "_why": why} for j in agentlib.backup_jobs_view(bk.get("jobs") or [], forgot, self._host_settings(h).get("backup_ack"))
+                {**j, "_level": lv, "_why": why} for j in agentlib.backup_jobs_view(bk.get("jobs") or [], forgot, self._host_settings(h).get("backup_ack"), self._host_settings(h).get("backup_manual"), self.unscheduled_policies())
                 for lv, why in [agentlib.backup_job_state(j, now)]]}}
         sq = (r.get("checks") or {}).get("sql")
         if sq and sq.get("instances"):  # each database's state as the check sees it, for the Roles tab
@@ -8268,8 +8304,22 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not key or len(key) > 200:
             return web.json_response({"error": "invalid job"}, status=400)
         user = await access.who(req)
-        if not await monitor.ack_backup_job(h, key, user.get("display"), body.get("undo") is True):
+        what = "overdue" if body.get("what") == "overdue" else "warning"
+        if not await monitor.ack_backup_job(h, key, user.get("display"), body.get("undo") is True, what):
             return web.json_response({"error": "that job has no warning to acknowledge in the last report"}, status=404)
+        return web.json_response({"ok": True})
+
+    async def agent_backup_manual(req):
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        key = str(body.get("id") or "")
+        if not key or len(key) > 200:
+            return web.json_response({"error": "invalid job"}, status=400)
+        user = await access.who(req)
+        if not await monitor.manual_backup_job(h, key, body.get("on") is True, user.get("display")):
+            return web.json_response({"error": "that job isn't in the last report"}, status=404)
         return web.json_response({"ok": True})
 
     async def host_ip_change(req):
@@ -9864,6 +9914,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/software", software_search)
     app.router.add_post("/api/hosts/{key}/agent/backup-forget", editor_only(agent_backup_forget))
     app.router.add_post("/api/hosts/{key}/agent/backup-ack", editor_only(agent_backup_ack))
+    app.router.add_post("/api/hosts/{key}/agent/backup-manual", editor_only(agent_backup_manual))
     app.router.add_post("/api/hosts/{key}/ip-change", editor_only(host_ip_change))
     app.router.add_post("/api/whats-new/seen", admin_only(whats_new_seen))
     app.router.add_post("/api/hosts/{key}/agent/sfc", editor_only(agent_sfc))

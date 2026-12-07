@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Backup jobs that haven't run, and the ones that aren't meant to.**
+  - A job whose warning had been acknowledged, and which then hadn't run for days, alerted "no successful run" with no way to acknowledge that: the row only offered **Undo** for the old warning. Its not running now has its own **Acknowledge**, which lasts until it runs again.
+  - **Runs by hand** on a job's row: for jobs only ever started by hand, such as a laptop's. No alert for not having run lately; a failed or warning run still alerts.
+  - A Veeam agent policy with no schedule is recognised as run by hand automatically (Windows agent 1.0.74 on the Veeam server), both for its computers on the Veeam server and for each computer's own Veeam Agent job. Rollcall no longer nags about backups nobody scheduled.
+
 - **Weekly system file checks take turns (Windows agent 1.0.74).** Every device used to start its check at the same moment, which on a Hyper-V host meant all its VMs reading every system file at once and the host's disks quietly begging for mercy.
   - VMs on the same Hyper-V host, and the host itself, now run one at a time, each starting as soon as the last one's result is in. Rollcall already knows which VMs live where, from the hosts' own agents.
   - Everything else starts at the hour plus its own steady offset, spread over `agent_sfc_spread` minutes (120 by default).
