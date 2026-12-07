@@ -44,17 +44,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- System file checks take turns (Windows agent 1.0.74, built 7 Dec): one at a time per Hyper-V host, others spread
-  (agent_sfc_spread); Rollcall's go (sfcqueue.py); SFC starts straight after the reply that asks.
-- Backup jobs (built 7 Dec): overdue gets its own Acknowledge; Runs by hand per job; unscheduled Veeam agent policies
-  (agent 1.0.74 reads ScheduleEnabled or similar; property name still to confirm with the owner's output) count as run
-  by hand, also for each computer's own Veeam Agent job.
-- Live figures (built 7 Dec): Overview CPU/memory from the agent service while connected; graph points are the
-  average (lowest, highest) of its readings since the last report.
-- Watched services live (built 7 Dec, service 1.2.0): 7036 for watched services (by display name), 7031/7034 for any.
-- Relay (built 7 Dec, service 1.3.0): device setting relay (Checked from); Rollcall sends probe requests (ping, tcp,
-  http) over the service's WebSocket and uses the answers; relay passes on syslog (UDP 514, firewall rule by the agent);
-  relay not connected: the device is unknown, no alert.
-- WordPress in Docker/Podman (built 7 Dec, Linux agent 1.0.28): docker_roots() from inspect's mounts to /var/www/html;
-  fallback to Docker's volumes folder.
-- Veeam log reset (built 7 Dec, agent 1.0.74): Reset-LogCursor before reading Veeam Agent / Veeam Backup logs.
+(none)
