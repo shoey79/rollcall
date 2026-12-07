@@ -131,7 +131,10 @@ def _ids(values) -> list[int]:
     return out[:MAX_IDS]
 
 
-def watch(security_ids, event_watch, chosen: list[dict], failed_logons: int) -> dict:
+MAX_SERVICES = 60
+
+
+def watch(security_ids, event_watch, chosen: list[dict], failed_logons: int, services: list[str] | None = None) -> dict:
     """What the agent service listens for, from what Rollcall alerts on: the Security log's alerting IDs, failed
     logons (counted: a run once there are as many in 5 minutes as the threshold), Critical events and watched IDs in
     the System log, Critical ones in Application, Defender finding something, and chosen logs' alerting IDs."""
@@ -146,7 +149,14 @@ def watch(security_ids, event_watch, chosen: list[dict], failed_logons: int) -> 
         ids = _ids(c.get("alert"))
         if ids and c.get("log") and not any(x["log"].lower() == str(c["log"]).lower() for x in logs):
             logs.append({"log": str(c["log"])[:200], "ids": ids})
-    return {"logs": logs, "logons": max(0, int(failed_logons or 0))}
+    # Watched Windows services (by the name Windows logs them under, their display name): a change of state starts
+    # the agent's run; any service crashing does too (agent 1.0.74 on)
+    svc = []
+    for n in services or []:
+        n = str(n).strip()
+        if n and not any(c in n for c in "'\"<>&") and n.lower() not in {x.lower() for x in svc}:
+            svc.append(n[:160])
+    return {"logs": logs, "logons": max(0, int(failed_logons or 0)), "services": svc[:MAX_SERVICES]}
 
 
 def clean_nudge(msg: dict) -> dict | None:

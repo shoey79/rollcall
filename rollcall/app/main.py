@@ -4686,7 +4686,13 @@ class Monitor:
         # What it listens for in the event logs (agent 1.0.73 on): what Rollcall alerts on
         return {"on": True, "watch": agentlive.watch(self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS),
                                                       self.opts.get("agent_event_watch", agentlib.DEFAULT_EVENT_WATCH),
-                                                      eventlogs.chosen(self.opts), int(self.opts.get("agent_failed_logons", 20)))}
+                                                      eventlogs.chosen(self.opts), int(self.opts.get("agent_failed_logons", 20)),
+                                                      self._watch_display(agent))}
+
+    def _watch_display(self, agent: dict) -> list[str]:
+        """A device's watched services by the name Windows logs their changes under (display name, where known)."""
+        names = {x["n"].lower(): x["d"] or x["n"] for x in self.service_list(agent.get("id")).get("list") or []}
+        return [names.get(n.lower(), n) for n in self.watch_for(agent)]
 
     def set_service(self, h: Host, mode: str, who: str | None) -> None:
         hs = self.agent_settings["hosts"].setdefault(h.key, {})

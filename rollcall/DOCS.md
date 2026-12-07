@@ -1271,6 +1271,7 @@ An optional small Windows service (agent 1.0.72 or later) that keeps a connectio
   - Critical events and the watched IDs (`agent_event_watch`) in the System log, and Critical events in Application;
   - Defender finding malware, or acting on it;
   - the alerting IDs of any [other event logs](#other-event-logs-applocker-and-more) you've chosen.
+  - Windows services: any service stopping unexpectedly (crashing), and the services watched on that device (Settings' list and the device's own) changing state.
 
   Runs it starts are at most one a minute (anything inside the minute is picked up by the next), wait for a run that's already going, and are limited to 12 an hour, so a log that fills up with a watched event can't keep the agent busy; the usual 5-minute runs carry on regardless. As before, Windows only writes Security events for what its audit policy records. The device's **Agent service** section shows whether it's listening and the last run it started early, and why.
 - **The only thing it accepts from Rollcall is that request to run the checks**, which starts the agent's own scheduled task. It can't be told to run anything else.

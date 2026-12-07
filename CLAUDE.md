@@ -39,8 +39,6 @@ Remove each line once it's released.
   reports on. Needs relay-offline handling (one alert, its devices unknown) and a token for each relay. Turned on
   from Rollcall: the PowerShell agent then fetches, checks, installs and updates the service itself. Design
   only; leave on the list until asked.
-- Agent service, later steps (6 Dec): watching Windows services through it, and the relay above built on it. Leave
-  on the list until asked.
 
 ## Built, waiting for release
 
@@ -56,3 +54,4 @@ rename and version bump in the release commit, push the code, wait for CI, then 
   by hand, also for each computer's own Veeam Agent job.
 - Live figures (built 7 Dec): Overview CPU/memory from the agent service while connected; graph points are the
   average (lowest, highest) of its readings since the last report.
+- Watched services live (built 7 Dec, service 1.2.0): 7036 for watched services (by display name), 7031/7034 for any.

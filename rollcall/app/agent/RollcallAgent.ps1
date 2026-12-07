@@ -4349,7 +4349,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.1.0'
+$ServiceVersion = '1.2.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -4389,6 +4389,7 @@ namespace Rollcall
     class LiveConfig
     {
         public List<WatchLog> Watch = new List<WatchLog>();
+        public List<string> Services = new List<string>();
         public int Logons;
         public string WatchKey = "";
         public string Token = "";
@@ -4404,7 +4405,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -4694,8 +4695,19 @@ namespace Rollcall
                 if (any) names.Add(w.Log);
             }
             if (logonThreshold > 0 && Watch("Security", "*[System[(EventID=4625)]]") && !names.Contains("Security")) names.Add("Security");
+            // Windows services: any one crashing, and the watched ones changing state (logged by their display name)
+            const string Scm = "Provider[@Name='Service Control Manager']";
+            bool svc = Watch("System", "*[System[" + Scm + " and (EventID=7031 or EventID=7034)]]");
+            for (int i = 0; i < c.Services.Count; i += 15)
+            {
+                List<string> one = new List<string>();
+                foreach (string n in c.Services.GetRange(i, Math.Min(15, c.Services.Count - i))) one.Add("Data[@Name='param1']='" + n + "'");
+                svc |= Watch("System", "*[System[" + Scm + " and (EventID=7036)] and EventData[" + string.Join(" or ", one.ToArray()) + "]]");
+            }
+            if (svc && !names.Contains("System")) names.Add("System");
             if (names.Count > 0) Log("Watching for what Rollcall alerts on in: " + string.Join(", ", names.ToArray())
-                + (logonThreshold > 0 ? " (and " + logonThreshold + " failed logons in 5 minutes)" : ""));
+                + (logonThreshold > 0 ? " (and " + logonThreshold + " failed logons in 5 minutes)" : "")
+                + (c.Services.Count > 0 ? " (and " + c.Services.Count + " watched service" + (c.Services.Count == 1 ? "" : "s") + ")" : ""));
         }
 
         bool Watch(string log, string query)
@@ -4738,6 +4750,14 @@ namespace Rollcall
                         logonTold = now;
                     }
                     RequestRun(logonFails.Count + " failed logons in 5 minutes", true);
+                    return;
+                }
+                if (log == "System" && (id == 7036 || id == 7031 || id == 7034))
+                {
+                    string svcName = "";
+                    try { if (r.Properties.Count > 0 && r.Properties[0].Value != null) svcName = r.Properties[0].Value.ToString(); } catch { }
+                    RequestRun("The service '" + (svcName.Length > 80 ? svcName.Substring(0, 80) : svcName) + "' "
+                        + (id == 7036 ? "changed state" : "stopped unexpectedly"), true);
                     return;
                 }
                 RequestRun(Short(log) + " event " + id, true);
@@ -4898,6 +4918,12 @@ namespace Rollcall
                     c.WatchKey = json.Serialize(wd);
                     object lv;
                     if (wd.TryGetValue("logons", out lv) && lv is int) c.Logons = Math.Max(0, (int)lv);
+                    if (wd.TryGetValue("services", out lv) && lv is System.Collections.ArrayList)
+                        foreach (object o in (System.Collections.ArrayList)lv)
+                        {
+                            string n = o as string;
+                            if (n != null && n.Length > 0 && n.Length <= 160 && n.IndexOfAny(new char[] { '<', '>', '"', '\'', '&' }) < 0 && c.Services.Count < 60) c.Services.Add(n);
+                        }
                     if (wd.TryGetValue("logs", out lv) && lv is System.Collections.ArrayList)
                     {
                         foreach (object o in (System.Collections.ArrayList)lv)

@@ -25,7 +25,13 @@ namespace System.Diagnostics.Eventing.Reader
     {
         public abstract int Id { get; }
         public abstract string LogName { get; }
+        public abstract System.Collections.Generic.IList<EventProperty> Properties { get; }
         public void Dispose() { }
+    }
+
+    public sealed class EventProperty
+    {
+        public object Value { get { return null; } }
     }
 
     public sealed class EventRecordWrittenEventArgs : EventArgs

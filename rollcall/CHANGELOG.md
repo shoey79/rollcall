@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Watched services, live.** With the agent service connected, a watched Windows service stopping, or any service crashing, starts the agent's run straight away, so the alert arrives within a minute or so instead of at the next 5-minute run (agent service 1.2.0, which the agent builds itself).
+
 - **Live CPU and memory.** With the agent service connected, the Overview's CPU and memory come from the last 30 seconds (marked **live**) instead of a report up to 5 minutes old. Each 5-minute point on the graphs is now the average of those readings, keeping the lowest and highest, so a spike between reports no longer slips through unseen. The Agent service section's "Right now" row went: it was saying the same thing twice.
 
 - **Backup jobs that haven't run, and the ones that aren't meant to.**
