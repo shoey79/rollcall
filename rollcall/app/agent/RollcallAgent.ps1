@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.74'
+$AgentVersion = '1.0.75'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -2031,27 +2031,39 @@ function Read-TextLoose([string]$Path) {
 }
 
 function Read-CbsSince([DateTime]$Since) {
-    # The lines CBS.log has from the run on (the last 40 MB at most); its times are local
-    $path = Join-Path $env:SystemRoot 'Logs\CBS\CBS.log'
-    if (-not (Test-Path $path)) { return @() }
-    $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $len = $fs.Length; $max = 40MB
-        if ($len -gt $max) { $null = $fs.Seek(-$max, 'End') }
-        $text = (New-Object IO.StreamReader($fs)).ReadToEnd()
-    } finally { $fs.Dispose() }
+    # The lines CBS.log has from the run on (the last 40 MB of each file at most); its times are local. A long scan
+    # can fill CBS.log, which Windows then moves to CbsPersist_<time>.log and starts again (1.0.75): those read too.
+    $dir = Join-Path $env:SystemRoot 'Logs\CBS'
+    $paths = @(Get-ChildItem -Path $dir -Filter 'CbsPersist_*.log' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $Since.ToLocalTime().AddMinutes(-1) } | Sort-Object LastWriteTime | ForEach-Object { $_.FullName })
+    $paths += Join-Path $dir 'CBS.log'
     $from = $Since.ToLocalTime().AddMinutes(-1).ToString('yyyy-MM-dd HH:mm:ss')
-    return @($text -split "`r?`n" | Where-Object { $_.Length -gt 19 -and $_.Substring(0, 19) -ge $from })
+    $out = New-Object System.Collections.ArrayList
+    foreach ($path in $paths) {
+        if (-not (Test-Path $path)) { continue }
+        $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+        try {
+            $len = $fs.Length; $max = 40MB
+            if ($len -gt $max) { $null = $fs.Seek(-$max, 'End') }
+            $text = (New-Object IO.StreamReader($fs)).ReadToEnd()
+        } finally { $fs.Dispose() }
+        foreach ($l in $text -split "`r?`n") { if ($l.Length -gt 19 -and $l.Substring(0, 19) -ge $from) { [void]$out.Add($l) } }
+    }
+    return @($out)
 }
 
 function Get-SfcVerdict($Job, $Done) {
     $lines = @(Read-CbsSince ([DateTime]::Parse([string]$Job.started, [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal')))
     $files = New-Object System.Collections.ArrayList
     foreach ($l in $lines) {
-        foreach ($pat in @("do not match actual file \[l:\d+\]'([^']+)'", "Hashes for file member \[l:\d+\]'([^']+)' do not match", "Cannot (?:repair|verify) member file \[l:\d+\]'([^']+)'")) {
-            if ($l -match $pat -and -not $files.Contains($Matches[1])) { $null = $files.Add($Matches[1]) }
+        foreach ($pat in @("do not match actual file \[l:\d+\]'([^']+)'", "Hashes for file member \[l:\d+\]'([^']+)' do not match", "Cannot (?:repair|verify) member file \[l:\d+\]'([^']+)'",
+                           "corrupted file .*\\([^\\;']+?)'?(?:;| from store)", "Cannot verify component files for ([^,]+), manifest is damaged")) {
+            if ($l -match $pat -and -not $files.Contains($Matches[1].Trim())) { $null = $files.Add($Matches[1].Trim()) }
         }
     }
+    # What Windows logged about problems, for when it names no file (1.0.75): its [SR] lines that say something's wrong
+    $sr = @($lines | Where-Object { $_ -match '\[SR\]' -and $_ -match '(?i)cannot|corrupt|damaged|mismatch|not match|fail|missing' } |
+        ForEach-Object { ($_ -replace '^.{19},\s*\w+\s+CSI\s+[0-9a-f]+\s*', '').Trim() } | Select-Object -Unique -First 5)
     $complete = [bool]($lines | Where-Object { $_ -match '\[SR\] (?:Verify|Repair) complete' } | Select-Object -First 1)
     $out = Read-TextLoose (Join-Path $DataPath 'sfc-output.txt')
     $v = [ordered]@{ state = 'failed'; started = $Job.started; finished = $(if ($Done) { [string]$Done.finished } else { $null }); trigger = $Job.trigger; files = @($files | Select-Object -First 30); count = $files.Count; detail = $null }
@@ -2069,7 +2081,11 @@ function Get-SfcVerdict($Job, $Done) {
     if ($Job.trigger -eq 'repair' -and $v.state -ne 'failed') { }  # decided above
     elseif ($files.Count) { $v.state = 'violations' }
     elseif ($out -match 'did not find any integrity violations') { $v.state = 'ok' }
-    elseif ($out -match 'found (?:integrity violations|corrupt files)') { $v.state = 'violations' }
+    elseif ($out -match 'found (?:integrity violations|corrupt files)') {
+        $v.state = 'violations'
+        $v.detail = $(if ($sr.Count) { 'Windows named no file; its log says: ' + (Limit-Text ($sr -join ' | ') 250) }
+            else { "Windows named no file, and its log (C:\Windows\Logs\CBS) had nothing more; Repair still fixes what it found" })
+    }
     elseif ($complete) { $v.state = 'ok' }
     else {
         $last = @($out -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^(Beginning|Verification)\b' }) | Select-Object -Last 1

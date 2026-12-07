@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **System file check: "Integrity violations", but in which files?** (Windows agent 1.0.75.) Some scans reported violations without naming anything, which is about as helpful as a smoke alarm that won't say which room.
+  - A long scan can fill Windows' servicing log, which Windows then moves aside and starts again. The agent read only the new one, losing everything before the move; it now reads both.
+  - Windows sometimes words it differently: a file whose stored copy is also corrupt, or a component whose manifest is damaged. Those are now picked up and named too.
+  - When Windows still names nothing, the result now says what Windows did log about the problem, so there's something to go on.
+
 ## 1.117.0 - 2026-12-07
 
 - **Fix: Veeam backups missed after Veeam was reinstalled or upgraded.** The agent reads Veeam's event logs from where it left off, by record number. A log made afresh numbers its records from 1 again, and the agent kept waiting politely for numbers it had already passed, so every backup since looked like it hadn't happened. It now notices a log that has started again and reads its last 30 days afresh. This applies to both Veeam Agent on a computer and Backup & Replication's log on the Veeam server.
