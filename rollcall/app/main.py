@@ -4663,7 +4663,7 @@ class Monitor:
         vmh = self.vm_hosts()
         devices = []
         for h in list(self.hosts.values()):
-            agent = self.agents.agents.get(h.agent_id) if h.agent_id else None
+            agent = self.agents.agents.get(h.agent_id) if h.agent_id and self.agents else None
             if not agent or not h.agent_report or _vt(h.agent_report.get("agent_version")) < (1, 0, 74):
                 continue
             if not self.sfc_config({**agent, "host_key": h.key}).get("on"):
@@ -4925,7 +4925,7 @@ class Monitor:
         """Devices that can be a relay: those whose agent service is on (for the device form's Checked from)."""
         out = []
         for h in self.hosts.values():
-            ag = self.agents.agents.get(h.agent_id) if h.agent_id else None
+            ag = self.agents.agents.get(h.agent_id) if h.agent_id and self.agents else None
             if ag and self.service_config({**ag, "host_key": h.key}).get("on"):
                 out.append({"key": h.key, "name": h.name, "live": agentlive.state(self.live.get(h.agent_id), time.time())[0] == "live",
                             "for": sorted(x.name for x in self.hosts.values() if x.relay == h.key)})
