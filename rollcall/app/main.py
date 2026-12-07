@@ -2486,16 +2486,22 @@ class Monitor:
                 setattr(h, k, list(entry[k]))
 
     # ---- Syslog ----
-    def _syslog_target(self, ip: str) -> Host | None:
-        cands = [h for h in self.hosts.values()
-                 if ip in (h.ip, h.host) or any(ip in (s.resolved, s.target) for s in h.services if s.target)]
+    def _syslog_target(self, ip: str, via: str = "") -> Host | None:
+        """The device syslog from this address is from. Arriving here: a device checked from Home Assistant. Passed
+        on by a relay (via, its device's key): a device checked from that relay. So the same private address at two
+        sites (a printer on 192.168.1.100 here and there) isn't mixed up."""
+        cands = [h for h in self.hosts.values() if (h.relay or "") == via and
+                 (ip in (h.ip, h.host) or any(ip in (s.resolved, s.target) for s in h.services if s.target))]
         return next((h for h in cands if any(s.kind == "syslog" for s in h.services)), None) or (cands[0] if cands else None)
 
-    def on_syslog(self, ip: str, m: dict) -> None:
+    def on_syslog(self, ip: str, m: dict, via: str = "") -> None:
         now = time.time()
-        h = self._syslog_target(ip)
+        h = self._syslog_target(ip, via)
+        if via and not (h and any(s.kind == "syslog" for s in h.services)):
+            return  # passed on by a relay, but none of its devices with Syslog ticked has that address
         if h and any(s.kind == "syslog" for s in h.services):
-            self._syslog_claim(ip, h)
+            if not via:   # what was held from this address arrived here, not through a relay
+                self._syslog_claim(ip, h)
             self._file_syslog(h, now, m)
             lvl = sysloglib.alert_level(m, h.syslog_alert, h.syslog_keywords, h.syslog_ignore)
             svc = next(s for s in h.services if s.kind == "syslog")
@@ -3455,7 +3461,8 @@ class Monitor:
                                   discovery=None if h.snmp_rediscover else (prev or {}).get("discovery"),
                                   ask_hr=(prev or {}).get("hr") is not False,  # stop asking a device that didn't answer
                                   prev=prev,
-                                  port=int(os.environ.get("PM_SNMP_PORT", "161")))  # port: for testing
+                                  port=int(os.environ.get("PM_SNMP_PORT", "161")),  # port: for testing
+                                  relay=self._snmp_relay(h) if h.relay else None)
         except (snmplib.SnmpError, OSError) as err:
             h.snmp_items = [{"level": "crit", "what": "SNMP", "detail": str(err)}]
             return False, None, str(err)
@@ -4270,9 +4277,9 @@ class Monitor:
             if self._name_match(h, agent):
                 return h
         for ip in agent.get("ips") or []:
-            for h in free:
-                if h.host == ip or h.ip == ip:
-                    return h
+            same = [h for h in free if h.host == ip or h.ip == ip]
+            if len(same) == 1:   # two devices with that address (the same private range at two sites): not by address
+                return same[0]
         return None
 
     AGENT_CHECK_KEYS = ("agent", "disk", "services", "updates", "iis", "ad", "dhcp", "hyperv", "printers",
@@ -4745,7 +4752,9 @@ class Monitor:
 
     def _relay_conf(self, h: Host) -> dict:
         mine = [x for x in self.hosts.values() if x.relay == h.key]
-        return {"on": bool(mine), "syslog": any(s.kind == "syslog" for x in mine for s in x.services)}
+        return {"on": bool(mine), "syslog": any(s.kind == "syslog" for x in mine for s in x.services),
+                # UDP it may send for Rollcall: SNMP only, to its port (agent service 1.4.0)
+                "udp_ports": [int(os.environ.get("PM_SNMP_PORT", "161"))] if any(s.kind == "snmp" for x in mine for s in x.services) else []}
 
     def _watch_display(self, agent: dict) -> list[str]:
         """A device's watched services by the name Windows logs their changes under (display name, where known)."""
@@ -4904,6 +4913,23 @@ class Monitor:
         finally:
             self.probe_wait.pop(pid, None)
 
+    def _snmp_relay(self, h: Host):
+        """SNMP through h's relay: each request sent there, as UDP to the device's SNMP port, and its reply back."""
+        port = int(os.environ.get("PM_SNMP_PORT", "161"))
+
+        async def send(packet: bytes, timeout: float) -> bytes | None:
+            r = await self.relay_probe(h, {"kind": "udp", "host": h.ip or h.host, "port": port,
+                                           "data": base64.b64encode(packet).decode()}, timeout)
+            if r is None:
+                raise snmplib.SnmpError("its relay isn't connected just now")
+            if not r["ok"] or not r.get("data"):
+                return None
+            try:
+                return base64.b64decode(r["data"], validate=True)
+            except ValueError:
+                return None
+        return send
+
     def relay_syslog(self, agent: dict, msg: dict) -> None:
         """Syslog a relay passed on: as if it had arrived here from that device's address."""
         rh = self._live_host(agent)
@@ -4919,7 +4945,7 @@ class Monitor:
                 m = sysloglib.parse(text.encode("utf-8", "replace")[:8192])
             except Exception:  # noqa: BLE001
                 continue
-            self.on_syslog(ip, m)
+            self.on_syslog(ip, m, rh.key)
 
     def relays(self) -> list[dict]:
         """Devices that can be a relay: those whose agent service is on (for the device form's Checked from)."""

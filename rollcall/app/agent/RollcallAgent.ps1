@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.75'
+$AgentVersion = '1.0.76'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -4379,7 +4379,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.3.0'
+$ServiceVersion = '1.4.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -4389,7 +4389,8 @@ function Get-ServiceSource { return @'
 // (the list comes from Rollcall, in service.json) and, when one of those events is written, starts the agent's own
 // scheduled task straight away, which reads and reports it as usual. The only thing it accepts from Rollcall is "run
 // the checks now", which starts that task too; and, where Rollcall has made this computer a relay for devices on its
-// network, checks of those devices (ping, a TCP port, a web page's status) and their syslog, passed on to Rollcall. It reads its settings (Rollcall's addresses and this agent's
+// network, checks of those devices (ping, a TCP port, a web page's status, and SNMP: Rollcall's request packets sent on
+// to the device's SNMP port, and its replies passed back) and their syslog, passed on to Rollcall. It reads its settings (Rollcall's addresses and this agent's
 // token) from service.json beside it, which the agent writes; the folder is open to SYSTEM and Administrators only.
 using System;
 using System.Collections.Generic;
@@ -4425,6 +4426,7 @@ namespace Rollcall
         public List<string> Services = new List<string>();
         public bool Relay, RelaySyslog;
         public int SyslogPort = 514;
+        public List<int> UdpPorts = new List<int>();
         public int Logons;
         public string WatchKey = "";
         public string Token = "";
@@ -4440,7 +4442,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.3.0";
+        public const string Version = "1.4.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -4770,6 +4772,32 @@ namespace Rollcall
                             else { r["ok"] = true; r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1); r["detail"] = "port " + port + " answered"; }
                         }
                         catch (Exception e) { r["detail"] = Why(e).ToLowerInvariant(); }
+                    }
+                }
+                else if (kind == "udp")
+                {
+                    // One request (SNMP), sent from here, and the first reply. Only to a port Rollcall has said
+                    // this relay may use for its devices (SNMP's)
+                    int port = m.ContainsKey("port") && m["port"] is int ? (int)m["port"] : 0;
+                    LiveConfig c = cfg;
+                    if (c == null || !c.UdpPorts.Contains(port)) { r["detail"] = "not a port this relay sends to"; return; }
+                    string b64 = m.ContainsKey("data") ? m["data"] as string : null;
+                    byte[] data;
+                    try { data = Convert.FromBase64String(b64 ?? ""); } catch { r["detail"] = "not a packet"; return; }
+                    if (data.Length == 0 || data.Length > 65000) { r["detail"] = "not a packet"; return; }
+                    using (UdpClient uc = new UdpClient(ip.AddressFamily))
+                    {
+                        uc.Client.ReceiveTimeout = timeout;
+                        uc.Connect(ip, port);
+                        Stopwatch sw = Stopwatch.StartNew();
+                        uc.Send(data, data.Length);
+                        try
+                        {
+                            IPEndPoint from = null;
+                            byte[] got = uc.Receive(ref from);
+                            r["ok"] = true; r["data"] = Convert.ToBase64String(got); r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+                        }
+                        catch (SocketException e) { r["detail"] = e.SocketErrorCode == SocketError.TimedOut ? "no reply" : Why(e).ToLowerInvariant(); }
                     }
                 }
                 else r["detail"] = "not a check the relay does";
@@ -5161,6 +5189,8 @@ namespace Rollcall
                     c.Relay = rd.TryGetValue("on", out rv) && rv is bool && (bool)rv;
                     c.RelaySyslog = rd.TryGetValue("syslog", out rv) && rv is bool && (bool)rv;
                     if (rd.TryGetValue("port", out rv) && rv is int && (int)rv > 0 && (int)rv < 65536) c.SyslogPort = (int)rv;  // tests
+                    if (rd.TryGetValue("udp_ports", out rv) && rv is System.Collections.ArrayList)
+                        foreach (object o in (System.Collections.ArrayList)rv) if (o is int && (int)o > 0 && (int)o < 65536 && c.UdpPorts.Count < 8) c.UdpPorts.Add((int)o);
                 }
                 cfg = c;
                 SyncWatchers(c);
@@ -5285,7 +5315,7 @@ function Write-ServiceConfig($State, $Watch, $Relay) {
     $servers = @(@($script:ActiveServer) + @(Get-ServerList) | Where-Object { $_ } | Select-Object -Unique)
     $text = [ordered]@{ token = [string]$State.token; servers = $servers; pin = [string]$script:TlsPinNow; pin_port = [int]$script:TlsPortNow
         ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion; watch = $Watch
-        relay = [ordered]@{ on = [bool]($Relay -and $Relay.on); syslog = [bool]($Relay -and $Relay.syslog) } } | ConvertTo-Json -Compress -Depth 6
+        relay = [ordered]@{ on = [bool]($Relay -and $Relay.on); syslog = [bool]($Relay -and $Relay.syslog); udp_ports = @($(if ($Relay) { @($Relay.udp_ports) | Where-Object { $_ } }) | ForEach-Object { [int]$_ }) } } | ConvertTo-Json -Compress -Depth 6
     $had = $null; if (Test-Path $path) { try { $had = [IO.File]::ReadAllText($path) } catch { } }
     if ($had -ne $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 }

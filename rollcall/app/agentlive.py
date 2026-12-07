@@ -177,7 +177,11 @@ def clean_probe(msg: dict) -> dict:
         ip = str(ipaddress.ip_address(ip)) if ip else ""
     except ValueError:
         ip = ""
-    return {"ok": msg.get("ok") is True, "ms": ms, "detail": str(msg.get("detail") or "")[:200], "ip": ip}
+    data = msg.get("data")
+    out = {"ok": msg.get("ok") is True, "ms": ms, "detail": str(msg.get("detail") or "")[:200], "ip": ip}
+    if isinstance(data, str) and len(data) <= 90000:   # a UDP reply (SNMP), base64
+        out["data"] = data
+    return out
 
 
 def add_sample(acc: dict | None, status: dict) -> dict:

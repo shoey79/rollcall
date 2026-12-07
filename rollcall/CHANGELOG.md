@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **SNMP through relays (agent service 1.4.0).** A device checked from a relay now has its SNMP checked from there too, so switches, firewalls, iDRACs and UPSes on the far side of a relay get their ports, sensors and readings without SNMP having to cross the internet (which, to be fair, it was never dressed for). Rollcall still builds every request itself, v3's encryption included; the relay only carries the packets to the device's SNMP port and back, and sends UDP nowhere else.
+
 ## 1.117.1 - 2026-12-07
 
 - **System file check: "Integrity violations", but in which files?** (Windows agent 1.0.75.) Some scans reported violations without naming anything, which is about as helpful as a smoke alarm that won't say which room.

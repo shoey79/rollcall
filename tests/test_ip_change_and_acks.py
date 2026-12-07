@@ -181,3 +181,13 @@ def test_security_alerts_kept_until_acknowledged(tmp_path, monkeypatch):
     assert m._recent(h, "security", later + 60) == []
     m._history_add(h, "security", [], later + 2 * 86400)  # acknowledged and over a day old: gone
     assert h.agent_history["security"] == []
+
+
+def test_a_new_agent_isnt_linked_by_an_address_two_devices_share(tmp_path, monkeypatch):
+    """The same private address at two sites (one device checked from a relay): a new agent whose name matches
+    neither isn't linked to one of them by address alone; with one device on that address, it still is."""
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "here", "name": "PRN-HERE", "host": "192.168.1.100", "checks": []},
+                                            {"id": "there", "name": "PRN-THERE", "host": "192.168.1.100", "relay": "srv", "checks": []},
+                                            {"id": "pc", "name": "Office PC", "host": "192.168.1.20", "checks": []}])
+    assert m._find_host_for({"id": "a1", "hostname": "WS99", "ips": ["192.168.1.100"]}) is None
+    assert m._find_host_for({"id": "a2", "hostname": "WS98", "ips": ["192.168.1.20"]}).key == "pc"

@@ -258,7 +258,7 @@ class Session:
     """One device. Use as `async with Session(ip, community) as s:`, or pass v3=V3(...) for SNMP v3."""
 
     def __init__(self, host: str, community: str = "", timeout: float = 2.0, retries: int = 1, port: int = 161,
-                 per: int = 25, v3: V3 | None = None, version: int = 2):
+                 per: int = 25, v3: V3 | None = None, version: int = 2, relay=None):
         self.host, self.community, self.timeout, self.retries, self.port = host, community, timeout, retries, port
         self.version = 3 if v3 else (1 if version == 1 else 2)  # v1: old kit (e.g. APC AP9617 cards) ignores v2c
         self.requests = 0
@@ -267,10 +267,16 @@ class Session:
         self.v3 = v3
         self.engine, self.boots, self.etime, self.etime_at = b"", 0, 0, 0.0
         self._salt = secrets.randbits(64)
+        # Checked from a relay (main.py): each request goes to the relay, which sends it on its network and passes back
+        # the reply. relay(packet, timeout) -> the reply, or None. Everything else here (v3 included) is unchanged.
+        self.relay = relay
 
     async def __aenter__(self):
-        loop = asyncio.get_running_loop()
-        self.transport, self.proto = await loop.create_datagram_endpoint(_Proto, remote_addr=(self.host, self.port))
+        if self.relay:
+            self.transport, self.proto = None, _Proto()
+        else:
+            loop = asyncio.get_running_loop()
+            self.transport, self.proto = await loop.create_datagram_endpoint(_Proto, remote_addr=(self.host, self.port))
         self.proto.key = (lambda d: _v3_header(d)["id"]) if self.v3 else self._v2_key
         return self
 
@@ -284,9 +290,21 @@ class Session:
         return _binds(pdu)[0]
 
     async def __aexit__(self, *exc):
-        self.transport.close()
+        if self.transport:
+            self.transport.close()
 
     async def _send(self, key: int, packet: bytes, timeout: float) -> bytes | None:
+        if self.relay:
+            self.requests += 1
+            data = await self.relay(packet, timeout)
+            try:
+                ok = data is not None and self.proto.key(data) == key  # a late answer to an earlier request: not this one
+            except Exception:  # noqa: BLE001
+                ok = False
+            if not ok:
+                self.timeouts += 1
+                return None
+            return data
         fut = asyncio.get_running_loop().create_future()
         self.proto.waiting[key] = fut
         self.transport.sendto(packet)
@@ -957,8 +975,8 @@ async def get_many(s: "Session", oids: list[str], batch: int = 10) -> dict[str, 
 
 
 async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161, per: int = 25, v3: V3 | None = None,
-               ask_hr: bool = True, discovery: dict | None = None, version: int = 2, prev: dict | None = None) -> dict:
-    """Everything Rollcall shows for an SNMP device. Raises SnmpError if it doesn't answer."""
+               ask_hr: bool = True, discovery: dict | None = None, version: int = 2, prev: dict | None = None, relay=None) -> dict:
+    """Everything Rollcall shows for an SNMP device. Raises SnmpError if it doesn't answer. relay: see Session."""
     t0 = time.monotonic()
     timing: dict[str, int] = {}
     missing: list[str] = []
@@ -975,7 +993,7 @@ async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161,
         finally:
             timing[name] = timing.get(name, 0) + int((time.monotonic() - t) * 1000)
 
-    async with Session(host, community, timeout, port=port, per=per, v3=v3, version=version) as s:
+    async with Session(host, community, timeout, port=port, per=per, v3=v3, version=version, relay=relay) as s:
         sysv = await s.get([f"{SYS}.1.0", f"{SYS}.2.0", f"{SYS}.3.0", f"{SYS}.5.0", f"{SYS}.6.0"])
         if not sysv:
             raise SnmpError("the device answered but returned no system information")

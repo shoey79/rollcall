@@ -34,8 +34,8 @@ Remove each line once it's released.
   scheduled automations are GET /policies/schedules/{org} (actions, scope, schedule), runs are
   GET /automations/instances/{org}; the spec page needs JavaScript. Needs redacted sample output from a real setup
   (e.g. PSAction1's Get-Action1 Automations, and one automation instance) before building.
-- Relay, later steps (7 Dec): SNMP through the relay, and other agents reporting through it. The first version
-  (ping, TCP, web, syslog) is built. Leave on the list until asked.
+- Relay, later steps (7 Dec): other agents reporting through it. Ping, TCP, web, syslog and SNMP are built. Leave
+  on the list until asked.
 
 ## Built, waiting for release
 
@@ -44,4 +44,5 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- SNMP through relays (built 7 Dec, service 1.4.0, agent 1.0.76): snmp.Session(relay=) sends each packet as a "udp"
+  probe; the relay only sends UDP to udp_ports (the SNMP port, when a relayed device has an SNMP check).
