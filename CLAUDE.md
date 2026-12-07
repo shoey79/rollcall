@@ -39,9 +39,6 @@ Remove each line once it's released.
   reports on. Needs relay-offline handling (one alert, its devices unknown) and a token for each relay. Turned on
   from Rollcall: the PowerShell agent then fetches, checks, installs and updates the service itself. Design
   only; leave on the list until asked.
-- Live figures (6 Dec, not urgent): where the agent service is connected, the Overview's CPU, memory and uptime use its
-  30-second figures (marked live, falling back to the report's), and those figures feed the graphs, still at 5-minute
-  points. Drop the Agent service section's "Right now" row then. Leave on the list until asked.
 - Agent service, later steps (6 Dec): watching Windows services through it, and the relay above built on it. Leave
   on the list until asked.
 
@@ -57,3 +54,5 @@ rename and version bump in the release commit, push the code, wait for CI, then 
 - Backup jobs (built 7 Dec): overdue gets its own Acknowledge; Runs by hand per job; unscheduled Veeam agent policies
   (agent 1.0.74 reads ScheduleEnabled or similar; property name still to confirm with the owner's output) count as run
   by hand, also for each computer's own Veeam Agent job.
+- Live figures (built 7 Dec): Overview CPU/memory from the agent service while connected; graph points are the
+  average (lowest, highest) of its readings since the last report.

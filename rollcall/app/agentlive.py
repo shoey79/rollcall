@@ -158,6 +158,36 @@ def clean_nudge(msg: dict) -> dict | None:
     return {"why": n["why"][:120], "ago_s": int(ago) if ago is not None else None}
 
 
+def add_sample(acc: dict | None, status: dict) -> dict:
+    """The agent service's CPU and memory readings since the last report, for that report's graph point."""
+    acc = dict(acc or {})
+    for k in ("cpu", "mem"):
+        v = status.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            s, n, lo, hi = acc.get(k) or (0.0, 0, v, v)
+            acc[k] = (s + v, n + 1, min(lo, v), max(hi, v))
+    return acc
+
+
+def summary(acc: dict | None) -> dict:
+    """series -> (average, lowest, highest) from the readings, where there were at least two."""
+    out = {}
+    for k, (s, n, lo, hi) in (acc or {}).items():
+        if n >= 2:
+            out[k] = (round(s / n, 1), float(lo), float(hi))
+    return out
+
+
+def figures(rec: dict | None, now: float) -> dict | None:
+    """The latest CPU and memory from a connected service, for the Overview."""
+    if state(rec, now)[0] != "live":
+        return None
+    st = (rec or {}).get("status") or {}
+    if st.get("cpu") is None and st.get("mem") is None:
+        return None
+    return {"cpu": st.get("cpu"), "mem": st.get("mem"), "at": rec.get("seen")}
+
+
 def view(rec: dict | None, now: float) -> dict | None:
     """For the dashboard."""
     if not rec:

@@ -180,6 +180,38 @@ def test_connection_check_now_restart_and_loss(tmp_path):
         addon.stop()
 
 
+def test_live_figures_for_the_overview_and_graphs(tmp_path):
+    """The service's 30-second CPU and memory: the Overview shows the latest, and the next report's graph point is
+    their average, with the lowest and highest kept."""
+    import aiohttp
+    addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
+    try:
+        hkey = _host(addon)["key"]
+
+        async def scenario():
+            async with aiohttp.ClientSession() as s:
+                ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                for cpu, mem in ((10, 40), (50, 44), (30, 42)):
+                    await ws.send_json({"type": "status", "service": "1.1.0", "cpu": cpu, "mem": mem})
+                assert await asyncio.to_thread(_wait, lambda: (_host(addon)["agent"]["live"] or {}).get("status", {}).get("cpu") == 30)
+                det = json.loads((await asyncio.to_thread(call, addon.ui + f"/api/hosts/{hkey}/details", None, UI))[1])
+                assert det["live_figures"]["cpu"] == 30 and det["live_figures"]["mem"] == 42
+                st, raw = await asyncio.to_thread(call, addon.agent_url + "/agent/report",
+                                                  {**base, "agent_version": "1.0.74", "checks": {}, "cpu_pct": 3,
+                                                   "mem_total_mb": 8192, "mem_free_mb": 4096}, auth)
+                assert st == 200, raw
+                await ws.close()
+        asyncio.run(scenario())
+        m = json.loads(call(addon.ui + f"/api/hosts/{hkey}/metrics?series=cpu,mem&range=24h", None, UI)[1])
+        cpu, mem = m["series"]["cpu"][-1], m["series"]["mem"][-1]
+        assert cpu[1:] == [30.0, 10.0, 50.0], cpu          # not the report's 3%: the readings' average, lowest, highest
+        assert mem[1:] == [42.0, 40.0, 44.0], mem
+        det = json.loads(call(addon.ui + f"/api/hosts/{hkey}/details", None, UI)[1])
+        assert det["live_figures"] is None                  # disconnected: the report's figures again
+    finally:
+        addon.stop()
+
+
 def test_posting_instead_of_a_websocket(tmp_path):
     addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
     try:

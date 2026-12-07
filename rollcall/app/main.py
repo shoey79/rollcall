@@ -4728,6 +4728,7 @@ class Monitor:
         kind = msg.get("type")
         if kind in ("hello", "status"):
             rec["status"] = agentlive.clean_status(msg)
+            rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
         elif kind == "bye":
             self._live_bye(agent, rec, msg, now)
 
@@ -4771,6 +4772,7 @@ class Monitor:
             self._live_bye(agent, rec, msg, now)
         else:
             rec["status"] = agentlive.clean_status(msg)
+            rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
         asked = self.live_run_asked.pop(agent["id"], 0)
         return {"ok": True, "run": bool(asked and now - asked < 300)}
 
@@ -6900,7 +6902,14 @@ class Monitor:
             self._nic_rates(h, report, received)
         if not reeval and not restoring:
             try:
-                self.metrics.record(h.key, received, metricslib.Metrics.from_report(report, h.nic_rates))
+                vals = metricslib.Metrics.from_report(report, h.nic_rates)
+                # With the agent service connected: CPU and memory are the average of its readings since the last
+                # report (lowest and highest kept too), rather than the report's one moment
+                lrec = self.live.get(h.agent_id or "")
+                if lrec:
+                    vals.update(agentlive.summary(lrec.get("acc")))
+                    lrec["acc"] = {}
+                self.metrics.record(h.key, received, vals)
             except sqlite3.Error as e:
                 log.warning("%s: couldn't record its metrics: %s", h.name, e)
         settings = self._host_settings(h)
@@ -7377,6 +7386,7 @@ class Monitor:
                                  "everywhere": [str(x) for x in self.opts.get("agent_watch_services") or []]}
                 if self.service_list(h.agent_id) else None,
                 "received": h.agent_seen, "security_visible": include_security, "secrets": secrets_out,
+                "live_figures": agentlive.figures(self.live.get(h.agent_id or ""), time.time()) if h.agent_id else None,
                 "checks": [{"key": s.key.removeprefix("agent_"), "label": s.label, "status": s.status,
                             "detail": s.detail if include_security or s.key not in SECURITY_KEYS else SECURITY_HIDDEN,
                             **({"hint": hk} if s.status in (RED, AMBER) and s.key not in SECURITY_KEYS

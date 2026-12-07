@@ -3446,6 +3446,8 @@ function renderDetails(d) {
       : x.acked ? `<small>acknowledged: counts as OK ${x.key === "agent_wordpress" ? "until another update or closed plugin turns up" : x.key === "agent_vulns" ? "until another vulnerability turns up" : "while it stays like this"}</small><button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" data-undo="1">Undo</button>`
       : (x.status === "amber" || x.status === "red") && !TIME_ACK.includes(x.key) && !NO_ACK.includes(x.key) && x.key !== "agent" ? `<button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" title="Counts as OK while it stays like this: alerts again if it gets worse, or clears and comes back">Acknowledge</button>` : ""}</span></div>`).join("")}</div>`);
   const mem = r.mem_total_mb ? Math.round(100 * (1 - r.mem_free_mb / r.mem_total_mb)) : null, gone = agentGone(d);
+  // With the agent service connected: its figures from the last 30 seconds, rather than the last report's
+  const lf = d.live_figures, liveTag = lf ? `<small class="muted" title="From the agent service, every 30 seconds (the average over those 30 seconds)">live${lf.at ? ", " + esc(ago(lf.at, Date.now() / 1000)) : ""}</small>` : "";
   html += sect("System", `<div class="kv">
     <div><span>Operating system</span>${esc(r.os || "—")}</div>
     <div><span>Name</span>${nameFqdn(r.hostname, r.fqdn)}</div>
@@ -3463,8 +3465,8 @@ function renderDetails(d) {
         : `${names.length} ${names.length === 1 ? "person" : "people"}, ${r.sessions.length} sessions${act.length < r.sessions.length ? ` <small class="muted">(${r.sessions.length - act.length} disconnected)</small>` : ""}`;
     })()}</div>` : !d.security_visible && r.agent_version ? `<div><span>Signed in</span><span class="muted">Visible to Home Assistant admins</span></div>` : ""}
     ${upRow(d, r)}
-    <div><span>CPU</span>${r.cpu_pct == null ? "—" : r.cpu_pct + "%"}${(r.load || []).length ? ` <small class="muted">load ${r.load.map(x => x.toFixed(2)).join(" / ")}</small>` : ""} ${mBtn("sys", mSys())}</div>
-    <div><span>Memory used</span>${mem == null ? "—" : `${mem}% of ${mbText(r.mem_total_mb)}`}</div>
+    <div><span>CPU</span>${lf && lf.cpu != null ? `${lf.cpu}% ${liveTag}` : r.cpu_pct == null ? "—" : r.cpu_pct + "%"}${(r.load || []).length ? ` <small class="muted">load ${r.load.map(x => x.toFixed(2)).join(" / ")}</small>` : ""} ${mBtn("sys", mSys())}</div>
+    <div><span>Memory used</span>${lf && lf.mem != null ? `${lf.mem}%${r.mem_total_mb ? " of " + mbText(r.mem_total_mb) : ""} ${liveTag}` : mem == null ? "—" : `${mem}% of ${mbText(r.mem_total_mb)}`}</div>
     ${sh ? "" : `<div><span>Last update installed</span>${r.last_patch_title ? esc(r.last_patch_title) + (r.last_patch_kb && !r.last_patch_title.includes(r.last_patch_kb) ? ` (${esc(r.last_patch_kb)})` : "") : esc(r.last_patch_kb || "—")}${r.last_patch ? (r.last_patch_title || r.last_patch_kb ? "<br>" : " ") + "on " + when(r.last_patch) : ""}${r.last_patch_source ? `<br><small class="muted">from ${esc(r.last_patch_source)}</small>` : ""}</div>`}
     <div><span>${linux ? "Kernel" : "OS build"}</span>${esc(r.os_build || "—")}</div>
     ${r.updates_pending != null ? `<div><span>Updates available</span>${r.updates_pending}${r.security_updates ? ` <b class='old'>(${r.security_updates} security)</b>` : ""}</div>` : ""}
@@ -6044,7 +6046,6 @@ function serviceSection(cf, rep, ver) {
   const old = ver && cmpVer("1.0.72", ver) > 0, lv = cf.live, now = Date.now() / 1000;
   const hm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   const when = ts => now - ts < 86400 ? hm(ts) : new Date(ts * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
-  const up = s => (s >= 86400 ? Math.floor(s / 86400) + " d " + Math.floor(s % 86400 / 3600) + " h" : s >= 3600 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : Math.floor(s / 60) + " min").replace(/ /g, "\u00a0");
   let inner = "";
   if (old) inner += `<p class="empty-note">Needs Windows agent 1.0.72 or later (this one is ${esc(ver)}); it updates itself.</p>`;
   else {
@@ -6056,8 +6057,6 @@ function serviceSection(cf, rep, ver) {
       : st === "lost" ? `<b class="old">Connection lost</b> <small class="muted">at ${esc(when(lv.since))}, without a word</small>`
       : cf.on ? `Not connected yet <small class="muted">the agent installs it at its next report, within 5 minutes</small>` : "Off for this device";
     inner += `<div class="kv"><div><span>Connection</span>${conn}</div>`;
-    if (st === "live" && (sx.up_s != null || sx.cpu != null || sx.mem != null))
-      inner += `<div><span>Right now</span>${[sx.cpu != null ? `CPU ${sx.cpu}%` : "", sx.mem != null ? `memory ${sx.mem}%` : "", sx.up_s != null ? `up ${up(sx.up_s)}` : ""].filter(Boolean).join(" · ")} <small class="muted">every 30 seconds</small></div>`;
     if (st === "live" && sx.watching != null)
       inner += `<div><span>Event logs</span>${sx.watching ? `Listening for what Rollcall alerts on <small class="muted">starts the agent's run as soon as one is written</small>` : `<span class="muted">Not listening (needs agent 1.0.73 or later, or none of the logs are here)</span>`}</div>`;
     if (st === "live" && sx.last_run && sx.last_run.why)

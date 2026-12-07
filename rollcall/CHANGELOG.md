@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Live CPU and memory.** With the agent service connected, the Overview's CPU and memory come from the last 30 seconds (marked **live**) instead of a report up to 5 minutes old. Each 5-minute point on the graphs is now the average of those readings, keeping the lowest and highest, so a spike between reports no longer slips through unseen. The Agent service section's "Right now" row went: it was saying the same thing twice.
+
 - **Backup jobs that haven't run, and the ones that aren't meant to.**
   - A job whose warning had been acknowledged, and which then hadn't run for days, alerted "no successful run" with no way to acknowledge that: the row only offered **Undo** for the old warning. Its not running now has its own **Acknowledge**, which lasts until it runs again.
   - **Runs by hand** on a job's row: for jobs only ever started by hand, such as a laptop's. No alert for not having run lately; a failed or warning run still alerts.

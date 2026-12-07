@@ -35,8 +35,15 @@ class Metrics:
         self.db.commit()
 
     # -- recording ----------------------------------------------------------------------
-    def record(self, host: str, ts: float, values: dict[str, float]) -> None:
-        rows = [(host, s, RAW, ts, v, v, v, 1) for s, v in values.items() if v is not None]
+    def record(self, host: str, ts: float, values: dict) -> None:
+        """values: series -> a number, or (average, lowest, highest) for one made of several readings (the agent
+        service's 30-second figures since the last report), so a short spike survives the roll-ups."""
+        rows = []
+        for s, v in values.items():
+            if v is None:
+                continue
+            avg, lo, hi = (v if isinstance(v, tuple) else (v, v, v))
+            rows.append((host, s, RAW, ts, avg, lo, hi, 1))
         if rows:
             self.db.executemany("INSERT OR REPLACE INTO metrics VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
             self.db.commit()
