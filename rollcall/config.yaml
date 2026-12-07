@@ -112,6 +112,7 @@ options:
   agent_sfc: "off"
   agent_sfc_day: sunday
   agent_sfc_hour: 3
+  agent_sfc_spread: 120
   agent_sfc_dism: false
   agent_sfc_ignore:
     - LServer_PKConfig.xml
@@ -246,6 +247,7 @@ schema:
   agent_sfc: list(off|servers|workstations|all)
   agent_sfc_day: list(monday|tuesday|wednesday|thursday|friday|saturday|sunday)
   agent_sfc_hour: int(0,23)
+  agent_sfc_spread: int(0,720)
   agent_sfc_dism: bool
   agent_sfc_ignore:
     - str

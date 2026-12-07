@@ -75,6 +75,7 @@ import action1 as a1lib
 import voice as voicelib
 import backupwin as bwlib
 import agentlive
+import sfcqueue
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
@@ -281,7 +282,7 @@ DEFAULTS = {
     "wordfence_api_key": "",
     "action1_region": "off", "action1_client_id": "", "action1_client_secret": "", "action1_org": "",
     "agent_secret_scan": "off",
-    "agent_sfc": "off", "agent_sfc_day": "sunday", "agent_sfc_hour": 3, "agent_sfc_dism": False,
+    "agent_sfc": "off", "agent_sfc_day": "sunday", "agent_sfc_hour": 3, "agent_sfc_dism": False, "agent_sfc_spread": 120,
     "agent_sfc_ignore": ["LServer_PKConfig.xml", "tls_branding_config.xml"],
     "agent_service": "off",
     "name_line": "auto",
@@ -2058,7 +2059,8 @@ class Monitor:
         self.want_svc: set = set()   # agents whose service list Rollcall is missing
         self.live: dict[str, dict] = {}      # agent id -> its agent service's connection (agentlive.py)
         self.live_ws: dict[str, web.WebSocketResponse] = {}
-        self.live_run_asked: dict[str, float] = {}  # Check now for a service that posts: told with its next post
+        self.live_run_asked: dict[str, float] = {}
+        self._sfc_tick = 0.0  # Check now for a service that posts: told with its next post
         self.want_wp: set = set()    # agents whose WordPress list Rollcall is missing
         self.wpdata = wplib.Data(VULN_DIR / "wordpress", log)
         self.a1: dict = {"data": None, "error": "", "tried": None}   # Action1: its endpoints as last read (action1.py)
@@ -2943,6 +2945,12 @@ class Monitor:
             if now - last_publish >= 60:
                 last_publish = now
                 self.rollout_watch(now)
+            if now - self._sfc_tick >= sfcqueue.EVERY:
+                self._sfc_tick = now
+                try:
+                    await self.sfc_queue_tick(now)
+                except Exception:  # noqa: BLE001
+                    log.exception("System file check turns: carrying on")
                 await self.email_summary_tick(now)
                 await self.db_health_tick(now)
                 if not self._pub_all or self._pub_all.done():  # in the background: a slow Home Assistant mustn't hold up checks
@@ -4580,7 +4588,50 @@ class Monitor:
         return {"on": bool(on), "day": self.SFC_DAYS.index(day) if day in self.SFC_DAYS else 0,
                 "hour": max(0, min(23, int(self.opts.get("agent_sfc_hour", 3) or 0))),
                 "dism": bool(hs["dism"]) if isinstance(hs.get("dism"), bool) else bool(self.opts.get("agent_sfc_dism")),
-                "run_now": int(hs.get("run_now") or 0), "repair": int(hs.get("repair") or 0)}
+                "run_now": int(hs.get("run_now") or 0), "repair": int(hs.get("repair") or 0),
+                # Agent 1.0.74 on: the weekly check waits for Rollcall's go, so devices take turns (sfcqueue.py)
+                "queued": True, "go": int(hs.get("go") or 0)}
+
+    def sfc_group(self, h: Host, vmh: dict[str, str] | None = None) -> str | None:
+        """Who a device takes turns with: the Hyper-V host it's on (or is), if Rollcall sees it."""
+        vmh = self.vm_hosts() if vmh is None else vmh
+        on = vmh.get(h.name.strip().lower().split(".")[0])
+        if on:
+            return on
+        if ((h.agent_report or {}).get("checks") or {}).get("hyperv"):
+            return h.name  # a Hyper-V host itself: with its VMs
+        return None
+
+    async def sfc_queue_tick(self, now: float) -> None:
+        """Once a minute: give the weekly system file check's go to whoever's turn it is (sfcqueue.py)."""
+        day = str(self.opts.get("agent_sfc_day", "sunday")).lower()
+        start = sfcqueue.slot(now, self.SFC_DAYS.index(day) if day in self.SFC_DAYS else 0,
+                              max(0, min(23, int(self.opts.get("agent_sfc_hour", 3) or 0))))
+        if now < start or now - start > 7 * 86400:
+            return
+        vmh = self.vm_hosts()
+        devices = []
+        for h in list(self.hosts.values()):
+            agent = self.agents.agents.get(h.agent_id) if h.agent_id else None
+            if not agent or not h.agent_report or _vt(h.agent_report.get("agent_version")) < (1, 0, 74):
+                continue
+            if not self.sfc_config({**agent, "host_key": h.key}).get("on"):
+                continue
+            sf = ((h.agent_report.get("checks") or {}).get("sfc")) or {}
+            hs = (self.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}
+            devices.append({"key": h.key, "name": h.name, "group": self.sfc_group(h, vmh),
+                            "reachable": bool(h.agent_seen and now - h.agent_seen < 15 * 60),
+                            "started": sf.get("started"), "state": sf.get("state"), "go": hs.get("go") or 0})
+        spread = max(0, int(self.opts.get("agent_sfc_spread", 120) or 0)) * 60
+        for key in sfcqueue.plan(devices, start, now, spread):
+            h = self.hosts.get(key)
+            if not h:
+                continue
+            self.agent_settings["hosts"].setdefault(key, {}).setdefault("sfc", {})["go"] = int(now)
+            self._save_agent_settings()
+            group = self.sfc_group(h, vmh)
+            log.info("%s: its turn for the weekly system file check%s", h.name, f" (one at a time on {group})" if group else "")
+            await self.live_run(h)  # with its agent service connected: straight away, not at its next report
 
     async def set_sfc(self, h: Host, mode: str | None, dism: bool | None, run_now: bool, who: str | None,
                       repair: bool = False, ignore: str | None = None, unignore: str | None = None) -> None:
@@ -7248,6 +7299,7 @@ class Monitor:
                     "resources": hs.get("resources") or {}, "res_limits": agentlib.resource_limits(self.opts, {"resources": hs.get("resources") or {}})}
         if (self.agents.agents.get(h.agent_id) or {}).get("os_family") != "linux":
             settings["sfc"] = self._host_settings(h)["sfc"]  # the System files section: its schedule, this device's choice, Run now
+            settings["sfc"] = {**settings["sfc"], "group": self.sfc_group(h), "spread": int(self.opts.get("agent_sfc_spread", 120) or 0)}
             settings["service"] = {**self.service_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                                    "mode": (hs.get("service") or {}).get("mode") or "default",
                                    "default": str(self.opts.get("agent_service", "off")), "live": self.live_view(h)}

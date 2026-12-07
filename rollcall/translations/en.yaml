@@ -256,10 +256,13 @@ configuration:
     description: Which Windows devices' agents run a weekly read-only system file check (sfc /verifyonly), which never repairs anything. It takes 10 to 30 minutes of CPU and disk, in the background. Each device can be turned on or off, or run now, in its details, where Repair appears if it finds a problem.
   agent_sfc_day:
     name: System file check day
-    description: The day of the week the system file check runs, in each device's own time.
+    description: The day of the week the system file check runs, in Rollcall's time (with agents before 1.0.74, each device's own).
   agent_sfc_hour:
     name: System file check hour
-    description: The hour it starts (0 to 23), in each device's own time. A device that's off then runs it the next time it's on.
+    description: "The hour it starts (0 to 23), in Rollcall's time. VMs on the same Hyper-V host, and the host itself, take turns: one at a time, each starting as soon as the last one has finished, so they don't all load the host's disks at once. A device that's off then runs it when it's next on."
+  agent_sfc_spread:
+    name: System file check spread (minutes)
+    description: "Devices that aren't VMs on a Hyper-V host Rollcall sees start at the hour plus their own steady offset within this many minutes, so they don't all start together either (0: all at the hour). Needs Windows agent 1.0.74 or later; older agents start at the hour."
   agent_sfc_dism:
     name: Also check the component store (DISM)
     description: After the system file check, run DISM /ScanHealth (also read only), which checks the store Windows repairs system files from. Takes a few more minutes.

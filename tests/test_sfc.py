@@ -106,6 +106,27 @@ $r | ConvertTo-Json -Compress -Depth 5
 
 
 @pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_queued_waits_for_rollcalls_go(tmp_path):
+    """Agent 1.0.74: with the checks queued, the weekly time on its own doesn't start it; Rollcall's go does, once."""
+    out = run_ps(tmp_path, r"""
+$State = @{ sfc_job = (@{ state = 'never'; since = ConvertTo-UtcString ((Get-Date).AddDays(-8)) } | ConvertTo-Json -Compress) }
+$c = @{ on = $true; day = [int](Get-Date).DayOfWeek; hour = (Get-Date).AddHours(-1).Hour; dism = $false; run_now = 0; queued = $true; go = 0 }
+$wait = Get-SystemFileCheck $State $c                  # the weekly time has passed, but no go yet
+$n1 = $global:Tasks.Count
+$c.go = 1764150000
+$r = Get-SystemFileCheck $State $c                     # its turn
+$n2 = $global:Tasks.Count
+$State.sfc_job = (@{ state = 'ok'; started = $r.started; finished = $r.started; trigger = 'schedule'; requested_go = 1764150000; since = $r.since } | ConvertTo-Json -Compress)
+$again = Get-SystemFileCheck $State $c                 # the same go isn't run twice
+@{ wait = $wait.state; n1 = $n1; r = $r; n2 = $n2; again = $again.state; n3 = $global:Tasks.Count } | ConvertTo-Json -Compress -Depth 5
+""")
+    j = json.loads(out)
+    assert j["wait"] == "never" and j["n1"] == 0
+    assert j["r"]["state"] == "running" and j["r"]["trigger"] == "schedule" and j["n2"] > 0
+    assert j["again"] == "ok" and j["n3"] == j["n2"]
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
 def test_run_now_and_couldnt_run(tmp_path):
     out = run_ps(tmp_path, r"""
 $State = @{}
@@ -156,7 +177,7 @@ def test_which_devices_run_it_and_run_now(tmp_path, monkeypatch):
     nas = {"host_key": "nas", "os_family": "linux"}
     assert not m.sfc_config(srv)["on"]                                  # off by default
     m.opts.update(agent_sfc="servers", agent_sfc_day="wednesday", agent_sfc_hour=22)
-    assert m.sfc_config(srv) == {"on": True, "day": 3, "hour": 22, "dism": False, "run_now": 0, "repair": 0}
+    assert m.sfc_config(srv) == {"on": True, "day": 3, "hour": 22, "dism": False, "run_now": 0, "repair": 0, "queued": True, "go": 0}
     assert not m.sfc_config(pc)["on"] and m.sfc_config(nas) == {"on": False}
     asyncio.run(m.set_sfc(m.hosts["pc"], "on", True, False, "admin"))
     assert m.sfc_config(pc)["on"] and m.sfc_config(pc)["dism"]

@@ -6024,7 +6024,9 @@ function sfcSection(sf, cf, chk, ver) {
       <option value="on"${cf.mode === "on" ? " selected" : ""}>Weekly</option><option value="off"${cf.mode === "off" ? " selected" : ""}>Off</option></select></label>
       <label class="row-inline"><input type="checkbox" class="sfcdism"${cf.dism ? " checked" : ""}> Also check the component store (DISM)</label>
       <button type="button" class="mini" data-sfcsave>Save</button> ${running || (pending && since < 900) || (fixPending && rsince < 900) ? `<button type="button" class="mini primary" data-sfcrun disabled>${running ? "Running" : "Asked"}</button>` : `<button type="button" class="mini primary" data-sfcrun>Run now</button>`}</div>`;
-  return sect("System files", inner + `<p class="hint">The check is a read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects. Only <b>Repair</b> changes anything, and only when you press it.</p>`);
+  const turns = cf.on ? (cf.group ? ` The weekly check takes turns with the other VMs on <b>${esc(cf.group)}</b> (and the host itself): one at a time, each starting when the last has finished, so they don't all load its disks at once.`
+    : cf.spread ? ` The weekly check starts within ${cf.spread} minutes of the hour, at its own steady time, so devices don't all start together.` : "") : "";
+  return sect("System files", inner + `<p class="hint">The check is a read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects. Only <b>Repair</b> changes anything, and only when you press it.${turns}</p>`);
 }
 // The agent service (Windows agent 1.0.72 on): its connection to Rollcall, and this device's choice
 function serviceSection(cf, rep, ver) {

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Weekly system file checks take turns (Windows agent 1.0.74).** Every device used to start its check at the same moment, which on a Hyper-V host meant all its VMs reading every system file at once and the host's disks quietly begging for mercy.
+  - VMs on the same Hyper-V host, and the host itself, now run one at a time, each starting as soon as the last one's result is in. Rollcall already knows which VMs live where, from the hosts' own agents.
+  - Everything else starts at the hour plus its own steady offset, spread over `agent_sfc_spread` minutes (120 by default).
+  - With the agent service connected, a device starts the moment it's its turn. Run now and Repair also start straight after the report that asks for them, rather than at the one after.
+  - The day and hour are now in Rollcall's time, so one clock decides whose turn it is.
+
 ## 1.116.0 - 2026-12-06
 
 - **The agent service now listens to the event logs (Windows agent 1.0.73).** A lockout, someone added to Domain Admins or the Security log being cleared used to wait politely for the next 5-minute run before anyone heard about it. Now the service hears it as it's written and starts the agent's run there and then, so the alert arrives within a minute or so.

@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.73'
+$AgentVersion = '1.0.74'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -197,7 +197,8 @@ function Read-State {
             foreach ($p in @($raw.PSObject.Properties | Where-Object { $_.Name -like 'bp_*' })) { $state[$p.Name] = [string]$p.Value }
             if ($raw.sig_serial) { try { $state.sig_serial = [int64]$raw.sig_serial } catch { } }
             if ($raw.sfc_job) { $state.sfc_job = [string]$raw.sfc_job }
-            if ($raw.sfc_conf) { try { $state.sfc_conf = @{ on = [bool]$raw.sfc_conf.on; day = [int]$raw.sfc_conf.day; hour = [int]$raw.sfc_conf.hour; dism = [bool]$raw.sfc_conf.dism; run_now = [int64]$raw.sfc_conf.run_now; repair = [int64]$raw.sfc_conf.repair } } catch { } }
+            if ($raw.sfc_conf) { try { $state.sfc_conf = @{ on = [bool]$raw.sfc_conf.on; day = [int]$raw.sfc_conf.day; hour = [int]$raw.sfc_conf.hour; dism = [bool]$raw.sfc_conf.dism; run_now = [int64]$raw.sfc_conf.run_now; repair = [int64]$raw.sfc_conf.repair
+                queued = [bool]$raw.sfc_conf.queued; go = [int64]$raw.sfc_conf.go } } catch { } }
             if ($raw.vbo) { $state.vbo = [string]$raw.vbo }
             if ($raw.apps_sent) { $state.apps_sent = [string]$raw.apps_sent }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
@@ -2117,12 +2118,12 @@ function Get-SystemFileCheck($State, $Conf) {
         $started = [DateTime]::Parse([string]$job.started, [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal')
         if ($done -and $done.finished) {
             $v = Get-SfcVerdict $job $done
-            $v.requested_now = $job.requested_now; $v.requested_repair = $job.requested_repair; $v.since = $job.since
+            $v.requested_now = $job.requested_now; $v.requested_repair = $job.requested_repair; $v.since = $job.since; $v.requested_go = $job.requested_go
             $job = $v
             Write-AgentLog "System file check finished: $($v.state)$(if ($v.count) { " ($($v.count) file(s))" })"
         } elseif (($nowUtc - $started).TotalHours -gt $(if ($job.trigger -eq 'repair') { 4 } else { 3 })) {
             $job = [ordered]@{ state = 'failed'; started = $job.started; finished = $null; trigger = $job.trigger; detail = "it didn't finish within $(if ($job.trigger -eq 'repair') { 4 } else { 3 }) hours"
-                requested_now = $job.requested_now; requested_repair = $job.requested_repair; since = $job.since }
+                requested_now = $job.requested_now; requested_repair = $job.requested_repair; since = $job.since; requested_go = $job.requested_go }
         }
     }
     $on = $Conf -and $Conf.on
@@ -2133,7 +2134,10 @@ function Get-SystemFileCheck($State, $Conf) {
     if (-not $job) { $job = [ordered]@{ state = 'never'; since = ConvertTo-UtcString (Get-Date) } }
     if (-not ($job.state -eq 'running')) {
         $due = $false
-        if ($on) {
+        if ($on -and $Conf.queued) {
+            # Rollcall says when (1.0.74): devices take turns, so VMs on one physical server don't all check at once
+            $due = [int64]$Conf.go -gt [int64]$(if ($job.requested_go) { $job.requested_go } else { 0 })
+        } elseif ($on) {
             $slot = Get-SfcSlot $Conf (Get-Date)
             $last = if ($job.started) { [DateTime]::Parse([string]$job.started, [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal').ToLocalTime() } else { $null }
             $since = if ($job.since) { [DateTime]::Parse([string]$job.since, [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal').ToLocalTime() } else { [DateTime]::MinValue }
@@ -2145,13 +2149,14 @@ function Get-SystemFileCheck($State, $Conf) {
             # A repair also counts as the Run now asked for before it
             $rn = $(if ($now -or $fix) { [int64]$Conf.run_now } else { $job.requested_now })
             $rr = $(if ($fix) { [int64]$Conf.repair } else { $job.requested_repair })
+            $rg = $(if ($Conf.queued) { [Math]::Max([int64]$Conf.go, [int64]$(if ($job.requested_go) { $job.requested_go } else { 0 })) } else { $job.requested_go })
             try {
                 Start-SystemFileCheck ([bool]$Conf.dism) $fix
-                $job = [ordered]@{ state = 'running'; started = ConvertTo-UtcString (Get-Date); trigger = $trig; requested_now = $rn; requested_repair = $rr; since = $job.since }
+                $job = [ordered]@{ state = 'running'; started = ConvertTo-UtcString (Get-Date); trigger = $trig; requested_now = $rn; requested_repair = $rr; since = $job.since; requested_go = $rg }
                 Write-AgentLog "System file check started ($trig)"
             } catch {
                 $job = [ordered]@{ state = 'failed'; started = ConvertTo-UtcString (Get-Date); trigger = $trig; detail = $_.Exception.Message
-                    requested_now = $rn; requested_repair = $rr; since = $job.since }
+                    requested_now = $rn; requested_repair = $rr; since = $job.since; requested_go = $rg }
             }
         }
     }
@@ -5272,7 +5277,16 @@ function Invoke-AgentRun([switch]$ReportOnly) {
             hours = $(if ($sc.hours) { [int]$sc.hours } else { 24 }) }
     } else { $state.secret_scan = @{ on = $false } }
     $sf = if ($res.body) { $res.body.sfc } else { $null }
-    $state.sfc_conf = $(if ($sf) { @{ on = [bool]$sf.on; day = [int]$sf.day; hour = [int]$sf.hour; dism = [bool]$sf.dism; run_now = [int64]$sf.run_now; repair = [int64]$sf.repair } } else { $null })
+    $state.sfc_conf = $(if ($sf) { @{ on = [bool]$sf.on; day = [int]$sf.day; hour = [int]$sf.hour; dism = [bool]$sf.dism; run_now = [int64]$sf.run_now; repair = [int64]$sf.repair
+        queued = [bool]$sf.queued; go = [int64]$sf.go } } else { $null })
+    # A go, Run now or repair in this reply: start it now rather than at the next run (its result comes in the next report)
+    if ($state.sfc_conf -and ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows)) {
+        $c = $state.sfc_conf; $j = $null
+        if ($state.sfc_job) { try { $j = $state.sfc_job | ConvertFrom-Json } catch { } }
+        $had = { param($k) if ($j -and $null -ne $j.$k) { [int64]$j.$k } else { [int64]0 } }
+        $want = ([int64]$c.run_now -gt (& $had 'requested_now')) -or ([int64]$c.repair -gt (& $had 'requested_repair')) -or ($c.on -and $c.queued -and [int64]$c.go -gt (& $had 'requested_go'))
+        if ($want -and -not ($j -and $j.state -eq 'running')) { try { $null = Get-SystemFileCheck $state $c } catch { Write-AgentLog "WARN System file check: $($_.Exception.Message)" } }
+    }
     $state.last_run = ConvertTo-UtcString (Get-Date)
     if ($script:ActiveServer) { $state.last_server = $script:ActiveServer }
     # New addresses only with Rollcall's signature: a reply changed on the way can't send this agent elsewhere.

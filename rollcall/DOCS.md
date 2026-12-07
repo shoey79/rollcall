@@ -1240,7 +1240,12 @@ They're read daily and only sent when something changes, so adding a memory modu
 An optional weekly `sfc /verifyonly` (agent 1.0.59 or later): Windows' own check that its system files are as they should be. The check is read only, the `/verifyonly` form, which never repairs or changes anything. Repairing is a separate button, only when you ask (see **Repair** below).
 
 - **Turning it on:** `agent_sfc` chooses which devices run it (`off`, `servers`, `workstations` or `all`; off by default). Each device can also be turned on or off in its details, under **System files**, whatever the setting.
-- **When:** weekly, on `agent_sfc_day` at `agent_sfc_hour`, in each device's own time. A device that's off then runs it the next time it's on. **Run now** in its details starts one at the agent's next report; until then the section says it's been asked for and the button shows **Asked**.
+- **When:** weekly, from `agent_sfc_day` at `agent_sfc_hour`, in Rollcall's time. Devices take turns (Windows agent 1.0.74 or later), so they don't all load the same disks at once:
+  - **VMs on the same Hyper-V host, and the host itself,** run one at a time, each starting as soon as Rollcall has the last one's result. A VM that doesn't pick up its turn within 30 minutes (it's off) goes to the back, and one still going after 4½ hours gives way to the next. Rollcall knows which VMs are on which host from the hosts' own agents.
+  - **Everything else** starts at the hour plus its own steady offset within `agent_sfc_spread` minutes (120 by default; 0 starts them all at the hour).
+  - With the [agent service](#agent-service) connected, a device starts the moment its turn comes; otherwise at its next report, within 5 minutes. Older agents start at the hour in their own time, as before.
+
+  A device that's off then runs it when it's next on. **Run now** in its details starts one at the agent's next report; until then the section says it's been asked for and the button shows **Asked**.
 - **It takes 10 to 30 minutes of CPU and disk**, so it runs in the background at low priority, separately from the agent's 5-minute run, which carries on as usual.
 - **The result** is read from Windows' own log of the check (`CBS.log`), not sfc's screen output, which is unreliable. **System files** goes amber when files don't match what Windows expects, naming them, with what to run to repair them (`DISM /Online /Cleanup-Image /RestoreHealth`, then `sfc /scannow`), or **Repair** to have the agent do it. It's never red: nothing is down because of it. It says so when it couldn't run (another update or repair in progress, or a restart pending).
 - **DISM too:** with `agent_sfc_dism` on, `DISM /Online /Cleanup-Image /ScanHealth` (also read only) follows it, which checks the component store that Windows repairs system files from.
@@ -2003,8 +2008,9 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `name_line` | auto | What the list shows under each name, unless a device has its own choice: `auto`, `model`, `os`, `address` or `none` (see **Line under the name** in the Edit form) |
 | `agent_patch_days` | 60 | Amber if no update installed for this long (0 turns it off) |
 | `agent_sfc` | off | Which Windows devices run the weekly read-only system file check: `off`, `servers`, `workstations` or `all` (see [System file check](#system-file-check)) |
-| `agent_sfc_day` | sunday | The day it runs, in each device's own time |
+| `agent_sfc_day` | sunday | The day it runs, in Rollcall's time |
 | `agent_sfc_hour` | 3 | The hour it starts (0–23) |
+| `agent_sfc_spread` | 120 | Minutes over which devices that aren't VMs on a known Hyper-V host spread their start |
 | `agent_sfc_dism` | false | Also run DISM `/ScanHealth` (read only) on the component store |
 | `agent_sfc_ignore` | `LServer_PKConfig.xml`, `tls_branding_config.xml` | File names the system file check flags that don't count, on every device; `*` for any part of a name |
 | `agent_event_alerts` | true | Alert on watched System-log events |
