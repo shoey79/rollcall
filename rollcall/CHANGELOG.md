@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.119.0 - 2026-12-07
 
 - **The agent service and relays, on Linux too (Linux agent 1.0.29).** Windows had been getting all the attention lately, and Linux had noticed. A Linux agent can now run the agent service as well, with everything the Windows one does:
   - A systemd unit, `rollcall-agent-live`, beside the agent's timer. Nothing is built or downloaded: it runs the agent's own script in a second mode, so it updates with the agent.
