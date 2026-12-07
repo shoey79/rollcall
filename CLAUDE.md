@@ -57,3 +57,4 @@ rename and version bump in the release commit, push the code, wait for CI, then 
   relay not connected: the device is unknown, no alert.
 - WordPress in Docker/Podman (built 7 Dec, Linux agent 1.0.28): docker_roots() from inspect's mounts to /var/www/html;
   fallback to Docker's volumes folder.
+- Veeam log reset (built 7 Dec, agent 1.0.74): Reset-LogCursor before reading Veeam Agent / Veeam Backup logs.

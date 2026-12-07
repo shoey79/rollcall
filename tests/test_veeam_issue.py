@@ -22,7 +22,7 @@ PWSH = WIN_PS or os.environ.get("PWSH") or shutil.which("pwsh")
 SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 $ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
-foreach ($n in 'Get-PreviousRun', 'Get-VeeamRunIssue', 'Get-VeeamJobs', 'Limit-Text', 'ConvertTo-UtcString', 'ConvertTo-IsoText',
+foreach ($n in 'Reset-LogCursor', 'Get-PreviousRun', 'Get-VeeamRunIssue', 'Get-VeeamJobs', 'Limit-Text', 'ConvertTo-UtcString', 'ConvertTo-IsoText',
              'Get-VeeamLookupScript', 'Invoke-InPwsh') {
   $f = $ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }.GetNewClosure(), $true)
   if ($f) { . ([scriptblock]::Create($f.Extent.Text)) }
@@ -49,6 +49,7 @@ $script:withPs = $false; $script:needs = $null; $script:lookups = 0
 function Get-WinEvent { [CmdletBinding()] param($ListLog, $LogName, $FilterXPath, $MaxEvents)
   if ($ListLog) { return $true }
   if ($FilterXPath -match 'Level=2') { $script:lookups++; return $script:during }
+  if (-not $FilterXPath -and $MaxEvents) { return @($script:finished | Sort-Object RecordId -Descending | Select-Object -First $MaxEvents) }  # newest first, as Windows does
   return $script:finished }
 function Get-Module { [CmdletBinding()] param([switch]$ListAvailable, $Name) if ($script:withPs) { [pscustomobject]@{ Name = $Name; PowerShellVersion = $script:needs } } }
 function Import-Module { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }

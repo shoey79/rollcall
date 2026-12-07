@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix: Veeam backups missed after Veeam was reinstalled or upgraded.** The agent reads Veeam's event logs from where it left off, by record number. A log made afresh numbers its records from 1 again, and the agent kept waiting politely for numbers it had already passed, so every backup since looked like it hadn't happened. It now notices a log that has started again and reads its last 30 days afresh. This applies to both Veeam Agent on a computer and Backup & Replication's log on the Veeam server.
+
 - **WordPress in Docker and Podman containers (Linux agent 1.0.28).** Containerised WordPress sites used to be invisible to the agent, hiding in volumes like a cat in a cardboard box. It now asks Docker (or Podman) where each running container keeps its web folder on the server, and reads the versions there like any other site, named after the compose service or container. Nothing is run inside the containers.
 
 - **Relays: checking devices on networks Home Assistant can't reach.** A Windows device with the agent service on can now check the devices around it: pings, ports, web pages and their syslog, over the connection it already keeps open, so a branch office needs no VPN and no holes in its firewall. Choose it under **Checked from** on each device there. If the relay drops off, its devices show as not checked rather than all going red at once, so one dead branch link no longer looks like the end of the world (it only looks like a dead branch link).

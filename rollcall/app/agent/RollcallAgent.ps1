@@ -2903,6 +2903,7 @@ function Get-VeeamJobs($State) {
     try { $hasLog = [bool](Get-WinEvent -ListLog 'Veeam Backup' -ErrorAction Stop) } catch { }
     if (-not $hasLog -and -not $jobs.Count) { return $null }
     if ($hasLog) {
+        Reset-LogCursor $State 'veeam_cursor' 'Veeam Backup'
         $xp = if ($State.veeam_cursor) { "*[System[EventRecordID>$([int64]$State.veeam_cursor)]]" }
               else { "*[System[TimeCreated[timediff(@SystemTime) <= $(30 * 86400000)]]]" }
         $events = @()
@@ -2999,6 +3000,18 @@ function Get-VeeamJobs($State) {
     return $list
 }
 
+function Reset-LogCursor($State, [string]$Name, [string]$Log) {
+    # A log cleared or made afresh (e.g. Veeam reinstalled or upgraded) numbers its records from 1 again: a place kept
+    # from before would then never see a new one. When the newest record is below it, read the last 30 days again.
+    if (-not $State.$Name) { return }
+    $top = $null
+    try { $top = [int64](@(Get-WinEvent -LogName $Log -MaxEvents 1 -ErrorAction Stop)[0].RecordId) } catch { }
+    if ($null -ne $top -and $top -lt [int64]$State.$Name) {
+        $State.$Name = $null
+        Write-AgentLog "The $Log log starts again from the beginning (cleared, or Veeam reinstalled): reading its last 30 days again"
+    }
+}
+
 function Get-VeeamAgentJobs($State) {
     # Veeam Agent for Microsoft Windows on this computer (standalone, or managed by a backup server
     # through a backup policy or agent backup job): each session writes event 190 "Veeam Agent
@@ -3018,6 +3031,7 @@ function Get-VeeamAgentJobs($State) {
     try { $hasLog = [bool](Get-WinEvent -ListLog 'Veeam Agent' -ErrorAction Stop) } catch { }
     if (-not $hasLog -and -not $jobs.Count) { return $null }
     if ($hasLog) {
+        Reset-LogCursor $State 'veeam_agent_cursor' 'Veeam Agent'
         $xp = if ($State.veeam_agent_cursor) { "*[System[(EventID=190 or EventID=191) and EventRecordID>$([int64]$State.veeam_agent_cursor)]]" }
               else { "*[System[(EventID=190 or EventID=191) and TimeCreated[timediff(@SystemTime) <= $(30 * 86400000)]]]" }
         $events = @()
