@@ -3964,7 +3964,7 @@ class Monitor:
             "agent_never": "Its agent hasn't reported yet.",
             "down_gone": "No reply to ping, and its agent service lost its connection to Rollcall without a word.",
             "agent_gone": "Its agent service lost its connection to Rollcall without a word, and the agent hasn't reported since.",
-            "restart_timeout": f"Its agent service said Windows was shutting down or restarting, and it isn't back after {agentlive.RESTART_HOLD // 60} minutes.",
+            "restart_timeout": f"Its agent service said the computer was shutting down or restarting, and it isn't back after {agentlive.RESTART_HOLD // 60} minutes.",
             "after_window": "It stopped answering during its maintenance window (MECM) and wasn't back when the window ended.",
         }.get(reason, "No reply to ping on two consecutive checks.")
         p = self.hosts.get(h.parent) if h.parent else None
@@ -4727,11 +4727,11 @@ class Monitor:
 
     # -- the agent service (Windows agent 1.0.72 on; agentlive.py) -------------------------------------------------
     def service_config(self, agent: dict) -> dict:
-        """Whether a Windows agent runs the agent service: the add-on option picks the devices (like the system file
-        check), and each device's details can turn it on or off. The service's code comes inside the agent script,
-        which is signed, so this only says whether to install it."""
+        """Whether a Windows or Linux agent runs the agent service: the add-on option picks the devices (like the
+        system file check), and each device's details can turn it on or off. The service's code comes inside the agent
+        script, which is signed, so this only says whether to install it. (Linux agent 1.0.29 on.)"""
         h = self.hosts.get(agent.get("host_key") or "")
-        if not h or agent.get("os_family") not in (None, "windows") or agent.get("agent_kind") == "sh":
+        if not h or agent.get("os_family") not in (None, "windows", "linux") or agent.get("agent_kind") == "sh":
             return {"on": False}
         mode = ((self.agent_settings["hosts"].get(h.key) or {}).get("service") or {}).get("mode") or "default"
         if mode == "default":
@@ -4758,7 +4758,10 @@ class Monitor:
                 "udp_ports": [int(os.environ.get("PM_SNMP_PORT", "161"))] if any(s.kind == "snmp" for x in mine for s in x.services) else []}
 
     def _watch_display(self, agent: dict) -> list[str]:
-        """A device's watched services by the name Windows logs their changes under (display name, where known)."""
+        """A device's watched services by the name Windows logs their changes under (display name, where known);
+        a Linux agent's by their unit names, as systemd logs them."""
+        if agent.get("os_family") == "linux":
+            return self.watch_for(agent)
         names = {x["n"].lower(): x["d"] or x["n"] for x in self.service_list(agent.get("id")).get("list") or []}
         return [names.get(n.lower(), n) for n in self.watch_for(agent)]
 
@@ -4815,8 +4818,8 @@ class Monitor:
     def _live_bye(self, agent: dict, rec: dict, msg: dict, now: float) -> None:
         reason = agentlive.bye_reason(msg)
         rec["bye"] = {"reason": reason, "at": now}
-        log.info("%s: agent service %s", agent.get("hostname"), {"shutdown": "says Windows is shutting down or restarting",
-                 "sleep": "says Windows is going to sleep"}.get(reason, "was stopped"))
+        log.info("%s: agent service %s", agent.get("hostname"), {"shutdown": "says the computer is shutting down or restarting",
+                 "sleep": "says the computer is going to sleep"}.get(reason, "was stopped"))
         self._live_recheck(agent)
 
     async def live_closed(self, agent: dict, ws: web.WebSocketResponse) -> None:
@@ -7521,6 +7524,7 @@ class Monitor:
         if (self.agents.agents.get(h.agent_id) or {}).get("os_family") != "linux":
             settings["sfc"] = self._host_settings(h)["sfc"]  # the System files section: its schedule, this device's choice, Run now
             settings["sfc"] = {**settings["sfc"], "group": self.sfc_group(h), "spread": int(self.opts.get("agent_sfc_spread", 120) or 0)}
+        if (self.agents.agents.get(h.agent_id) or {}).get("agent_kind") != "sh":
             settings["service"] = {**self.service_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                                    "mode": (hs.get("service") or {}).get("mode") or "default",
                                    "default": str(self.opts.get("agent_service", "off")), "live": self.live_view(h),
@@ -8603,8 +8607,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if mode not in ("default", "on", "off"):
             return web.json_response({"error": "mode is default, on or off"}, status=400)
         ag = monitor.agents.agents.get(h.agent_id) if h.agent_id else None
-        if not ag or ag.get("os_family") not in (None, "windows") or ag.get("agent_kind") == "sh":
-            return web.json_response({"error": "only a Windows agent can run the agent service"}, status=400)
+        if not ag or ag.get("os_family") not in (None, "windows", "linux") or ag.get("agent_kind") == "sh":
+            return web.json_response({"error": "only a Windows or Linux agent can run the agent service"}, status=400)
         user = await access.who(req)
         monitor.set_service(h, mode, user.get("display"))
         return web.json_response({"ok": True, "service": monitor.service_config({**ag, "host_key": h.key})})
@@ -10603,6 +10607,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["sfc"] = monitor.sfc_config(agent)  # Windows agent 1.0.59 on
             resp["service"] = monitor.service_config(agent)  # Windows agent 1.0.72 on: whether to run the agent service
+        elif agent.get("os_family") == "linux" and agent.get("agent_kind") != "sh":
+            resp["service"] = monitor.service_config(agent)  # Linux agent 1.0.29 on
         if agent["id"] in monitor.want_secrets:
             resp["send_secrets"] = True
         monitor.rollout_seen(agent, body)

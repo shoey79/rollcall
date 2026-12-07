@@ -1741,9 +1741,9 @@ function alerts() {
         detail: `Stopped answering in its maintenance window; alerts if it isn't back by ${new Date(h.mecm_hold * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`, since: h.last_change});
       continue;
     }
-    if (h.status === "amber" && h.live_hold) {  // its agent service said Windows was restarting: expected, for now
+    if (h.status === "amber" && h.live_hold) {  // its agent service said the computer was restarting: expected, for now
       out.push({h, sev: 4, dot: "maintenance", check: null, title: "Restarting",
-        detail: `Its agent service said Windows was shutting down or restarting; alerts if it isn't back by ${new Date(h.live_hold * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`, since: h.last_change});
+        detail: `Its agent service said the computer was shutting down or restarting; alerts if it isn't back by ${new Date(h.live_hold * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`, since: h.last_change});
       continue;
     }
     if (h.status === "red" || h.status === "amber") {
@@ -4288,7 +4288,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         ${scope === "host" ? `<button type="button" class="mini edit-only" data-ign-all="${esc(e)}">Apply to all servers</button>` : ""}
         <button type="button" class="mini danger edit-only" data-unign="${esc(e)}" data-scope="${scope}">Stop ignoring</button></div>`}</td></tr>`;
   })));
-  if (!linux && !sh && st.service) html += serviceSection(st.service, r.service, r.agent_version);
+  if (!sh && st.service) html += serviceSection(st.service, r.service, r.agent_version, linux);
   const tm = Object.entries(r.timings || {}).sort((a, b) => b[1] - a[1]);
   if (tm.length || r.run_ms) {
     const secs = ms => ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s";
@@ -6044,13 +6044,13 @@ function sfcSection(sf, cf, chk, ver) {
     : cf.spread ? ` The weekly check starts within ${cf.spread} minutes of the hour, at its own steady time, so devices don't all start together.` : "") : "";
   return sect("System files", inner + `<p class="hint">The check is a read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects. Only <b>Repair</b> changes anything, and only when you press it.${turns}</p>`);
 }
-// The agent service (Windows agent 1.0.72 on): its connection to Rollcall, and this device's choice
-function serviceSection(cf, rep, ver) {
-  const old = ver && cmpVer("1.0.72", ver) > 0, lv = cf.live, now = Date.now() / 1000;
+// The agent service (Windows agent 1.0.72 on, Linux 1.0.29 on): its connection to Rollcall, and this device's choice
+function serviceSection(cf, rep, ver, linux) {
+  const need = linux ? "1.0.29" : "1.0.72", old = ver && cmpVer(need, ver) > 0, lv = cf.live, now = Date.now() / 1000;
   const hm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   const when = ts => now - ts < 86400 ? hm(ts) : new Date(ts * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
   let inner = "";
-  if (old) inner += `<p class="empty-note">Needs Windows agent 1.0.72 or later (this one is ${esc(ver)}); it updates itself.</p>`;
+  if (old) inner += `<p class="empty-note">Needs ${linux ? "Linux" : "Windows"} agent ${need} or later (this one is ${esc(ver)}); it updates itself.</p>`;
   else {
     const st = lv && lv.state, sx = (lv && lv.status) || {};
     const conn = st === "live" ? `<span class="okc">✓ Connected</span> <small class="muted">since ${esc(when(lv.connected_at))}, ${lv.via === "post" ? "posting its status every minute (something on the way doesn't carry a connection kept open)" : "connection kept open"}</small>`
@@ -6061,22 +6061,23 @@ function serviceSection(cf, rep, ver) {
       : cf.on ? `Not connected yet <small class="muted">the agent installs it at its next report, within 5 minutes</small>` : "Off for this device";
     inner += `<div class="kv"><div><span>Connection</span>${conn}</div>`;
     if (st === "live" && sx.watching != null)
-      inner += `<div><span>Event logs</span>${sx.watching ? `Listening for what Rollcall alerts on <small class="muted">starts the agent's run as soon as one is written</small>` : `<span class="muted">Not listening (needs agent 1.0.73 or later, or none of the logs are here)</span>`}</div>`;
+      inner += `<div><span>${linux ? "Journal" : "Event logs"}</span>${sx.watching ? `Listening for what Rollcall alerts on <small class="muted">starts the agent's run as soon as one is written</small>` : `<span class="muted">Not listening (${linux ? "no journalctl here" : "needs agent 1.0.73 or later, or none of the logs are here"})</span>`}</div>`;
     if (st === "live" && sx.last_run && sx.last_run.why)
       inner += `<div><span>Last early run</span>${esc(sx.last_run.why)} <small class="muted">${sx.last_run.ago_s != null ? esc(ago(Date.now() / 1000 - sx.last_run.ago_s, Date.now() / 1000)) : ""}</small></div>`;
     if (rep && rep.error) inner += `<div><span>Last run</span><b class="old">${esc(rep.error)}</b></div>`;
     if ((cf.relay_for || []).length) inner += `<div><span>Relay for</span>${cf.relay_for.map(esc).join(", ")} <small class="muted">checked from here, on this device's network</small></div>`;
     if ((cf.relay_for || []).length && (cf.relay_syslog || (lv && lv.status && lv.status.syslog_listening != null))) {
       const rs = cf.relay_syslog, sx2 = (lv && lv.status) || {};
-      inner += `<div><span>Syslog</span>${sx2.syslog_listening === false ? `<b class="old">Not listening</b> <small class="muted">see service.log on this device</small>` : "Listening on UDP 514"}${rs ? ` · ${rs.in} passed on, ${rs.filed} filed${rs.last_from ? ` <small class="muted">last from ${esc(rs.last_from)} ${esc(ago(rs.last_at, Date.now() / 1000))}</small>` : ""}` : sx2.syslog_listening ? ` · <small class="muted">nothing received yet</small>` : ""}${rs && rs.unmatched.length ? `<br><small class="old">Not filed (no device checked from here, with Syslog ticked, has the address): ${rs.unmatched.map(u => esc(u.ip) + " ×" + u.count).join(", ")}</small>` : ""}</div>`;
+      inner += `<div><span>Syslog</span>${sx2.syslog_listening === false ? `<b class="old">Not listening</b> <small class="muted">see ${linux ? "agent.log in /var/lib/rollcall" : "service.log"} on this device</small>` : "Listening on UDP 514"}${rs ? ` · ${rs.in} passed on, ${rs.filed} filed${rs.last_from ? ` <small class="muted">last from ${esc(rs.last_from)} ${esc(ago(rs.last_at, Date.now() / 1000))}</small>` : ""}` : sx2.syslog_listening ? ` · <small class="muted">nothing received yet</small>` : ""}${rs && rs.unmatched.length ? `<br><small class="old">Not filed (no device checked from here, with Syslog ticked, has the address): ${rs.unmatched.map(u => esc(u.ip) + " ×" + u.count).join(", ")}</small>` : ""}</div>`;
     }
     if (sx.service || (rep && rep.version)) inner += `<div><span>Version</span>${esc(sx.service || rep.version)}</div>`;
     inner += `</div>`;
   }
   if (data && data.can_edit && !old) inner += `<div class="sfcset svcset"><label>This device <select class="svcmode">
-      <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all Windows devices", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
+      <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all Windows and Linux devices", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
       <option value="on"${cf.mode === "on" ? " selected" : ""}>On</option><option value="off"${cf.mode === "off" ? " selected" : ""}>Off</option></select></label>
       <button type="button" class="mini" data-svcsave>Save</button></div>`;
+  if (linux) return sect("Agent service", inner + `<p class="hint">A systemd service, <code>rollcall-agent-live</code>, that runs the agent's own script in a second mode, beside its timer: nothing is downloaded. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a shutdown or restart the computer announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also follows the journal for what Rollcall alerts on (failed SSH, sudo and su logins past the threshold, watched services changing state, any service failing, critical kernel messages) and starts the agent's run the moment one is logged. The only thing it accepts from Rollcall is the request to run the checks (and, as a relay, the checks of devices on its network). The checks still run every 5 minutes, as before.</p>`);
   return sect("Agent service", inner + `<p class="hint">A small Windows service the agent builds from code inside itself and installs, beside its scheduled task. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a restart Windows announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also listens to the event logs for what Rollcall alerts on (security events, failed logons past the threshold, watched System events, Defender finding something, and chosen logs' alerting IDs) and starts the agent's run the moment one is written, so the alert comes within a minute or so. The only thing it accepts from Rollcall is the request to run the checks. The checks still run every 5 minutes, as before.</p>`);
 }
 document.getElementById("detBody").addEventListener("click", async e => {

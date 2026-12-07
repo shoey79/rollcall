@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.28"
+AGENT_VERSION = "1.0.29"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -2339,6 +2339,8 @@ def agent_run(conf, report_only=False):
             log("%s: trying the %s address first" % ("On an internal network" if ACTIVE["side"] == "inside"
                                                      else "Not on an internal network", ACTIVE["side"]))
             state["route_side"] = ACTIVE["side"]
+    if state.get("service"):
+        report["service"] = state["service"]   # how the agent service was, after the last report (1.0.29)
     status, body = send("/agent/report", report, state["token"], server, ignore)
     if status == 401:
         log("Not enrolled yet: asking to join")
@@ -2442,6 +2444,12 @@ def agent_run(conf, report_only=False):
     log("Report sent to %s: %d role(s), %d error(s); run took %.1f s%s" % (ACTIVE["server"],
         len(report["roles"]), len(report["errors"]), report["run_ms"] / 1000,
         "; slowest: %s %.1f s" % (slow[0], slow[1] / 1000) if slow else ""))
+    if (body or {}).get("service") is not None or state.get("service") or os.path.exists(LIVE_CONF):
+        try:   # the agent service (1.0.29): on or off, as Rollcall says
+            sync_live(state, (body or {}).get("service"), conf)
+            save_json(STATE_PATH, state)
+        except Exception as err:  # noqa: BLE001
+            log("WARN Agent service: %s" % err)
     if (body or {}).get("messages"):
         try:
             show_messages(state, body["messages"])
@@ -2473,6 +2481,701 @@ def agent_run(conf, report_only=False):
             log("Password scan finished: %d file(s) checked, %d finding(s)" % (len(st.get("files") or {}), len(st.get("found") or [])))
     except Exception as err:  # noqa: BLE001
         log("WARN Password scan: %s" % err)
+
+
+# --------------------------------------------------------------------------
+# The agent service (1.0.29; agentlive.py in the add-on), as the Windows agent has it. Where it's turned on in Rollcall,
+# this agent installs a second systemd unit, rollcall-agent-live, that runs this same file with --live. It keeps a
+# connection open to Rollcall (a WebSocket; or a post every minute where something in between won't carry one) and
+# sends a small status every 30 seconds, and a goodbye when the computer shuts down or restarts or the service is
+# stopped. It follows the journal for what Rollcall alerts on (failed logins past the threshold, watched services
+# changing state, any service failing, critical kernel messages) and starts this agent's run straight away when one
+# comes. Where Rollcall has made this computer a relay, it checks devices on its network for Rollcall (ping, a TCP
+# port, a web page's status, SNMP's packets to their SNMP port) and passes their syslog on. The only thing it
+# accepts from Rollcall besides those checks is "run the checks now". The checks themselves stay in the timer's run.
+# --------------------------------------------------------------------------
+LIVE_UNIT = UNIT + "-live"
+LIVE_CONF = os.path.join(DATA_DIR, "live.json")
+LIVE_UNIT_TEXT = """[Unit]
+Description=Rollcall agent service (keeps a connection open to Rollcall)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/env python3 {path} --live
+Restart=always
+RestartSec=30
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def use_state(state):
+    """The addresses and HTTPS key to reach Rollcall with, from what earlier runs learnt (as agent_run does)."""
+    ACTIVE["preferred"] = state.get("last_server")
+    ACTIVE["pushed"] = [x for x in state.get("servers") or [] if re.match(r"^https?://[^\s,;]+$", str(x))]
+    ACTIVE["route"] = clean_route(state.get("route"))
+    ACTIVE["side"] = state.get("route_side")
+    tls = state.get("tls") or {}
+    ACTIVE["pin"], ACTIVE["tls_port"] = None, 0
+    if tls.get("pin") and int(tls.get("port") or 0) > 0 and not tls.get("off"):
+        ACTIVE["pin"], ACTIVE["tls_port"] = tls["pin"], int(tls["port"])
+    elif not tls.get("off") and not TLS_PIN.startswith("__PM_") and TLS_PORT > 0:
+        ACTIVE["pin"], ACTIVE["tls_port"] = TLS_PIN, TLS_PORT
+
+
+def relay_firewall(on, state):
+    """A relay receiving its network's syslog: let UDP 514 in where ufw or firewalld is on (and take it out again)."""
+    if PREFIX or bool(state.get("relay_fw")) == on:
+        return
+    done = False
+    if shutil.which("ufw") and "Status: active" in run(["ufw", "status"])[1]:
+        rc, _, err = run(["ufw"] + (["allow"] if on else ["delete", "allow"]) + ["514/udp"])
+        done = rc == 0
+    elif shutil.which("firewall-cmd") and run(["firewall-cmd", "--state"])[1].strip() == "running":
+        rc, _, err = run(["firewall-cmd", "--permanent", ("--add-port" if on else "--remove-port") + "=514/udp"])
+        done = rc == 0 and run(["firewall-cmd", "--reload"])[0] == 0
+    else:
+        state["relay_fw"] = on   # no firewall this agent knows how to change: nothing to do
+        return
+    if done:
+        state["relay_fw"] = on
+        log("%s UDP 514 for the relay's syslog in the firewall" % ("Opened" if on else "Closed"))
+    else:
+        log("WARN Couldn't %s UDP 514 in the firewall: %s" % ("open" if on else "close", limit(err, 200)))
+
+
+def sync_live(state, sc, conf):
+    """After each report: what Rollcall says about the agent service (on or off), put into effect. Never fails a
+    run; how it went goes in the next report."""
+    if LEGACY:
+        return
+    unit_path = os.path.join(UNIT_DIR, LIVE_UNIT + ".service")
+    on = isinstance(sc, dict) and bool(sc.get("on"))
+    if not on:
+        if os.path.exists(unit_path) or os.path.exists(LIVE_CONF):
+            _systemctl("disable", "--now", LIVE_UNIT + ".service")
+            for p in (unit_path, LIVE_CONF):
+                try:
+                    os.remove(p)
+                except FileNotFoundError:
+                    pass
+            _systemctl("daemon-reload")
+            log("The agent service was turned off in Rollcall: removed it")
+        relay_firewall(False, state)
+        state.pop("service", None)
+        state.pop("live_version", None)
+        return
+    st = {"on": True, "running": False, "version": AGENT_VERSION}
+    try:
+        if not PREFIX and not shutil.which("systemctl"):
+            raise RuntimeError("the agent service needs systemd")
+        relay = sc.get("relay") if isinstance(sc.get("relay"), dict) else {}
+        want = {"watch": sc.get("watch") if isinstance(sc.get("watch"), dict) else {}, "relay": relay,
+                "ignore_cert": bool(conf.get("ignore_cert", IGNORE_CERT)), "task": UNIT + ".service",
+                "server": conf.get("server") or SERVER}
+        if load_json(LIVE_CONF, None) != want:
+            save_json(LIVE_CONF, want)
+        text = LIVE_UNIT_TEXT.format(path=INSTALL_PATH.replace(PREFIX, "", 1) if PREFIX else INSTALL_PATH)
+        new = not os.path.exists(unit_path)
+        if read(unit_path) != text:
+            os.makedirs(UNIT_DIR, exist_ok=True)
+            with open(unit_path, "w") as f:
+                f.write(text)
+            _systemctl("daemon-reload")
+        if new:
+            rc, err = _systemctl("enable", "--now", LIVE_UNIT + ".service")
+            if rc:
+                raise RuntimeError("couldn't start it: " + err)
+            log("Installed the agent service")
+        elif state.get("live_version") != AGENT_VERSION:
+            _systemctl("restart", LIVE_UNIT + ".service")
+            log("Restarted the agent service with agent %s" % AGENT_VERSION)
+        elif not PREFIX and run(["systemctl", "is-active", LIVE_UNIT + ".service"])[1].strip() != "active":
+            _systemctl("start", LIVE_UNIT + ".service")
+            log("The agent service wasn't running: started it")
+        state["live_version"] = AGENT_VERSION
+        relay_firewall(bool(relay.get("on") and relay.get("syslog")), state)
+        st["running"] = bool(PREFIX) or run(["systemctl", "is-active", LIVE_UNIT + ".service"])[1].strip() == "active"
+        if not st["running"]:
+            st["error"] = "it was started but stopped again; see journalctl -u " + LIVE_UNIT
+    except Exception as err:  # noqa: BLE001
+        st["error"] = limit(str(err), 300)
+        log("WARN Agent service: %s" % st["error"])
+    state["service"] = st
+
+
+class _WebSocket:
+    """Just enough of a WebSocket client (RFC 6455) for the agent service: text messages, ping and close."""
+
+    def __init__(self, url, token, ignore_cert, timeout=15):
+        u = urllib.parse.urlsplit(url)
+        port = u.port or (443 if u.scheme == "https" else 80)
+        raw = socket.create_connection((u.hostname, port), timeout=timeout)
+        if u.scheme == "https":
+            if pinned(url):
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE   # the key is checked below instead
+            elif ignore_cert:
+                ctx = ssl._create_unverified_context()
+            else:
+                ctx = ssl.create_default_context()
+            raw = ctx.wrap_socket(raw, server_hostname=u.hostname)
+            if pinned(url):
+                got = spki_pin(raw.getpeercert(binary_form=True) or b"")
+                if got != ACTIVE["pin"]:
+                    raw.close()
+                    raise ssl.SSLError("the server at %s doesn't have Rollcall's key, so nothing was sent" % url)
+        self.sock = raw
+        self.lock = __import__("threading").Lock()
+        key = base64.b64encode(secrets.token_bytes(16)).decode()
+        host = u.hostname if u.port in (None, 80, 443) else "%s:%d" % (u.hostname, port)
+        req = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+               "Sec-WebSocket-Version: 13\r\nAuthorization: Bearer %s\r\n\r\n" % (u.path or "/", host, key, token))
+        raw.sendall(req.encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = raw.recv(4096)
+            if not chunk:
+                raise OSError("the connection closed during the handshake")
+            head += chunk
+            if len(head) > 65536:
+                raise OSError("no handshake")
+        head, self.buf = head.split(b"\r\n\r\n", 1)
+        first = head.split(b"\r\n", 1)[0].decode("latin-1")
+        if " 101 " not in first + " ":
+            raise OSError("Rollcall answered: " + first)
+        want = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        if want.lower() not in head.decode("latin-1").lower():
+            raise OSError("not a WebSocket answer")
+        raw.settimeout(1.0)
+
+    def send(self, text, opcode=1):
+        data = text.encode() if isinstance(text, str) else text
+        mask = secrets.token_bytes(4)
+        n = len(data)
+        hdr = bytes([0x80 | opcode]) + (bytes([0x80 | n]) if n < 126 else
+                                        bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else
+                                        bytes([0x80 | 127]) + n.to_bytes(8, "big"))
+        body = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        with self.lock:
+            self.sock.settimeout(10)
+            try:
+                self.sock.sendall(hdr + mask + body)
+            finally:
+                self.sock.settimeout(1.0)
+
+    def _need(self, n):
+        while len(self.buf) < n:
+            try:
+                chunk = self.sock.recv(65536)
+            except socket.timeout:
+                return False
+            if not chunk:
+                raise OSError("the connection closed")
+            self.buf += chunk
+        return True
+
+    def recv(self):
+        """The next text message, None when there's nothing yet; raises OSError when the connection ends."""
+        msg, op0 = b"", None
+        while True:
+            if not self._need(2):
+                if msg or op0:
+                    continue   # part-way through a message: wait for the rest
+                return None
+            b0, b1 = self.buf[0], self.buf[1]
+            n, i = b1 & 0x7F, 2
+            if n == 126:
+                while not self._need(4):
+                    pass
+                n, i = int.from_bytes(self.buf[2:4], "big"), 4
+            elif n == 127:
+                while not self._need(10):
+                    pass
+                n, i = int.from_bytes(self.buf[2:10], "big"), 10
+            if n > 1 << 20:
+                raise OSError("a message too big")
+            while not self._need(i + n):
+                pass
+            payload, self.buf = self.buf[i:i + n], self.buf[i + n:]
+            op = b0 & 0x0F
+            if op == 8:
+                raise OSError("Rollcall closed the connection")
+            if op == 9:
+                self.send(payload, 10)
+                continue
+            if op == 10:
+                continue
+            if op in (1, 2):
+                op0 = op
+            msg += payload
+            if b0 & 0x80:
+                return msg.decode("utf-8", "replace") if op0 == 1 else None
+
+    def close(self):
+        try:
+            self.send(b"\x03\xe8", 8)
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class Live:
+    """The agent service (--live)."""
+    RUN_GAP, EARLY_PER_HOUR, LOGON_WINDOW = 60, 12, 300
+
+    def __init__(self):
+        import threading
+        self.threading = threading
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.ws = None
+        self.conf, self.conf_stamp, self.state = {}, None, {}
+        self.last_run, self.run_due, self.run_why = 0.0, 0.0, ""
+        self.last_why, self.last_why_at = "", 0.0
+        self.early, self.logons = [], []
+        self.logon_told = 0.0
+        self.cpu_prev = None
+        self.watching = 0
+        self.journal = None
+        self.watch_key = None
+        self.syslog_sock, self.syslog_in, self.syslog_from = None, 0, set()
+        self.syslog_lines = []
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=16)
+
+    # -- settings ------------------------------------------------------------------------------------------------
+    def load(self):
+        try:
+            stamp = (os.path.getmtime(LIVE_CONF), os.path.getmtime(STATE_PATH))
+        except OSError:
+            stamp = None
+        if stamp == self.conf_stamp and self.state:
+            return True
+        self.conf_stamp = stamp
+        self.state = load_json(STATE_PATH, {})
+        self.conf = load_json(LIVE_CONF, {})
+        if not self.state.get("token"):
+            return False
+        use_state(self.state)
+        self.sync_watch()
+        self.sync_syslog()
+        return True
+
+    def key(self):
+        return json.dumps([self.state.get("token"), server_list(self.conf.get("server") or SERVER), ACTIVE["pin"],
+                           bool(self.conf.get("ignore_cert"))])
+
+    # -- what it sends -------------------------------------------------------------------------------------------
+    def status(self, kind="status"):
+        m = {"type": kind, "service": AGENT_VERSION, "agent": AGENT_VERSION, "watching": self.watching}
+        try:
+            m["up_s"] = int(float(read("/proc/uptime").split()[0]))
+        except (ValueError, IndexError):
+            pass
+        try:
+            f = [int(x) for x in read("/proc/stat").splitlines()[0].split()[1:]]
+            idle, total = f[3] + (f[4] if len(f) > 4 else 0), sum(f[:8])
+            if self.cpu_prev and total > self.cpu_prev[1]:
+                m["cpu"] = round(100.0 * (1 - (idle - self.cpu_prev[0]) / (total - self.cpu_prev[1])), 1)
+            self.cpu_prev = (idle, total)
+        except (ValueError, IndexError):
+            pass
+        mi = dict((ln.split(":")[0], ln.split()[1]) for ln in read("/proc/meminfo").splitlines() if ":" in ln and len(ln.split()) > 1)
+        try:
+            m["mem"] = int(round(100 * (1 - int(mi["MemAvailable"]) / int(mi["MemTotal"]))))
+        except (KeyError, ValueError, ZeroDivisionError):
+            pass
+        if self.last_why:
+            m["last_run"] = {"why": self.last_why, "ago_s": int(time.time() - self.last_why_at)}
+        rl = self.conf.get("relay") or {}
+        if rl.get("on") and rl.get("syslog"):
+            m["syslog"] = {"listening": self.syslog_sock is not None, "in": self.syslog_in}
+        return m
+
+    def send(self, msg):
+        ws = self.ws
+        if ws:
+            ws.send(json.dumps(msg))
+
+    # -- starting the agent's run ----------------------------------------------------------------------------------
+    def request_run(self, why, early):
+        with self.lock:
+            if self.run_due:
+                return
+            now = time.time()
+            if early:
+                self.early = [t for t in self.early if now - t < 3600]
+                if len(self.early) >= self.EARLY_PER_HOUR:
+                    return
+                self.early.append(now)
+            self.run_due = max(now, self.last_run + self.RUN_GAP)
+            self.run_why = why
+
+    def run_tick(self):
+        with self.lock:
+            if not self.run_due or time.time() < self.run_due:
+                return
+            why, self.run_due = self.run_why, 0.0
+        task = self.conf.get("task") or UNIT + ".service"
+        if not PREFIX and run(["systemctl", "is-active", task])[1].strip() == "activating":
+            with self.lock:   # a run going already: start one when it's done
+                if not self.run_due:
+                    self.run_due, self.run_why = time.time() + 15, why
+            return
+        rc, err = _systemctl("start", "--no-block", task)
+        self.last_run = time.time()
+        if rc:
+            log("Couldn't start %s: %s" % (task, err))
+            return
+        self.last_why, self.last_why_at = why, self.last_run
+        log("%s: started %s" % (why, task))
+
+    # -- following the journal -----------------------------------------------------------------------------------
+    def sync_watch(self):
+        w = self.conf.get("watch") or {}
+        key = json.dumps(w, sort_keys=True)
+        if key == self.watch_key:
+            return
+        self.watch_key = key
+        if self.journal:
+            try:
+                self.journal.kill()
+            except OSError:
+                pass
+            self.journal = None
+        self.watching = 0
+        if not w or PREFIX or not shutil.which("journalctl"):
+            return
+        units = list(dict.fromkeys([u if "." in u else u + ".service" for u in (w.get("services") or []) if isinstance(u, str)][:60]
+                                   + WATCH_UNITS))
+        self.units, self.logon_threshold = set(units), max(0, int(w.get("logons") or 0))
+        args = ["journalctl", "-f", "-n", "0", "-o", "json", "--no-pager", "_TRANSPORT=kernel", "+", "_PID=1"]
+        if self.logon_threshold:
+            args += ["+"] + ["SYSLOG_IDENTIFIER=%s" % x for x in ("sshd", "sshd-session", "sudo", "su", "login")]
+        try:
+            self.journal = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        except OSError as err:
+            log("WARN Couldn't follow the journal: %s" % err)
+            return
+        self.watching = 1
+        self.threading.Thread(target=self.follow, args=(self.journal,), daemon=True).start()
+        log("Watching the journal for what Rollcall alerts on: %d watched service(s)%s" % (
+            len(units), ", and %d failed logins in 5 minutes" % self.logon_threshold if self.logon_threshold else ""))
+
+    def follow(self, proc):
+        for line in proc.stdout:
+            if self.stop.is_set() or proc is not self.journal:
+                return
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            msg = jtext(e)
+            ident = str(e.get("SYSLOG_IDENTIFIER") or "")
+            if e.get("_TRANSPORT") == "kernel":
+                try:
+                    pri = int(e.get("PRIORITY") or 6)
+                except ValueError:
+                    pri = 6
+                if (pri <= 2 or CRITICAL_PATTERNS.search(msg)) and not NOISE_PATTERNS.search(msg):
+                    self.request_run("The kernel: " + limit(msg, 80), True)
+            elif str(e.get("_PID")) == "1" and e.get("UNIT"):
+                unit = str(e["UNIT"])
+                if "Failed with result" in msg or "entered failed state" in msg:
+                    self.request_run("The service '%s' failed" % unit, True)
+                elif unit in self.units:
+                    self.request_run("The service '%s' changed state" % unit, True)
+            elif ident in ("sshd", "sshd-session", "sudo", "su", "login") and self.logon_threshold and re.search(
+                    r"Failed password|authentication failure|Invalid user|incorrect password attempts?|FAILED SU", msg):
+                now = time.time()
+                with self.lock:
+                    self.logons = [t for t in self.logons if now - t <= self.LOGON_WINDOW] + [now]
+                    hit = len(self.logons) >= self.logon_threshold and now - self.logon_told >= self.LOGON_WINDOW
+                    if hit:
+                        self.logon_told = now
+                if hit:
+                    self.request_run("%d failed logins in 5 minutes" % len(self.logons), True)
+
+    # -- relay: checks of devices on this network ----------------------------------------------------------------
+    def probe(self, m):
+        r = {"type": "probe_result", "id": m.get("id"), "ok": False}
+        try:
+            kind = m.get("kind")
+            timeout = max(1.0, min(60.0, float(m.get("timeout_ms") or 5000) / 1000))
+            if kind == "http":
+                url = str(m.get("url") or "")
+                if not re.match(r"^https?://", url) or len(url) > 2000:
+                    r["detail"] = "not a web address"
+                else:
+                    self.probe_http(url, timeout, r)
+                return
+            host = str(m.get("host") or "")
+            if not re.match(r"^[A-Za-z0-9._:-]{1,255}$", host):
+                r["detail"] = "not a host name or address"
+                return
+            try:
+                ip = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
+            except (socket.gaierror, IndexError):
+                try:
+                    ip = socket.getaddrinfo(host, None)[0][4][0]
+                except (socket.gaierror, IndexError):
+                    r["detail"] = "can't resolve " + host
+                    return
+            r["ip"] = ip
+            if kind == "ping":
+                count = max(1, min(5, int(m.get("count") or 2)))
+                cmd = ["ping", "-n", "-c", str(count), "-W", str(max(1, int(timeout / count))), ip]
+                rc, out, err = run(cmd, timeout=timeout + 5)
+                if rc not in (0, 1, 127) and re.search(r"invalid|unrecognized|usage", err, re.I):
+                    rc, out, err = run([x for x in cmd if x != "-n"], timeout=timeout + 5)   # BusyBox's ping has no -n
+                times = [float(x) for x in re.findall(r"time[=<]([\d.]+)", out)]
+                r["ok"] = bool(times)
+                if times:
+                    r["ms"] = round(sum(times) / len(times), 1)
+                r["detail"] = "%s replied" % ip if times else "no ping command on the relay" if rc == 127 else "no reply from " + ip
+            elif kind == "tcp":
+                port = int(m.get("port") or 0)
+                if not 0 < port < 65536:
+                    r["detail"] = "not a port"
+                    return
+                t = time.monotonic()
+                try:
+                    socket.create_connection((ip, port), timeout).close()
+                    r.update(ok=True, ms=round((time.monotonic() - t) * 1000, 1), detail="port %d answered" % port)
+                except socket.timeout:
+                    r["detail"] = "timed out"
+                except OSError as err:
+                    r["detail"] = str(err.strerror or err).lower()
+            elif kind == "udp":
+                port = int(m.get("port") or 0)
+                if port not in [int(x) for x in ((self.conf.get("relay") or {}).get("udp_ports") or []) if str(x).isdigit()]:
+                    r["detail"] = "not a port this relay sends to"
+                    return
+                data = base64.b64decode(str(m.get("data") or ""), validate=True)
+                if not 0 < len(data) <= 65000:
+                    r["detail"] = "not a packet"
+                    return
+                s = socket.socket(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    s.settimeout(timeout)
+                    s.connect((ip, port))
+                    t = time.monotonic()
+                    s.send(data)
+                    got = s.recv(65535)
+                    r.update(ok=True, data=base64.b64encode(got).decode(), ms=round((time.monotonic() - t) * 1000, 1))
+                except socket.timeout:
+                    r["detail"] = "no reply"
+                except OSError as err:
+                    r["detail"] = str(err.strerror or err).lower()
+                finally:
+                    s.close()
+            else:
+                r["detail"] = "not a check the relay does"
+        except Exception as err:  # noqa: BLE001
+            r["detail"] = limit(str(err), 200)
+        finally:
+            try:
+                self.send(r)
+            except OSError:
+                pass
+
+    @staticmethod
+    def probe_http(url, timeout, r):
+        """A GET, reading only the status: below 500 is up, as Rollcall's own web check. Any certificate."""
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        ctx = ssl._create_unverified_context()
+        opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ctx))
+        t = time.monotonic()
+        try:
+            with opener.open(urllib.request.Request(url, headers={"User-Agent": "Rollcall relay"}), timeout=timeout) as resp:
+                code = resp.status
+        except urllib.error.HTTPError as err:
+            code = err.code
+        except (urllib.error.URLError, OSError) as err:
+            r["detail"] = "timed out" if isinstance(getattr(err, "reason", err), socket.timeout) else limit(str(getattr(err, "reason", err)), 200)
+            return
+        r["ok"] = code < 500
+        if r["ok"]:
+            r["ms"] = round((time.monotonic() - t) * 1000, 1)
+        r["detail"] = "HTTP %d" % code
+
+    def sync_syslog(self):
+        rl = self.conf.get("relay") or {}
+        want = bool(rl.get("on") and rl.get("syslog"))
+        port = int(os.environ.get("PM_SYSLOG_PORT") or 514) if PREFIX else 514   # another port: tests only
+        if want and not self.syslog_sock:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.bind(("0.0.0.0", port))
+                s.settimeout(1.0)
+                self.syslog_sock = s
+                self.threading.Thread(target=self.syslog_loop, args=(s,), daemon=True).start()
+                log("Receiving syslog (UDP %d) for Rollcall, as a relay" % port)
+            except OSError as err:
+                log("WARN Couldn't receive syslog on UDP %d (something else using it?): %s" % (port, err))
+        elif not want and self.syslog_sock:
+            self.syslog_sock.close()
+            self.syslog_sock = None
+            log("Stopped receiving syslog")
+
+    def syslog_loop(self, s):
+        while not self.stop.is_set() and s is self.syslog_sock:
+            try:
+                data, addr = s.recvfrom(65535)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            with self.lock:
+                if len(self.syslog_lines) < 2000:
+                    self.syslog_lines.append({"from": addr[0], "text": data[:8192].decode("utf-8", "replace")})
+                self.syslog_in += 1
+                first = len(self.syslog_from) < 200 and addr[0] not in self.syslog_from
+                self.syslog_from.add(addr[0])
+            if first:
+                log("Syslog: the first message from %s, passed on to Rollcall" % addr[0])
+
+    def flush_syslog(self):
+        with self.lock:
+            if not self.syslog_lines or not self.ws:
+                if len(self.syslog_lines) > 1500:
+                    del self.syslog_lines[:-1500]
+                return
+            batch, self.syslog_lines = self.syslog_lines[:500], self.syslog_lines[500:]
+        self.send({"type": "syslog", "lines": batch})
+
+    # -- the connection ------------------------------------------------------------------------------------------
+    def handle(self, text):
+        try:
+            m = json.loads(text)
+        except ValueError:
+            return
+        if not isinstance(m, dict):
+            return
+        if m.get("type") == "run":
+            self.request_run("Rollcall asked for the checks now", False)
+        elif m.get("type") == "probe" and (self.conf.get("relay") or {}).get("on"):
+            self.pool.submit(self.probe, m)
+
+    def session(self, srv):
+        url = srv.rstrip("/") + "/agent/live"
+        ws = _WebSocket(url, self.state["token"], bool(self.conf.get("ignore_cert")))
+        self.ws = ws
+        log("Connected to " + srv)
+        key = self.key()
+        try:
+            self.send(self.status("hello"))
+            nxt = time.time() + 30
+            while not self.stop.is_set():
+                msg = ws.recv()
+                if msg:
+                    self.handle(msg)
+                self.run_tick()
+                self.flush_syslog()
+                if self.load() is False or self.key() != key:
+                    log("Settings changed: connecting again")
+                    break
+                if time.time() >= nxt:
+                    self.send(self.status())
+                    nxt = time.time() + 30
+        finally:
+            self.ws = None
+            if not self.stop.is_set():
+                ws.close()
+
+    def post(self, srv, msg, timeout=15):
+        status, body = send_to(srv, "/agent/live", msg, self.state["token"], bool(self.conf.get("ignore_cert")))
+        if status != 200:
+            raise OSError("Rollcall answered %s" % status)
+        if isinstance(body, dict) and body.get("run"):
+            self.request_run("Rollcall asked for the checks now", False)
+
+    def goodbye(self, *_):
+        reason = "stopped"
+        if not PREFIX and run(["systemctl", "is-system-running"])[1].strip() == "stopping":
+            reason = "shutdown"
+        self.stop.set()
+        bye = {"type": "bye", "reason": reason}
+        told = False
+        try:
+            if self.ws:
+                self.send(bye)
+                told = True
+                self.ws.close()
+            elif self.state.get("token"):
+                for srv in server_list(self.conf.get("server") or SERVER):
+                    try:
+                        self.post(srv, bye)
+                        told = True
+                        break
+                    except (OSError, urllib.error.URLError):
+                        continue
+        except OSError:
+            pass
+        log("%s%s" % ("Shutting down or restarting" if reason == "shutdown" else "Stopping",
+                      ": told Rollcall" if told else ": couldn't tell Rollcall"))
+        sys.exit(0)
+
+    def main(self):
+        import signal
+        import random
+        signal.signal(signal.SIGTERM, self.goodbye)
+        signal.signal(signal.SIGINT, self.goodbye)
+        log("Agent service started (agent %s)" % AGENT_VERSION)
+        self.stop.wait(random.uniform(1, 8))   # not every computer at once after Rollcall restarts
+        fails, ws_again, problem = 0, 0.0, ""
+        while not self.stop.is_set():
+            if not self.load():
+                self.stop.wait(30)
+                continue
+            servers = server_list(self.conf.get("server") or SERVER)
+            done = tried = False
+            if time.time() >= ws_again:
+                for srv in servers:
+                    tried = True
+                    try:
+                        self.session(srv)
+                        done = True
+                        problem = ""
+                        break
+                    except (OSError, ssl.SSLError) as err:
+                        p = "Couldn't keep a connection to %s: %s" % (srv, err)
+                        if p != problem:
+                            log(p)
+                            problem = p
+            if done:
+                fails = 0
+                self.stop.wait(random.uniform(2, 6))
+                continue
+            posted = False
+            for srv in servers:
+                try:
+                    self.post(srv, self.status())
+                    posted = True
+                    break
+                except (OSError, urllib.error.URLError, ssl.SSLError):
+                    continue
+            if posted:
+                fails = 0
+                if tried:
+                    ws_again = time.time() + 600
+                    log("Posting the status every minute instead of keeping a connection open")
+                end = time.time() + 60
+                while time.time() < end and not self.stop.is_set():
+                    self.run_tick()
+                    self.stop.wait(1)
+                continue
+            ws_again = 0.0
+            fails += 1
+            self.stop.wait(min(300, 5 << min(fails, 6)) + random.uniform(0, 10))
 
 
 # --------------------------------------------------------------------------
@@ -2659,7 +3362,9 @@ def uninstall():
         raise SystemExit("Run --uninstall as root (sudo).")
     if not PREFIX:
         run(["systemctl", "disable", "--now", UNIT + ".timer"])
+        run(["systemctl", "disable", "--now", LIVE_UNIT + ".service"])
     for p in (os.path.join(UNIT_DIR, UNIT + ".service"), os.path.join(UNIT_DIR, UNIT + ".timer"), INSTALL_PATH, CONFIG_PATH,
+              os.path.join(UNIT_DIR, LIVE_UNIT + ".service"),
               INSTALL_PATH + ".old", INSTALL_PATH + ".new"):
         try:
             os.remove(p)
@@ -2693,6 +3398,7 @@ def main():
     ap.add_argument("--secret-test", dest="secret_test", metavar="PATH",
                     help="scan PATH for passwords left in files and print what would be reported (nothing is sent)")
     ap.add_argument("--ignore-cert", dest="ignore_cert", action="store_true", help="accept a self-signed HTTPS certificate")
+    ap.add_argument("--live", action="store_true", help="run as the agent service (started by its systemd unit)")
     args = ap.parse_args()
     # Keys given on the command line show in the process list while it runs (review F14): they can also come from
     # RC_ENROL_KEY / RC_IMMICH_API_KEY, or "-" to read them from standard input
@@ -2706,6 +3412,8 @@ def main():
             return uninstall()
         if args.install:
             return install(args)
+        if args.live:
+            return Live().main()
         if args.secret_test:
             st = secret_scan({}, budget=0, roots=[os.path.abspath(args.secret_test)])
             print(json.dumps(sorted(st["found"], key=lambda f: (f["path"], f["line"] or 0, f["rule"])), indent=1))

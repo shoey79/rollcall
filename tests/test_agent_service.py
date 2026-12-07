@@ -177,7 +177,7 @@ def test_connection_check_now_restart_and_loss(tmp_path):
                 assert await asyncio.to_thread(_wait, lambda: _host(addon)["status"] == "green"), _host(addon)
         asyncio.run(scenario())
         log = (tmp_path / "addon" / "addon.log").read_text()
-        assert "SRV01: agent service connected" in log and "says Windows is shutting down or restarting" in log
+        assert "SRV01: agent service connected" in log and "says the computer is shutting down or restarting" in log
         assert "agent service connection lost" in log and tok not in log
     finally:
         addon.stop()

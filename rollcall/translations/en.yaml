@@ -249,8 +249,8 @@ configuration:
     name: "Folders whose password findings don't count"
     description: "One per line. Anything the password scan finds in these folders, and the folders below them, is listed but never alerts, on every device (for example a folder of daily log files). * stands for any part of a folder's name, and a line starting *\\ can be at any depth: \"*\\Logs\" is every folder called Logs. A single folder can also be ignored on one device with Ignore folder in its details."
   agent_service:
-    name: Agent service (Windows)
-    description: "Which Windows devices' agents also run the agent service, which keeps a connection open to Rollcall. Rollcall then knows within a minute or two when a device has gone, even one that doesn't answer ping, shows a restart Windows announced as Restarting rather than down, and Check now runs the agent's checks straight away. The checks still run every 5 minutes as before. The agent builds the service from code inside itself, so nothing is downloaded. Each device can be turned on or off in its details (Agent tab)."
+    name: Agent service (Windows and Linux)
+    description: "Which Windows and Linux devices' agents also run the agent service, which keeps a connection open to Rollcall. Rollcall then knows within a minute or two when a device has gone, even one that doesn't answer ping, shows a restart the computer announced as Restarting rather than down, and Check now runs the agent's checks straight away. The checks still run every 5 minutes as before. The service comes from inside the agent itself (built on Windows, a systemd unit running the same script on Linux), so nothing is downloaded. Linux devices count as servers. Each device can be turned on or off in its details (Agent tab)."
   agent_sfc:
     name: System file check (Windows)
     description: Which Windows devices' agents run a weekly read-only system file check (sfc /verifyonly), which never repairs anything. It takes 10 to 30 minutes of CPU and disk, in the background. Each device can be turned on or off, or run now, in its details, where Repair appears if it finds a problem.

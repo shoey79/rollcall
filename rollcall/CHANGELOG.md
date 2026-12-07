@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **The agent service and relays, on Linux too (Linux agent 1.0.29).** Windows had been getting all the attention lately, and Linux had noticed. A Linux agent can now run the agent service as well, with everything the Windows one does:
+  - A systemd unit, `rollcall-agent-live`, beside the agent's timer. Nothing is built or downloaded: it runs the agent's own script in a second mode, so it updates with the agent.
+  - The connection kept open, live CPU and memory, **Restarting** rather than down when the computer says it's shutting down or restarting, and **Check now** running the checks straight away.
+  - It follows the journal for what Rollcall alerts on and starts the agent's run at once: failed SSH, sudo and su logins past the threshold, any service failing, watched services changing state, and critical kernel messages.
+  - A Linux device can be a relay: pings, ports, web pages, SNMP and syslog for the devices around it, with UDP 514 opened in ufw or firewalld where either is on.
+  - Turned on as on Windows, per device or with `agent_service`, which now covers both (Linux devices count as servers). If you'd set it to `servers` or `all`, your Linux servers join in at their next report, so you may want to try one first.
+
 ## 1.118.0 - 2026-12-07
 
 - **Relays say what they did with syslog.** A relay used to pass syslog on in dignified silence. Now its service log notes the first message from each sender. Its details (**Agent → Agent service**) show whether it's listening, how many messages it passed on, how many were filed, and which senders' messages weren't filed because no device checked from it has that address. Rollcall's own log says the same, once an hour per address.
