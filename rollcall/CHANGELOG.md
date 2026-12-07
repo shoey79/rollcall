@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.117.1 - 2026-12-07
 
 - **System file check: "Integrity violations", but in which files?** (Windows agent 1.0.75.) Some scans reported violations without naming anything, which is about as helpful as a smoke alarm that won't say which room.
   - A long scan can fill Windows' servicing log, which Windows then moves aside and starts again. The agent read only the new one, losing everything before the move; it now reads both.
