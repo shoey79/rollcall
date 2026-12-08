@@ -3319,7 +3319,7 @@ class Monitor:
                     return await certcheck.check(ip, s.port, s.target or h.host, int(self.opts["cert_warn_days"]),
                                                  int(self.opts["cert_crit_days"]), self.svc_timeout,
                                                  weak_tls=bool(self.opts.get("cert_weak_tls", True)), relay=rel,
-                                                 weak_ok=h.weak_tls_ok)
+                                                 weak_ok=h.weak_tls_ok, fresh_after=getattr(h, "check_asked", 0))
                 if s.kind == "sip":
                     ip = await resolve(s.target) if s.target else h.ip
                     if not ip:

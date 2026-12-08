@@ -102,7 +102,7 @@ def test_the_cert_check_goes_amber_for_weak_tls(monkeypatch):
     async def fake_check(*a, **k):
         return True, None, "valid until 01 Jan 2027 (200 days): srv01.contoso.local (self-signed)"
 
-    async def fake_scan(key, opener, sni, timeout=5):
+    async def fake_scan(key, opener, sni, timeout=5, fresh_after=0):
         return {"protocols": ["TLS 1.0", "TLS 1.1"], "weak": [{"kind": "RC4", "suite": "TLS_RSA_WITH_RC4_128_SHA"}]}
     monkeypatch.setattr(certcheck, "_check", fake_check)
     monkeypatch.setattr(T, "cached", fake_scan)
@@ -193,7 +193,7 @@ def test_a_device_can_accept_weak_tls(monkeypatch):
     async def fake_check(*a, **k):
         return True, None, "valid until 01 Jan 2027 (200 days): idrac01.contoso.local (self-signed)"
 
-    async def fake_scan(key, opener, sni, timeout=5):
+    async def fake_scan(key, opener, sni, timeout=5, fresh_after=0):
         return {"protocols": ["TLS 1.0"], "weak": [{"kind": "3DES", "suite": "TLS_RSA_WITH_3DES_EDE_CBC_SHA"}]}
     monkeypatch.setattr(certcheck, "_check", fake_check)
     monkeypatch.setattr(T, "cached", fake_scan)
@@ -206,3 +206,20 @@ def test_a_device_can_accept_weak_tls(monkeypatch):
     # Kept in the device's entry, and only when set
     assert main.validate_entry({"name": "IDRAC01", "host": "192.168.1.30", "checks": ["cert:443"], "weak_tls_ok": True}).get("weak_tls_ok") is True
     assert "weak_tls_ok" not in main.validate_entry({"name": "IDRAC01", "host": "192.168.1.30", "checks": ["cert:443"]})
+
+
+def test_check_now_asks_again(monkeypatch):
+    """1.123: the answer is kept for a day, but Check now asks again (an iDRAC just set to TLS 1.2 only)."""
+    import time
+    T._cache.clear()
+    answers = [{"protocols": ["TLS 1.1"], "weak": []}, {"protocols": [], "weak": []}]
+
+    async def fake_scan(opener, sni, timeout):
+        return answers.pop(0)
+    monkeypatch.setattr(T, "scan", fake_scan)
+    first = asyncio.run(T.cached(("192.168.1.30", 443, ""), None, None))
+    again = asyncio.run(T.cached(("192.168.1.30", 443, ""), None, None))
+    assert first == again == {"protocols": ["TLS 1.1"], "weak": []} and len(answers) == 1      # kept
+    pressed = time.time()
+    assert asyncio.run(T.cached(("192.168.1.30", 443, ""), None, None, fresh_after=pressed)) == {"protocols": [], "weak": []}
+    assert asyncio.run(T.cached(("192.168.1.30", 443, ""), None, None, fresh_after=pressed))["protocols"] == []   # once

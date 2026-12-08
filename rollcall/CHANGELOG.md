@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Check now asks about old TLS again.** The old TLS and weak cipher answer is kept for a day per service, which is polite to the service but not to someone who's just switched an iDRAC to TLS 1.2 only and pressed **Check now** to see it go green. It carried on saying TLS 1.1 until the next day. **Check now** now asks the service again; scheduled checks still ask once a day.
+
 ## 1.122.0 - 2026-12-08
 
 - **Accept weak TLS on one device.** Some kit can't be fixed: an iDRAC 6 will speak TLS 1.0 until the end of time, or at least until the end of its fans. A device's Edit now has **Accept old TLS and weak ciphers here**. Its certificate checks and its agent's **Weak TLS** check still say what it accepts, marked *accepted for this device*, but stay green. Everywhere else still gets flagged. (The agents' Weak TLS check could already be acknowledged per server, and something new turning up alerts again.)

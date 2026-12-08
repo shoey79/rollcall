@@ -117,9 +117,10 @@ async def scan(opener, server_name: str | None = None, timeout: float = 5.0) -> 
     return out
 
 
-async def cached(key, opener, server_name: str | None, timeout: float = 5.0) -> dict:
+async def cached(key, opener, server_name: str | None, timeout: float = 5.0, fresh_after: float = 0) -> dict:
+    """The day's answer for a service; asked again when it's older than fresh_after (Check now pressed: 1.123)."""
     hit = _cache.get(key)
-    if hit and time.time() - hit[0] < KEEP:
+    if hit and time.time() - hit[0] < KEEP and hit[0] >= fresh_after:
         return hit[1]
     res = await scan(opener, server_name, timeout)
     _cache[key] = (time.time(), res)

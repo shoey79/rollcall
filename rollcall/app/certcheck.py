@@ -133,7 +133,7 @@ class Relayed:
 
 
 async def check(ip: str, port: int, server_name: str | None, warn_days: int, crit_days: int, timeout: float = 5.0,
-                weak_tls: bool = False, relay: Relayed | None = None, weak_ok: bool = False) -> tuple:
+                weak_tls: bool = False, relay: Relayed | None = None, weak_ok: bool = False, fresh_after: float = 0) -> tuple:
     """(ok, None, detail[, "warn"]) in the form Rollcall's service checks return. weak_tls: also say (amber) if it still
     accepts SSL 3, TLS 1.0 or 1.1, or RC4, 3DES, DES, NULL, EXPORT or anonymous suites (asked once a day; 1.121)."""
     sni = server_name if server_name and not server_name.replace(".", "").isdigit() and ":" not in server_name else None
@@ -144,7 +144,7 @@ async def check(ip: str, port: int, server_name: str | None, warn_days: int, cri
         return res
     try:
         opener = relay if relay else _opener(ip, port, timeout)
-        weak = tlsscan.summary(await tlsscan.cached((ip, port, "relay" if relay else ""), opener, sni, timeout))
+        weak = tlsscan.summary(await tlsscan.cached((ip, port, "relay" if relay else ""), opener, sni, timeout, fresh_after))
     except Exception:  # noqa: BLE001  (the certificate check stands on its own)
         weak = ""
     if not weak:
