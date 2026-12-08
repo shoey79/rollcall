@@ -438,7 +438,7 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         # Stopped: it says goodbye; the next run starts it again
         subprocess.run(["sc.exe", "stop", "RollcallAgent"], capture_output=True)
         assert _wait(lambda: (next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"].get("live") or {}).get("state") == "stopped", 30), service_log()
-        assert "Stopping: told Rollcall" in service_log()
+        assert _wait(lambda: "Stopping: told Rollcall" in service_log(), 20), service_log()   # written just after the goodbye goes
         run()
         assert svc_state() == "running", (svc_state(), agent.log()[-3000:], service_log()[-2000:])
         assert "The agent service wasn't running: started it" in agent.log(), (agent.log()[-3000:], service_log()[-2000:])
