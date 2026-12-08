@@ -30,6 +30,9 @@ Remove each line once it's released.
 
 - Agents window (Manage → Agents): a Refresh button, so agents' versions and state can be seen changing (e.g. while
   they update themselves) without closing and reopening the window. Asked for 8 Dec.
+- Check now button: after a press it flips straight back to "Check now", then a few seconds later shows "Checking",
+  and sometimes seems to do nothing, so it's unclear whether the press worked. Keep it showing "Checking" from the
+  press until the result is in (or say if it failed). Asked for 8 Dec.
 
 ## Requested features (not started)
 
