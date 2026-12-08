@@ -51,6 +51,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- 1.120 (asked for 8 Dec): Get more from Rollcall checklist; emails redone with every red of the last 24 h in the
-  daily summary; Live graph view; Check now feedback; Agents window Refresh; hardware re-read after restart or memory
-  change (Windows agent 1.0.79, Linux agent 1.0.30). Built on `pending`; waiting for the owner's go-ahead.
+(none)

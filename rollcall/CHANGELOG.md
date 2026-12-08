@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.120.0 - 2026-12-08
 
 - **Get more from Rollcall.** Nobody reads the manual, and the changelog even less (hello). So there's now a checklist of what Rollcall can do that isn't in use here yet: email, phone and voice alerts, the daily summary, agents, the agent service, relays, the passwords-in-files scan, the system file check, HTTPS for agents, Action1, WordPress vulnerabilities and hints from AI.
   - Rows tick themselves as things are set up. A row only appears where it would help, so you won't be offered WordPress without WordPress.
