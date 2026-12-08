@@ -33,6 +33,8 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
+- Graphs: a "Live" view for devices whose agent service sends live CPU and memory (every 30 s), beside the usual
+  ranges, updating as figures arrive. Asked for 8 Dec.
 - Action1: maintenance windows / scheduled restarts and update history. Asked for 7 Dec; blocked on the JSON shape:
   scheduled automations are GET /policies/schedules/{org} (actions, scope, schedule), runs are
   GET /automations/instances/{org}; the spec page needs JavaScript. Needs redacted sample output from a real setup
