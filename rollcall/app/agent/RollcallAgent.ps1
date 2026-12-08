@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.76'
+$AgentVersion = '1.0.77'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -2057,12 +2057,16 @@ function Get-SfcVerdict($Job, $Done) {
     $files = New-Object System.Collections.ArrayList
     foreach ($l in $lines) {
         foreach ($pat in @("do not match actual file \[l:\d+\]'([^']+)'", "Hashes for file member \[l:\d+\]'([^']+)' do not match", "Cannot (?:repair|verify) member file \[l:\d+\]'([^']+)'",
-                           "corrupted file .*\\([^\\;']+?)'?(?:;| from store)", "Cannot verify component files for ([^,]+), manifest is damaged")) {
+                           "corrupted file .*\\([^\\;']+?)'?(?:;| from store)", "Cannot verify component files for ([^,]+), manifest is damaged",
+                           "\[Pnp\] Corrupt file: (.+?)\s*$")) {
             if ($l -match $pat -and -not $files.Contains($Matches[1].Trim())) { $null = $files.Add($Matches[1].Trim()) }
         }
     }
-    # What Windows logged about problems, for when it names no file (1.0.75): its [SR] lines that say something's wrong
-    $sr = @($lines | Where-Object { $_ -match '\[SR\]' -and $_ -match '(?i)cannot|corrupt|damaged|mismatch|not match|fail|missing' } |
+    # Newer Windows (11 24H2, Server 2025) checks drivers too and logs those as "DEPLOY [Pnp] Corrupt file: <path>", not
+    # under [SR] (1.0.77); a repair logs "[Pnp] Repaired file: <path>"
+    $pnpFixed = @($lines | ForEach-Object { if ($_ -match "\[Pnp\] Repaired file: (.+?)\s*$") { $Matches[1] } } | Select-Object -Unique)
+    # What Windows logged about problems, for when it names no file (1.0.75): its [SR] and [Pnp] lines that say something's wrong
+    $sr = @($lines | Where-Object { $_ -match '\[SR\]|\[Pnp\]' -and $_ -match '(?i)cannot|corrupt|damaged|mismatch|not match|fail|missing' } |
         ForEach-Object { ($_ -replace '^.{19},\s*\w+\s+CSI\s+[0-9a-f]+\s*', '').Trim() } | Select-Object -Unique -First 5)
     $complete = [bool]($lines | Where-Object { $_ -match '\[SR\] (?:Verify|Repair) complete' } | Select-Object -First 1)
     $out = Read-TextLoose (Join-Path $DataPath 'sfc-output.txt')
@@ -2071,11 +2075,12 @@ function Get-SfcVerdict($Job, $Done) {
         # sfc /scannow: what it couldn't fix is still a violation; the rest were repaired
         $left = New-Object System.Collections.ArrayList
         foreach ($l in $lines) { if ($l -match "Cannot repair member file \[l:\d+\]'([^']+)'" -and -not $left.Contains($Matches[1])) { $null = $left.Add($Matches[1]) } }
+        foreach ($f in $files) { if ($f -match '^[A-Za-z]:\\' -and $pnpFixed -notcontains $f -and -not $left.Contains($f)) { $null = $left.Add($f) } }   # a driver not repaired
         if ($left.Count -or $out -match 'unable to fix some') {
             $v.state = 'violations'; $v.detail = "the repair couldn't fix them all"
             if ($left.Count) { $v.files = @($left | Select-Object -First 30); $v.count = $left.Count }
         }
-        elseif ($out -match 'successfully repaired' -or ($complete -and $files.Count)) { $v.state = 'repaired' }
+        elseif ($out -match 'successfully repaired' -or ($complete -and $files.Count) -or $pnpFixed.Count) { $v.state = 'repaired'; if ($pnpFixed.Count -and -not $files.Count) { $v.files = @($pnpFixed | Select-Object -First 30); $v.count = $pnpFixed.Count } }
         elseif ($out -match 'did not find any integrity violations' -or $complete) { $v.state = 'ok'; $v.files = @(); $v.count = 0 }
     }
     if ($Job.trigger -eq 'repair' -and $v.state -ne 'failed') { }  # decided above

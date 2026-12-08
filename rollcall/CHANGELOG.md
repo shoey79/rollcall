@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **System file check: the files newer Windows names, and Repair when it names none (Windows agent 1.0.77).** Some devices kept reporting integrity violations while insisting there was nothing to see, and offered no Repair either. Two separate problems:
+  - Windows 11 24H2 and Server 2025 check drivers as well, and log a bad one as `DEPLOY [Pnp] Corrupt file: <path>`, not under the `[SR]` lines Rollcall was reading. Those files are now named (with their full path), and a repair's `Repaired file` lines count as repaired.
+  - When Windows still names no file, the **Repair** button now shows. It was hidden because there were no files to count, which isn't the same as nothing to fix.
+
 ## 1.119.0 - 2026-12-07
 
 - **The agent service and relays, on Linux too (Linux agent 1.0.29).** Windows had been getting all the attention lately, and Linux had noticed. A Linux agent can now run the agent service as well, with everything the Windows one does:

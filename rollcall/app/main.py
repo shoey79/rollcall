@@ -8591,7 +8591,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 return web.json_response({"error": "a check or repair is already running"}, status=409)
             left = [f for f in sf.get("files") or [] if not agentlib.sfc_ignored(f, monitor.opts.get("agent_sfc_ignore"),
                                                                                  ((monitor.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("ignore"))]
-            only_ign = sf.get("state") == "violations" and (sf.get("count") or 0) <= len(sf.get("files") or []) and not left
+            only_ign = (sf.get("state") == "violations" and bool(sf.get("files")) and (sf.get("count") or 0) <= len(sf.get("files") or [])
+                        and not left)   # with no file named, Windows still found something: Repair stays on offer
             if (sf.get("state") != "violations" or only_ign) and dm not in ("repairable", "not_repairable", "no_source"):
                 return web.json_response({"error": "the last check found nothing to repair"}, status=400)
         user = await access.who(req)

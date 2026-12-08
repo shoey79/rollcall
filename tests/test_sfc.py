@@ -383,3 +383,35 @@ def test_ignore_over_the_web(ui):
             assert "sfc" not in m.agent_settings["hosts"]["k-rds01"]
             assert (await c.post(url, json={"repair": True}, headers=AS["editor"])).status == 200
     asyncio.run(go())
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_newer_windows_driver_lines_name_the_file(tmp_path):
+    """Windows 11 24H2 / Server 2025 log a corrupt driver as "DEPLOY [Pnp] Corrupt file: <path>", not under [SR]
+    (owner's report, 8 Dec: violations with no file named). The file is named; a repair's "Repaired file" counts."""
+    started = "2026-12-08T08:00:00Z"
+    job = json.dumps({"state": "running", "trigger": "schedule", "started": started})
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "sfc-result.json").write_text(json.dumps({"started": started, "finished": started, "sfc_exit": 0}))
+    (tmp_path / "data" / "sfc-output.txt").write_bytes("Windows Resource Protection found integrity violations.\r\n".encode("utf-16-le"))
+    body = r"""
+$t = (Get-Date).AddMinutes(1).ToString('yyyy-MM-dd HH:mm:ss')
+@("$t, Info CSI 00000002 [SR] Verifying 100 components",
+  "$t, Info DEPLOY [Pnp] Corrupt file: C:\WINDOWS\System32\drivers\bthmodem.sys",
+  "$t, Info CSI 00000005 [SR] Verify complete") | Set-Content (Join-Path $env:SystemRoot 'Logs\CBS\CBS.log')
+$job = '__JOB__' | ConvertFrom-Json
+Get-SfcVerdict $job (Get-Content (Join-Path $DataPath 'sfc-result.json') -Raw | ConvertFrom-Json) | ConvertTo-Json -Compress -Depth 5
+""".replace("__JOB__", job)
+    r = json.loads(run_ps(tmp_path, body))
+    assert r["state"] == "violations" and r["files"] == [r"C:\WINDOWS\System32\drivers\bthmodem.sys"] and r["count"] == 1, r
+    # The repair: corrupt, then repaired
+    job = json.dumps({"state": "running", "trigger": "repair", "started": started})
+    (tmp_path / "data" / "sfc-output.txt").write_bytes("Windows Resource Protection found corrupt files and successfully repaired them.\r\n".encode("utf-16-le"))
+    r = json.loads(run_ps(tmp_path, body.replace(job.replace('"repair"', '"schedule"'), job).replace(
+        '"$t, Info CSI 00000005', '"$t, Info DEPLOY [Pnp] Repaired file: C:\\WINDOWS\\System32\\drivers\\bthmodem.sys",\n  "$t, Info CSI 00000005')))
+    assert r["state"] == "repaired" and r["files"] == [r"C:\WINDOWS\System32\drivers\bthmodem.sys"], r
+
+
+def test_violations_with_no_file_named_can_still_be_repaired():
+    html = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
+    assert '(sf.state === "violations" && (left > 0 || !files.length))' in html

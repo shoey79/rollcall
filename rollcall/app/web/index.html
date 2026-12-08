@@ -6028,7 +6028,7 @@ function sfcSection(sf, cf, chk, ver) {
         : by === "device" ? ` <span class="ignored" title="Ignored on this device">Ignored</span>${ed ? ` <button type="button" class="mini" data-sfcunign="${esc(f)}" title="Count this file on this device again">Count again</button>` : ""}`
         : !rep && ed ? ` <button type="button" class="mini" data-sfcign="${esc(f)}" title="Stop counting this file on this device; it stays listed">Ignore</button>` : ""}</li>`; }).join("")}</ul>`
       + (nIgn ? `<p class="hint" style="margin-top:2px">Ignored files are still listed but don't turn the device amber or need Repair. Every device's list is in Settings (<b>System files that don't count</b>).</p>` : "");
-    const broken = (sf.state === "violations" && left > 0) || (dm && /repairable|no_source/.test(dm.state));
+    const broken = (sf.state === "violations" && (left > 0 || !files.length)) || (dm && /repairable|no_source/.test(dm.state));   // no file named: still offered
     if (broken && sf.state !== "running" && !fixPending && data && data.can_edit && canFix)
       inner += `<div class="sfcfix"><button type="button" class="mini primary" data-sfcfix>🛠 Repair</button>
         <span class="muted">Runs <code>DISM /RestoreHealth</code>, then <code>sfc /scannow</code>, in the background. It doesn't restart the device.</span></div>`;
