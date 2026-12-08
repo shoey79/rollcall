@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.77'
+$AgentVersion = '1.0.78'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -2036,6 +2036,20 @@ function Read-CbsSince([DateTime]$Since) {
     $dir = Join-Path $env:SystemRoot 'Logs\CBS'
     $paths = @(Get-ChildItem -Path $dir -Filter 'CbsPersist_*.log' -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -ge $Since.ToLocalTime().AddMinutes(-1) } | Sort-Object LastWriteTime | ForEach-Object { $_.FullName })
+    # Windows then compresses CbsPersist_<time>.log into a .cab of the same name, sometimes within minutes (1.0.78):
+    # those are unpacked into a folder of the agent's own, read, and the copy deleted
+    $tmp = Join-Path $DataPath 'cbs-unpacked'
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    $cabs = @(Get-ChildItem -Path $dir -Filter 'CbsPersist_*.cab' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $Since.ToLocalTime().AddMinutes(-1) -and $_.Length -lt 200MB } | Sort-Object LastWriteTime | Select-Object -Last 5)
+    foreach ($cab in $cabs) {
+        if (Test-Path (Join-Path $dir ($cab.BaseName + '.log'))) { continue }   # still there unpacked: read already
+        $null = New-Item -ItemType Directory -Path $tmp -Force
+        try { $null = & expand.exe $cab.FullName "-F:*" $tmp 2>&1 } catch { }
+        $got = Join-Path $tmp ($cab.BaseName + '.log')
+        if (Test-Path $got) { $paths += $got }
+    }
+    $paths = @($paths | Sort-Object { (Get-Item $_).LastWriteTime })
     $paths += Join-Path $dir 'CBS.log'
     $from = $Since.ToLocalTime().AddMinutes(-1).ToString('yyyy-MM-dd HH:mm:ss')
     $out = New-Object System.Collections.ArrayList
@@ -2049,6 +2063,7 @@ function Read-CbsSince([DateTime]$Since) {
         } finally { $fs.Dispose() }
         foreach ($l in $text -split "`r?`n") { if ($l.Length -gt 19 -and $l.Substring(0, 19) -ge $from) { [void]$out.Add($l) } }
     }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     return @($out)
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **System file check: the details Windows had already packed away (Windows agent 1.0.78).** The 1.0.77 fix found the files newer Windows names. Then it turned out the devices asking were on Windows 10, which is like being told your parcel's arrived at a house you don't live in. A full scan writes so much that Windows moves CBS.log aside as `CbsPersist_<time>.log`, then compresses that into a `.cab`, sometimes before the agent gets to read it. The agent already read the moved-aside log. Now it also unpacks recent `.cab` files into its own folder (with Windows' own `expand.exe`), reads them, and deletes the copy, so the files Windows found should be named again.
+
 ## 1.119.1 - 2026-12-08
 
 - **System file check: the files newer Windows names, and Repair when it names none (Windows agent 1.0.77).** Some devices kept reporting integrity violations while insisting there was nothing to see, and offered no Repair either. Two separate problems:

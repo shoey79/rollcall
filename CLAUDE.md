@@ -44,4 +44,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- System file check reads compressed CbsPersist_*.cab files (Windows agent 1.0.78), asked for 8 Dec (Windows 10 devices, violations with no file named): built on `pending`; waiting for the owner's go-ahead.

@@ -415,3 +415,30 @@ Get-SfcVerdict $job (Get-Content (Join-Path $DataPath 'sfc-result.json') -Raw | 
 def test_violations_with_no_file_named_can_still_be_repaired():
     html = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
     assert '(sf.state === "violations" && (left > 0 || !files.length))' in html
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_details_in_a_compressed_cbspersist_cab_are_read(tmp_path):
+    """A long scan fills CBS.log; Windows renames it CbsPersist_<time>.log and then compresses that into a .cab,
+    sometimes before the agent reads it (owner's report, 8 Dec: Windows 10 machines, violations with no file named).
+    The .cab is unpacked with expand.exe (stood in here), read, and the copy deleted."""
+    started = "2026-12-08T08:00:00Z"
+    job = json.dumps({"state": "running", "trigger": "schedule", "started": started})
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "sfc-result.json").write_text(json.dumps({"started": started, "finished": started, "sfc_exit": 0}))
+    (tmp_path / "data" / "sfc-output.txt").write_bytes("Windows Resource Protection found integrity violations.\r\n".encode("utf-16-le"))
+    body = r"""
+function expand.exe { $leaf = [IO.Path]::GetFileNameWithoutExtension($args[0]); Copy-Item ($args[0] -replace '\.cab$', '.src') (Join-Path $args[2] "$leaf.log") }
+$t = (Get-Date).AddMinutes(1).ToString('yyyy-MM-dd HH:mm:ss')
+$dir = Join-Path $env:SystemRoot 'Logs\CBS'
+@("$t, Info CSI 00000002 [SR] Verifying 100 components",
+  "$t, Info CSI 00000003 Hashes for file member [l:12]'srmclient.dll' do not match.") | Set-Content (Join-Path $dir 'CbsPersist_20261208081500.src')
+Set-Content (Join-Path $dir 'CbsPersist_20261208081500.cab') 'packed'
+@("$t, Info CSI 00000009 [SR] Verify complete") | Set-Content (Join-Path $dir 'CBS.log')
+$job = '__JOB__' | ConvertFrom-Json
+$v = Get-SfcVerdict $job (Get-Content (Join-Path $DataPath 'sfc-result.json') -Raw | ConvertFrom-Json)
+@{ v = $v; left = (Test-Path (Join-Path $DataPath 'cbs-unpacked')) } | ConvertTo-Json -Compress -Depth 5
+""".replace("__JOB__", job)
+    r = json.loads(run_ps(tmp_path, body))
+    assert r["v"]["state"] == "violations" and r["v"]["files"] == ["srmclient.dll"], r
+    assert r["left"] is False   # the unpacked copy is gone
