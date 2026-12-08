@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.119.1 - 2026-12-08
 
 - **System file check: the files newer Windows names, and Repair when it names none (Windows agent 1.0.77).** Some devices kept reporting integrity violations while insisting there was nothing to see, and offered no Repair either. Two separate problems:
   - Windows 11 24H2 and Server 2025 check drivers as well, and log a bad one as `DEPLOY [Pnp] Corrupt file: <path>`, not under the `[SR]` lines Rollcall was reading. Those files are now named (with their full path), and a repair's `Repaired file` lines count as repaired.
