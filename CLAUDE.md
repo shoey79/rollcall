@@ -39,6 +39,10 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
+- Emails: a better layout for alert emails (today a bare table: time, device: check, one line of text; see the
+  8 Dec screenshot) and the daily summary. The daily summary should also list every red issue from the last 24 h,
+  including ones that have since cleared (today it lists only what's amber or red at send time, plus warnings and
+  events not already emailed). Asked for 8 Dec.
 - Graphs: a "Live" view for devices whose agent service sends live CPU and memory (every 30 s), beside the usual
   ranges, updating as figures arrive. Asked for 8 Dec.
 - Action1: maintenance windows / scheduled restarts and update history. Asked for 7 Dec; blocked on the JSON shape:
