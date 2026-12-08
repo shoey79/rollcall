@@ -30,19 +30,7 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- Weak ciphers and old TLS (8 Dec): nothing checks this yet (certcheck.py only reads certificates, and connects with
-  any cipher). Two parts: (1) from Rollcall, for each HTTPS/TLS port it already checks, which protocol versions
-  (SSL 3, TLS 1.0/1.1) and weak cipher suites (RC4, 3DES, NULL, EXPORT, anonymous, CBC-only with SHA1) the server
-  accepts; (2) from the agents, what's enabled: Windows (Get-TlsCipherSuite, SCHANNEL protocol keys in the registry),
-  Linux (sshd ciphers/MACs/KEX from `sshd -T`, OpenSSL's minimum protocol). Amber for weak, with what to turn off.
-- Action1: maintenance windows / scheduled restarts and update history. Asked for 7 Dec; blocked on the JSON shape:
-  scheduled automations are GET /policies/schedules/{org} (actions, scope, schedule), runs are
-  GET /automations/instances/{org}; the spec page needs JavaScript. Needs redacted sample output from a real setup
-  (e.g. PSAction1's Get-Action1 Automations, and one automation instance) before building.
-- Relay gaps (8 Dec, not asked for yet): the relay is for devices WITHOUT an agent (owner confirmed 8 Dec; agents
-  reporting through a relay is NOT wanted). Relayed today: ping, TCP, web status, SNMP, syslog. Still run from Home
-  Assistant even on a relayed device: certificate expiry, SIP, iDRAC/iLO (Redfish), VMware, OPNsense, Plex/Jellyfin,
-  Fire TV, Starlink. Offered: certificates and iDRAC/iLO through the relay (one HTTPS-fetch probe would cover both).
+(none)
 
 ## Built, waiting for release
 
@@ -51,4 +39,6 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- 1.121 (asked for 8 Dec): Action1 automations (schedules, runs, restart hold; time format fix), old TLS and weak
+  ciphers (certificate checks via tlsscan.py, and agents: Windows 1.0.80, Linux 1.0.31), certificates and iLO through
+  a relay (agent service 1.5.0), WebSocket message limit 8 MB. Built on `pending`; waiting for the owner's go-ahead.

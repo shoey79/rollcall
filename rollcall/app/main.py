@@ -252,6 +252,8 @@ DEFAULTS = {
     "editors": [],
     "cert_warn_days": 30,
     "cert_crit_days": 7,
+    "cert_weak_tls": True,
+    "agent_weak_tls": "warn",
     "ups_runtime_warn_minutes": 15,
     "ups_runtime_crit_minutes": 5,
     "ups_load_warn": 80,
@@ -3162,6 +3164,9 @@ class Monitor:
                 # Stopped answering while it's being backed up (its snapshot freezes it for a moment): amber,
                 # re-checking, for up to BACKUP_HOLD; still not answering after that, it's down as usual.
                 why = self.backup_label(h, h.fail_since or now, now)
+                if not why:   # or during an Action1 automation that may restart it (1.121)
+                    a1 = self.a1_restart_label(h, h.fail_since or now)
+                    why = f"Action1: {a1}" if a1 else None
                 h.backup_note = why or ""
                 if why and new == RED and now - (h.fail_since or now) < BACKUP_HOLD:
                     new = AMBER
@@ -3297,12 +3302,17 @@ class Monitor:
                 return ok, None, txt
             async with self.sem:
                 if s.kind == "cert":
-                    ip = await resolve(s.target) if s.target else h.ip
+                    ip = await resolve(s.target) if s.target else (h.ip or (h.host if h.relay else None))
                     if not ip:
                         return False, None, f"can't resolve {s.target}"
                     s.resolved = ip if s.target else None
+                    rel = None
+                    if h.relay and not s.target:   # from its relay, on its own network (1.121)
+                        tls, tcp = self.relayed_tls(h)
+                        rel = certcheck.Relayed(tls, tcp, s.port)
                     return await certcheck.check(ip, s.port, s.target or h.host, int(self.opts["cert_warn_days"]),
-                                                 int(self.opts["cert_crit_days"]), self.svc_timeout)
+                                                 int(self.opts["cert_crit_days"]), self.svc_timeout,
+                                                 weak_tls=bool(self.opts.get("cert_weak_tls", True)), relay=rel)
                 if s.kind == "sip":
                     ip = await resolve(s.target) if s.target else h.ip
                     if not ip:
@@ -3577,7 +3587,13 @@ class Monitor:
         h.ilo_polled = now
         try:
             try:
-                d = await ilolib.poll(h.ip or h.host, h.ilo_user, h.ilo_pass, legacy_tls_context(), timeout=60)
+                rel = None
+                if h.relay:   # from its relay, on its own network (1.121)
+                    tls, _tcp = self.relayed_tls(h)
+                    ilo_port = int(os.environ.get("PM_ILO_PORT", "443"))
+                    rel = lambda req, t: tls(ilo_port, None, t, req)  # noqa: E731
+                d = await ilolib.poll(h.ip or h.host, h.ilo_user, h.ilo_pass, legacy_tls_context(), timeout=60,
+                                      port=int(os.environ.get("PM_ILO_PORT", "443")), relay=rel)
             except ilolib.IloError:
                 raise
             except Exception as err:  # noqa: BLE001 - anything unexpected is a failed reading, not a stale "OK"
@@ -4756,7 +4772,41 @@ class Monitor:
         mine = [x for x in self.hosts.values() if x.relay == h.key]
         return {"on": bool(mine), "syslog": any(s.kind == "syslog" for x in mine for s in x.services),
                 # UDP it may send for Rollcall: SNMP only, to its port (agent service 1.4.0)
-                "udp_ports": [int(os.environ.get("PM_SNMP_PORT", "161"))] if any(s.kind == "snmp" for x in mine for s in x.services) else []}
+                "udp_ports": [int(os.environ.get("PM_SNMP_PORT", "161"))] if any(s.kind == "snmp" for x in mine for s in x.services) else [],
+                # TCP it may open for Rollcall (1.121): its devices' certificate ports, and an iLO's HTTPS
+                "tcp_ports": self._relay_tcp_ports(mine)}
+
+    def _relay_tcp_ports(self, mine: list) -> list[int]:
+        ports = {int(s.port) for x in mine for s in x.services if s.kind == "cert" and s.port}
+        if any(s.kind == "ilo" for x in mine for s in x.services):
+            ports.add(int(os.environ.get("PM_ILO_PORT", "443")))
+        return sorted(ports)[:16]
+
+    def relayed_tls(self, h: Host):
+        """TLS and raw TCP from h's relay (1.121), for certificate checks, the weak TLS scan and an iLO."""
+        host = h.ip or h.host
+
+        async def tls(port: int, sni: str | None, timeout: float, data: bytes = b""):
+            r = await self.relay_probe(h, {"kind": "tlsx", "host": host, "port": port, "sni": sni or "",
+                                           "data": base64.b64encode(data).decode()}, max(timeout, 30 if data else timeout))
+            if r is None:
+                return None
+            if not r["ok"]:
+                return r.get("detail") or "no answer"
+            try:
+                return base64.b64decode(r["data"] if data else r.get("cert") or "", validate=True) or (r.get("detail") or "no certificate")
+            except ValueError:
+                return "not understood"
+
+        async def tcp(port: int, data: bytes, timeout: float):
+            r = await self.relay_probe(h, {"kind": "tcpx", "host": host, "port": port, "data": base64.b64encode(data).decode()}, timeout)
+            if r is None or not r["ok"]:
+                return None
+            try:
+                return base64.b64decode(r.get("data") or "", validate=True)
+            except ValueError:
+                return None
+        return tls, tcp
 
     def _watch_display(self, agent: dict) -> list[str]:
         """A device's watched services by the name Windows logs their changes under (display name, where known);
@@ -5299,6 +5349,17 @@ class Monitor:
                     out["vms"][bwlib.vm_key(v.get("name"))] = {"windows": w, "usual": bwlib.usual(w, now)}
         return out
 
+    def a1_automations(self, h: Host) -> list:
+        """The Action1 automations that cover a device, with their last runs (1.121)."""
+        e = self.a1_matches().get(h.key)
+        d = self.a1.get("data") or {}
+        return a1lib.for_endpoint(e, d.get("schedules") or [], d.get("runs") or [], time.time()) if e else []
+
+    def a1_restart_label(self, h: Host, t: float) -> str | None:
+        e = self.a1_matches().get(h.key)
+        d = self.a1.get("data") or {}
+        return a1lib.restart_label(e, d.get("schedules") or [], d.get("runs") or [], t) if e else None
+
     def action1_check(self, h: Host) -> dict | None:
         """The "Updates (Action1)" agent check, for a device Action1 manages."""
         e = self.a1_matches().get(h.key)
@@ -5317,7 +5378,13 @@ class Monitor:
         unknown = sorted((e["name"] for e in eps if id(e) not in matched), key=str.lower)
         return {"on": self.a1_on(), "read": d.get("read") if self.a1_on() else None, "tried": self.a1.get("tried"),
                 "error": self.a1.get("error") or "", "endpoints": len(eps), "matched": len(m),
-                "critical": sum(1 for e in m.values() if e["critical"]), "not_in_action1": missing, "not_in_rollcall": unknown}
+                "critical": sum(1 for e in m.values() if e["critical"]), "not_in_action1": missing, "not_in_rollcall": unknown,
+                # Automations (1.121): how many, and the runs of the last week that didn't succeed
+                "automations": len(d.get("schedules") or []) if self.a1_on() else 0, "auto_error": d.get("auto_error") or "",
+                "failed_runs": [{"name": (next((x["name"] for x in d.get("schedules") or [] if x["id"] == r["schedule"]), r["name"] or r["schedule"])),
+                                 "start": r.get("start"), "status": r.get("status")}
+                                for r in (d.get("runs") or []) if self.a1_on() and a1lib.run_state(r) == "bad"
+                                and (r.get("start") or 0) > time.time() - 7 * 86400][:20]}
 
     async def a1_read(self) -> bool:
         """Read Action1 now; True if what it says changed."""
@@ -6607,6 +6674,8 @@ class Monitor:
                 acks[check]["ids"] = list((self.wordpress_check(h) or {}).get("ids") or [])
             elif check == "action1":  # another critical update alerts again
                 acks[check]["ids"] = list((self.action1_check(h) or {}).get("ids") or [])
+            elif check == "tls":  # something else weak turned on alerts again
+                acks[check]["ids"] = list((agentlib.tls_check(((h.agent_report or {}).get("checks") or {}).get("tls"), str(self.opts.get("agent_weak_tls", "warn"))) or {}).get("ids") or [])
             elif check == "mecm":  # another failed or overdue update alerts again
                 acks[check]["ids"] = list((agentlib.mecm_check(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) or {}).get("ids") or [])
         self._save_agent_settings()
@@ -7564,6 +7633,7 @@ class Monitor:
                 "hardware": self.hardware(h.agent_id).get("hw"),
                 "mgmt": self.mgmt_view(h),
                 "action1": self.a1_matches().get(h.key),
+                "action1_auto": self.a1_automations(h),
                 "backup": self.backup_view(h),
                 # Every service it has, and which are watched: for everyone (Settings), here, or picked automatically
                 "service_list": {"list": (self.service_list(h.agent_id).get("list") or []),
@@ -10730,7 +10800,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if state != "approved":
             return web.json_response({"error": "unknown agent"}, status=401)
         if req.method == "POST":
-            if (req.content_length or 0) > agentlive.MAX_MSG:
+            if (req.content_length or 0) > agentlive.POST_MAX:
                 return web.json_response({"error": "too big"}, status=413)
             body = await read_json(req)
             return web.json_response(monitor.live_post(agent, body))

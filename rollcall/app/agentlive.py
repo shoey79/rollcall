@@ -30,7 +30,9 @@ LOST_AMBER = 90           # gone without a word, and no report since: amber afte
 LOST_DOWN = 6 * 60        # ...and down after this: longer than the agent's 5-minute runs, so a service that has only
                           # crashed (the computer's fine) is noticed by the next report, which also restarts it
 RUN_GAP = 60              # Check now asks the service to run the checks at most this often
-MAX_MSG = 16 * 1024       # the biggest message a service sends is a few hundred bytes
+POST_MAX = 16 * 1024        # a post (the fallback) only ever carries a status or a goodbye
+MAX_MSG = 8 * 1024 * 1024   # a relay's answer can carry an iLO's health or a certificate (1.121; was 16 KB, which a busy
+                            # relay's syslog batch could pass)
 
 BYE_REASONS = {"shutdown", "sleep", "stopped"}
 DEFENDER_LOG = "Microsoft-Windows-Windows Defender/Operational"
@@ -186,8 +188,11 @@ def clean_probe(msg: dict) -> dict:
         ip = ""
     data = msg.get("data")
     out = {"ok": msg.get("ok") is True, "ms": ms, "detail": str(msg.get("detail") or "")[:200], "ip": ip}
-    if isinstance(data, str) and len(data) <= 90000:   # a UDP reply (SNMP), base64
+    if isinstance(data, str) and len(data) <= 6 * 1024 * 1024:   # what came back (SNMP's UDP, a TLS hello, an iLO), base64
         out["data"] = data
+    cert = msg.get("cert")
+    if isinstance(cert, str) and len(cert) <= 64 * 1024:          # the certificate a TLS service presented, base64 DER
+        out["cert"] = cert
     return out
 
 

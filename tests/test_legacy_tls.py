@@ -180,7 +180,7 @@ def test_ilo_check_uses_the_legacy_context(monkeypatch):
     m, h, calls = _monitor(monkeypatch, [ILO3])
     seen = []
 
-    async def fake_poll(host, user, pw, tls, timeout=60):
+    async def fake_poll(host, user, pw, tls, timeout=60, **kw):
         seen.append(tls)
         return ilo.parse(ILO3)
 

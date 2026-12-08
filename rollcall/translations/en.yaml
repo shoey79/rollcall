@@ -146,6 +146,9 @@ configuration:
   cert_crit_days:
     name: Certificate alert (days before expiry)
     description: Certificate checks go red, with a notification, this many days before expiry or once expired.
+  cert_weak_tls:
+    name: Flag old TLS and weak ciphers
+    description: Certificate checks also go amber when the service still accepts SSL 3, TLS 1.0 or 1.1, or RC4, 3DES, DES, NULL, EXPORT or anonymous cipher suites, and say which, so you know what to turn off. Asked once a day per service, with a few short connections that never complete a handshake.
   ups_runtime_warn_minutes:
     name: UPS runtime warning (minutes)
     description: A UPS goes amber when its battery would last less than this. 0 turns it off. Each UPS can have its own limits in its details.
@@ -239,6 +242,9 @@ configuration:
   vuln_software_extra:
     name: "More programs to check for vulnerabilities"
     description: "Programs not on Rollcall's own list, one per line as: program name = vendor:product, where vendor:product is the product's name in the National Vulnerability Database (its CPE), e.g. \"Openfire = igniterealtime:openfire\". The program name is matched as whole words at the start of the name Windows shows."
+  agent_weak_tls:
+    name: Old TLS and weak ciphers (agents)
+    description: "What Windows and Linux agents do about old protocols and weak algorithms the computer still allows: SSL 3, TLS 1.0 and 1.1, RC4, 3DES, DES, NULL, EXPORT and anonymous cipher suites (Windows), and weak SSH ciphers, MACs and key exchanges, or OpenSSL set to allow TLS below 1.2 (Linux). warn: a Weak TLS check that goes amber, saying what to turn off; show: the same check, never amber; off: not checked. Windows Server 2019 and older still have TLS 1.0 and 1.1 on by default, so expect those to show."
   agent_secret_scan:
     name: Scan for passwords left in files
     description: Which devices' agents look for passwords saved in plain text (scripts, notes, setup files). Only where each one is reaches Rollcall, never the password. Each device can be turned on or off in its details.

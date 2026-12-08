@@ -74,6 +74,8 @@ options:
   editors: []
   cert_warn_days: 30
   cert_crit_days: 7
+  cert_weak_tls: true
+  agent_weak_tls: warn
   ups_runtime_warn_minutes: 15
   ups_runtime_crit_minutes: 5
   ups_load_warn: 80
@@ -205,6 +207,8 @@ schema:
     - str
   cert_warn_days: int(1,365)
   cert_crit_days: int(0,365)
+  cert_weak_tls: bool?
+  agent_weak_tls: list(warn|show|off)?
   ups_runtime_warn_minutes: int(0,600)
   ups_runtime_crit_minutes: int(0,600)
   ups_load_warn: int(1,100)

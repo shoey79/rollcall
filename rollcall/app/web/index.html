@@ -1779,6 +1779,7 @@ function alerts() {
             + (h.agent && h.agent.live && h.agent.live.state === "lost" ? `; its agent service lost its connection ${ago(h.agent.live.since, data.now)}, without a word` : "")
           : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its ${h.mgmt.kind || "iDRAC"}, ${h.mgmt.name}, says it's powered off`
             : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its ${h.mgmt.kind || "iDRAC"} says it's powered on (hung, or off the network)` : ""}`)
+          : h.backup_note && h.backup_note.startsWith("Action1: ") ? `Didn't reply during Action1's "${h.backup_note.slice(9)}", which may restart it; re-checking, and only alerting if it isn't back soon after`
           : h.backup_note ? `Didn't reply while it's being backed up (${h.backup_note}); re-checking, and only alerting if it isn't back soon after` : "Didn't reply to the last check; re-checking",
         since: h.last_change});
       if (h.status === "red") continue;  // its checks are down with it
@@ -2887,6 +2888,8 @@ function a1Html() {
               : !j.error ? `<div class="hint" style="margin:0">Not read yet: it reads within a minute of saving, then every half hour.</div>` : "")
     + list(j.not_in_action1 || [], "Windows device(s) with Rollcall's agent that Action1 doesn't know (not being patched by it?)")
     + list(j.not_in_rollcall || [], "Action1 endpoint(s) that aren't in Rollcall")
+    + (j.read && !j.auto_error ? `<div class="hint" style="margin:4px 0 0">${j.automations} scheduled automation${j.automations === 1 ? "" : "s"}${(j.failed_runs || []).length ? `; <b class="old">${j.failed_runs.length} run${j.failed_runs.length === 1 ? "" : "s"} in the last week didn't succeed</b>: ${j.failed_runs.slice(0, 5).map(r => `${esc(r.name)} (${esc(t(r.start))}, ${esc(r.status || "?")})`).join("; ")}` : ", and every run in the last week succeeded"}. Each device's details show the automations that cover it.</div>` : "")
+    + (j.auto_error ? `<div class="hint" style="margin:4px 0 0">Couldn't read the automations (${esc(j.auto_error)}): the API key may need permission to view automations.</div>` : "")
     + `<div style="margin-top:6px"><button type="button" class="mini" id="stA1Check">Check now</button> <small class="muted">Uses the saved settings.</small></div>`;
 }
 async function a1Load(post) {
@@ -3627,6 +3630,17 @@ function renderDetails(d) {
       <div><span>Critical updates</span>${A.critical ? `<b class="old">${A.critical} waiting</b>` : "none"}</div>
       <div><span>Other updates</span>${A.other || "none"}${A.reboot ? `<br><b>Restart needed</b>` : ""}</div></div>
       <p class="hint">From Action1's API (read only). Acknowledging the check covers the critical updates waiting now; another one alerts again.</p>`);
+  }
+  // Action1's automations that cover this device, and how their last runs went (1.121)
+  if ((d.action1_auto || []).length) {
+    const dm = t => t ? new Date(t * 1000).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "—";
+    const runCell = r => r.state === "running" ? `<b>Running</b>${r.percent ? ` (${r.percent}%)` : ""}` : r.state === "ok" ? `<span class="okc">${esc(r.status || "Success")}</span>` : `<b class="old">${esc(r.status || "Didn't finish")}</b>`;
+    html += sect("Action1 automations", `<table class="tbl"><tr><th>Automation</th><th>When</th><th>Next</th><th>Last runs</th></tr>${d.action1_auto.map(a => `<tr>
+      <td>${esc(a.name)}${a.on ? "" : ` <small class="muted">(off)</small>`}${a.restarts ? ` <small class="pill amber" title="It can restart the computers it runs on">may restart</small>` : ""}<br><small class="muted">${a.actions.map(esc).join(" · ")}</small></td>
+      <td>${esc(a.when)}${a.tz && a.tz !== "UTC" ? ` <small class="muted">${esc(a.tz)}</small>` : a.tz === "UTC" ? ` <small class="muted">UTC</small>` : ""}</td>
+      <td>${a.on && a.next ? esc(dm(a.next)) : `<span class="muted">—</span>`}</td>
+      <td>${a.runs.length ? a.runs.slice(0, 3).map(r => `${runCell(r)} <small class="muted">${esc(dm(r.start))}</small>`).join("<br>") : `<span class="muted">none recently</span>`}</td></tr>`).join("")}</table>
+      <p class="hint">Read from Action1 every half hour. A run's result is for the whole run, across every device it covers. If this device stops answering during an automation that may restart it (from its start until two hours after), Rollcall holds it amber as "restarting for Action1" and only alerts if it isn't back soon after.</p>`);
   }
   // When Veeam backs it up (the Veeam server's agent): things that hiccup during its snapshot are expected then
   if (d.backup) {

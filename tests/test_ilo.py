@@ -227,7 +227,7 @@ def _monitor(monkeypatch, answers):
         setattr(m, name, types.MethodType(getattr(M, name), m))
     calls = []
 
-    async def fake_poll(host, user, pw, tls, timeout=60):
+    async def fake_poll(host, user, pw, tls, timeout=60, **kw):
         calls.append(host)
         a = answers.pop(0)
         if isinstance(a, Exception):
@@ -313,3 +313,22 @@ def test_connection_reset_is_an_ilo_error():
         pass
     else:
         raise AssertionError("expected IloError")
+
+
+def test_poll_through_a_relay():
+    """1.121: an iLO on another network, read through a relay there: the same request, its raw answer back."""
+    sent = []
+
+    async def relay(req, timeout):
+        sent.append(req)
+        return b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + ILO4.encode()
+    d = asyncio.run(ilo.poll("10.0.1.40", "admin", "pw", None, timeout=5, relay=relay))
+    assert d["model"] and sent[0].startswith(b"POST /ribcl HTTP/1.1\r\nHost: 10.0.1.40\r\n") and b'USER_LOGIN="admin"' in sent[0]
+
+    async def down(req, timeout):
+        return None
+    try:
+        asyncio.run(ilo.poll("10.0.1.40", "admin", "pw", None, timeout=5, relay=down))
+        raise AssertionError("should have failed")
+    except ilo.IloError as err:
+        assert "relay isn't connected" in str(err)

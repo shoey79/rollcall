@@ -6,6 +6,8 @@ import asyncio
 import datetime as dt
 import ssl
 
+import tlsscan
+
 STARTTLS_PORTS = {25: "smtp", 587: "smtp", 110: "pop3", 143: "imap", 21: "ftp"}
 
 
@@ -103,10 +105,67 @@ def describe(der: bytes) -> dict:
             "self_signed": c.subject == c.issuer, "names": sans[:20]}
 
 
-async def check(ip: str, port: int, server_name: str | None, warn_days: int, crit_days: int, timeout: float = 5.0) -> tuple:
-    """(ok, None, detail[, "warn"]) in the form Rollcall's service checks return."""
+def _opener(ip: str, port: int, timeout: float):
+    """A fresh connection at the point TLS starts (after STARTTLS on mail and FTP ports), for tlsscan."""
+    proto = STARTTLS_PORTS.get(port)
+
+    async def opener():
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
+        if proto:
+            try:
+                await asyncio.wait_for(_starttls(proto, reader, writer, timeout), timeout * 2)
+            except BaseException:
+                writer.close()
+                raise
+        return reader, writer
+    return opener
+
+
+class Relayed:
+    """A certificate check from a relay on the device's own network (1.121). tls(port, sni) gives the DER certificate;
+    exchange(data, timeout) sends bytes on a fresh connection and gives what came back (for tlsscan)."""
+
+    def __init__(self, tls, tcp, port: int):
+        self.tls, self.tcp, self.port = tls, tcp, port
+
+    async def exchange(self, data: bytes, timeout: float) -> bytes:
+        return await self.tcp(self.port, data, timeout)
+
+
+async def check(ip: str, port: int, server_name: str | None, warn_days: int, crit_days: int, timeout: float = 5.0,
+                weak_tls: bool = False, relay: Relayed | None = None) -> tuple:
+    """(ok, None, detail[, "warn"]) in the form Rollcall's service checks return. weak_tls: also say (amber) if it still
+    accepts SSL 3, TLS 1.0 or 1.1, or RC4, 3DES, DES, NULL, EXPORT or anonymous suites (asked once a day; 1.121)."""
+    sni = server_name if server_name and not server_name.replace(".", "").isdigit() and ":" not in server_name else None
+    if relay and STARTTLS_PORTS.get(port):
+        return False, None, "STARTTLS ports (mail, FTP) aren't checked through a relay yet", "warn"
+    res = await _check(ip, port, server_name, warn_days, crit_days, timeout, relay)
+    if not weak_tls or res[0] is False and len(res) == 4 and res[2].startswith("couldn't"):
+        return res
     try:
-        info = describe(await fetch(ip, port, server_name, timeout))
+        opener = relay if relay else _opener(ip, port, timeout)
+        weak = tlsscan.summary(await tlsscan.cached((ip, port, "relay" if relay else ""), opener, sni, timeout))
+    except Exception:  # noqa: BLE001  (the certificate check stands on its own)
+        weak = ""
+    if not weak:
+        return res
+    detail = f"{res[2]}; {weak}: turn {'these' if ' and ' in weak else 'it'} off on the server"
+    return (False, None, detail) if res[0] is False and len(res) == 3 else (False, None, detail, "warn")
+
+
+async def _check(ip: str, port: int, server_name: str | None, warn_days: int, crit_days: int, timeout: float = 5.0,
+                 relay: Relayed | None = None) -> tuple:
+    try:
+        sni = server_name if server_name and not server_name.replace(".", "").isdigit() and ":" not in server_name else None
+        if relay:
+            der = await relay.tls(port, sni, timeout)
+            if der is None:
+                return False, None, "couldn't read the certificate: its relay isn't connected just now", "warn"
+            if isinstance(der, str):
+                return False, None, f"couldn't read the certificate: {der}", "warn"
+            info = describe(der)
+        else:
+            info = describe(await fetch(ip, port, server_name, timeout))
     except ssl.SSLError as err:
         why = "the port doesn't use TLS" if "WRONG_VERSION_NUMBER" in str(err) or "record layer" in str(err) else str(err)
         return False, None, f"couldn't read the certificate: {why}", "warn"

@@ -412,6 +412,8 @@ Tick **Certificate expiry on HTTPS (443)** under Network, or add custom checks:
 
 The check reads whatever certificate the service presents; internal and self-signed ones count. It's green while more than `cert_warn_days` (30) are left, amber within that, and red within `cert_crit_days` (7) or once expired. Red notifies, and so does renewal if `notify_recovery` is on. The chip shows the expiry date, days left, the name on the certificate and who issued it. If the certificate can't be read (port closed, not TLS), the check goes amber and says why.
 
+**Old TLS and weak ciphers** (`cert_weak_tls`, on by default): once a day, the check also asks the service whether it still accepts SSL 3, TLS 1.0 or TLS 1.1, or cipher suites that are weak in themselves (RC4, 3DES, DES, NULL, EXPORT, anonymous), and goes amber if it does, saying which, for example *still accepts TLS 1.0 and 3DES (TLS_RSA_WITH_3DES_EDE_CBC_SHA): turn these off on the server*. Rollcall writes its own TLS hello for each (Python's TLS can't even offer the oldest of them) and reads only the server's reply: no handshake is completed and nothing else is sent. CBC suites with SHA-1 aren't flagged on their own. For what each computer allows, rather than one service, see [Old TLS and weak ciphers on the computers](#old-tls-and-weak-ciphers-on-the-computers).
+
 ### VoIP phones, ATAs and PBXs (SIP)
 
 Tick **VoIP / SIP** to check a device's SIP service on UDP 5060. For two-line adapters such as the Cisco SPA112/122, tick **Two-line ATA**: Line 1 is UDP 5060 and Line 2 is UDP 5061. For another port, use `sip:PORT`, e.g. `Line 3=sip:5062`, or `sip:HOST:PORT` for another address.
@@ -1210,6 +1212,14 @@ On a Windows computer with the Configuration Manager client (agent 1.0.69 or lat
 - **Maintenance windows:** a computer that stops answering inside its maintenance window (for software updates, all deployments or restarts) shows **Restarting for updates** in Alerts instead of going down, and only alerts if it isn't back 5 minutes after the window ends. Back in time, and there's nothing to say.
 - **Outside business hours** is listed apart: it's the time outside the business hours set in Software Center, when updates set to install outside them may go. It isn't a maintenance window, so it doesn't hold alerts.
 
+### Old TLS and weak ciphers on the computers
+
+The agents also report what the computer itself still allows (`agent_weak_tls`: `warn`, the default, `show` or `off`), as a **Weak TLS** check:
+
+- **Windows:** SCHANNEL's server-side switches for SSL 3.0, TLS 1.0 and TLS 1.1 (where they're set in the registry; otherwise Windows' own default for that version: TLS 1.0 and 1.1 are on by default before Windows 11 24H2 and Server 2025, so **Server 2019 and 2022 will show amber until they're turned off**), and the enabled cipher suites (`Get-TlsCipherSuite`) that are RC4, 3DES, DES, NULL, EXPORT or anonymous, unless SCHANNEL has that cipher turned off. NULL suites only count when SCHANNEL's NULL cipher has been turned on. IIS Crypto, or the `SCHANNEL\Protocols\…\Server` `Enabled=0` registry values, turn them off.
+- **Linux:** SSH's weak ciphers (CBC, arcfour, 3DES, blowfish), MACs (MD5, 96-bit, UMAC-64) and key exchanges (SHA-1 Diffie-Hellman), from `sshd -T`, and OpenSSL's system settings if they allow TLS below 1.2 (`MinProtocol`).
+- Acknowledging it covers what's there now: something else weak turned on alerts again. `show` keeps the check without it ever going amber.
+
 ### Updates from Action1
 
 If you patch with [Action1](https://www.action1.com), Rollcall can read what it knows about your computers. Nothing is installed on the computers for this, and Rollcall only reads: nothing is ever changed in Action1.
@@ -1223,6 +1233,14 @@ Rollcall reads every endpoint every 30 minutes (Home Assistant needs internet ac
 - The device's details get an **Updates (Action1)** section: the endpoint's name, status and OS, when Action1 last heard from it, and the updates waiting.
 - **Settings → Agents → Action1** shows when it was last read (or why it couldn't be), and the gaps both ways: Windows devices with Rollcall's agent that Action1 doesn't know, and Action1 endpoints that aren't in Rollcall. **Check now** reads it straight away.
 - With offline mode on, Action1 isn't read.
+
+
+**Automations** (maintenance windows, scheduled restarts and update deployments): Rollcall also reads Action1's scheduled automations and their recent runs.
+
+- Each device's details have an **Action1 automations** section: the automations that cover it (all endpoints, the device itself, or a group it's in), their schedule in words (*every 6 hours*, *Mon, Thu at 22:00*), the next run, what they do, and their last three runs with how each went. An automation that can restart the computers it runs on (a restart, or updates with automatic reboot) is marked **may restart**.
+- **Restarts expected:** if a device stops answering while an automation that may restart it is running (from its start until two hours after), Rollcall holds it amber as *restarting for Action1* instead of alerting, as it does for a backup, and only alerts if it isn't back soon after.
+- **Settings → Agents → Action1** says how many automations there are, and lists any run in the last week that didn't succeed. A run's result is for the whole run, across every device it covers.
+- The API key needs permission to view automations; without it, endpoints are still read and Settings says the automations couldn't be.
 
 ### Hardware
 
@@ -1294,7 +1312,8 @@ A Windows or Linux device with the [agent service](#agent-service) on can check 
 - **What it does:** Rollcall still decides when each check is due and what the answer means; the relay only does the asking, on its network, over the connection its agent service already keeps open. It looks names up with its own DNS, pings, checks TCP ports and web pages (a status below 500 is up, as for Rollcall's own web check), and, when any of its devices has a syslog check, receives syslog on UDP 514 and passes it on. The agent adds a Windows Firewall rule letting the service receive syslog, and removes it when it's no longer needed; on Linux it opens UDP 514 in ufw or firewalld where either is on (and closes it again), and leaves any other firewall to you. On Linux the relay pings with the `ping` command.
 - **When the relay isn't connected,** its devices show **Relay not connected**, aren't counted as down and don't alert; the relay itself alerts as usual if it goes.
 - **SNMP (agent service 1.4.0):** a relayed device's SNMP check goes through the relay too, v1, v2c and v3 alike. Rollcall builds each request as usual (v3's authentication and encryption included); the relay only sends it to the device's SNMP port from its network and passes the reply back, so switch ports, iDRAC, UPS and firewall readings all work as for a device Home Assistant can reach.
-- **What it accepts:** a relay only checks when Rollcall has made it one: it pings, connects to ports, asks for web pages' status, and sends UDP only to the SNMP port, and only for devices with an SNMP check. Certificate checks and add-on specific ones are still done from Home Assistant, so need it to be reachable.
+- **Certificates and HPE iLO (agent service 1.5.0, Linux agent 1.0.31):** a relayed device's certificate checks (old TLS and weak ciphers included) and its iLO health are read from the relay too: the relay opens the TLS connection on its network and passes back the certificate, or the iLO's answer to Rollcall's request. Certificates on STARTTLS mail and FTP ports aren't relayed yet.
+- **What it accepts:** a relay only checks when Rollcall has made it one: it pings, connects to ports, asks for web pages' status, sends UDP only to the SNMP port (for devices with an SNMP check), and opens TCP or TLS connections only to its devices' certificate ports and an iLO's HTTPS port. Other add-on specific checks (SIP, VMware, OPNsense, Plex/Jellyfin, Fire TV, Starlink) are still done from Home Assistant, so need it to be reachable.
 - The relay's details (**Agent → Agent service**) list the devices it checks.
 
 ### Tuning

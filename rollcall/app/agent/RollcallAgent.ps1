@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.79'
+$AgentVersion = '1.0.80'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -2337,6 +2337,48 @@ function Get-LapsStatus($State, [bool]$IsDc, [bool]$Domain) {
     return $out
 }
 
+# Old TLS and weak cipher suites Windows still allows (1.0.80): SCHANNEL's server-side protocol switches, where they're
+# set, else Windows' own default for this version (TLS 1.0 and 1.1 are off by default from build 26100, Windows 11 24H2
+# and Server 2025); and the enabled cipher suites of weak kinds, unless SCHANNEL has that cipher turned off
+function Get-TlsReport {
+    $root = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL'
+    $build = [Environment]::OSVersion.Version.Build
+    $protos = @()
+    foreach ($p in @(@('SSL 3.0', $false), @('TLS 1.0', ($build -lt 26100)), @('TLS 1.1', ($build -lt 26100)))) {
+        $k = "$root\Protocols\$($p[0])\Server"
+        $on = $p[1]; $how = 'default'
+        if (Test-Path $k) {
+            $i = Get-ItemProperty $k -ErrorAction SilentlyContinue
+            if ($null -ne $i.Enabled) { $on = ([int64]$i.Enabled -ne 0); $how = 'set' }
+            elseif ($null -ne $i.DisabledByDefault -and [int64]$i.DisabledByDefault -ne 0) { $on = $false; $how = 'set' }
+        }
+        $protos += [ordered]@{ name = $p[0]; on = [bool]$on; how = $how }
+    }
+    $cipherOff = @{}
+    foreach ($c in @('RC4 128/128', 'RC4 64/128', 'RC4 56/128', 'RC4 40/128', 'Triple DES 168', 'DES 56/56', 'NULL')) {
+        $k = "$root\Ciphers\$c"
+        $v = $null
+        if (Test-Path $k) { $v = (Get-ItemProperty $k -ErrorAction SilentlyContinue).Enabled }
+        $cipherOff[$c] = ($null -ne $v -and [int64]$v -eq 0)
+        if ($c -eq 'NULL') { $cipherOff[$c] = -not ($null -ne $v -and [int64]$v -ne 0) }   # NULL: only used when turned on
+    }
+    $suites = @()
+    if (Get-Command Get-TlsCipherSuite -ErrorAction SilentlyContinue) {
+        foreach ($s in @(Get-TlsCipherSuite -ErrorAction SilentlyContinue)) {
+            $n = [string]$s.Name
+            $kind = $null
+            if ($n -match '_anon_') { $kind = 'anonymous' }
+            elseif ($n -match 'EXPORT') { $kind = 'EXPORT' }
+            elseif ($n -match '_NULL_') { if (-not $cipherOff['NULL']) { $kind = 'NULL' } }
+            elseif ($n -match '_RC4_') { if (-not ($cipherOff['RC4 128/128'] -and $cipherOff['RC4 56/128'] -and $cipherOff['RC4 40/128'])) { $kind = 'RC4' } }
+            elseif ($n -match '3DES') { if (-not $cipherOff['Triple DES 168']) { $kind = '3DES' } }
+            elseif ($n -match '_DES_') { if (-not $cipherOff['DES 56/56']) { $kind = 'DES' } }
+            if ($kind) { $suites += [ordered]@{ kind = $kind; name = $n } }
+        }
+    }
+    return [ordered]@{ os = 'windows'; build = $build; protocols = $protos; suites = @($suites | Select-Object -First 30) }
+}
+
 function Get-MecmReport {
     # The Configuration Manager (MECM / SCCM) client, if this computer has one (1.0.69): its version and site, when it
     # last sent hardware inventory, the updates deployed to it (with deadlines, state and any error) and its maintenance
@@ -2371,6 +2413,9 @@ function Get-MecmReport {
 
 function Get-RoleChecks($Roles, [DateTime]$Since, $State) {
     $checks = [ordered]@{}
+    $null = Measure-Step 'tls' {
+        try { $checks.tls = Get-TlsReport } catch { Add-CollectorError 'tls' $_ }
+    }
     $null = Measure-Step 'mecm' {
         try { $m = Get-MecmReport; if ($m) { $checks.mecm = $m } } catch { Add-CollectorError 'mecm' $_ }
     }
@@ -4413,7 +4458,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.4.0'
+$ServiceVersion = '1.5.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -4437,6 +4482,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.ServiceProcess;
@@ -4461,6 +4507,7 @@ namespace Rollcall
         public bool Relay, RelaySyslog;
         public int SyslogPort = 514;
         public List<int> UdpPorts = new List<int>();
+        public List<int> TcpPorts = new List<int>();
         public int Logons;
         public string WatchKey = "";
         public string Token = "";
@@ -4476,7 +4523,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.4.0";
+        public const string Version = "1.5.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -4836,10 +4883,71 @@ namespace Rollcall
                         catch (SocketException e) { r["detail"] = e.SocketErrorCode == SocketError.TimedOut ? "no reply" : Why(e).ToLowerInvariant(); }
                     }
                 }
+                else if (kind == "tcpx" || kind == "tlsx") ProbeStream(m, kind, ip, timeout, r);
                 else r["detail"] = "not a check the relay does";
             }
             catch (Exception e) { r["detail"] = Why(e); }
             finally { probeSlots.Release(); Reply(r); }
+        }
+
+        // 1.5.0: a TCP exchange (tcpx: a TLS hello, to see what a service accepts) or a TLS one (tlsx: the certificate a
+        // service presents, and an iLO's answer), only to ports Rollcall has said this relay may open
+        void ProbeStream(Dictionary<string, object> m, string kind, IPAddress ip, int timeout, Dictionary<string, object> r)
+        {
+            int port = m.ContainsKey("port") && m["port"] is int ? (int)m["port"] : 0;
+            LiveConfig c = cfg;
+            if (c == null || !c.TcpPorts.Contains(port)) { r["detail"] = "not a port this relay connects to"; return; }
+            string b64 = m.ContainsKey("data") ? m["data"] as string : null;
+            byte[] data;
+            try { data = Convert.FromBase64String(b64 ?? ""); } catch { r["detail"] = "not data"; return; }
+            if (data.Length > 65000) { r["detail"] = "too much to send"; return; }
+            int limit = kind == "tlsx" ? 4 * 1024 * 1024 : 65536;
+            Stopwatch sw = Stopwatch.StartNew();
+            using (TcpClient tc = new TcpClient(ip.AddressFamily))
+            {
+                Task t = tc.ConnectAsync(ip, port);
+                try { if (!t.Wait(timeout)) { r["detail"] = "timed out"; return; } }
+                catch (Exception e) { r["detail"] = Why(e).ToLowerInvariant(); return; }
+                Stream s = tc.GetStream();
+                s.ReadTimeout = timeout; s.WriteTimeout = timeout;
+                SslStream tls = null;
+                try
+                {
+                    if (kind == "tlsx")
+                    {
+                        X509Certificate peer = null;
+                        tls = new SslStream(s, true, delegate(object o, X509Certificate crt, X509Chain ch, SslPolicyErrors pe) { peer = crt; return true; });
+                        tls.ReadTimeout = timeout; tls.WriteTimeout = timeout;
+                        string sni = m.ContainsKey("sni") ? m["sni"] as string : null;
+                        string target = !string.IsNullOrEmpty(sni) && IsHostName(sni) ? sni : ip.ToString();
+                        try { tls.AuthenticateAsClient(target, null, SslProtocols.None, false); }
+                        catch (ArgumentException) { tls.AuthenticateAsClient(target, null, SslProtocols.Tls | SslProtocols.Tls11 | SslProtocols.Tls12, false); }
+                        if (peer != null) r["cert"] = Convert.ToBase64String(peer.GetRawCertData());
+                        s = tls;
+                    }
+                    MemoryStream got = new MemoryStream();
+                    if (data.Length > 0)
+                    {
+                        s.Write(data, 0, data.Length);
+                        s.Flush();
+                        if (kind == "tcpx") s.ReadTimeout = 1500;
+                        byte[] buf = new byte[65536];
+                        while (got.Length < limit)
+                        {
+                            int n;
+                            try { n = s.Read(buf, 0, buf.Length); } catch (IOException) { break; }
+                            if (n <= 0) break;
+                            got.Write(buf, 0, n);
+                            if (kind == "tcpx" && got.Length >= 5 && got.GetBuffer()[0] == 0x15) break;   // an alert: refused
+                        }
+                    }
+                    byte[] all = got.ToArray();
+                    if (all.Length > limit) Array.Resize(ref all, limit);
+                    r["ok"] = true; r["data"] = Convert.ToBase64String(all); r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+                }
+                catch (Exception e) { r["detail"] = Why(e); }
+                finally { if (tls != null) tls.Dispose(); }
+            }
         }
 
         static void ProbeHttp(string url, int timeout, Dictionary<string, object> r)
@@ -5240,6 +5348,8 @@ namespace Rollcall
                     if (rd.TryGetValue("port", out rv) && rv is int && (int)rv > 0 && (int)rv < 65536) c.SyslogPort = (int)rv;  // tests
                     if (rd.TryGetValue("udp_ports", out rv) && rv is System.Collections.ArrayList)
                         foreach (object o in (System.Collections.ArrayList)rv) if (o is int && (int)o > 0 && (int)o < 65536 && c.UdpPorts.Count < 8) c.UdpPorts.Add((int)o);
+                    if (rd.TryGetValue("tcp_ports", out rv) && rv is System.Collections.ArrayList)
+                        foreach (object o in (System.Collections.ArrayList)rv) if (o is int && (int)o > 0 && (int)o < 65536 && c.TcpPorts.Count < 16) c.TcpPorts.Add((int)o);
                 }
                 cfg = c;
                 SyncWatchers(c);
@@ -5364,7 +5474,7 @@ function Write-ServiceConfig($State, $Watch, $Relay) {
     $servers = @(@($script:ActiveServer) + @(Get-ServerList) | Where-Object { $_ } | Select-Object -Unique)
     $text = [ordered]@{ token = [string]$State.token; servers = $servers; pin = [string]$script:TlsPinNow; pin_port = [int]$script:TlsPortNow
         ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion; watch = $Watch
-        relay = [ordered]@{ on = [bool]($Relay -and $Relay.on); syslog = [bool]($Relay -and $Relay.syslog); udp_ports = @($(if ($Relay) { @($Relay.udp_ports) | Where-Object { $_ } }) | ForEach-Object { [int]$_ }) } } | ConvertTo-Json -Compress -Depth 6
+        relay = [ordered]@{ on = [bool]($Relay -and $Relay.on); syslog = [bool]($Relay -and $Relay.syslog); udp_ports = @($(if ($Relay) { @($Relay.udp_ports) | Where-Object { $_ } }) | ForEach-Object { [int]$_ }); tcp_ports = @($(if ($Relay) { @($Relay.tcp_ports) | Where-Object { $_ } }) | ForEach-Object { [int]$_ }) } } | ConvertTo-Json -Compress -Depth 6
     $had = $null; if (Test-Path $path) { try { $had = [IO.File]::ReadAllText($path) } catch { } }
     if ($had -ne $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 }

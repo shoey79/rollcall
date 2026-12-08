@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.30"
+AGENT_VERSION = "1.0.31"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -739,6 +739,36 @@ def local_admins():
     return sorted(found.values(), key=lambda a: (a["type"], a["name"]))[:200]
 
 
+WEAK_SSH = {"ciphers": re.compile(r"cbc|arcfour|3des|blowfish|cast128|^des", re.I),
+            "macs": re.compile(r"md5|-96|umac-64|ripemd", re.I),
+            "kexalgorithms": re.compile(r"group1-sha1|group14-sha1|group-exchange-sha1|gss-.*-sha1", re.I)}
+
+
+def tls_report():
+    """Old protocols and weak algorithms this computer still allows (1.0.31): what sshd will accept (from `sshd -T`,
+    its settings once everything's applied), and the lowest TLS version OpenSSL's system settings allow, where they set
+    one below TLS 1.2."""
+    out = {"os": "linux"}
+    if shutil.which("sshd") and (os.path.exists("/etc/ssh/sshd_config") or PREFIX):
+        rc, txt, _ = run(["sshd", "-T"], timeout=15)
+        if rc == 0:
+            weak = []
+            for ln in txt.splitlines():
+                k, _, v = ln.partition(" ")
+                if k in WEAK_SSH:
+                    weak += [{"kind": k, "name": a} for a in v.split(",") if a and WEAK_SSH[k].search(a)]
+            out["ssh"] = {"weak": weak[:40]}
+    low = None
+    for path in ("/etc/ssl/openssl.cnf", "/usr/lib/ssl/openssl.cnf", "/etc/pki/tls/openssl.cnf", "/etc/crypto-policies/back-ends/opensslcnf.config"):
+        m = re.search(r"^\s*MinProtocol\s*=\s*(\S+)", read(path), re.M)
+        if m:
+            low = m.group(1)
+            break
+    if low and low.upper().replace(".", "_") in ("TLSV1", "TLSV1_0", "TLSV1_1", "SSLV3"):
+        out["openssl_min"] = low
+    return out if len(out) > 1 else None
+
+
 def security_report(state):
     report = {"failed_logons": {"count": 0, "top": []}, "items": []}
     entries = journal(state, "auth", ["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"], 3000)
@@ -1160,6 +1190,10 @@ def build_report(state, conf):
         sh = storage_health()
         if sh["virtual"]:
             r["checks"]["storage"] = sh
+    with step("tls"):
+        tl = tls_report()
+        if tl:
+            r["checks"]["tls"] = tl
     with step("network"):
         nics = network_report()
         if nics:
@@ -2669,7 +2703,8 @@ class _WebSocket:
         hdr = bytes([0x80 | opcode]) + (bytes([0x80 | n]) if n < 126 else
                                         bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else
                                         bytes([0x80 | 127]) + n.to_bytes(8, "big"))
-        body = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        mk = (mask * (n // 4 + 1))[:n]   # masked as one big number: quick even for an iLO's answer
+        body = (int.from_bytes(data, "big") ^ int.from_bytes(mk, "big")).to_bytes(n, "big") if n else b""
         with self.lock:
             self.sock.settimeout(10)
             try:
@@ -2985,6 +3020,8 @@ class Live:
                     r["detail"] = str(err.strerror or err).lower()
                 finally:
                     s.close()
+            elif kind in ("tcpx", "tlsx"):
+                self.probe_stream(m, kind, ip, timeout, r)
             else:
                 r["detail"] = "not a check the relay does"
         except Exception as err:  # noqa: BLE001
@@ -2994,6 +3031,49 @@ class Live:
                 self.send(r)
             except OSError:
                 pass
+
+    def probe_stream(self, m, kind, ip, timeout, r):
+        """1.0.31: a TCP exchange (tcpx: a TLS hello, to see what a service accepts) or a TLS one (tlsx: the
+        certificate a service presents, and an iLO's answer), only to ports Rollcall has said this relay may open."""
+        port = int(m.get("port") or 0)
+        if port not in [int(x) for x in ((self.conf.get("relay") or {}).get("tcp_ports") or []) if str(x).isdigit()]:
+            r["detail"] = "not a port this relay connects to"
+            return
+        data = base64.b64decode(str(m.get("data") or ""), validate=True)
+        if len(data) > 65000:
+            r["detail"] = "too much to send"
+            return
+        t = time.monotonic()
+        s = socket.create_connection((ip, port), timeout)
+        try:
+            if kind == "tlsx":
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE   # any certificate: it's read, not trusted
+                try:
+                    ctx.minimum_version = ssl.TLSVersion.TLSv1
+                    ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+                except (ValueError, ssl.SSLError):
+                    pass
+                sni = str(m.get("sni") or "")
+                s = ctx.wrap_socket(s, server_hostname=sni if re.match(r"^[A-Za-z0-9.-]{1,253}$", sni) and not sni.replace(".", "").isdigit() else None)
+                r["cert"] = base64.b64encode(s.getpeercert(binary_form=True) or b"").decode()
+            got, limit_b = b"", (4 << 20) if kind == "tlsx" else 65536
+            if data:
+                s.sendall(data)
+                s.settimeout(timeout if kind == "tlsx" else 1.5)
+                while len(got) < limit_b:
+                    try:
+                        chunk = s.recv(65536)
+                    except (socket.timeout, ssl.SSLError):
+                        break
+                    if not chunk:
+                        break
+                    got += chunk
+                    if kind == "tcpx" and len(got) >= 5 and got[0] == 0x15:
+                        break   # an alert: refused
+            r.update(ok=True, data=base64.b64encode(got[:limit_b]).decode(), ms=round((time.monotonic() - t) * 1000, 1))
+        finally:
+            s.close()
 
     @staticmethod
     def probe_http(url, timeout, r):

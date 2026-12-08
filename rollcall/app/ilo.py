@@ -38,10 +38,23 @@ def request_xml(user: str, password: str) -> bytes:
             "</LOGIN>\r\n</RIBCL>\r\n</LOCFG>\r\n").encode("utf-8")
 
 
-async def poll(host: str, user: str, password: str, tls: ssl.SSLContext, timeout: float = 60.0, port: int = 443) -> dict:
-    """Read the iLO. Raises IloError if it can't be reached, refuses the login or answers nonsense."""
+async def poll(host: str, user: str, password: str, tls: ssl.SSLContext, timeout: float = 60.0, port: int = 443,
+               relay=None) -> dict:
+    """Read the iLO. Raises IloError if it can't be reached, refuses the login or answers nonsense. relay (1.121): an
+    async function(request bytes, timeout) giving the raw answer, from a relay on the iLO's own network; None when the
+    relay isn't connected; a string saying why it couldn't."""
     t0 = time.monotonic()
     body = request_xml(user, password)
+    if relay:
+        hostport = host if port == 443 else f"{host}:{port}"
+        req = (f"POST /ribcl HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: Rollcall\r\nContent-Type: text/xml\r\n"
+               f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body
+        raw = await relay(req, timeout)
+        if raw is None:
+            raise IloError("its relay isn't connected just now")
+        if isinstance(raw, str):
+            raise IloError(raw)
+        return _finish(raw, t0)
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port, ssl=tls, server_hostname=None), min(timeout, 15))
     except asyncio.TimeoutError:
@@ -78,6 +91,10 @@ async def poll(host: str, user: str, password: str, tls: ssl.SSLContext, timeout
             writer.close()
         except Exception:  # noqa: BLE001
             pass
+    return _finish(raw, t0)
+
+
+def _finish(raw: bytes, t0: float) -> dict:
     if len(raw) > MAX_BYTES:
         raise IloError("the iLO's answer was too large")
     head, sep, rest = raw.partition(b"\r\n\r\n")

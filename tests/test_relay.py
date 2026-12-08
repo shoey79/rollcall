@@ -78,14 +78,14 @@ def test_the_relay_is_asked_and_its_answers_count(tmp_path):
     addon, tok, base, auth, UI, call, srv = _relay_setup(tmp_path)
     try:
         st, raw = call(addon.agent_url + "/agent/report", {**base, "agent_version": "1.0.74", "checks": {}}, auth)
-        assert json.loads(raw)["service"]["relay"] == {"on": True, "syslog": True, "udp_ports": []}   # no SNMP check: no UDP
+        assert json.loads(raw)["service"]["relay"] == {"on": True, "syslog": True, "udp_ports": [], "tcp_ports": []}   # no SNMP check: no UDP
         remote = lambda: _host(addon, "REMOTE01")  # noqa: E731
         assert _wait(lambda: remote()["status"] == "unknown", 20), remote()      # no relay connected: not checked
 
         async def scenario():
             async with aiohttp.ClientSession() as s:
                 ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
-                await ws.send_json({"type": "hello", "service": "1.4.0"})
+                await ws.send_json({"type": "hello", "service": "1.5.0"})
                 seen = []
                 end = time.time() + 30
                 while time.time() < end and remote()["status"] != "green":
@@ -107,7 +107,7 @@ def test_the_relay_is_asked_and_its_answers_count(tmp_path):
                 assert det, "relayed syslog not filed"
                 # From an address no device here has: not filed, but said (Rollcall's log, and the relay's details)
                 await ws.send_json({"type": "syslog", "lines": [{"from": "192.168.2.99", "text": "<14>Jan 1 00:00:00 PRN01 printer: hello"}]})
-                await ws.send_json({"type": "status", "service": "1.4.0", "syslog": {"listening": True, "in": 2}})
+                await ws.send_json({"type": "status", "service": "1.5.0", "syslog": {"listening": True, "in": 2}})
                 await asyncio.sleep(1)
                 sv = json.loads((await asyncio.to_thread(call, addon.ui + f"/api/hosts/{srv}/details", None, UI))[1])["settings"]["service"]
                 assert sv["relay_syslog"]["in"] == 2 and sv["relay_syslog"]["filed"] == 1, sv["relay_syslog"]
@@ -141,7 +141,7 @@ def test_the_same_address_at_two_sites(tmp_path):
         async def scenario():
             async with aiohttp.ClientSession() as s:
                 ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
-                await ws.send_json({"type": "hello", "service": "1.4.0"})
+                await ws.send_json({"type": "hello", "service": "1.5.0"})
                 await ws.send_json({"type": "syslog", "lines": [{"from": "192.168.1.100", "text": "<11>Jan 1 00:00:00 PRN app: paper jam there"}]})
                 assert await asyncio.to_thread(_wait, lambda: rows("PRN-THERE"), 10)
                 await ws.close()
@@ -178,7 +178,7 @@ def test_snmp_through_the_relay(tmp_path):
         async def scenario():
             async with aiohttp.ClientSession() as s:
                 ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
-                await ws.send_json({"type": "hello", "service": "1.4.0"})
+                await ws.send_json({"type": "hello", "service": "1.5.0"})
                 kinds = []
                 end = time.time() + 40
                 while time.time() < end:

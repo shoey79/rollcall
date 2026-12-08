@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Action1 automations.** Rollcall now reads Action1's scheduled automations and their recent runs.
+  - Each device's details list the automations that cover it, in words (*every 6 hours*, *Mon, Thu at 22:00*), with what they do, the next run and the last three runs. Any automation that can restart the computer is marked **may restart**.
+  - If a device stops answering while one of those is running, it's held amber as *restarting for Action1* rather than alerting, as for a backup.
+  - Settings lists any run in the last week that didn't succeed.
+  - Also fixed: Action1 writes its times as `2026-12-08_18-24-00`, which Rollcall didn't understand, so **Last heard from** was blank and an endpoint Action1 had lost touch with never went amber. Built from a real, redacted sample.
+
+- **Old TLS and weak ciphers, from both ends.**
+  - **Certificate checks** now also ask each service, once a day, whether it still accepts SSL 3, TLS 1.0, TLS 1.1, or RC4, 3DES, DES, NULL, EXPORT or anonymous suites, and go amber saying which (`cert_weak_tls`, on). Python's TLS can no longer even offer the oldest of these, so Rollcall writes its own hello and reads the server's reply, without finishing a handshake.
+  - **The agents** report what each computer allows, as a **Weak TLS** check (`agent_weak_tls`: warn, show or off). On Windows (agent 1.0.80): SCHANNEL's protocols and the weak cipher suites enabled. On Linux (agent 1.0.31): SSH's weak ciphers, MACs and key exchanges, and OpenSSL allowing TLS below 1.2.
+  - Fair warning: Windows Server 2019 and 2022 still have TLS 1.0 and 1.1 on by default, so expect amber until they're turned off, or set `agent_weak_tls` to `show`.
+
+- **Certificates and HPE iLO through a relay (agent service 1.5.0, Linux agent 1.0.31).** A relayed device's certificate checks (the weak TLS check included) and its iLO health are now read from the relay, on the device's own network. The relay only opens connections to its devices' certificate ports and an iLO's HTTPS port.
+  - Also fixed: the server took agent-service messages of up to 16 KB, which a busy relay's syslog batch could exceed, dropping its connection. It's now 8 MB.
+
 ## 1.120.0 - 2026-12-08
 
 - **Get more from Rollcall.** Nobody reads the manual, and the changelog even less (hello). So there's now a checklist of what Rollcall can do that isn't in use here yet: email, phone and voice alerts, the daily summary, agents, the agent service, relays, the passwords-in-files scan, the system file check, HTTPS for agents, Action1, WordPress vulnerabilities and hints from AI.

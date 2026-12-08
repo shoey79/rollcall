@@ -265,6 +265,44 @@ def mecm_window(rc_mecm: dict | None, now: float) -> float | None:
     return None
 
 
+def tls_check(t: dict | None, mode: str = "warn") -> dict | None:
+    """Old TLS and weak algorithms the computer still allows (agent 1.0.80 / Linux 1.0.31): amber, saying what to turn
+    off; "show" keeps it in the details without going amber; "off", no check. Acknowledging it covers what's there now."""
+    if not isinstance(t, dict) or mode == "off":
+        return None
+    bad, ids = [], []
+    protos = [p for p in t.get("protocols") or [] if isinstance(p, dict) and p.get("on")]
+    if protos:
+        names = [str(p.get("name")) for p in protos]
+        dflt = all(p.get("how") == "default" for p in protos)
+        bad.append(f"{' and '.join(names)} {'are' if len(names) > 1 else 'is'} on" + (" (Windows' default for this version)" if dflt else ""))
+        ids += [f"proto|{n}" for n in names]
+    kinds: dict = {}
+    for x in t.get("suites") or []:
+        if isinstance(x, dict) and x.get("name"):
+            kinds.setdefault(str(x.get("kind")), []).append(str(x["name"]))
+    for k, names in kinds.items():
+        bad.append(f"{k} cipher suites enabled ({', '.join(names[:2])}{'…' if len(names) > 2 else ''})")
+        ids += [f"suite|{n}" for n in names]
+    ssh = [x for x in ((t.get("ssh") or {}).get("weak") or []) if isinstance(x, dict)]
+    if ssh:
+        by = {"ciphers": "ciphers", "macs": "MACs", "kexalgorithms": "key exchanges"}
+        grp: dict = {}
+        for x in ssh:
+            grp.setdefault(by.get(x.get("kind"), x.get("kind")), []).append(str(x.get("name")))
+        bad.append("SSH allows weak " + "; ".join(f"{k} ({', '.join(v[:3])}{'…' if len(v) > 3 else ''})" for k, v in grp.items()))
+        ids += [f"ssh|{x.get('name')}" for x in ssh]
+    if t.get("openssl_min"):
+        bad.append(f"OpenSSL's system settings allow {t['openssl_min']} (MinProtocol)")
+        ids.append(f"openssl|{t['openssl_min']}")
+    if not bad:
+        return _check("tls", "Weak TLS", OK, "no old protocols or weak cipher suites allowed" if t.get("os") == "windows"
+                      else "no weak SSH algorithms or old TLS allowed")
+    how = (" Turn them off with IIS Crypto or the SCHANNEL registry keys (Protocols\\…\\Server, Enabled=0)" if t.get("os") == "windows"
+           else " Remove them in sshd_config (Ciphers, MACs, KexAlgorithms) or the system crypto policy")
+    return {**_check("tls", "Weak TLS", WARN if mode == "warn" else OK, "; ".join(bad) + "." + how), "ids": sorted(set(ids))}
+
+
 def mecm_check(m: dict | None, now: float) -> dict | None:
     """The "Updates (MECM)" check, from the Configuration Manager client: amber for updates that failed to install,
     updates past their deadline and not installed, or a client that's stopped sending inventory. Never red."""
@@ -2449,6 +2487,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         checks.append(proxmox_check(rc["proxmox"], opts))
     if isinstance(rc.get("pbs"), dict):
         checks.append(pbs_check(rc["pbs"]))
+    tc = tls_check(rc.get("tls"), str(opts.get("agent_weak_tls", "warn")))
+    if tc:
+        checks.append(tc)
     mc = mecm_check(rc.get("mecm"), now)
     if mc and not ign.has("update", "MECM"):
         checks.append(mc)

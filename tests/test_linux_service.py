@@ -54,6 +54,33 @@ def test_the_linux_service_end_to_end(tmp_path):
     s.close()
     prefix, path = _agent(tmp_path, addon.agent_url, addon.enrol_key("linux", addon.agent_url))
     live = None
+    # A TLS service on REMOTE01's network that still accepts TLS 1.0 (1.121: its certificate, read through the relay)
+    import ssl
+    import threading
+    from test_tlsscan import _cert
+    _cert(tmp_path)
+    tctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+    tctx.minimum_version = ssl.TLSVersion.TLSv1
+    tctx.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+    tsock = socket.socket()
+    tsock.bind(("127.0.0.1", 0))
+    tsock.listen(8)
+    tport = tsock.getsockname()[1]
+
+    def serve():
+        while True:
+            try:
+                c, _ = tsock.accept()
+            except OSError:
+                return
+            try:
+                with tctx.wrap_socket(c, server_side=True) as sc:
+                    sc.settimeout(2)
+                    sc.recv(10)
+            except (OSError, ssl.SSLError):
+                c.close()
+    threading.Thread(target=serve, daemon=True).start()
     try:
         _run(prefix, path)                                         # asks to join
         addon.approve_all()
@@ -69,12 +96,13 @@ def test_the_linux_service_end_to_end(tmp_path):
         assert st == 200 and json.loads(raw)["service"]["on"] is True, raw
         port = int(addon.ui.rsplit(":", 1)[1].split("/")[0])
         st, raw = call(addon.ui + "/api/hosts", {"name": "REMOTE01", "host": "127.0.0.1", "relay": hkey,
-                                                "checks": [f"Web=tcp:{port}", "syslog:device", "snmp:device"]}, UI, "POST")
+                                                "checks": [f"Web=tcp:{port}", "syslog:device", "snmp:device", f"cert:{tport}"]}, UI, "POST")
         assert st in (200, 201), raw
         _run(prefix, path)
         assert unit.exists() and "--live" in unit.read_text() and "Restart=always" in unit.read_text()
         conf = json.loads((prefix / "var/lib/rollcall/live.json").read_text())
         assert conf["relay"]["on"] and conf["relay"]["syslog"] and conf["relay"]["udp_ports"] == [dev.port], conf
+        assert conf["relay"]["tcp_ports"] == [tport], conf
         assert conf["watch"]["logons"] == 20 and conf["task"] == "rollcall-agent.service", conf
         assert "Installed the agent service" in _log(prefix)
         rep = json.loads(call(addon.ui + f"/api/hosts/{hkey}/details", None, UI)[1])
@@ -107,6 +135,16 @@ def test_the_linux_service_end_to_end(tmp_path):
                 time.sleep(3)
             assert got.get("status") == "green", (label, remote(), _log(prefix))
         assert dev.asked > 0
+        # The certificate, read from the relay; and the old TLS it accepts, asked from there too (1.121)
+        end, cert = time.time() + 60, {}
+        while time.time() < end:
+            cert = next((x for x in remote().get("services") or [] if x.get("label", "").startswith("Cert")), {})
+            if "valid until" in (cert.get("detail") or ""):
+                break
+            call(addon.ui + f"/api/check/{remote()['key']}", {}, UI)
+            time.sleep(3)
+        assert "srv01.contoso.local" in cert.get("detail", "") and "still accepts TLS 1.0" in cert["detail"], (cert, _log(prefix))
+        assert cert["status"] == "amber"
         assert remote()["status"] == "green", remote()                # its ping, from the relay
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         u.sendto(b"<11>Jan 1 00:00:00 REMOTE01 app: disk failure", ("127.0.0.1", sport))
@@ -129,6 +167,7 @@ def test_the_linux_service_end_to_end(tmp_path):
             live.kill()
         addon.stop()
         dev.close()
+        tsock.close()
 
 
 def _load(tmp_path):
