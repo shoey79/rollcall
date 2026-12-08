@@ -39,10 +39,10 @@ Remove each line once it's released.
   scheduled automations are GET /policies/schedules/{org} (actions, scope, schedule), runs are
   GET /automations/instances/{org}; the spec page needs JavaScript. Needs redacted sample output from a real setup
   (e.g. PSAction1's Get-Action1 Automations, and one automation instance) before building.
-- Relay, later steps (7 Dec; asked to build 8 Dec): other agents reporting through it. Ping, TCP, web, syslog and SNMP
-  are built. Needs the owner's OK on the design first: the relay's agent service listens on a port on its own network
-  (C# in the Windows service, Python on Linux, plus a firewall rule) and passes agents' requests (join, report,
-  update) to Rollcall over its connection; agents there use the relay's address as their inside address.
+- Relay gaps (8 Dec, not asked for yet): the relay is for devices WITHOUT an agent (owner confirmed 8 Dec; agents
+  reporting through a relay is NOT wanted). Relayed today: ping, TCP, web status, SNMP, syslog. Still run from Home
+  Assistant even on a relayed device: certificate expiry, SIP, iDRAC/iLO (Redfish), VMware, OPNsense, Plex/Jellyfin,
+  Fire TV, Starlink. Offered: certificates and iDRAC/iLO through the relay (one HTTPS-fetch probe would cover both).
 
 ## Built, waiting for release
 
