@@ -133,7 +133,7 @@ class Relayed:
 
 
 async def check(ip: str, port: int, server_name: str | None, warn_days: int, crit_days: int, timeout: float = 5.0,
-                weak_tls: bool = False, relay: Relayed | None = None) -> tuple:
+                weak_tls: bool = False, relay: Relayed | None = None, weak_ok: bool = False) -> tuple:
     """(ok, None, detail[, "warn"]) in the form Rollcall's service checks return. weak_tls: also say (amber) if it still
     accepts SSL 3, TLS 1.0 or 1.1, or RC4, 3DES, DES, NULL, EXPORT or anonymous suites (asked once a day; 1.121)."""
     sni = server_name if server_name and not server_name.replace(".", "").isdigit() and ":" not in server_name else None
@@ -149,6 +149,8 @@ async def check(ip: str, port: int, server_name: str | None, warn_days: int, cri
         weak = ""
     if not weak:
         return res
+    if weak_ok:   # accepted on this device (its Edit): said, never amber (1.122)
+        return (res[0], res[1], f"{res[2]}; {weak} (accepted for this device)") + tuple(res[3:])
     detail = f"{res[2]}; {weak}: turn {'these' if ' and ' in weak else 'it'} off on the server"
     return (False, None, detail) if res[0] is False and len(res) == 3 else (False, None, detail, "warn")
 

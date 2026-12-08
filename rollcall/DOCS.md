@@ -1219,6 +1219,7 @@ The agents also report what the computer itself still allows (`agent_weak_tls`: 
 - **Windows:** SCHANNEL's server-side switches for SSL 3.0, TLS 1.0 and TLS 1.1 (where they're set in the registry; otherwise Windows' own default for that version: TLS 1.0 and 1.1 are on by default before Windows 11 24H2 and Server 2025, so **Server 2019 and 2022 will show amber until they're turned off**), and the enabled cipher suites (`Get-TlsCipherSuite`) that are RC4, 3DES, DES, NULL, EXPORT or anonymous, unless SCHANNEL has that cipher turned off. NULL suites only count when SCHANNEL's NULL cipher has been turned on. IIS Crypto, or the `SCHANNEL\Protocols\…\Server` `Enabled=0` registry values, turn them off.
 - **Linux:** SSH's weak ciphers (CBC, arcfour, 3DES, blowfish), MACs (MD5, 96-bit, UMAC-64) and key exchanges (SHA-1 Diffie-Hellman), from `sshd -T`, and OpenSSL's system settings if they allow TLS below 1.2 (`MinProtocol`).
 - Acknowledging it covers what's there now: something else weak turned on alerts again. `show` keeps the check without it ever going amber.
+- **One device that can't be fixed** (an old iDRAC, say): tick **Accept old TLS and weak ciphers here** in its Edit (**Schedule and alerts** tab). Its certificate checks and its agent's Weak TLS check still say what it accepts, marked *accepted for this device*, but never go amber for it.
 
 ### Updates from Action1
 

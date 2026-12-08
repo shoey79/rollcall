@@ -183,3 +183,26 @@ function Get-TlsCipherSuite { @([pscustomobject]@{Name='TLS_ECDHE_RSA_WITH_AES_2
     assert p["SSL 3.0"] == (True, "set") and p["TLS 1.0"] == (False, "set") and p["TLS 1.1"][1] == "default"
     # 3DES turned off in SCHANNEL, NULL only counts when turned on: just RC4 left
     assert r["suites"] == [{"kind": "RC4", "name": "TLS_RSA_WITH_RC4_128_SHA"}]
+
+
+def test_a_device_can_accept_weak_tls(monkeypatch):
+    """1.122: kit that can't be fixed (an old iDRAC): its Edit accepts old TLS and weak ciphers; said, never amber."""
+    import agents as A
+    import main
+
+    async def fake_check(*a, **k):
+        return True, None, "valid until 01 Jan 2027 (200 days): idrac01.contoso.local (self-signed)"
+
+    async def fake_scan(key, opener, sni, timeout=5):
+        return {"protocols": ["TLS 1.0"], "weak": [{"kind": "3DES", "suite": "TLS_RSA_WITH_3DES_EDE_CBC_SHA"}]}
+    monkeypatch.setattr(certcheck, "_check", fake_check)
+    monkeypatch.setattr(T, "cached", fake_scan)
+    ok, _, detail = asyncio.run(certcheck.check("192.168.1.30", 443, "idrac01", 30, 7, 3, weak_tls=True, weak_ok=True))
+    assert ok is True and detail.endswith("still accepts TLS 1.0 and 3DES (TLS_RSA_WITH_3DES_EDE_CBC_SHA) (accepted for this device)")
+    win = {"os": "windows", "protocols": [{"name": "TLS 1.0", "on": True, "how": "default"}], "suites": []}
+    got = next(x for x in A.evaluate({"checks": {"tls": win}}, {}, settings={"weak_tls_ok": True})["checks"] if x["key"] == "tls")
+    assert got["level"] == A.OK and "TLS 1.0 is on" in got["detail"]
+    assert not any(x["key"] == "tls" for x in A.evaluate({"checks": {"tls": win}}, {"agent_weak_tls": "off"}, settings={"weak_tls_ok": True})["checks"])
+    # Kept in the device's entry, and only when set
+    assert main.validate_entry({"name": "IDRAC01", "host": "192.168.1.30", "checks": ["cert:443"], "weak_tls_ok": True}).get("weak_tls_ok") is True
+    assert "weak_tls_ok" not in main.validate_entry({"name": "IDRAC01", "host": "192.168.1.30", "checks": ["cert:443"]})

@@ -1178,7 +1178,8 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
           <label class="schedopt"><input type="radio" name="checkBy" value="agent"> <span><b>Agent only</b>: never pinged; up while reports arrive, amber when one is late, down after <span class="stalemin">15</span> minutes without one</span></label>
           <p class="hint" style="margin:4px 0 0">Port and web checks still need the device to be reachable from Home Assistant, unless it's checked from a relay (<b>Checked from</b>, on the Device tab).</p>
         </div>
-        <label class="schedopt" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><input type="checkbox" id="fNoAlerts"> <span><b>Never alert for this device</b>: no phone or Home Assistant notifications for it at all; the dashboard still shows its status and checks</span></label>
+        <label class="schedopt" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><input type="checkbox" id="fWeakTls"> <span><b>Accept old TLS and weak ciphers here</b>: for kit that can't be fixed (an old iDRAC, say). Its certificate checks and its agent's Weak TLS check still say what it accepts, but never go amber for it</span></label>
+        <label class="schedopt"><input type="checkbox" id="fNoAlerts"> <span><b>Never alert for this device</b>: no phone or Home Assistant notifications for it at all; the dashboard still shows its status and checks</span></label>
         <label class="schedopt"><input type="checkbox" id="fVoice"> <span><b>Announce on speakers</b>: when it goes down or a check goes red, say so on the speakers in Settings, <b>Voice announcements</b> (in the hours set there). For the things worth hearing about in the house.</span></label>
         <label class="schedopt"><input type="checkbox" id="fCritical"> <span><b>Critical</b>: when it goes down or a check goes red, the phone notification is a critical alert that sounds even when the phone is on silent (Home Assistant app only; "back up" messages stay normal)</span></label>
       </fieldset>
@@ -8262,6 +8263,7 @@ async function openDialog(h) {
   if (h && h.schedule) h.schedule.windows.forEach(schedRow);
   setSchedMode(h && h.expect_off ? "ondemand" : h && h.schedule ? "times" : "always");
   document.getElementById("fNoAlerts").checked = !!(h && h.no_alerts);
+  document.getElementById("fWeakTls").checked = !!(h && h.weak_tls_ok);
   document.getElementById("fCritical").checked = !!(h && h.critical);
   document.getElementById("fVoice").checked = !!(h && h.voice);
   syncCritical();
@@ -8343,7 +8345,7 @@ form.addEventListener("submit", async e => {
     relay: document.getElementById("fRelay").value,
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,
-    no_alerts: document.getElementById("fNoAlerts").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
+    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
     voice: document.getElementById("fVoice").checked && !document.getElementById("fNoAlerts").checked};
   body.ha_device = linkedDevs.length ? linkedDevs[0].id : ""; body.ha_device_name = linkedDevs.length ? linkedDevs[0].name : "";
   body.ha_more = linkedDevs.slice(1).map(x => ({id: x.id, name: x.name}));

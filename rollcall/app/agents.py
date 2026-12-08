@@ -2487,7 +2487,8 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         checks.append(proxmox_check(rc["proxmox"], opts))
     if isinstance(rc.get("pbs"), dict):
         checks.append(pbs_check(rc["pbs"]))
-    tc = tls_check(rc.get("tls"), str(opts.get("agent_weak_tls", "warn")))
+    mode = str(opts.get("agent_weak_tls", "warn"))
+    tc = tls_check(rc.get("tls"), "show" if settings.get("weak_tls_ok") and mode != "off" else mode)
     if tc:
         checks.append(tc)
     mc = mecm_check(rc.get("mecm"), now)

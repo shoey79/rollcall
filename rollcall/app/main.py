@@ -900,6 +900,8 @@ def validate_entry(raw: dict) -> dict:
         sched = clean_schedule(raw.get("schedule"))
         if sched:
             entry["schedule"] = sched
+    if raw.get("weak_tls_ok"):
+        entry["weak_tls_ok"] = True   # old TLS and weak ciphers accepted on this device (1.122)
     if raw.get("no_alerts"):
         entry["no_alerts"] = True
     elif raw.get("critical"):
@@ -1924,6 +1926,7 @@ class Host:
     startup_grace: int = 15            # expect_off: minutes after it comes on before its services and agent alert
     startup_end: float | None = None   # when the current start-up allowance ends (None: not starting up)
     no_alerts: bool = False            # show its status, never notify
+    weak_tls_ok: bool = False          # old TLS and weak ciphers here are known and accepted: shown, never amber (1.122)
     critical: bool = False             # its problem alerts are critical notifications on phones
     voice: bool = False                # its alerts are announced on speakers (Settings, Voice announcements)
     off_schedule: bool = False         # outside its monitoring schedule right now
@@ -2232,6 +2235,7 @@ class Monitor:
                 **({"schedule": h.schedule} if h.schedule else {}),
                 **({"expect_off": True, "grace": h.startup_grace} if h.expect_off else {}),
                 **({"no_alerts": True} if h.no_alerts else {}),
+                **({"weak_tls_ok": True} if h.weak_tls_ok else {}),
                 **({"critical": True} if h.critical else {}),
                 **({"check_by": h.check_by} if h.check_by != "auto" else {}),
                 **({"relay": h.relay} if h.relay else {}),
@@ -2279,6 +2283,7 @@ class Monitor:
         h = Host(key=entry["id"], name=entry["name"], host=entry["host"],
                  checks=list(entry.get("checks") or []), next_due=due)
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
+        h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -2359,6 +2364,7 @@ class Monitor:
         h.checks = entry["checks"]
         h.schedule = entry.get("schedule")
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
+        h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -3312,7 +3318,8 @@ class Monitor:
                         rel = certcheck.Relayed(tls, tcp, s.port)
                     return await certcheck.check(ip, s.port, s.target or h.host, int(self.opts["cert_warn_days"]),
                                                  int(self.opts["cert_crit_days"]), self.svc_timeout,
-                                                 weak_tls=bool(self.opts.get("cert_weak_tls", True)), relay=rel)
+                                                 weak_tls=bool(self.opts.get("cert_weak_tls", True)), relay=rel,
+                                                 weak_ok=h.weak_tls_ok)
                 if s.kind == "sip":
                     ip = await resolve(s.target) if s.target else h.ip
                     if not ip:
@@ -6675,7 +6682,7 @@ class Monitor:
             elif check == "action1":  # another critical update alerts again
                 acks[check]["ids"] = list((self.action1_check(h) or {}).get("ids") or [])
             elif check == "tls":  # something else weak turned on alerts again
-                acks[check]["ids"] = list((agentlib.tls_check(((h.agent_report or {}).get("checks") or {}).get("tls"), str(self.opts.get("agent_weak_tls", "warn"))) or {}).get("ids") or [])
+                acks[check]["ids"] = list((agentlib.tls_check(((h.agent_report or {}).get("checks") or {}).get("tls"), "show" if h.weak_tls_ok else str(self.opts.get("agent_weak_tls", "warn"))) or {}).get("ids") or [])
             elif check == "mecm":  # another failed or overdue update alerts again
                 acks[check]["ids"] = list((agentlib.mecm_check(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) or {}).get("ids") or [])
         self._save_agent_settings()
@@ -6719,6 +6726,7 @@ class Monitor:
                 "nic_watch": dict(hs.get("nic_watch") or {}), "backup_forgot": dict(hs.get("backup_forgot") or {}),
                 "backup_ack": dict(hs.get("backup_ack") or {}), "backup_manual": dict(hs.get("backup_manual") or {}),
                 "sfc_ignore": list((hs.get("sfc") or {}).get("ignore") or []),
+                "weak_tls_ok": h.weak_tls_ok,
                 "resources": dict(hs.get("resources") or {}),
                 "secret_findings": list(self.secret_findings(h.agent_id).get("findings") or []),
                 "secret_ack": self._ack_time(h, "secrets"),
@@ -7780,7 +7788,7 @@ class Monitor:
                 "maint_until": h.maint_until, "maint_seen_down": h.maint_seen_down,
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
                 ("Checked whenever it's on" if h.expect_off else None),
-                "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "critical": h.critical, "voice": h.voice,
+                "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "starting_up": bool(h.schedule and not h.off_schedule and h.status == MAINT and not h.maint_until)
                 or bool(startup_until(h, time.time()) and h.status in (GREEN, DEGRADED)),
