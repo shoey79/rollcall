@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.121.0 - 2026-12-08
 
 - **Action1 automations.** Rollcall now reads Action1's scheduled automations and their recent runs.
   - Each device's details list the automations that cover it, in words (*every 6 hours*, *Mon, Thu at 22:00*), with what they do, the next run and the last three runs. Any automation that can restart the computer is marked **may restart**.

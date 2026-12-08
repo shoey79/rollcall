@@ -39,6 +39,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- 1.121 (asked for 8 Dec): Action1 automations (schedules, runs, restart hold; time format fix), old TLS and weak
-  ciphers (certificate checks via tlsscan.py, and agents: Windows 1.0.80, Linux 1.0.31), certificates and iLO through
-  a relay (agent service 1.5.0), WebSocket message limit 8 MB. Built on `pending`; waiting for the owner's go-ahead.
+(none)
