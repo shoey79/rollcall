@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.123.0 - 2026-12-08
 
 - **Check now asks about old TLS again.** The old TLS and weak cipher answer is kept for a day per service, which is polite to the service but not to someone who's just switched an iDRAC to TLS 1.2 only and pressed **Check now** to see it go green. It carried on saying TLS 1.1 until the next day. **Check now** now asks the service again; scheduled checks still ask once a day.
 
