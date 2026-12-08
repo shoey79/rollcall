@@ -33,6 +33,9 @@ Remove each line once it's released.
 - Check now button: after a press it flips straight back to "Check now", then a few seconds later shows "Checking",
   and sometimes seems to do nothing, so it's unclear whether the press worked. Keep it showing "Checking" from the
   press until the result is in (or say if it failed). Asked for 8 Dec.
+- Hardware specs (Windows agent Get-HardwareSpecs, cached for 24 h in hw_cache/hw_at): re-read straight away after a
+  restart (boot newer than hw_at), and whenever the OS's total memory no longer matches the modules' total, so a
+  VM given more memory shows it at once, not up to a day later. Check the Linux agent does the same. Asked for 8 Dec.
 
 ## Requested features (not started)
 
