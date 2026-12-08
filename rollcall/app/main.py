@@ -87,6 +87,7 @@ import vulns as vulnlib
 import msi as msilib
 import settingslib
 import whatsnew as wnlib
+import checklist as cklib
 import offline as offlib
 from agents import AgentStore, clean_enrol_info, evaluate
 
@@ -2111,7 +2112,7 @@ class Monitor:
         self.dbh = dblib.Health(DB_HEALTH_PATH)  # Manage > Database (dbhealth.py)
         self.claude = hintlib.ClaudeHints(CLAUDE_HINTS_PATH)  # hints for errors (hints.py)
         self.db_started = time.time()
-        self.email = emaillib.Emailer(lambda: self.opts, {}, lambda: None)
+        self.email = emaillib.Emailer(lambda: self.opts, lambda: self.agent_settings, lambda: self._save_agent_settings())
         self.syslog_unknown: dict[str, dict] = {}
         self.scan: discovery.Scan | None = None
         self.discovery = self._load_discovery()
@@ -4076,7 +4077,7 @@ class Monitor:
             return
         if level is None:
             level = "ok" if title.startswith("🟢") else "info" if title.startswith("⬆") else "red"
-        self.email.alert(title, message, level, cat)
+        self.email.alert(title, message, level, cat, tag)
         for svc in self.opts.get("notify_services") or []:
             svc = svc.strip().removeprefix("notify.")
             if not svc:
@@ -4806,6 +4807,7 @@ class Monitor:
         if kind in ("hello", "status"):
             rec["status"] = agentlive.clean_status(msg)
             rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
+            rec["recent"] = agentlive.add_recent(rec.get("recent"), rec["status"], now)
         elif kind == "bye":
             self._live_bye(agent, rec, msg, now)
         elif kind == "probe_result":   # a relay's answer to a check Rollcall asked it for (relay below)
@@ -4856,6 +4858,7 @@ class Monitor:
         else:
             rec["status"] = agentlive.clean_status(msg)
             rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
+            rec["recent"] = agentlive.add_recent(rec.get("recent"), rec["status"], now)
         asked = self.live_run_asked.pop(agent["id"], 0)
         return {"ok": True, "run": bool(asked and now - asked < 300)}
 
@@ -7701,6 +7704,8 @@ class Monitor:
                 "uptime_24h": self.uptime_24h(h.key), "history": self.history(h.key), "history_start": self.history_start(),
                 "last_check": h.last_check, "last_change": h.last_change,
                 "next_check": h.next_due, "checking": h.checking,
+                # Check now pressed and its check not done yet (1.120): the button keeps saying Checking
+                "check_queued": bool(getattr(h, "check_asked", 0) > (h.last_check or 0) and time.time() - getattr(h, "check_asked", 0) < 120),
                 "entity_id": h.entity_id,
                 "maint_until": h.maint_until, "maint_seen_down": h.maint_seen_down,
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
@@ -8047,6 +8052,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             # What changed since this admin last looked: admins only, once each (closing it marks it seen)
             snap["whats_new"] = wn.unseen(user["id"])
         snap["messages_on"] = bool(monitor.opts.get("messages"))
+        if snap["can_admin"]:   # Get more from Rollcall (1.120): how many things aren't in use yet, for the header chip
+            try:
+                snap["checklist_todo"] = cklib.view(monitor, monitor.agent_settings.get("checklist_skip"), snap["version"])["todo"]
+            except Exception as e:  # noqa: BLE001  (never let it stop the dashboard)
+                log.debug("Checklist: %s", e)
         # Agents report over plain HTTP and Rollcall's own HTTPS isn't on: admins are offered it
         snap["tls_prompt"] = bool(not AGENT_TLS.on and not monitor.opts.get("agent_ssl") and monitor.agents and monitor.agents.agents)
         # Rollcall's own HTTPS is on and every agent has moved to it, but plain HTTP is still open: suggest closing it
@@ -8614,6 +8624,25 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         monitor.set_service(h, mode, user.get("display"))
         return web.json_response({"ok": True, "service": monitor.service_config({**ag, "host_key": h.key})})
 
+    async def checklist_get(req):
+        return web.json_response(cklib.view(monitor, monitor.agent_settings.get("checklist_skip"), os.environ.get("PM_VERSION")))
+
+    async def checklist_skip(req):
+        """Not needed (or Show again) for one item of Get more from Rollcall."""
+        try:
+            body = await req.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="not JSON")
+        ids = {i["id"] for i in cklib.items(monitor)}
+        if not isinstance(body, dict) or body.get("id") not in ids:
+            raise web.HTTPBadRequest(text="no such item")
+        sk = [x for x in monitor.agent_settings.get("checklist_skip") or [] if x in ids and x != body["id"]]
+        if body.get("skip", True):
+            sk.append(body["id"])
+        monitor.agent_settings["checklist_skip"] = sk
+        monitor._save_agent_settings()
+        return web.json_response(cklib.view(monitor, sk, os.environ.get("PM_VERSION")))
+
     async def whats_new_seen(req):
         wn = getattr(monitor, "whats_new", None)
         user = await access.who(req)
@@ -9038,6 +9067,17 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         # With an agent service connected, its agent runs the checks now too (at most once a minute)
         agent = await monitor.live_run(h)
         return web.json_response({"queued": h.key, **({"agent": agent} if agent else {})})
+
+    async def host_live(req):
+        """The graphs' Live view (1.120): CPU and memory as the agent service sends them, every 30 seconds, for the
+        last two hours (kept in memory, so they start again when Rollcall restarts)."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        rec = monitor.live.get(h.agent_id or "") if h.agent_id else None
+        now = time.time()
+        return web.json_response({"series": agentlive.live_series((rec or {}).get("recent"), now), "step": 30,
+                                  "live": agentlive.state(rec, now)[0] == "live" if rec else False, "now": now})
 
     async def host_metrics(req):
         """History for graphs: ?series=disk|C:|used,disk|C:|size&range=30d (24h, 7d, 30d, 90d, 1y).
@@ -10094,6 +10134,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/resume/{key}", editor_only(resume))
     app.router.add_get("/api/hosts/{key}/details", host_details)
     app.router.add_get("/api/hosts/{key}/metrics", host_metrics)
+    app.router.add_get("/api/hosts/{key}/live", host_live)
     app.router.add_post("/api/hosts/{key}/agent/ignore", editor_only(agent_ignore))
     app.router.add_post("/api/hosts/{key}/agent/sec-filter", editor_only(agent_sec_filter))
     app.router.add_post("/api/hosts/{key}/agent/disk", editor_only(agent_disk))
@@ -10112,6 +10153,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/agent/backup-manual", editor_only(agent_backup_manual))
     app.router.add_post("/api/hosts/{key}/ip-change", editor_only(host_ip_change))
     app.router.add_post("/api/whats-new/seen", admin_only(whats_new_seen))
+    app.router.add_get("/api/checklist", admin_only(checklist_get))
+    app.router.add_post("/api/checklist/skip", admin_only(checklist_skip))
     app.router.add_post("/api/hosts/{key}/agent/sfc", editor_only(agent_sfc))
     app.router.add_post("/api/hosts/{key}/agent/service", editor_only(agent_service))
     app.router.add_post("/api/hosts/{key}/agent/watch", editor_only(agent_watch))

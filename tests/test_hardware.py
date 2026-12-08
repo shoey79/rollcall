@@ -104,6 +104,28 @@ def test_linux_bios_and_daily_cache(tmp_path, monkeypatch):
     assert len(calls) == 2
 
 
+def test_linux_hardware_read_again_after_restart_or_memory_change(monkeypatch):
+    """1.0.30: a restart, or the memory total moving by more than 5% (no sooner than an hour), reads it again."""
+    calls, proc = [], {"/proc/stat": "cpu 1 2 3\nbtime 1765000000\n", "/proc/meminfo": "MemTotal:       16384000 kB\n"}
+    monkeypatch.setattr(AG, "read", lambda p, *a, **k: proc.get(p, ""))
+    monkeypatch.setattr(AG, "cpu_specs", lambda: calls.append(1) or [])
+    monkeypatch.setattr(AG, "memory_specs", lambda: {"total_mb": 1, "modules": []})
+    monkeypatch.setattr(AG, "disk_specs", lambda: [])
+    monkeypatch.setattr(AG, "bios_specs", lambda *a: None)
+    st = {}
+    AG.hardware_specs(st, now=1000)
+    AG.hardware_specs(st, now=1100)
+    assert len(calls) == 1
+    proc["/proc/meminfo"] = "MemTotal:       32768000 kB\n"
+    AG.hardware_specs(st, now=1200)
+    assert len(calls) == 1                               # within the hour
+    AG.hardware_specs(st, now=1000 + 3700)
+    assert len(calls) == 2                               # more memory: read again
+    proc["/proc/stat"] = "btime 1765090000\n"
+    AG.hardware_specs(st, now=1000 + 3800)
+    assert len(calls) == 3                               # restarted
+
+
 def test_linux_report_sends_only_on_change(monkeypatch):
     hw = {"cpu": [], "memory": {"total_mb": 1, "modules": []}, "disks": []}
     monkeypatch.setattr(AG, "hardware_specs", lambda state: hw)
@@ -149,10 +171,12 @@ def test_server_stores_asks_and_shows(tmp_path, monkeypatch):
 @pytest.mark.skipif(not PWSH, reason="needs PowerShell")
 def test_windows_agent_reads_specs(tmp_path):
     src = AGENT.read_text(encoding="utf-8")
-    fn = re.search(r"(function Get-HardwareText.*?\n}\n)", src, re.S).group(1) + re.search(r"(function Get-HardwareSpecs.*?\n}\n)", src, re.S).group(1)
+    fn = "".join(re.search(r"(function %s.*?\n}\n)" % f, src, re.S).group(1) for f in ("ConvertTo-UtcString", "Get-HardwareText", "Get-HardwareSpecs"))
     script = r"""
 $global:Calls = 0
+$global:Boot = [datetime]'2026-12-08T11:46:00'; $global:Mem = 16384 * 1024
 function Get-CimInstance { param([string]$ClassName, $ErrorAction)
+    if ($ClassName -eq 'Win32_OperatingSystem') { return [pscustomobject]@{ LastBootUpTime = $global:Boot; TotalVisibleMemorySize = $global:Mem } }
     $global:Calls++
     switch ($ClassName) {
         'Win32_Processor' { @([pscustomobject]@{ Name = 'Intel(R) Xeon(R) Silver 4110 CPU @ 2.10GHz  '; NumberOfCores = 8; NumberOfLogicalProcessors = 16; MaxClockSpeed = 2095; SocketDesignation = 'CPU1' },
@@ -169,7 +193,11 @@ $State = @{}
 $a = Get-HardwareSpecs $State
 $n = $global:Calls
 $b = Get-HardwareSpecs $State
-@{ a = $a; b = $b; calls = $n; again = $global:Calls } | ConvertTo-Json -Depth 6 -Compress
+$again = $global:Calls
+$global:Mem = 32768 * 1024; $null = Get-HardwareSpecs $State; $soon = $global:Calls          # within the hour: not yet
+$State.hw_at = [int64]$State.hw_at - 3700; $null = Get-HardwareSpecs $State; $memMoved = $global:Calls
+$global:Boot = [datetime]'2026-12-09T07:00:00'; $null = Get-HardwareSpecs $State; $rebooted = $global:Calls
+@{ a = $a; b = $b; calls = $n; again = $again; soon = $soon; mem = $memMoved; boot = $rebooted } | ConvertTo-Json -Depth 6 -Compress
 """
     p = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=90)
     assert p.returncode == 0, p.stderr
@@ -182,5 +210,8 @@ $b = Get-HardwareSpecs $State
     assert m["modules"][1]["type"] == "DDR3" and m["modules"][1]["speed"] == 1600 and m["modules"][1]["maker"] == ""
     assert a["bios"] == {"vendor": "Dell Inc.", "version": "2.19.0", "date": "2024-03-07"} and a["board"]["product"] == "0X3D66"
     assert j["again"] == j["calls"] and j["b"]["memory"]["slots"] == 24                    # the day's result reused
+    assert j["soon"] == j["again"]                       # memory moved, but read within the hour: kept for now
+    assert j["mem"] > j["soon"]                          # a VM given more memory: read again (1.0.79)
+    assert j["boot"] > j["mem"]                          # and after a restart
     c = A.clean_hardware(j["b"])
     assert len(c["memory"]["modules"]) == 2 and c["cpu"][1]["socket"] == "CPU2"

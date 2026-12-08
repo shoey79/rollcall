@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.29"
+AGENT_VERSION = "1.0.30"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1880,7 +1880,17 @@ def bios_specs(base="/sys/class/dmi/id"):
 
 def hardware_specs(state, now=None):
     now = now or time.time()
-    if state.get("hw_cache") is not None and 0 <= now - state.get("hw_at", 0) < 86400:
+    # Read again sooner (1.0.30) after a restart, or when the memory total has moved by more than 5% (a VM given more
+    # memory), at most hourly for that
+    m = re.search(r"^btime\s+(\d+)", read("/proc/stat"), re.M)
+    boot = int(m.group(1)) if m else 0
+    m = re.search(r"^MemTotal:\s+(\d+) kB", read("/proc/meminfo"), re.M)
+    mem = int(m.group(1)) // 1024 if m else 0
+    age, was = now - state.get("hw_at", 0), int(state.get("hw_mem") or 0)
+    moved = bool(mem and was and abs(mem - was) > was * 0.05 and age >= 3600)
+    rebooted = bool(boot and state.get("hw_boot") and abs(boot - int(state["hw_boot"])) > 60)   # btime wobbles by a second or so
+    if (state.get("hw_cache") is not None and 0 <= age < 86400 and not moved and not rebooted
+            and (state.get("hw_boot") or not boot)):
         return state["hw_cache"]
     hw = {"cpu": cpu_specs(), "memory": memory_specs(), "disks": disk_specs()}
     b = bios_specs()
@@ -1889,7 +1899,7 @@ def hardware_specs(state, now=None):
     maker, product = (read(f"/sys/class/dmi/id/{k}").strip() for k in ("board_vendor", "board_name"))
     if maker or product:
         hw["board"] = {"maker": maker[:60], "product": product[:60]}
-    state["hw_at"], state["hw_cache"] = now, hw
+    state["hw_at"], state["hw_cache"], state["hw_boot"], state["hw_mem"] = now, hw, boot, mem
     return hw
 
 

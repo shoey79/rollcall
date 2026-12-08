@@ -937,7 +937,7 @@ Acknowledging doesn't send a notification. **N acknowledged**, under the alerts,
 
 - **Disks** (Storage tab): used space against the disk's size. Underneath, how fast it's growing and, if it is, roughly when it'll be full at that rate. The rate is worked out from the daily averages over the last 30 days, or the range shown if that's longer, once there are at least 3 days of history.
 - **Network adapters** (Network tab): received and sent traffic for each connected adapter that carries traffic. That's physical adapters, and virtual ones with an address, such as a Hyper-V host's vEthernet: up to 6 per device. **Peak** shows the busiest figure in each period instead of the average. Each figure is the average between two agent reports (every few minutes), so a short burst reads lower than it was.
-- **CPU and memory** (**Graph** next to CPU on the Overview tab). CPU is the reading at each report, so it shows how busy the device usually is rather than every spike.
+- **CPU and memory** (**Graph** next to CPU on the Overview tab). CPU is the reading at each report, so it shows how busy the device usually is rather than every spike. With the [agent service](#agent-service) connected there's also **Live**: the readings every 30 seconds for the last hour, updating by itself while it's open (the last two hours are kept, in memory only, so they start again when Rollcall restarts).
 - **History builds up from the update onwards.** Nothing is filled in from before. The traffic graph starts at the second report after the add-on starts, because it's worked out from two reports.
 - **Storage:** every report is kept for two days, then as hourly figures for a month, then as daily figures (average, lowest and highest) for `metrics_days`, 365 by default. That's a few MB per device for a year. Deleting a device removes its graphs; **Reset uptime** doesn't touch them.
 
@@ -1768,6 +1768,8 @@ Set up under **Manage → Settings → Alerts → Email**. One list of addresses
 
 These also decide what's in the daily summary.
 
+**The daily summary** lists what needs attention now (not responding, red, amber, paused), then **every red of the last 24 hours**, cleared or not, with when it happened and how long it lasted, so something that went red overnight and recovered still shows. Reds are recorded whether or not red emails are on, and kept across restarts. Last come the warnings and events that weren't emailed at the time.
+
 **Pauses, schedules and "never alert"** apply to email the same as to notifications. **Send a test email** tries the settings on the screen before you save them; it says what you'll get with the ticks as they are, or shows the mail server's answer if it fails. A send gives up after 30 seconds and says which step failed: looking up the server's name (and how long that took), each of its addresses in turn (a name with an address at each site doesn't get stuck on one that doesn't answer), TLS or signing in. Failed sends are also written to Rollcall's log.
 
 Choose how Rollcall sends with **Send email with**:
@@ -1868,6 +1870,15 @@ Times are in Home Assistant's time zone (Settings → System → General) and fo
 - **Who can make changes** (`admin_only_changes`, `editors`), **Messages to users' screens** and **AI hints** can only be changed by Home Assistant admins, not by editors.
 - **The Configuration tab still works.** Settings saved there are picked up within about 10 seconds without a restart, even though Home Assistant offers to restart the add-on.
 - Devices aren't listed here; add and edit them on the dashboard.
+
+### Get more from Rollcall
+
+Not everyone reads the manual or the changelog, so things can stay off just because nobody knew they were there. **Get more from Rollcall** (admins only: the **N more to try** button by **Manage**, or in the menu) lists what Rollcall can do that isn't in use here yet: email, phone and voice alerts, the daily summary, agents, the agent service, relays, the passwords-in-files scan, the system file check, HTTPS for agents, Action1, WordPress vulnerabilities and hints from AI.
+
+- Each row ticks itself once the feature is in use: it's worked out from the settings and from what's been found, never ticked by hand.
+- A row shows only where it would help: Relays only when some devices haven't answered Home Assistant for over an hour (or a relay is already set), WordPress only when an agent found sites, the system file check only with Windows agents.
+- **Set up** opens the exact setting; **Not needed** hides a row for every admin (**Not needed** tab, **Show again** to bring it back).
+- The What's new pop-up says how many things aren't in use yet, with **Show me**.
 
 ### What's new
 

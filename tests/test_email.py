@@ -3,6 +3,7 @@
 
 Run from the repository root:  python3 -m pytest tests/test_email.py   (needs aiosmtpd and cryptography)
 """
+import time
 import asyncio
 import datetime
 import email
@@ -175,8 +176,42 @@ def test_a_burst_of_red_alerts_is_one_email_and_amber_waits_for_the_summary(monk
         await asyncio.sleep(0.2)
         assert sent[-1][0] == "Rollcall: SRV01 is back up"
         await m.digest([("Amber", [("amber", "DC01 · Disk", "C: 12% free")])], "13 of 14 devices up.")
-        assert sent[-1][0] == "Rollcall daily summary: 1 thing needs attention"
+        assert sent[-1][0] == "Rollcall daily summary: 1 thing needs attention · 2 red in the last 24 h"
         assert "Kernel-Power" in sent[-1][1]                          # the event went in the summary
+    asyncio.run(run())
+
+
+def test_the_summary_lists_every_red_of_the_last_day_with_when_it_cleared(monkeypatch):
+    """1.120: every red is kept (with its tag) for 24 hours, across restarts, and its back-up clears it; the daily
+    summary lists them all, cleared or not, even with red emails turned off."""
+    sent, store, saves = [], {}, []
+    monkeypatch.setattr(E, "GROUP_SECONDS", 0.05)
+
+    async def run():
+        m = E.Emailer(lambda: {**BASE, "email_red": False, "email_recovery": False}, lambda: store, lambda: saves.append(1))
+
+        async def fake_send(subject, text, html_body, opts=None):
+            sent.append((subject, text, html_body))
+        m.send = fake_send
+        t0 = time.time()
+        m.alert("🔴 SRV01 is down", "No reply from 192.168.1.20", "red", tag="pm_SRV01")
+        m.alert("🔴 PC01: Agent", "No report for 15m", "red", tag="pm_PC01_agent")
+        m.alert("🟢 SRV01 is back up", "Replying again", "ok", tag="pm_SRV01")
+        m.alert("🟢 DC01 is back up", "an ok with no red before it", "ok", tag="pm_DC01")
+        store["email_reds"][0]["cleared"] = store["email_reds"][0]["t"] + 600     # it was down 10 minutes
+        store["email_reds"].append({"t": t0 - 90000, "title": "OLD01 is down", "msg": "", "tag": "x"})   # over a day ago
+        await asyncio.sleep(0.2)
+        assert not [x for x in sent if "daily" not in x[0]]           # red emails off: nothing sent at the time
+        assert saves
+        m2 = E.Emailer(lambda: BASE, lambda: store, lambda: None)      # after a restart
+        m2.send = fake_send
+        await m2.digest([], "14 of 14 devices up.")
+        subject, text, body = sent[-1]
+        assert subject == "Rollcall daily summary: all clear · 2 red in the last 24 h"
+        assert "SRV01 is down" in text and "cleared after 10 min" in text
+        assert "PC01: Agent" in text and "not cleared" in text and "OLD01" not in text
+        assert "CLEARED" in body and "PROBLEM" in body and "Red in the last 24 hours" in body
+        assert "DC01" not in text
     asyncio.run(run())
 
 

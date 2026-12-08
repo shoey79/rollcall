@@ -81,7 +81,9 @@ def _check(opts: dict) -> None:
 class Emailer:
     def __init__(self, opts_getter, state: dict, save_state):
         self._opts = opts_getter          # the add-on's current options (they can change in Settings)
-        self.state, self._save = state, save_state
+        # state: a dict, or a function giving one (the monitor's saved settings), where the last day's reds are kept
+        self._state = state if callable(state) else (lambda: state)
+        self._save = save_state
         self.queue: list[tuple[float, str, str, str]] = []
         self._flush_task: asyncio.Task | None = None
         self._token: tuple[str, float] | None = None
@@ -89,7 +91,37 @@ class Emailer:
         self.last_error = ""
 
     # -- what gets sent -------------------------------------------------------------------
-    def alert(self, title: str, message: str, level: str, cat: str | None = None) -> None:
+    @property
+    def state(self) -> dict:
+        return self._state()
+
+    def _remember(self, title: str, message: str, level: str, tag: str | None, now: float) -> None:
+        """Every red, and when it cleared (the same tag's back-up), for the daily summary's last 24 hours (1.120).
+        Kept whether or not red emails are on, and across restarts."""
+        st = self.state
+        reds = [r for r in (st.get("email_reds") or []) if r.get("t", 0) > now - 86400]
+        if level == "red":
+            reds.append({"t": round(now), "title": _plain(title)[:200], "msg": str(message)[:300], "tag": tag or ""})
+        elif level == "ok" and tag:
+            for r in reversed(reds):
+                if r.get("tag") == tag and not r.get("cleared"):
+                    r["cleared"] = round(now)
+                    break
+            else:
+                return
+        else:
+            return
+        st["email_reds"] = reds[-300:]
+        try:
+            self._save()
+        except OSError as e:
+            log.warning("Couldn't save the day's alerts: %s", e)
+
+    def reds_24h(self, now: float | None = None) -> list[dict]:
+        now = now or time.time()
+        return [r for r in (self.state.get("email_reds") or []) if r.get("t", 0) > now - 86400]
+
+    def alert(self, title: str, message: str, level: str, cat: str | None = None, tag: str | None = None) -> None:
         """Called for every notification. level: red, ok (its "back up"), amber, event or info.
         cat: what it's about (CATEGORIES), each of which can be ticked off in Settings.
         Red, back up (email_recovery) and info are emailed now; amber and events too with
@@ -98,6 +130,7 @@ class Emailer:
         if not configured(opts) or (cat and not opts.get(f"email_about_{cat}", True)):
             return
         now = time.time()
+        self._remember(title, message, level, tag, now)
         if level == "red":
             send_now = opts.get("email_red", True)
         elif level == "ok":
@@ -127,31 +160,48 @@ class Emailer:
                 + (f" ({names[0]}, …)" if len(items) > 1 else "")
         rows = [(time.strftime("%H:%M", time.localtime(t)), level, _plain(ti), msg) for t, ti, msg, level in items]
         text = "\n".join(f"{w}  {'BACK UP ' if lv == 'ok' else ''}{ti}\n      {m}" for w, lv, ti, m in rows)
-        body = "".join(
-            f'<tr><td style="{TD};color:#6b7280;white-space:nowrap">{w}</td><td style="{TD}">'
-            f'<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{DOT.get(lv, "#dc2626")};margin-right:6px"></span>'
-            f'<b>{html.escape(ti)}</b><br><span style="color:#4b5563">{html.escape(m)}</span></td></tr>' for w, lv, ti, m in rows)
+        n_red = sum(1 for i in items if i[3] == "red")
+        lead = (f"{n_red} new problem{'s' if n_red != 1 else ''}" if n_red else
+                "Back to normal" if all(i[3] == "ok" for i in items) else f"{len(items)} update{'s' if len(items) != 1 else ''}")
+        body = _lead(lead, "red" if n_red else "ok" if all(i[3] == "ok" for i in items) else "amber",
+                     time.strftime("%d %b %Y, %H:%M", time.localtime(items[-1][0]))) + _rows([(lv, ti, m, w) for w, lv, ti, m in rows])
         try:
-            await self.send(subject, text + self._footer_text(), _page("Rollcall alerts", f'<table style="border-collapse:collapse;width:100%">{body}</table>', self._link()))
+            await self.send(subject, text + self._footer_text(), _page("Rollcall alerts", body, self._link()))
         except EmailError as e:
             log.warning("Couldn't send the alert email: %s", e)
 
     async def digest(self, sections: list[tuple[str, list[tuple[str, str, str]]]], summary: str) -> None:
-        """The daily email. sections: [(heading, [(dot colour, name and check, detail)])]."""
-        rec = [r for r in self.recent if r[0] > time.time() - 86400]
-        if rec:
-            sections = sections + [("Alerts in the last 24 hours (not emailed at the time)",
-                                     [("amber", _plain(t), f"{m} · {time.strftime('%d %b %H:%M', time.localtime(w))}") for w, t, m in rec])]
-        n = sum(len(s[1]) for s in sections if not s[0].startswith("Alerts in"))
-        subject = f"Rollcall daily summary: {'all clear' if not n else str(n) + (' things need' if n != 1 else ' thing needs') + ' attention'}"
+        """The daily email. sections: [(heading, [(dot colour, name and check, detail)])], what needs attention now;
+        then every red of the last 24 hours, cleared or not (1.120), and other alerts not emailed at the time."""
+        now = time.time()
+        when = lambda t: time.strftime("%H:%M", time.localtime(t)) if now - t < 20 * 3600 else time.strftime("%a %H:%M", time.localtime(t))  # noqa: E731
+        reds = []
+        for r in self.reds_24h(now):
+            if r.get("cleared"):
+                mins = max(1, round((r["cleared"] - r["t"]) / 60))
+                took = f"{mins} min" if mins < 90 else f"{mins / 60:.1f} h"
+                reds.append(("cleared", r["title"], f"{r.get('msg') or ''}", f"{when(r['t'])}, cleared after {took}"))
+            else:
+                reds.append(("red", r["title"], f"{r.get('msg') or ''}", f"{when(r['t'])}, not cleared"))
+        rec = [r for r in self.recent if r[0] > now - 86400]
+        n = sum(len(s[1]) for s in sections if s[0] != "Paused")
+        n_red = sum(len(s[1]) for s in sections if s[0] in ("Not responding", "Red"))
+        subject = f"Rollcall daily summary: {'all clear' if not n else str(n) + (' things need' if n != 1 else ' thing needs') + ' attention'}" \
+            + (f" · {len(reds)} red in the last 24 h" if reds else "")
         text = summary + "\n\n" + "\n\n".join(h + "\n" + "\n".join(f"- {w}: {d}" for _c, w, d in rows) for h, rows in sections)
-        colours = {"red": "#dc2626", "amber": "#d97706", "grey": "#9ca3af", "green": "#16a34a"}
-        body = f'<p style="margin:0 0 14px;color:#374151">{html.escape(summary)}</p>' + "".join(
-            f'<h3 style="font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;margin:18px 0 6px">{html.escape(h)}</h3>'
-            f'<table style="border-collapse:collapse;width:100%">' + "".join(
-                f'<tr><td style="{TD}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{colours.get(c, "#9ca3af")};margin-right:6px"></span>'
-                f'<b>{html.escape(w)}</b><br><span style="color:#4b5563">{html.escape(d)}</span></td></tr>' for c, w, d in rows) + "</table>"
-            for h, rows in sections)
+        if reds:
+            text += "\n\nRed in the last 24 hours\n" + "\n".join(f"- {t} ({w}): {m}" for _c, t, m, w in reds)
+        if rec:
+            text += "\n\nOther alerts (not emailed at the time)\n" + "\n".join(f"- {_plain(t)}: {m}" for _w, t, m in rec)
+        stats = [(str(n_red), "red now", "red" if n_red else "ok"), (str(n - n_red), "amber now", "amber" if n - n_red else "ok"),
+                 (str(len(reds)), "red in 24 h", "red" if any(r[0] == "red" for r in reds) else "amber" if reds else "ok")]
+        body = _lead("All clear" if not n else "Needs attention", "red" if n_red else "amber" if n else "ok", summary) + _stats(stats)
+        for h, rows in sections:
+            body += _heading(h) + _rows([(c, w, d, "") for c, w, d in rows])
+        body += _heading("Red in the last 24 hours") + (_rows([(c, t, m, w) for c, t, m, w in reds]) if reds else
+                                                        '<p style="margin:0;font-size:14px;color:#4b5563">Nothing went red.</p>')
+        if rec:
+            body += _heading("Other alerts, not emailed at the time") + _rows([("amber", _plain(t), m, when(w)) for w, t, m in rec])
         await self.send(subject, text + self._footer_text(), _page("Rollcall daily summary", body, self._link()))
         self.recent = []
 
@@ -160,7 +210,7 @@ class Emailer:
 
     def _footer_text(self) -> str:
         link = self._link()
-        return f"\n\n{'Open Rollcall: ' + link if link else ''}\nSent by Rollcall. Change what's emailed under Manage > Settings > Email alerts."
+        return f"\n\n{'Open Rollcall: ' + link if link else ''}\nSent by Rollcall. Change what's emailed under Manage > Settings > Email."
 
     # -- sending --------------------------------------------------------------------------
     async def send(self, subject: str, text: str, html_body: str, opts: dict | None = None) -> None:
@@ -254,7 +304,46 @@ class Emailer:
                 raise EmailError(f"couldn't reach Microsoft Graph ({e})") from None
 
 
-TD = "padding:8px 10px;border-top:1px solid #e5e7eb;vertical-align:top;font-size:14px"
+# The emails' look (1.120): a strip of colour for the overall state, then one block per alert with a label (DOWN,
+# BACK UP...), the device and check, what happened and when. Tables and inline styles, as mail programs need.
+PILL = {"red": ("#b91c1c", "#fee2e2", "PROBLEM"), "ok": ("#15803d", "#dcfce7", "BACK UP"), "amber": ("#a16207", "#fef3c7", "WARNING"),
+        "event": ("#a16207", "#fef3c7", "EVENT"), "info": ("#1d4ed8", "#dbeafe", "INFO"), "grey": ("#4b5563", "#f3f4f6", "PAUSED"),
+        "green": ("#15803d", "#dcfce7", "OK"), "cleared": ("#15803d", "#dcfce7", "CLEARED")}
+BAR = {"red": "#dc2626", "amber": "#d97706", "ok": "#16a34a"}
+
+
+def _lead(text: str, tone: str, sub: str) -> str:
+    return (f'<table role="presentation" style="border-collapse:collapse;width:100%;margin:0 0 14px"><tr>'
+            f'<td style="width:6px;background:{BAR.get(tone, "#6b7280")};border-radius:3px"></td>'
+            f'<td style="padding:2px 0 2px 12px"><div style="font-size:20px;font-weight:700;color:#111827">{html.escape(text)}</div>'
+            f'<div style="font-size:13px;color:#4b5563;margin-top:2px">{html.escape(sub)}</div></td></tr></table>')
+
+
+def _stats(stats: list[tuple[str, str, str]]) -> str:
+    cells = "".join(f'<td style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:8px;width:33%;text-align:center">'
+                    f'<div style="font-size:22px;font-weight:700;color:{BAR.get(t, "#111827") if v != "0" else "#111827"}">{html.escape(v)}</div>'
+                    f'<div style="font-size:12px;color:#4b5563">{html.escape(label)}</div></td>' for v, label, t in stats)
+    return f'<table role="presentation" style="border-collapse:separate;border-spacing:6px 0;width:100%;margin:0 0 6px"><tr>{cells}</tr></table>'
+
+
+def _heading(h: str) -> str:
+    return f'<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#4b5563;margin:20px 0 6px">{html.escape(h)}</h3>'
+
+
+def _rows(rows: list[tuple[str, str, str, str]]) -> str:
+    """rows: (kind, 'Device: check', what happened, when)."""
+    out = ""
+    for kind, title, msg, when in rows:
+        fg, bg, label = PILL.get(kind, PILL["red"])
+        dev, _, check = title.partition(": ") if ": " in title else title.partition(" · ")
+        chk = f'<span style="font-weight:400;color:#4b5563"> · {html.escape(check)}</span>' if check else ""
+        what = f'<div style="font-size:13.5px;color:#374151;margin-top:2px">{html.escape(msg)}</div>' if msg else ""
+        out += (f'<tr><td style="padding:10px 0;border-top:1px solid #e5e7eb;vertical-align:top;width:86px">'
+                f'<span style="display:inline-block;padding:2px 7px;border-radius:4px;background:{bg};color:{fg};font-size:11px;font-weight:700;letter-spacing:.04em">{label}</span></td>'
+                f'<td style="padding:10px 8px;border-top:1px solid #e5e7eb;vertical-align:top">'
+                f'<div style="font-size:15px;font-weight:700;color:#111827">{html.escape(dev)}{chk}</div>{what}</td>'
+                f'<td style="padding:10px 0;border-top:1px solid #e5e7eb;vertical-align:top;text-align:right;white-space:nowrap;font-size:12.5px;color:#6b7280;width:1%">{html.escape(when)}</td></tr>')
+    return f'<table role="presentation" style="border-collapse:collapse;width:100%">{out}</table>'
 
 
 def _plain(title: str) -> str:
@@ -264,12 +353,14 @@ def _plain(title: str) -> str:
 
 
 def _page(heading: str, body: str, link: str) -> str:
-    btn = (f'<p style="margin:18px 0 0"><a href="{html.escape(link)}" style="background:#2563eb;color:#fff;text-decoration:none;'
-           f'padding:8px 14px;border-radius:6px;font-size:14px">Open Rollcall</a></p>') if link else ""
-    return (f'<!doctype html><html><body style="margin:0;padding:20px;background:#f5f6f8;font-family:Segoe UI,Arial,sans-serif;color:#111827">'
-            f'<div style="max-width:680px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px 20px">'
-            f'<h2 style="margin:0 0 12px;font-size:18px">{html.escape(heading)}</h2>{body}{btn}'
-            f'<p style="margin:18px 0 0;font-size:12px;color:#9ca3af">Sent by Rollcall. Change what\'s emailed under Manage &gt; Settings &gt; Email alerts.</p>'
+    btn = (f'<p style="margin:20px 0 0"><a href="{html.escape(link)}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;'
+           f'padding:10px 16px;border-radius:6px;font-size:14px;font-weight:600">Open Rollcall</a></p>') if link else ""
+    return (f'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+            f'<body style="margin:0;padding:20px 12px;background:#f3f4f6;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#111827">'
+            f'<div style="max-width:640px;margin:0 auto">'
+            f'<div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#6b7280;margin:0 0 8px 4px">ROLLCALL · {html.escape(heading.replace("Rollcall ", "").upper())}</div>'
+            f'<div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:20px 22px">{body}{btn}</div>'
+            '<p style="margin:12px 4px 0;font-size:12px;color:#6b7280">Sent by Rollcall. Change what&#39;s emailed under Manage &gt; Settings &gt; Email.</p>'
             f'</div></body></html>')
 
 

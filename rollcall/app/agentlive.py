@@ -202,6 +202,25 @@ def add_sample(acc: dict | None, status: dict) -> dict:
     return acc
 
 
+RECENT_S = 2 * 3600   # the live graph: the last two hours of readings, in memory only
+
+
+def add_recent(recent: list | None, status: dict, now: float) -> list:
+    """The service's readings as they arrive (every 30 s), for the graphs' Live view: [[time, cpu, mem], ...]."""
+    out = [p for p in (recent or []) if now - p[0] <= RECENT_S]
+    cpu, mem = status.get("cpu"), status.get("mem")
+    ok = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    if ok(cpu) or ok(mem):
+        out.append([round(now, 1), float(cpu) if ok(cpu) else None, float(mem) if ok(mem) else None])
+    return out[-600:]
+
+
+def live_series(recent: list | None, now: float) -> dict:
+    """The Live view in the shape of the metrics endpoint: series -> [[t, v, v, v]]."""
+    pts = [p for p in (recent or []) if now - p[0] <= RECENT_S]
+    return {k: [[p[0], p[i], p[i], p[i]] for p in pts if p[i] is not None] for i, k in ((1, "cpu"), (2, "mem"))}
+
+
 def summary(acc: dict | None) -> dict:
     """series -> (average, lowest, highest) from the readings, where there were at least two."""
     out = {}

@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.78'
+$AgentVersion = '1.0.79'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -207,6 +207,7 @@ function Read-State {
             if ($raw.hw_sent) { $state.hw_sent = [string]$raw.hw_sent }
             if ($raw.svc_sent) { $state.svc_sent = [string]$raw.svc_sent }
             if ($raw.hw_cache) { $state.hw_cache = [string]$raw.hw_cache; try { $state.hw_at = [int64]$raw.hw_at } catch { } }
+            if ($raw.hw_boot) { $state.hw_boot = [string]$raw.hw_boot; try { $state.hw_mem = [int64]$raw.hw_mem } catch { } }
             if ($raw.secrets_sent) { $state.secrets_sent = [string]$raw.secrets_sent }
             if ($raw.elog_conf) { $state.elog_conf = [string]$raw.elog_conf }
             if ($raw.elog_listed) { try { $state.elog_listed = [int64]$raw.elog_listed } catch { } }
@@ -1358,7 +1359,18 @@ function Get-HardwareSpecs($State) {
     # Hardware specs (1.0.69): the processors, the memory modules and slots, and the BIOS. Read daily; in between the
     # last result is reused. (Disks are in the storage report already; make, model and serial in the system info.)
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    if ($State.hw_cache -and $State.hw_at -and ($now - [int64]$State.hw_at) -lt 86400 -and ($now - [int64]$State.hw_at) -ge 0) {
+    # Read again sooner (1.0.79) after a restart, or when Windows' memory total has moved by more than 5% (a VM given
+    # more memory, even without a restart), at most hourly for that
+    $boot = ''; $memMb = 0
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        $boot = ConvertTo-UtcString $os.LastBootUpTime
+        $memMb = [int64]([double]$os.TotalVisibleMemorySize / 1024)
+    } catch { }
+    $age = $now - [int64]$State.hw_at
+    $moved = $memMb -and $State.hw_mem -and [math]::Abs($memMb - [int64]$State.hw_mem) -gt ([int64]$State.hw_mem * 0.05) -and $age -ge 3600
+    $rebooted = $boot -and $State.hw_boot -and $boot -ne [string]$State.hw_boot
+    if ($State.hw_cache -and $State.hw_at -and $age -lt 86400 -and $age -ge 0 -and -not $moved -and -not $rebooted -and ($State.hw_boot -or -not $boot)) {
         try { return ([string]$State.hw_cache | ConvertFrom-Json) } catch { }
     }
     $hw = [ordered]@{ cpu = @(); memory = [ordered]@{ modules = @() } }
@@ -1406,6 +1418,8 @@ function Get-HardwareSpecs($State) {
         if ($maker -or $product) { $hw.board = [ordered]@{ maker = $maker; product = $product } }
     } catch { }
     $State.hw_at = $now
+    $State.hw_boot = $boot
+    $State.hw_mem = $memMb
     $State.hw_cache = (ConvertTo-Json -InputObject $hw -Depth 5 -Compress)
     return $hw
 }

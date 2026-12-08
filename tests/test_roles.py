@@ -29,7 +29,8 @@ AS = {"user": {"X-Remote-User-Id": "u-guest", "X-Remote-User-Name": "guest"},
 # Admins only. Anything else that changes something is for editors and admins.
 ADMIN_ONLY = {("GET", "/api/export"), ("POST", "/api/hints/test"), ("POST", "/api/import"), ("POST", "/api/import/chunk"),
               ("POST", "/api/database/compact"), ("POST", "/api/agents/tls"), ("POST", "/api/agents/legacy-updates"),
-              ("POST", "/api/whats-new/seen"), ("POST", "/api/offline/import")}
+              ("POST", "/api/whats-new/seen"), ("POST", "/api/offline/import"),
+              ("GET", "/api/checklist"), ("POST", "/api/checklist/skip")}   # Get more from Rollcall (1.120): admins only
 ADMIN_ONLY_PREFIX = ("/api/messages",)
 # GET routes that show what only someone who can make changes should see
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",

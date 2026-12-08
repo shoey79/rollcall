@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Get more from Rollcall.** Nobody reads the manual, and the changelog even less (hello). So there's now a checklist of what Rollcall can do that isn't in use here yet: email, phone and voice alerts, the daily summary, agents, the agent service, relays, the passwords-in-files scan, the system file check, HTTPS for agents, Action1, WordPress vulnerabilities and hints from AI.
+  - Rows tick themselves as things are set up. A row only appears where it would help, so you won't be offered WordPress without WordPress.
+  - **Set up** goes straight to the right setting, and **Not needed** hides a row.
+  - It's in the menu, behind an **N more to try** button by **Manage** (admins only), and the What's new pop-up points to it.
+
+- **Emails, redone.** The alert email was a bare table that put the time on one side and everything else somewhere over the horizon. Alerts and the daily summary now have a coloured strip for the overall state and one block per alert: a label (PROBLEM, BACK UP, CLEARED, WARNING), the device and check, what happened and when.
+  - The daily summary leads with counts: red now, amber now, and red in the last 24 hours.
+  - **The daily summary now lists every red of the last 24 hours**, cleared or not, with how long each lasted. Something that went red at 3am and recovered by 4 still gets mentioned. Reds are recorded even with red emails off, and kept across restarts.
+
+- **A Live view in the CPU and memory graph.** With the agent service connected, **Live** shows the readings every 30 seconds for the last hour, and keeps updating while it's open.
+
+- **Check now says what it's doing.** It used to flip straight back to **Check now**, then show **Checking** a few seconds later, or sometimes nothing at all, which isn't reassuring from a button. It now says **Checking…** from the moment it's pressed until the result is in. If the press didn't reach Rollcall, it says so.
+
+- **A Refresh button in the Agents window.** The window also refreshes itself every 20 seconds while it's open, so you can watch agents update themselves without closing and reopening it. It waits while you're typing in one of its fields.
+
+- **Hardware is read again after a restart or a memory change (Windows agent 1.0.79, Linux agent 1.0.30).** The hardware was read once a day, so a VM given more memory kept showing the old amount until the next day, while the live figures already knew better. It's now read again after every restart, and when the total memory moves by more than 5% (at most hourly for that), so the change shows at the next report.
+
 ## 1.119.2 - 2026-12-08
 
 - **System file check: the details Windows had already packed away (Windows agent 1.0.78).** The 1.0.77 fix found the files newer Windows names. Then it turned out the devices asking were on Windows 10, which is like being told your parcel's arrived at a house you don't live in. A full scan writes so much that Windows moves CBS.log aside as `CbsPersist_<time>.log`, then compresses that into a `.cab`, sometimes before the agent gets to read it. The agent already read the moved-aside log. Now it also unpacks recent `.cab` files into its own folder (with Windows' own `expand.exe`), reads them, and deletes the copy, so the files Windows found should be named again.

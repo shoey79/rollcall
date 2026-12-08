@@ -89,6 +89,9 @@ def test_the_linux_service_end_to_end(tmp_path):
         assert _wait(lambda: (det()["settings"]["service"]["live"].get("status") or {}).get("service"), 40)
         rep = det()
         assert rep["settings"]["service"]["relay_for"] == ["REMOTE01"]
+        # The graphs' Live view (1.120): the readings as they arrive
+        lv = json.loads(call(addon.ui + f"/api/hosts/{hkey}/live", None, UI)[1])
+        assert lv["live"] is True and lv["step"] == 30 and lv["series"]["mem"], lv
         # Check now: Rollcall asks; the service starts the agent's unit
         call(addon.ui + f"/api/check/{hkey}", {}, UI)
         assert _wait(lambda: "Rollcall asked for the checks now: started rollcall-agent.service" in _log(prefix), 30), _log(prefix)

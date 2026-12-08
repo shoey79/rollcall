@@ -718,6 +718,19 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
 .rdform{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.rdform label{display:flex;flex-direction:column;font-size:11px;color:var(--muted);gap:2px}.rdform input{width:110px}.rdform label:first-child input{width:160px}.rdform .unit{color:var(--muted);font-size:12px;padding-bottom:6px}
 @media (max-width:760px){.secflt{max-width:calc(100vw - 84px);position:sticky;left:0;white-space:normal}.secflt .rdform label{flex:1 1 100%}.secflt .rdform input,.secflt .rdform select{width:100%!important}}
 .secflt .chk{display:flex;gap:6px;align-items:center;margin:0 0 8px;font-size:13px}.secflt .rdform input{width:190px}.secflt code{background:var(--chip,rgba(127,127,127,.15));padding:0 3px;border-radius:3px}
+.ckchip{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.ckprog{display:flex;align-items:center;gap:12px;margin-top:10px}.ckbar{flex:1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}.ckbar div{height:100%;background:var(--green);border-radius:99px}
+.ckprog span{font-size:13px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cktabs{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}.cktabs button{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.cktabs button[aria-selected=true]{border-color:var(--accent);color:var(--text);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.ckgrp{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:14px 0 2px}
+.ckrow{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line)}
+.ckbox{width:20px;height:20px;border-radius:6px;flex:none;margin-top:2px;border:1.5px solid var(--grey);display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+.ckbox.done{background:var(--green);border-color:var(--green)}.ckbox.skip{background:var(--line)}
+.ckmain{flex:1;min-width:0}.ckmain b{font-size:14.5px}.ckmain p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.ckwhy{font-size:12.5px;margin-top:4px;color:var(--amber)}.ckrow.done .ckwhy{color:var(--green)}.ckrow.skip .ckwhy{color:var(--muted)}
+.cknew{font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);margin-left:6px}
+.ckact{display:flex;gap:6px;align-items:center;flex:none}.ckwn{margin:0 22px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:13.5px}
 </style>
 </head>
 <!-- Starts view-only: admin controls only appear once the add-on confirms this user can make changes. -->
@@ -737,6 +750,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
     <span class="viewonly" title="Only Home Assistant admins can add, edit, pause or reset">View only</span>
     <button id="pauseTab" class="edit-only" hidden title="Pause alerts for every device shown in this tab"></button>
     <button id="resumeTab" class="edit-only" hidden title="Resume monitoring for every paused device in this tab"></button>
+    <button type="button" id="ckChip" class="ckchip" hidden title="What Rollcall can do that isn't in use here yet"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.3 7.1l1.8 1.8 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="ckChipTxt"></span></button>
     <div class="menuwrap edit-only">
       <button type="button" id="menuBtn" class="primary" aria-haspopup="menu" aria-expanded="false" aria-controls="mainMenu">Manage<span class="badge" id="menuBadge" hidden></span> ▾</button>
       <div class="menu" id="mainMenu" role="menu" hidden>
@@ -755,6 +769,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
         <button type="button" id="offBtn" role="menuitem" hidden title="Vulnerability lists and the winget catalogue for a Rollcall without the internet"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10v8H3zM5.5 4.5V3h5v1.5M8 7v3.5M6.3 8.8 8 10.5l1.7-1.7"/></svg>Offline data</button>
         <button type="button" id="dbBtn" role="menuitem" title="How big Rollcall's database is, what takes the room, and whether it's healthy"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.8" rx="5" ry="1.8"/><path d="M3 3.8v8.4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V3.8M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8"/></svg>Database</button>
         <hr>
+        <button type="button" id="ckBtn" role="menuitem" hidden title="What Rollcall can do that isn't in use here yet (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="3"/><path d="M5.3 8.1l1.8 1.8 3.6-3.8"/></svg>Get more from Rollcall</button>
         <button type="button" id="settingsBtn" role="menuitem" title="Check intervals, notifications, alert limits and agent options"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="4.6"/><path d="M12.6 8.0L14.2 8.0 M11.3 11.3L12.4 12.4 M8.0 12.6L8.0 14.2 M4.7 11.3L3.6 12.4 M3.4 8.0L1.8 8.0 M4.7 4.7L3.6 3.6 M8.0 3.4L8.0 1.8 M11.3 4.7L12.4 3.6"/></svg>Settings</button>
         <hr>
         <button type="button" id="resetAll" role="menuitem" class="danger" title="Clear uptime history for every host"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8M2.8 2.4v3.4h3.4"/></svg>Reset all uptime…</button>
@@ -794,7 +809,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
   <form method="dialog">
     <div class="dlg-head"><h2>Agents</h2><div class="sub">Agents for Windows, Linux, OpenWrt routers and pfSense, OPNsense and FreeBSD firewalls. Each works out what the server runs and reports disk space, storage health, services, logs, security and updates. Agents send reports; they never take instructions, apart from updates and messages that you turn on.</div></div>
     <div class="dlg-body" id="agBody"></div>
-    <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
+    <div class="dlg-foot"><div><button type="button" id="agRefresh" title="Load the agents' latest reports and versions">Refresh</button> <small class="muted" id="agRefreshed"></small></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 
@@ -810,7 +825,18 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
   <form method="dialog">
     <div class="dlg-head"><h2 id="wnTitle">What's new</h2><div class="sub" id="wnSub"></div></div>
     <div class="dlg-body" id="wnBody"></div>
+    <p class="ckwn" id="wnCk" hidden></p>
     <div class="dlg-foot"><div class="actions"><button type="button" id="wnFull">Full changelog</button><a class="btnlink" href="https://github.com/shoey79/rollcall/blob/main/rollcall/CHANGELOG.md" target="_blank" rel="noopener">On GitHub</a></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
+
+<dialog id="ckDlg" class="wide">
+  <form method="dialog">
+    <div class="dlg-head"><h2>Get more from Rollcall</h2><div class="sub">What Rollcall can do that isn't in use here yet. Rows tick themselves as things are set up; <b>Not needed</b> hides one for good (it can be shown again).</div>
+      <div class="ckprog"><div class="ckbar"><div id="ckBarIn"></div></div><span id="ckCount"></span></div>
+      <div class="cktabs" role="tablist" id="ckTabs"></div></div>
+    <div class="dlg-body" id="ckBody"></div>
+    <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 
@@ -1426,10 +1452,10 @@ function rowHtml(h, now) {
       <td data-label="Uptime (24h)"><div><span class="num ${upClass(up)}">${up == null ? "—" : up.toFixed(up === 100 ? 0 : 2) + "%"}</span>
         <div class="strip" title="Last 24 hours, 30 min per bar">${strip}</div></div></td>
       <td data-label="Latency" class="num">${h.check_by === "agent" || h.via_agent ? `<span class="muted" title="${h.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${h.agent && h.agent.last_seen ? "report " + ago(h.agent.last_seen, data.now) : "agent"}</span>` : h.latency_ms == null ? "—" : h.latency_ms + " ms"}</td>
-      <td data-label="Last check">${h.checking ? "checking…" : ago(h.last_check, now)}</td>
+      <td data-label="Last check">${isChecking(h) ? "checking…" : ago(h.last_check, now)}</td>
       <td data-label="Since">${ago(h.last_change, now)}</td>
       <td data-label=""><div class="actions">
-        <button data-key="${esc(h.key)}" ${h.checking ? "disabled" : ""}>Check now</button>
+        <button data-key="${esc(h.key)}" ${isChecking(h) ? "disabled" : ""}>${checkLabel(h)}</button>
         <button data-device="${esc(h.key)}" title="${esc(["overview", h.agent && "agent details", h.snmp && "SNMP", h.syslog && "logs"].filter(Boolean).join(", ").replace(/^./, c => c.toUpperCase()))}">Details</button>
         ${h.maint_until
           ? `<button class="edit-only" data-resume="${esc(h.key)}" title="Resume monitoring and alerts now">Resume</button>`
@@ -3095,6 +3121,10 @@ function applyStatus(fresh) {
     mb.hidden = !pend; mb.textContent = pend; mb.title = badge.title;
     document.body.classList.toggle("view-only", viewOnly);
     document.getElementById("msgBtn").hidden = !data.can_admin;
+    document.getElementById("ckBtn").hidden = !data.can_admin;
+    const ckn = data.can_admin ? data.checklist_todo || 0 : 0;
+    document.getElementById("ckChip").hidden = !ckn;
+    document.getElementById("ckChipTxt").textContent = `${ckn} more to try`;
     document.querySelectorAll(".admin-ver").forEach(x => x.hidden = !data.can_admin);
     document.getElementById("verTxt").textContent = data.version ? "Version " + data.version : "Rollcall";
     if (data.can_admin && (data.whats_new || []).length && !wnShown) { wnShown = true; wnOpen(data.whats_new); }
@@ -3173,7 +3203,7 @@ document.getElementById("rows").addEventListener("click", async e => {
   if (sb) { sb.disabled = true; return resumeHost(sb.dataset.resume); }
   const btn = e.target.closest("button[data-key]");
   if (!btn) return;
-  btn.disabled = true; btn.textContent = "Queued";
+  btn.disabled = true; btn.textContent = "Checking…";
   await checkHost(btn.dataset.key);
 });
 async function pauseHost(key, name) {
@@ -3192,10 +3222,31 @@ async function resumeHost(key) {
   setTimeout(load, 1500); setTimeout(load, 6000);
   load();
 }
+// Check now (1.120): from the press until that check's result is in, the button says Checking…; if the press didn't
+// reach Rollcall it says so, rather than quietly going back to Check now
+const checkPressed = {}, checkFailed = {};
+function isChecking(h) {
+  // Rollcall's own word (check_queued, checking) once the page has reloaded; the press itself until then
+  const t = checkPressed[h.key];
+  return !!(h.checking || h.check_queued || (t && Date.now() - t < 6000));
+}
+function checkLabel(h) {
+  if (isChecking(h)) return "Checking…";
+  if (checkFailed[h.key] && Date.now() - checkFailed[h.key] < 15000) return "Couldn't start: try again";
+  return "Check now";
+}
 async function checkHost(key) {
-  const r = await fetch("api/check/" + encodeURIComponent(key), {method: "POST"});
-  const j = r.ok ? await r.json().catch(() => ({})) : {};
-  setTimeout(load, 1500); setTimeout(load, 6000);
+  checkPressed[key] = Date.now(); delete checkFailed[key];
+  let r = null;
+  try { r = await fetch("api/check/" + encodeURIComponent(key), {method: "POST"}); } catch (e) { r = null; }
+  if (!r || !r.ok) {
+    delete checkPressed[key]; checkFailed[key] = Date.now();
+    render(); if (detKey === key) renderDetActions();
+    setTimeout(() => { render(); if (detKey === key) renderDetActions(); }, 15500);
+    return {};
+  }
+  const j = await r.json().catch(() => ({}));
+  for (const ms of [1500, 4000, 8000, 15000, 30000]) setTimeout(load, ms);
   // Its agent service was asked to run the checks too: the report arrives in a minute or so
   if (j.agent) for (const ms of [40000, 90000]) setTimeout(() => { load(); if (detKey === key && detMode === "agent" && detDlg.open) openDetails(key); }, ms);
   return j;
@@ -3207,7 +3258,7 @@ function renderDetActions() {
   const h = detKey && data && data.hosts.find(x => x.key === detKey);
   if (!el) return;
   if (!h) { el.innerHTML = ""; return; }
-  el.innerHTML = `<button type="button" data-dcheck ${h.checking ? "disabled" : ""}>${h.checking ? "Checking…" : "Check now"}</button>` +
+  el.innerHTML = `<button type="button" data-dcheck ${isChecking(h) ? "disabled" : ""}>${checkLabel(h)}</button>` +
     (h.maint_until
       ? `<button type="button" class="edit-only" data-dresume title="Resume monitoring and alerts now">Resume</button><small class="muted">Paused until ${esc(new Date(h.maint_until * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}</small>`
       : `<button type="button" class="edit-only" data-dpause title="Pause alerts, e.g. for a reboot">Pause</button>`) +
@@ -3222,9 +3273,12 @@ document.getElementById("detActions").addEventListener("click", async e => {
   if (b.hasAttribute("data-dpause")) await pauseHost(h.key, h.name);
   else if (b.hasAttribute("data-dresume")) { b.disabled = true; await resumeHost(h.key); }
   else if (b.hasAttribute("data-dcheck")) {
-    b.disabled = true; b.textContent = "Queued";
+    b.disabled = true; b.textContent = "Checking…";
     const j = await checkHost(h.key);
-    if (j && j.agent) { b.textContent = "Queued, and the agent asked to report"; b.title = "Its agent service is starting the agent's checks; the new report arrives in a minute or so"; }
+    renderDetActions();
+    const nb = document.querySelector("#detActions [data-dcheck]");
+    if (j && j.agent && nb) nb.title = "Its agent service is starting the agent's checks too; the new report arrives in a minute or so";
+    return;
   }
   renderDetActions();
 });
@@ -3468,7 +3522,7 @@ function renderDetails(d) {
         : `${names.length} ${names.length === 1 ? "person" : "people"}, ${r.sessions.length} sessions${act.length < r.sessions.length ? ` <small class="muted">(${r.sessions.length - act.length} disconnected)</small>` : ""}`;
     })()}</div>` : !d.security_visible && r.agent_version ? `<div><span>Signed in</span><span class="muted">Visible to Home Assistant admins</span></div>` : ""}
     ${upRow(d, r)}
-    <div><span>CPU</span>${lf && lf.cpu != null ? `${lf.cpu}% ${liveTag}` : r.cpu_pct == null ? "—" : r.cpu_pct + "%"}${(r.load || []).length ? ` <small class="muted">load ${r.load.map(x => x.toFixed(2)).join(" / ")}</small>` : ""} ${mBtn("sys", mSys())}</div>
+    <div><span>CPU</span>${lf && lf.cpu != null ? `${lf.cpu}% ${liveTag}` : r.cpu_pct == null ? "—" : r.cpu_pct + "%"}${(r.load || []).length ? ` <small class="muted">load ${r.load.map(x => x.toFixed(2)).join(" / ")}</small>` : ""} ${mBtn("sys", mSys(!!lf))}</div>
     <div><span>Memory used</span>${lf && lf.mem != null ? `${lf.mem}%${r.mem_total_mb ? " of " + mbText(r.mem_total_mb) : ""} ${liveTag}` : mem == null ? "—" : `${mem}% of ${mbText(r.mem_total_mb)}`}</div>
     ${sh ? "" : `<div><span>Last update installed</span>${r.last_patch_title ? esc(r.last_patch_title) + (r.last_patch_kb && !r.last_patch_title.includes(r.last_patch_kb) ? ` (${esc(r.last_patch_kb)})` : "") : esc(r.last_patch_kb || "—")}${r.last_patch ? (r.last_patch_title || r.last_patch_kb ? "<br>" : " ") + "on " + when(r.last_patch) : ""}${r.last_patch_source ? `<br><small class="muted">from ${esc(r.last_patch_source)}</small>` : ""}</div>`}
     <div><span>${linux ? "Kernel" : "OS build"}</span>${esc(r.os_build || "—")}</div>
@@ -4379,6 +4433,7 @@ const mAxis = (kind, v) => kind === "nic" ? (!v ? "0" : v >= 1e9 ? +(v / 1e9).to
   : kind === "watts" ? Math.round(v) + " W" : kind === "temp" ? Math.round(v) + "°C" : Math.round(v) + "%";
 function mWhen(ts, rng, full) {
   const d = new Date(ts * 1000);
+  if (rng === "live") return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", ...(full ? {second: "2-digit"} : {})});
   if (rng === "24h" && !full) return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   return d.toLocaleDateString([], {day: "numeric", month: "short", ...(rng === "1y" || full ? {year: rng === "1y" ? "2-digit" : undefined} : {})})
     + (full && rng !== "1y" && rng !== "90d" ? " " + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "");
@@ -4450,6 +4505,7 @@ async function fillMetrics() {
   for (const el of document.querySelectorAll("#detBody .mpanel")) {
     const id = el.dataset.mid, cfg = mCfg[id], st = mOpen[detKey + "|" + id];
     if (!cfg || !st) continue;
+    if (st.range === "live") { fillLive(el, id, cfg, st); continue; }
     const ck = `${detKey}|${id}|${st.range}`;
     let resp = mCache[ck] && Date.now() - mCache[ck].at < 60000 ? mCache[ck].data : null;
     if (resp) { mRender(el, id, cfg, st, resp); continue; }
@@ -4463,11 +4519,34 @@ async function fillMetrics() {
     if (now) mRender(now, id, cfg, st, resp);
   }
 }
+// The Live view (1.120): the agent service's readings, every 30 s; fetched again every 15 s while it's showing
+let mLiveTimer = null;
+async function fillLive(el, id, cfg, st) {
+  const key = detKey;
+  try {
+    const r = await fetch(`api/hosts/${encodeURIComponent(key)}/live`, {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    const resp = await r.json();
+    Object.assign(resp, {end: resp.now, start: resp.now - 3600});
+    for (const k in resp.series) resp.series[k] = resp.series[k].filter(p => p[0] >= resp.start);
+    const now = document.querySelector(`#detBody .mpanel[data-mid="${CSS.escape(id)}"]`);
+    if (now && detKey === key) mRender(now, id, cfg, st, resp);
+  } catch (e) { el.innerHTML = `<p class="empty-note">Couldn't load the live figures (${esc(String(e.message || e))}).</p>`; }
+  clearTimeout(mLiveTimer);
+  mLiveTimer = setTimeout(() => {
+    const p = document.querySelector(`#detBody .mpanel[data-mid="${CSS.escape(id)}"]`), s2 = mOpen[key + "|" + id];
+    if (p && detDlg.open && detKey === key && s2 && s2.range === "live") fillLive(p, id, cfg, s2);
+  }, 15000);
+}
 function mRender(el, id, cfg, st, resp) {
-  const ranges = `<div class="mranges" role="group" aria-label="Time range">${M_RANGES.map(([k, l]) =>
+  const ranges = `<div class="mranges" role="group" aria-label="Time range">${(cfg.live ? [["live", "Live"]] : []).concat(M_RANGES).map(([k, l]) =>
     `<button type="button" class="mini${k === st.range ? " on" : ""}" data-mrange="${k}" data-mfor="${esc(id)}" aria-pressed="${k === st.range}">${l}</button>`).join("")}
     ${cfg.kind === "nic" ? `<span class="mmode"><button type="button" class="mini${st.peak ? "" : " on"}" data-mpeak="0" data-mfor="${esc(id)}" aria-pressed="${!st.peak}">Average</button><button type="button" class="mini${st.peak ? " on" : ""}" data-mpeak="1" data-mfor="${esc(id)}" aria-pressed="${!!st.peak}">Peak</button></span>` : ""}</div>`;
   const lines = cfg.series.filter(s => !s.ref), has = lines.some(s => (resp.series[s.key] || []).length);
+  if (!has && st.range === "live") {
+    el.innerHTML = ranges + `<p class="empty-note">${resp.live ? "The first live figures arrive within 30 seconds or so." : "No live figures: the agent service isn't connected just now."}</p>`;
+    return;
+  }
   if (!has) {
     el.innerHTML = ranges + `<p class="empty-note">${resp.since ? `Nothing in this range yet. History started ${esc(mWhen(resp.since, "30d", true))}.` : "No history yet: it's recorded from each agent report from now on, so the graph fills in over the coming hours."}</p>`;
     return;
@@ -4480,9 +4559,9 @@ function mRender(el, id, cfg, st, resp) {
   const ystep = cfg.fixedMax ? cfg.fixedMax / 4 : mNice(ymax * 1.05);
   ymax = cfg.fixedMax || Math.max(ystep, Math.ceil(ymax * 1.05 / ystep) * ystep);
   const x = ts => L + pw * (ts + resp.step / 2 - resp.start) / (resp.end - resp.start), y = v => T + ph * (1 - Math.min(v, ymax) / ymax);
-  const gap = Math.max(3 * resp.step, 1200);
+  const gap = st.range === "live" ? 95 : Math.max(3 * resp.step, 1200);
   const fmt = cfg.fmt;
-  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.title)}, ${esc(M_RANGES.find(r => r[0] === st.range)[1])}">`;
+  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.title)}, ${esc(st.range === "live" ? "live, the last hour" : M_RANGES.find(r => r[0] === st.range)[1])}">`;
   for (let i = 0; i * ystep <= ymax + 1e-9; i++) {
     const v = i * ystep, yy = y(v);
     svg += `<line x1="${L}" x2="${L + pw}" y1="${yy}" y2="${yy}" class="mgrid${i ? "" : " base"}"/><text x="${L - 6}" y="${yy + 4}" class="mlab" text-anchor="end">${esc(mAxis(cfg.kind, v))}</text>`;
@@ -4591,10 +4670,11 @@ function mNic(key, name, speed) {
         ` Each figure is the average between two agent reports (every few minutes), so short bursts read lower than they were.`;
     }};
 }
-function mSys() {
-  return {kind: "sys", title: "CPU and memory", range: "24h", fixedMax: 100, fmt: v => Math.round(v) + "%",
+function mSys(live) {
+  return {kind: "sys", title: "CPU and memory", range: "24h", fixedMax: 100, fmt: v => Math.round(v) + "%", live,
     series: [{key: "cpu", name: "CPU", short: "CPU"}, {key: "mem", name: "Memory used", short: "Mem"}],
-    summary: (resp) => {
+    summary: (resp, st) => {
+      if (st.range === "live") return `Every 30 seconds from the agent service (each point the average over those 30 seconds), for the last hour; it updates by itself while it's open.${resp.live ? "" : " <b class='old'>The agent service isn't connected just now</b>, so nothing new is arriving."}`;
       const s = k => { const p = resp.series[k] || []; return p.length ? `${Math.round(p.reduce((a, q) => a + q[1], 0) / p.length)}% on average, ${Math.round(Math.max(...p.map(q => q[3])))}% at most` : "—"; };
       return `CPU ${s("cpu")}; memory ${s("mem")}. CPU is the reading at each agent report, so it shows how busy it usually is rather than every spike.`;
     }};
@@ -6473,16 +6553,43 @@ async function openAgents() {
   document.getElementById("agBody").innerHTML = `<p class="empty-note">Loading…</p>`;
   if (!agDlg.open) agDlg.showModal();
   await loadAgents();
+  agAutoRefresh();
 }
-async function loadAgents() {
+async function loadAgents(refresh) {
+  const btn = document.getElementById("agRefresh"), body = document.getElementById("agBody"), note = document.getElementById("agRefreshed");
+  // A refresh keeps what's being typed: it waits while a field in the window has focus or unsaved changes
+  const ae = document.activeElement;
+  if (refresh && (agDirty || (ae && body.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)))) {
+    if (refresh === "manual") note.textContent = "Save or leave the field you're editing first";
+    return;
+  }
+  if (!refresh) agDirty = false;   // after a save or an action: what was typed has gone in
+  if (btn) { btn.disabled = true; btn.textContent = "Refreshing…"; }
   try {
     const r = await fetch("api/agents", {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
     agInfo = await r.json();
+    const top = body.scrollTop, key = d => (d.querySelector("summary") || {}).textContent;
+    const open = [...body.querySelectorAll("details[open]")].map(key);
     renderAgents();
+    body.querySelectorAll("details").forEach(d => { if (open.includes(key(d))) d.open = true; });
+    body.scrollTop = top;
+    note.textContent = "Updated " + new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
   } catch (e) {
-    document.getElementById("agBody").innerHTML = `<p class="empty-note">Couldn't load the agent list.</p>`;
+    if (!refresh) body.innerHTML = `<p class="empty-note">Couldn't load the agent list.</p>`;
+    else note.textContent = "Couldn't refresh: try again";
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Refresh"; }
   }
+}
+let agDirty = false, agTimer = null;
+document.getElementById("agRefresh").addEventListener("click", () => loadAgents("manual"));
+document.getElementById("agBody").addEventListener("input", () => { agDirty = true; });
+// While the window is open it refreshes itself every 20 s (1.120), so agents updating themselves can be watched
+agDlg.addEventListener("close", () => { clearInterval(agTimer); agTimer = null; });
+function agAutoRefresh() {
+  clearInterval(agTimer); agDirty = false;
+  agTimer = setInterval(() => { if (agDlg.open && !document.hidden) loadAgents("auto"); }, 20000);
 }
 function agExtNote() {
   const el = document.getElementById("agExtWarn"), v = (document.getElementById("agServerExt") || {}).value || "";
@@ -6841,6 +6948,65 @@ document.getElementById("agBody").addEventListener("click", async e => {
   }
 });
 document.getElementById("agentsBtn").addEventListener("click", openAgents);
+// ---- Get more from Rollcall (1.120): what isn't in use here yet ----
+const ckDlg = document.getElementById("ckDlg");
+let ckData = null, ckTab = "todo";
+async function openChecklist() {
+  document.getElementById("ckBody").innerHTML = `<p class="empty-note">Loading…</p>`;
+  if (!ckDlg.open) ckDlg.showModal();
+  try {
+    const r = await fetch("api/checklist", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    ckData = await r.json();
+    if (!ckData.todo && ckTab === "todo") ckTab = "all";
+    renderChecklist();
+  } catch (e) { document.getElementById("ckBody").innerHTML = `<p class="empty-note">Couldn't load it (${esc(String(e.message || e))}).</p>`; }
+}
+function renderChecklist() {
+  const d = ckData, rows = d.items;
+  const n = {todo: rows.filter(r => !r.done && !r.skipped).length, all: rows.length, skip: rows.filter(r => r.skipped).length};
+  document.getElementById("ckBarIn").style.width = Math.round(100 * d.done / Math.max(1, d.total)) + "%";
+  document.getElementById("ckCount").textContent = `${d.done} of ${d.total} in use`;
+  document.getElementById("ckTabs").innerHTML = [["todo", "Not set up"], ["all", "Everything"], ["skip", "Not needed"]].map(([k, l]) =>
+    `<button type="button" role="tab" aria-selected="${ckTab === k}" data-cktab="${k}">${l} (${n[k]})</button>`).join("");
+  const show = rows.filter(r => ckTab === "all" || (ckTab === "todo" ? !r.done && !r.skipped : r.skipped));
+  const tick = `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" fill="none" stroke="#111418" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  let html = "";
+  for (const g of ["Alerts", "Agents", "Connections"]) {
+    const gr = show.filter(r => r.group === g);
+    if (!gr.length) continue;
+    html += `<div class="ckgrp">${g}</div>` + gr.map(r => `<div class="ckrow${r.done ? " done" : r.skipped ? " skip" : ""}">
+      <div class="ckbox${r.done ? " done" : r.skipped ? " skip" : ""}" role="img" aria-label="${r.done ? "In use" : r.skipped ? "Not needed" : "Not set up"}">${r.done ? tick : ""}</div>
+      <div class="ckmain"><b>${esc(r.title)}</b>${r.new ? `<span class="cknew">New</span>` : ""}<p>${esc(r.what)}</p><div class="ckwhy">${esc(r.why)}</div></div>
+      <div class="ckact">${r.done ? `<span class="okc" style="font-size:13px;font-weight:600">In use</span>`
+        : r.skipped ? `<button type="button" class="mini" data-ckskip="${esc(r.id)}" data-on="0">Show again</button>`
+        : `<button type="button" class="mini" data-ckskip="${esc(r.id)}" data-on="1">Not needed</button><button type="button" class="primary mini" data-ckgo="${esc(r.id)}">Set up</button>`}</div></div>`).join("");
+  }
+  document.getElementById("ckBody").innerHTML = html || `<p class="empty-note">${ckTab === "todo" ? "Everything that applies here is in use, or marked Not needed. Nice." : "Nothing here."}</p>`;
+}
+ckDlg.addEventListener("click", async e => {
+  const t = e.target.closest("[data-cktab]");
+  if (t) { ckTab = t.dataset.cktab; return renderChecklist(); }
+  const sk = e.target.closest("[data-ckskip]");
+  if (sk) {
+    sk.disabled = true;
+    const r = await fetch("api/checklist/skip", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: sk.dataset.ckskip, skip: sk.dataset.on === "1"})});
+    if (r.ok) { ckData = await r.json(); renderChecklist(); load(); } else sk.disabled = false;
+    return;
+  }
+  const go = e.target.closest("[data-ckgo]");
+  if (go) {
+    const it = ckData.items.find(x => x.id === go.dataset.ckgo);
+    ckDlg.close();
+    if (it.open === "agents") openAgents();
+    else if (it.open === "relay") openSettings("agent_service");
+    else if (it.jump) openSettings(it.jump);
+  }
+});
+ckDlg.addEventListener("close", () => load());
+document.getElementById("ckBtn").addEventListener("click", () => { document.getElementById("mainMenu").hidden = true; openChecklist(); });
+document.getElementById("ckChip").addEventListener("click", openChecklist);
+document.getElementById("wnCk").addEventListener("click", e => { if (e.target.closest("[data-ckopen]")) { document.getElementById("wnDlg").close(); openChecklist(); } });
 document.getElementById("tlsGo").addEventListener("click", async () => {
   await openAgents();
   setTimeout(() => { const el = document.getElementById("agTls"); if (el) el.scrollIntoView({behavior: "smooth", block: "center"}); }, 300);
@@ -7154,6 +7320,9 @@ function wnOpen(entries) {
   document.getElementById("wnBody").innerHTML = `<div class="wnlist">${entries.map(e =>
     `<h3>${esc(e.version)}${e.date ? ` <small>${esc(e.date)}</small>` : ""}</h3><ul>${e.lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`).join("")}</div>`;
   document.getElementById("wnFull").hidden = false;
+  const ckn = (data && data.checklist_todo) || 0, ck = document.getElementById("wnCk");
+  ck.hidden = !ckn;   // not everyone reads the changelog: point at what isn't in use yet
+  ck.innerHTML = ckn ? `There ${ckn === 1 ? "is 1 thing" : `are ${ckn} things`} Rollcall can do that isn't in use here yet. <button type="button" class="mini primary" data-ckopen>Show me</button>` : "";
   if (!dlg.open) dlg.showModal();
 }
 // The changelog as written (CHANGELOG.md): headings, bullets, bold, code and links, nothing else

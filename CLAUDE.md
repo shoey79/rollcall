@@ -28,36 +28,21 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Agents window (Manage → Agents): a Refresh button, so agents' versions and state can be seen changing (e.g. while
-  they update themselves) without closing and reopening the window. Asked for 8 Dec.
-- Check now button: after a press it flips straight back to "Check now", then a few seconds later shows "Checking",
-  and sometimes seems to do nothing, so it's unclear whether the press worked. Keep it showing "Checking" from the
-  press until the result is in (or say if it failed). Asked for 8 Dec.
-- Hardware specs (Windows agent Get-HardwareSpecs, cached for 24 h in hw_cache/hw_at): re-read straight away after a
-  restart (boot newer than hw_at), and whenever the OS's total memory no longer matches the modules' total, so a
-  VM given more memory shows it at once, not up to a day later. Check the Linux agent does the same. Asked for 8 Dec.
-
 ## Requested features (not started)
 
-- "Get more from Rollcall" checklist (8 Dec): features left off because nobody read the docs or changelog. A
-  pop-up list (after an update, and from a header chip "N more to try") of what isn't in use yet, e.g. agent
-  service, relays, email/phone/voice alerts, passwords-in-files scan, agent HTTPS, Action1, WordPress key, AI hints.
-  Rollcall ticks a row itself when the feature is in use; the person can mark one "Not needed" to hide it; "Set up"
-  opens the exact setting; a row shows only where it'd help (Relays only if devices are unreachable, WordPress only
-  if sites were found). Plus a one-off "New since you last looked" card after an update, showing only what affects
-  them. Mock-ups on the owner's Design canvas "Rollcall – Get more from Rollcall (feature checklist)".
-- Emails: a better layout for alert emails (today a bare table: time, device: check, one line of text; see the
-  8 Dec screenshot) and the daily summary. The daily summary should also list every red issue from the last 24 h,
-  including ones that have since cleared (today it lists only what's amber or red at send time, plus warnings and
-  events not already emailed). Asked for 8 Dec.
-- Graphs: a "Live" view for devices whose agent service sends live CPU and memory (every 30 s), beside the usual
-  ranges, updating as figures arrive. Asked for 8 Dec.
+- Weak ciphers and old TLS (8 Dec): nothing checks this yet (certcheck.py only reads certificates, and connects with
+  any cipher). Two parts: (1) from Rollcall, for each HTTPS/TLS port it already checks, which protocol versions
+  (SSL 3, TLS 1.0/1.1) and weak cipher suites (RC4, 3DES, NULL, EXPORT, anonymous, CBC-only with SHA1) the server
+  accepts; (2) from the agents, what's enabled: Windows (Get-TlsCipherSuite, SCHANNEL protocol keys in the registry),
+  Linux (sshd ciphers/MACs/KEX from `sshd -T`, OpenSSL's minimum protocol). Amber for weak, with what to turn off.
 - Action1: maintenance windows / scheduled restarts and update history. Asked for 7 Dec; blocked on the JSON shape:
   scheduled automations are GET /policies/schedules/{org} (actions, scope, schedule), runs are
   GET /automations/instances/{org}; the spec page needs JavaScript. Needs redacted sample output from a real setup
   (e.g. PSAction1's Get-Action1 Automations, and one automation instance) before building.
-- Relay, later steps (7 Dec): other agents reporting through it. Ping, TCP, web, syslog and SNMP are built. Leave
-  on the list until asked.
+- Relay, later steps (7 Dec; asked to build 8 Dec): other agents reporting through it. Ping, TCP, web, syslog and SNMP
+  are built. Needs the owner's OK on the design first: the relay's agent service listens on a port on its own network
+  (C# in the Windows service, Python on Linux, plus a firewall rule) and passes agents' requests (join, report,
+  update) to Rollcall over its connection; agents there use the relay's address as their inside address.
 
 ## Built, waiting for release
 
@@ -66,4 +51,6 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- 1.120 (asked for 8 Dec): Get more from Rollcall checklist; emails redone with every red of the last 24 h in the
+  daily summary; Live graph view; Check now feedback; Agents window Refresh; hardware re-read after restart or memory
+  change (Windows agent 1.0.79, Linux agent 1.0.30). Built on `pending`; waiting for the owner's go-ahead.
