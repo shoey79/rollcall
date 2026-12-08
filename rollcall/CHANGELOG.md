@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.122.0 - 2026-12-08
 
 - **Accept weak TLS on one device.** Some kit can't be fixed: an iDRAC 6 will speak TLS 1.0 until the end of time, or at least until the end of its fans. A device's Edit now has **Accept old TLS and weak ciphers here**. Its certificate checks and its agent's **Weak TLS** check still say what it accepts, marked *accepted for this device*, but stay green. Everywhere else still gets flagged. (The agents' Weak TLS check could already be acknowledged per server, and something new turning up alerts again.)
 
