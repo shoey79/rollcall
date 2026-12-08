@@ -28,6 +28,9 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
+- Agents window (Manage → Agents): a Refresh button, so agents' versions and state can be seen changing (e.g. while
+  they update themselves) without closing and reopening the window. Asked for 8 Dec.
+
 ## Requested features (not started)
 
 - Action1: maintenance windows / scheduled restarts and update history. Asked for 7 Dec; blocked on the JSON shape:
