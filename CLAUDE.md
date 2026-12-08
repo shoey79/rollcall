@@ -39,6 +39,13 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
+- "Get more from Rollcall" checklist (8 Dec): features left off because nobody read the docs or changelog. A
+  pop-up list (after an update, and from a header chip "N more to try") of what isn't in use yet, e.g. agent
+  service, relays, email/phone/voice alerts, passwords-in-files scan, agent HTTPS, Action1, WordPress key, AI hints.
+  Rollcall ticks a row itself when the feature is in use; the person can mark one "Not needed" to hide it; "Set up"
+  opens the exact setting; a row shows only where it'd help (Relays only if devices are unreachable, WordPress only
+  if sites were found). Plus a one-off "New since you last looked" card after an update, showing only what affects
+  them. Mock-ups on the owner's Design canvas "Rollcall – Get more from Rollcall (feature checklist)".
 - Emails: a better layout for alert emails (today a bare table: time, device: check, one line of text; see the
   8 Dec screenshot) and the daily summary. The daily summary should also list every red issue from the last 24 h,
   including ones that have since cleared (today it lists only what's amber or red at send time, plus warnings and
