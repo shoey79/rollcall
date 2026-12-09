@@ -69,6 +69,10 @@ Remove each line once it's released.
   the meter (green / amber / red); hover shows the time and value. Agentless devices with SNMP CPU/memory too.
   Clicking a tile's graph opens the full CPU and memory graph, so in the new look the System section's CPU and
   Memory lines drop their Graph button (classic keeps it: it has no tiles).
+- New look, device page (owner, 9 Dec): the "Resources check: memory amber at 90%, red at 95%; CPU ..." line and its
+  Change button float on their own between the System and Hardware boxes. Move them to where they apply: under the
+  CPU and Memory tiles, as "Alerts at: memory 90% (red 95%) · CPU 90% for 3 reports in a row · Change", also marked
+  on each tile's graph as a faint line at the amber level. Classic stays as it is.
 
 ## Requested features (not started)
 
