@@ -30,6 +30,12 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
+- Backups (owner's report, 9 Dec): a Veeam job failed overnight but Backups stayed amber. Likely cause: a failed run
+  that Veeam says it will retry is amber ("failed, will be retried", agents.backup_job_state) with no time limit, so
+  if the retries never report (or the last one still says retry) it stays amber for good. Proposed: amber only for a
+  few hours after the failure (retry wait x retries, say 3 h), then red "failed, and no successful retry since".
+  Waiting for the owner to confirm the check's wording on the device (Backups detail) before building.
+
 - New look, Overview "Your tabs" bars (owner's report, 9 Dec): "1 of 4 up" when all 4 are up and 3 only need a
   restart reads as 3 down. Count every device that answers as up ("4 of 4 up") and say what the amber is instead
   ("3 need a restart", or "3 need attention" when the reasons differ); tooltip lists the devices and reasons. Same
