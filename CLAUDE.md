@@ -34,7 +34,8 @@ Remove each line once it's released.
   restart reads as 3 down. Count every device that answers as up ("4 of 4 up") and say what the amber is instead
   ("3 need a restart", or "3 need attention" when the reasons differ); tooltip lists the devices and reasons. Same
   wording fix on the "Devices now" ring: "Up" there means up with nothing to do, so call it "Up, all clear" and
-  "Up, needs attention". No code yet: proposal agreed first.
+  "Up, needs attention". A pending restart stays amber (owner, 9 Dec). Wait: the owner is reviewing the
+  rest of the new look first and may add to this.
 
 ## Built, waiting for release
 
