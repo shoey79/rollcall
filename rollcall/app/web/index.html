@@ -836,14 +836,22 @@ body.ui-new #home[hidden]{display:none}
 /* A device's own page */
 body.ui-new #detDlg{width:100vw;max-width:none;height:100vh;max-height:none;margin:0;border:0;border-radius:0;padding:0;background:var(--bg)}
 body.ui-new #detDlg form{display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100%;max-height:none}
-body.ui-new #detDlg .dlg-head{grid-column:1/-1;background:var(--card);border-bottom:1px solid var(--line);padding:16px 28px}
+body.ui-new #detDlg .dlg-head{grid-column:1/-1;grid-row:1;background:var(--card);border-bottom:1px solid var(--line);padding:16px 28px}
 body.ui-new #detDlg .dlg-head h2{font-size:22px}
 body.ui-new #detTabs{grid-column:1;grid-row:2;flex-direction:column;flex-wrap:nowrap;gap:2px;padding:14px 12px;background:var(--card);box-shadow:inset -1px 0 0 var(--line);overflow-y:auto}
 body.ui-new #detTabs .dtab{display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;border-radius:8px;padding:9px 12px;font-size:14px;text-align:left;color:var(--text);font-weight:500}
 body.ui-new #detTabs .dtab.on{background:color-mix(in srgb,var(--accent) 14%,var(--card));color:var(--accent);font-weight:600;border:0}
 body.ui-new #detBody{grid-column:2;grid-row:2;padding:20px 28px 32px;overflow-y:auto}
 body.ui-new #detTabs[hidden] + #detBody{grid-column:1/-1}
-body.ui-new #detDlg .dlg-foot{grid-column:1/-1;background:var(--card)}
+/* Check now, Pause and Edit sit in the page's header, top right; Back (top left) and Esc close it */
+body.ui-new #detDlg .dlg-foot{grid-column:1/-1;grid-row:1;justify-self:end;align-self:center;border:0;margin:0;padding:0 28px;background:none;gap:8px;flex-wrap:nowrap}
+body.ui-new #detDlg .dlg-foot button{font-size:14px;font-weight:600;padding:9px 16px;border-radius:10px}
+body.ui-new #detDlg .dlg-foot [data-dcheck]{background:var(--accent);border-color:var(--accent);color:#fff}
+body.ui-new #detDlg .dlg-foot [data-dcheck]:disabled{opacity:.7}
+body.ui-new #detDlg .dlg-foot button.primary{display:none}
+body.ui-new #detDlg .dlg-foot #detActions small{align-self:center}
+body.ui-new #detDlg .dlg-head{padding-right:420px}
+#detDlg:focus{outline:none}
 body.ui-new #detBody .sect{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:0 0 14px}
 body.ui-new #detBody .sect:first-child{margin-top:0;padding-top:14px}
 body.ui-new #detBody .sect.fold > h3{cursor:pointer;margin:0;display:flex;justify-content:space-between;gap:10px}
@@ -859,6 +867,7 @@ body.ui-new #detBody .sect.unfold > h3{cursor:pointer}
 .dv-att .it:first-of-type{border-top:0}
 .dv-att .it i{width:4px;align-self:stretch;border-radius:2px;background:var(--amber);flex:none}.dv-att .it.r i{background:var(--red)}
 .dv-att .it .w{flex:1;min-width:0}.dv-att .it .w b{display:block;font-size:14px}.dv-att .it .w small{color:var(--muted);font-size:12.5px}
+.dv-att .linkish{font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}
 .dv-att .ok{padding:12px 0;color:var(--green);font-weight:600}
 .dv-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .dv-tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -885,6 +894,7 @@ body.home-on #qf{display:none!important}
   body.ui-new #detTabs .dtab{flex:none}
   body.ui-new #detBody{grid-column:1;grid-row:3;padding:14px}
   body.ui-new #detDlg .dlg-head{padding:12px 14px}
+  body.ui-new #detDlg .dlg-foot{grid-row:4;justify-self:stretch;padding:10px 14px;border-top:1px solid var(--line);background:var(--card)}
 }
 </style>
 </head>
@@ -957,7 +967,7 @@ body.home-on #qf{display:none!important}
   </div>
 </main>
 
-<dialog id="detDlg" class="wide">
+<dialog id="detDlg" class="wide" tabindex="-1">
   <form method="dialog">
     <div class="dlg-head"><button type="button" class="dv-back nl-only" id="detBack" title="Back to the list (Esc)">← Back</button><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div></div>
     <nav class="dtabs" id="detTabs" role="tablist" hidden></nav>
@@ -3561,7 +3571,7 @@ async function openDetails(key, jump) {
   }
   detKey = key;
   renderDetActions();
-  if (!detDlg.open) detDlg.showModal();
+  if (!detDlg.open) { detDlg.showModal(); if (newLook()) detDlg.focus(); }  // a page, not a form: no button lit up on opening
   try {
     const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/details", {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
@@ -8881,7 +8891,7 @@ function devSummaryHtml(d) {
     <div class="dv-tile"><span>CPU</span><b>${cpu != null ? Math.round(cpu) + "%" : "—"}</b><div class="dv-meter"><span class="${lvl(cpu || 0, 80, 95)}" style="width:${Math.min(100, cpu || 0)}%"></span></div></div>
     <div class="dv-tile"><span>Memory</span><b>${mem != null ? Math.round(mem) + "%" : "—"}${r.mem_total_mb ? ` <small>of ${Math.round(r.mem_total_mb / 1024)} GB</small>` : ""}</b><div class="dv-meter"><span class="${lvl(mem || 0, 85, 95)}" style="width:${Math.min(100, mem || 0)}%"></span></div></div>
     <div class="dv-tile"><span>Disks</span>${disks.length ? disks.map(x => `<div class="dv-disk"><div><span>${esc(x.n)}</span><span>${x.pct}% of ${x.size >= 1000 ? (x.size / 1024).toFixed(1) + " TB" : Math.round(x.size) + " GB"}</span></div><div class="dv-meter"><span class="${lvl(x.pct, 85, 95)}" style="width:${x.pct}%"></span></div></div>`).join("") : "<b>—</b>"}</div>
-    <div class="dv-tile"><span>Up for</span><b>${esc(upd)}</b><small>${h && h.uptime_24h != null ? `${h.uptime_24h}% over 24 hours` : ""}${r.pending_reboot ? " · restart waiting" : ""}</small></div></div>`;
+    <div class="dv-tile"><span>Up for</span><b>${esc(upd)}</b><small>${[h && h.uptime_24h != null ? `${h.uptime_24h}% over 24 hours` : "", r.pending_reboot ? "restart waiting" : ""].filter(Boolean).join(" · ")}</small></div></div>`;
   return `<div class="dv-sum">${att}${tiles}</div>`;
 }
 function fmtDur(s) {
