@@ -39,6 +39,10 @@ Remove each line once it's released.
   agents.evaluate() calls backup_jobs_view() without the host's backup_manual or the unscheduled policies, so the
   check still treats the job as scheduled; the table (main.py) passes both. Fix: main puts them in settings before
   evaluate, evaluate passes them on; a test that the check and the table agree.
+- Services check wording (owner, 9 Dec): the amber for automatic services that are stopped reads "All 19 watched
+  services running. Other automatic services stopped: X, Y". Lead with the problem only: "Set to start
+  automatically but stopped: X, Y" (Linux: "Failed systemd units: ..."), leaving out what's running. Same for the
+  "still starting after a restart" part: only when it's the point. agents.py, the services check (~line 2398).
 
 ## Requested features (not started)
 
