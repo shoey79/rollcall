@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.124.0 - 2026-12-09
 
 - **A new look, if you want it.** Rollcall now comes in two styles, and everyone picks their own. **Classic** stays exactly as it was, for anyone who'd rather not have their furniture moved. **New** has:
   - a menu down the side with your tabs and everything from **Manage**;
