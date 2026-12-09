@@ -67,6 +67,8 @@ Remove each line once it's released.
   style of Home Assistant's sensor card (a filled line along the bottom of the tile). Last 24 hours from the
   device's metrics; the last 2 hours at 30 s steps when the agent service is connected (agentlive). Colour follows
   the meter (green / amber / red); hover shows the time and value. Agentless devices with SNMP CPU/memory too.
+  Clicking a tile's graph opens the full CPU and memory graph, so in the new look the System section's CPU and
+  Memory lines drop their Graph button (classic keeps it: it has no tiles).
 
 ## Requested features (not started)
 
