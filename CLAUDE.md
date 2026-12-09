@@ -47,6 +47,10 @@ Remove each line once it's released.
   e.g. Windows 10, or the device marked end of life), fold the Operating system list away under its banner: a one-line
   summary ("96 vulnerabilities, 23 known exploited, highest 9.8; not alerted") with Show list / Hide. Remembered per
   person (uiprefs), both styles. Alerted lists stay open as now.
+- Bug (owner, 9 Dec): new look, a device's Needs attention, "Open <tab>" does nothing. It's a <button data-jump>,
+  and the click handler skips clicks on buttons inside a [data-jump] item (inItemControl, index.html) - including
+  the item itself. Fix: inItemControl ignores the [data-jump] element itself (c !== j). Browser test: each
+  "Open ..." switches tab.
 
 ## Requested features (not started)
 
