@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.125.0 - 2026-12-09
 
 - **A failed backup is red even when the retries never finish.** A Veeam job that failed, was retried, and had its last try cut short by the backup server switching itself off for the day stayed amber, because "will be retried" and "stopped" are both amber on their own. Now:
   - a failure Veeam will retry is amber for up to 3 hours; if nothing has worked by then it turns red and alerts, worked out by Rollcall's own clock, so it doesn't wait for the server to come back on that night;

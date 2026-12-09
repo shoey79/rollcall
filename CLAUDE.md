@@ -39,7 +39,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Backups: failed + retries stopped is red; "will be retried" amber for 3 h then red, judged on Rollcall's clock
-  (Windows agent 1.0.81 counts failed runs in a row). Tests: tests/test_backup_retries.py.
-- New look from the owner's review: up wording on tab bars and ring, Needs attention hides zeros, device page beside
-  the menu (desktop), Manage as a button, Your tabs fold (per person). Tests: tests/test_new_look.py.
+(none)
