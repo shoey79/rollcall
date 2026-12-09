@@ -30,11 +30,14 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- Backups (owner's report, 9 Dec): a Veeam job failed overnight but Backups stayed amber. Likely cause: a failed run
-  that Veeam says it will retry is amber ("failed, will be retried", agents.backup_job_state) with no time limit, so
-  if the retries never report (or the last one still says retry) it stays amber for good. Proposed: amber only for a
-  few hours after the failure (retry wait x retries, say 3 h), then red "failed, and no successful retry since".
-  Waiting for the owner to confirm the check's wording on the device (Backups detail) before building.
+- Backups (owner's report, 9 Dec): a Veeam job failed, retried 3 times, and the last retry was stopped because the
+  backup server shuts down at 05:45 to save power (it's on 23:30-05:45 only). Backups stayed amber: "failed, will be
+  retried" and "stopped" are both amber (agents.backup_job_state), and with the server off nothing re-judges it.
+  Proposed: (1) a job that failed and whose later retries failed or were stopped, with no success since, is red
+  ("failed 4 times; the last try was stopped when the server shut down"); (2) "will be retried" amber lasts at most
+  3 h after the failure, then red, and Rollcall re-judges that on its own clock even while the server is off.
+  Question for the owner: alert at once when it's settled (server off, phone at ~09:00) or hold it for the morning
+  email. Build after the new-look review.
 
 - New look, Overview "Your tabs" bars (owner's report, 9 Dec): "1 of 4 up" when all 4 are up and 3 only need a
   restart reads as 3 down. Count every device that answers as up ("4 of 4 up") and say what the amber is instead
