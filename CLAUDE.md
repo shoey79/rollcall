@@ -41,10 +41,11 @@ Remove each line once it's released.
     device's own tabs inside that space (not a full-screen page over everything).
   - Manage: not listed out in the side menu all the time. One Manage button (as in classic) that opens the list
     when clicked.
-  - "Your tabs": can be folded and unfolded to save scrolling (side menu list and the Overview section), each
-    remembered per person.
+  - "Your tabs" in the side menu only: can be folded and unfolded to save scrolling, remembered per person.
+    (The Overview's "Your tabs" section stays as it is.)
   - Overview, Needs attention: only tiles with something in them; hide the zeros (say "Nothing needs attention"
     when all are clear).
+  - Needs attention tiles: drop the "of 51 with an agent" line; just the number of issues.
 
 ## Built, waiting for release
 
