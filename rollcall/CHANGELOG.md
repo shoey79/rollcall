@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **A new look, if you want it.** Rollcall now comes in two styles, and everyone picks their own. **Classic** stays exactly as it was, for anyone who'd rather not have their furniture moved. **New** has:
+  - a menu down the side with your tabs and everything from **Manage**;
+  - an Overview with charts: devices up and down, red alerts by hour over the last day, a week of uptime, one tile per kind of problem across every device (restarts waiting, updates, vulnerabilities, disks, certificates, backups, weak TLS, security, stopped services, quiet agents), and a health bar for each of your tabs;
+  - a **Show** row to narrow a tab down (down, needs attention, restart needed and so on) without leaving it;
+  - a full page for each device: its tabs down the side, what needs attention first, then CPU, memory, disks and uptime, with boxes that have nothing wrong folded away.
+
+- **Light or dark on purpose.** The new look's menu has **Look**: the device's own setting (as before), always light, or always dark, for the wall screen that should stay dark whatever the PC thinks.
+
+- **Your choices follow you.** Style, light or dark, and the tab Rollcall opens on (**Open Rollcall on this tab** in a tab's Edit) are kept by Rollcall for each person, not in one browser. An admin can make the new look the default for people who haven't chosen (Settings, Display, `ui_style`; classic until then).
+
 ## 1.123.0 - 2026-12-08
 
 - **Check now asks about old TLS again.** The old TLS and weak cipher answer is kept for a day per service, which is polite to the service but not to someone who's just switched an iDRAC to TLS 1.2 only and pressed **Check now** to see it go green. It carried on saying TLS 1.1 until the next day. **Check now** now asks the service again; scheduled checks still ask once a day.

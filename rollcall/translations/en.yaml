@@ -281,6 +281,9 @@ configuration:
   name_line:
     name: Line under each name
     description: What the dashboard shows under each device's name, unless the device has its own choice. "auto" shows the make and model, or else the operating system.
+  ui_style:
+    name: Dashboard style for new users
+    description: "\"classic\" is the dashboard as it has always been; \"new\" has a menu down the side, an Overview with charts, and a page for each device. Everyone can switch for themselves at the top of the dashboard, and their choice is kept; this is only where people start."
   agent_exchange_queue_warn:
     name: Exchange queue warning (messages)
     description: The Exchange check goes amber when this many messages are waiting to be delivered.

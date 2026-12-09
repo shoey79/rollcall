@@ -7,7 +7,9 @@
 <title>Rollcall</title>
 <style>
 :root{--c1:#3b6fd8;--c2:#e8590c;--bg:#f5f6f8;--card:#fff;--text:#1b2027;--muted:#5d6a79;--line:#e2e6eb;--green:#1f9d55;--amber:#d99a00;--red:#d64545;--grey:#9aa5b1;--accent:#2b6cb0;--blue:#3b6fd8;--orange:#e8590c}
-@media (prefers-color-scheme:dark){:root{--c1:#5a8af0;--c2:#de6a22;--bg:#111418;--card:#1a1f25;--text:#e6e9ed;--muted:#97a3b0;--line:#2a313a;--green:#3ccf7a;--amber:#f2b632;--red:#f06565;--grey:#5f6b7a;--accent:#63a4ff;--blue:#6f9dff;--orange:#ff8a3d}}
+/* Light or dark: the device's own setting, unless the person chose one (uiprefs.py) */
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark;--c1:#5a8af0;--c2:#de6a22;--bg:#111418;--card:#1a1f25;--text:#e6e9ed;--muted:#97a3b0;--line:#2a313a;--green:#3ccf7a;--amber:#f2b632;--red:#f06565;--grey:#5f6b7a;--accent:#63a4ff;--blue:#6f9dff;--orange:#ff8a3d}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--c1:#5a8af0;--c2:#de6a22;--bg:#111418;--card:#1a1f25;--text:#e6e9ed;--muted:#97a3b0;--line:#2a313a;--green:#3ccf7a;--amber:#f2b632;--red:#f06565;--grey:#5f6b7a;--accent:#63a4ff;--blue:#6f9dff;--orange:#ff8a3d}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -241,7 +243,8 @@ p.asked{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:color-mix(
 .logbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.logbar input[type=search]{flex:1;min-width:140px}
 .logout{height:min(60vh,560px);overflow:auto;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2,rgba(0,0,0,.03));font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
 .ll.warning{color:#b45309}.ll.error,.ll.critical{color:#dc2626;font-weight:600}.ll.debug{opacity:.6}
-@media (prefers-color-scheme:dark){.ll.warning{color:#f59e0b}.ll.error,.ll.critical{color:#f87171}}
+:root[data-theme=dark] .ll.warning{color:#f59e0b}:root[data-theme=dark] .ll.error,:root[data-theme=dark] .ll.critical{color:#f87171}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .ll.warning{color:#f59e0b}:root:not([data-theme=light]) .ll.error,:root:not([data-theme=light]) .ll.critical{color:#f87171}}
 .lgrow{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:flex-start;justify-content:space-between;padding:3px 0}
 .lgrow>span{min-width:0;flex:1 1 200px;overflow-wrap:break-word;white-space:normal}
 
@@ -731,22 +734,179 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
 .ckwhy{font-size:12.5px;margin-top:4px;color:var(--amber)}.ckrow.done .ckwhy{color:var(--green)}.ckrow.skip .ckwhy{color:var(--muted)}
 .cknew{font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);margin-left:6px}
 .ckact{display:flex;gap:6px;align-items:center;flex:none}.ckwn{margin:0 22px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:13.5px}
+/* ---- The new look (1.124): the same dashboard in a second style, chosen per person (Settings, Display) ---- */
+body:not(.ui-new) .nl-only{display:none!important}
+body.ui-new .cl-only{display:none!important}
+#side{display:none}
+body.ui-new{--side-w:236px;--side-bg:#141b26;--side-text:#c9d2df;--side-muted:#7d8aa0;--side-on:#24324a;--side-line:#263244;--card-r:14px}
+:root[data-theme=dark] body.ui-new{--side-bg:#0b0f14;--side-on:#1c2738;--side-line:#1d2633}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) body.ui-new{--side-bg:#0b0f14;--side-on:#1c2738;--side-line:#1d2633}}
+body.ui-new #side{display:flex;flex-direction:column;gap:1px;position:fixed;top:0;bottom:0;left:0;width:var(--side-w);background:var(--side-bg);color:var(--side-text);padding:18px 12px 16px;overflow-y:auto;z-index:20}
+body.ui-new main{max-width:1500px;margin:0 0 0 var(--side-w);padding:22px 32px 48px}
+body.ui-new #tabs,body.ui-new header .summary,body.ui-new .menuwrap{display:none!important}
+.sd-logo{display:flex;align-items:center;gap:10px;padding:2px 10px 18px;color:#fff;font-weight:700;font-size:17px}
+.sd-logo svg{width:28px;height:28px}
+.sd-h{padding:14px 12px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--side-muted)}
+.sd-i{display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px 7px 12px;border:0;border-radius:8px;background:transparent;color:var(--side-text);font:inherit;font-size:13.5px;text-align:left;cursor:pointer;min-height:34px}
+.sd-i:hover{background:color-mix(in srgb,var(--side-on) 70%,transparent);color:#fff}
+.sd-i.on{background:var(--side-on);color:#fff;font-weight:600}
+.sd-i:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.sd-i .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sd-i .n{color:var(--side-muted);font-size:12px;font-variant-numeric:tabular-nums}
+.sd-i .bad{min-width:18px;padding:0 6px;border-radius:999px;background:var(--orange);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
+.sd-i .bad.red{background:var(--red)}
+.sd-i .pen{opacity:0;padding:0 4px;color:var(--side-muted)}.sd-i:hover .pen,.sd-i.on .pen{opacity:1}
+.sd-i svg.mi{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;opacity:.8}
+.sd-i .badge{margin-left:auto}
+.sd-i.sd-add{color:#8fb1ff}
+.sd-i.danger{color:#f3a3a3}
+.sd-foot{margin-top:auto;padding:16px 10px 0;border-top:1px solid var(--side-line);display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--side-muted)}
+.sd-foot label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sd-foot select{background:var(--side-on);color:var(--side-text);border:1px solid var(--side-line);border-radius:6px;padding:4px 6px;font:inherit;font-size:12px}
+.sd-foot .ver{display:flex;justify-content:space-between;align-items:center}
+.sd-foot .ver button{background:none;border:0;color:#8fb1ff;font:inherit;font-size:12px;cursor:pointer;padding:0}
+.uiseg{display:inline-flex;background:color-mix(in srgb,var(--muted) 16%,var(--card));border-radius:10px;padding:3px;gap:2px}
+.uiseg button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:5px 12px;border-radius:7px;cursor:pointer}
+.uiseg button[aria-pressed=true]{background:var(--card);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.14)}
+#sideBtn{display:none}
+/* The page's own header in the new look: what's shown, and its rule */
+body.ui-new header{align-items:center;margin-bottom:14px}
+body.ui-new header h1.cl-only{display:none}
+#pageTitle{margin:0;font-size:26px;font-weight:700;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+#pageDesc{font-size:13px;color:var(--muted);margin-top:2px}
+body.ui-new #meta{margin-top:2px}
+body.ui-new .toolbar input[type=search]{border-radius:10px;padding:9px 12px;max-width:340px}
+/* Show within a tab */
+.qf{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+.qf .lbl{font-size:13px;color:var(--muted);margin-right:2px}
+.qf button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:6px 13px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.qf button .n{color:var(--muted);margin-left:5px;font-variant-numeric:tabular-nums}
+.qf button.on{background:var(--text);border-color:var(--text);color:var(--bg);font-weight:600}.qf button.on .n{color:inherit;opacity:.75}
+.qf button.down:not(.on){border-color:color-mix(in srgb,var(--red) 40%,var(--line));color:var(--red);font-weight:600}
+.qf button.warn:not(.on){border-color:color-mix(in srgb,var(--amber) 45%,var(--line))}
+body.ui-new .wrap{border-radius:var(--card-r)}
+body.ui-new .tile,body.ui-new .panel{border-radius:var(--card-r)}
+body.ui-new #home > .tiles{display:none}
+body.ui-new #home{display:flex;flex-direction:column;gap:16px}
+body.ui-new #home[hidden]{display:none}
+/* The new Overview */
+.ov-top{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.ov-card{background:var(--card);border:1px solid var(--line);border-radius:var(--card-r);padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.ov-card h3,.ov-sec h3{margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.ov-big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.ov-big b{font-size:32px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}.ov-big span{font-size:13px;color:var(--muted)}
+.ov-ring{display:flex;gap:18px;align-items:center}
+.ov-ring svg{width:128px;height:128px;flex:none}
+.ov-ring .pct{font-size:26px;font-weight:700;fill:var(--text)}.ov-ring .sub{font-size:11.5px;fill:var(--muted)}
+.ov-legend{display:flex;flex-direction:column;gap:6px;font-size:13.5px;flex:1;min-width:0}
+.ov-legend button{display:flex;align-items:center;gap:8px;border:0;background:none;color:var(--text);font:inherit;padding:2px 4px;margin:0 -4px;border-radius:6px;cursor:pointer;text-align:left}
+.ov-legend button:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.ov-legend b{margin-left:auto;font-variant-numeric:tabular-nums}
+.ov-legend .sw{width:10px;height:10px;border-radius:50%;flex:none}
+.ov-bars{display:flex;align-items:flex-end;gap:3px;height:58px}
+.ov-bars span{flex:1;border-radius:3px 3px 0 0;background:color-mix(in srgb,var(--muted) 18%,transparent);min-height:4px}
+.ov-bars span.r{background:var(--red)}
+.ov-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+.ov-line{width:100%;height:64px;overflow:visible}
+.ov-line polyline{fill:none;stroke:var(--c1);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.ov-line circle{fill:var(--c1)}.ov-line circle.low{fill:var(--amber)}
+.ov-note{font-size:12px;color:var(--muted)}
+.ov-sec{display:flex;flex-direction:column;gap:10px}
+.ov-sec .hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ov-sec .hd h2{margin:0;font-size:17px;font-weight:700}
+.ov-sec .hd span{font-size:13px;color:var(--muted)}
+.ov-att{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.ov-t{display:flex;flex-direction:column;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.ov-t:hover{border-color:var(--accent)}
+.ov-t .top{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;color:var(--muted)}
+.ov-t .top i{width:8px;height:8px;border-radius:50%;background:var(--grey)}
+.ov-t b{font-size:28px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.ov-t small{font-size:12px;color:var(--muted);min-height:16px}
+.ov-t .meter{height:6px;border-radius:3px;background:color-mix(in srgb,var(--muted) 16%,transparent);overflow:hidden;margin-top:4px}
+.ov-t .meter span{display:block;height:6px;border-radius:3px;background:var(--grey)}
+.ov-t.warn .top i,.ov-t.warn .meter span{background:var(--amber)}
+.ov-t.bad .top i,.ov-t.bad .meter span{background:var(--red)}
+.ov-t.zero{opacity:.62}.ov-t.zero b{color:var(--muted)}
+.ov-tabs{background:var(--card);border:1px solid var(--line);border-radius:var(--card-r);padding:16px 20px;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px 28px}
+.ov-tab{display:flex;flex-direction:column;gap:6px;border:0;background:none;color:var(--text);font:inherit;text-align:left;padding:4px;margin:-4px;border-radius:8px;cursor:pointer}
+.ov-tab:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.ov-tab .row{display:flex;justify-content:space-between;font-size:14px;gap:8px}.ov-tab .row b{font-weight:600}.ov-tab .row span{color:var(--muted);font-size:13px}
+.ov-stack{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px;background:color-mix(in srgb,var(--muted) 14%,transparent)}
+.ov-stack span{height:10px}
+.ov-key{display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap}.ov-key span{display:inline-flex;align-items:center;gap:6px}.ov-key i{width:10px;height:10px;border-radius:2px}
+/* A device's own page */
+body.ui-new #detDlg{width:100vw;max-width:none;height:100vh;max-height:none;margin:0;border:0;border-radius:0;padding:0;background:var(--bg)}
+body.ui-new #detDlg form{display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100%;max-height:none}
+body.ui-new #detDlg .dlg-head{grid-column:1/-1;background:var(--card);border-bottom:1px solid var(--line);padding:16px 28px}
+body.ui-new #detDlg .dlg-head h2{font-size:22px}
+body.ui-new #detTabs{grid-column:1;grid-row:2;flex-direction:column;flex-wrap:nowrap;gap:2px;padding:14px 12px;background:var(--card);box-shadow:inset -1px 0 0 var(--line);overflow-y:auto}
+body.ui-new #detTabs .dtab{display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;border-radius:8px;padding:9px 12px;font-size:14px;text-align:left;color:var(--text);font-weight:500}
+body.ui-new #detTabs .dtab.on{background:color-mix(in srgb,var(--accent) 14%,var(--card));color:var(--accent);font-weight:600;border:0}
+body.ui-new #detBody{grid-column:2;grid-row:2;padding:20px 28px 32px;overflow-y:auto}
+body.ui-new #detTabs[hidden] + #detBody{grid-column:1/-1}
+body.ui-new #detDlg .dlg-foot{grid-column:1/-1;background:var(--card)}
+body.ui-new #detBody .sect{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:0 0 14px}
+body.ui-new #detBody .sect:first-child{margin-top:0;padding-top:14px}
+body.ui-new #detBody .sect.fold > h3{cursor:pointer;margin:0;display:flex;justify-content:space-between;gap:10px}
+body.ui-new #detBody .sect.fold > h3::after{content:"All good ▸";text-transform:none;letter-spacing:0;font-weight:500;color:var(--green)}
+body.ui-new #detBody .sect.fold > :not(h3){display:none}
+body.ui-new #detBody .sect.unfold > h3{cursor:pointer}
+.dv-back:focus:not(:focus-visible){outline:none}
+.dv-back{border:0;background:none;color:var(--accent);font:inherit;font-size:13px;font-weight:600;padding:0;margin:0 0 4px;cursor:pointer}
+.dv-sum{display:flex;flex-direction:column;gap:14px;margin-bottom:14px}
+.dv-att{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 18px}
+.dv-att h3{margin:10px 0 4px;font-size:15px;font-weight:700}
+.dv-att .it{display:flex;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.dv-att .it:first-of-type{border-top:0}
+.dv-att .it i{width:4px;align-self:stretch;border-radius:2px;background:var(--amber);flex:none}.dv-att .it.r i{background:var(--red)}
+.dv-att .it .w{flex:1;min-width:0}.dv-att .it .w b{display:block;font-size:14px}.dv-att .it .w small{color:var(--muted);font-size:12.5px}
+.dv-att .ok{padding:12px 0;color:var(--green);font-weight:600}
+.dv-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.dv-tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.dv-tile span{font-size:12px;font-weight:600;color:var(--muted)}
+.dv-tile b{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.dv-tile b small{font-size:13px;font-weight:500;color:var(--muted)}
+.dv-tile small{font-size:12px;color:var(--muted)}
+.dv-meter{height:7px;border-radius:4px;background:color-mix(in srgb,var(--muted) 16%,transparent);overflow:hidden}.dv-meter span{display:block;height:7px;background:var(--green)}
+.dv-meter span.w{background:var(--amber)}.dv-meter span.r{background:var(--red)}
+.dv-disk{display:flex;flex-direction:column;gap:3px;font-size:12.5px}.dv-disk div:first-child{display:flex;justify-content:space-between;gap:6px}
+body.home-on #qf{display:none!important}
+.tabopt{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px}
+@media (max-width:1100px){.ov-top{grid-template-columns:1fr 1fr}.dv-tiles{grid-template-columns:1fr 1fr}}
+@media (max-width:760px){
+  body.ui-new main{margin-left:0;padding:14px 14px 40px}
+  body.ui-new #side{transform:translateX(-100%);transition:transform .18s ease}
+  body.ui-new.side-open #side{transform:none;box-shadow:0 0 40px rgba(0,0,0,.35)}
+  body.ui-new #pageTitle #sideBtn{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+  .ov-top{grid-template-columns:1fr}
+  .ov-att{grid-template-columns:1fr 1fr}
+  .ov-ring svg{width:104px;height:104px}
+  #pageTitle{font-size:22px}
+  body.ui-new #detDlg form{grid-template-columns:1fr;grid-template-rows:auto auto minmax(0,1fr) auto}
+  body.ui-new #detTabs{grid-row:2;flex-direction:row;overflow-x:auto;box-shadow:inset 0 -1px 0 var(--line);padding:8px}
+  body.ui-new #detTabs .dtab{flex:none}
+  body.ui-new #detBody{grid-column:1;grid-row:3;padding:14px}
+  body.ui-new #detDlg .dlg-head{padding:12px 14px}
+}
 </style>
 </head>
 <!-- Starts view-only: admin controls only appear once the add-on confirms this user can make changes. -->
 <body class="view-only home-on">
+<aside id="side" aria-label="Menu"></aside>
 <main>
   <header>
     <div>
-      <h1><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1b2230"/><circle cx="17" cy="19" r="6" fill="#2fb36d"/><circle cx="17" cy="33" r="6" fill="#e0a21b"/><circle cx="17" cy="47" r="6" fill="#e0524c"/><rect x="28" y="16.5" width="25" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="30.5" width="18" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="44.5" width="11" height="5" rx="2.5" fill="#dfe4ec"/></svg>Rollcall</h1>
+      <h2 id="pageTitle" class="nl-only"><button type="button" id="sideBtn" aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><span id="pageTitleTxt">Overview</span></h2>
+      <div id="pageDesc" class="nl-only"></div>
+      <h1 class="cl-only"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1b2230"/><circle cx="17" cy="19" r="6" fill="#2fb36d"/><circle cx="17" cy="33" r="6" fill="#e0a21b"/><circle cx="17" cy="47" r="6" fill="#e0524c"/><rect x="28" y="16.5" width="25" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="30.5" width="18" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="44.5" width="11" height="5" rx="2.5" fill="#dfe4ec"/></svg>Rollcall</h1>
       <div class="sub" id="meta">Loading…</div>
     </div>
     <div class="summary" id="summary"></div>
+    <div class="uiseg nl-only" role="group" aria-label="Dashboard style" title="Each person chooses their own; Classic is the dashboard as it always was"><button type="button" data-uistyle="new">New</button><button type="button" data-uistyle="classic">Classic</button></div>
   </header>
   <div class="toolbar">
     <input type="search" id="filter" placeholder="Search by name, IP or service">
     <select id="sortMobile" aria-label="Sort by"></select>
     <span class="tbgap"></span>
+    <button type="button" class="cl-only" data-uistyle="new" title="A menu down the side, an Overview with charts and a page for each device. Just for you, and you can switch back at any time.">Try the new look</button>
     <span class="viewonly" title="Only Home Assistant admins can add, edit, pause or reset">View only</span>
     <button id="pauseTab" class="edit-only" hidden title="Pause alerts for every device shown in this tab"></button>
     <button id="resumeTab" class="edit-only" hidden title="Resume monitoring for every paused device in this tab"></button>
@@ -786,6 +946,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
   <div class="tlsprompt" id="tlsLost" hidden><span id="tlsLostText"></span>
     <span><button type="button" class="mini primary" id="tlsLostOn">Turn plain HTTP back on</button></span></div>
   <section id="home" aria-label="Overview"><div class="tiles"><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div></div><div class="panel"><h2>Alerts</h2><div class="allok">Loading…</div></div></section>
+  <div class="qf nl-only" id="qf" role="group" aria-label="Show in this tab"></div>
   <div class="wrap">
     <table>
       <thead><tr id="head"></tr></thead>
@@ -798,7 +959,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
 
 <dialog id="detDlg" class="wide">
   <form method="dialog">
-    <div class="dlg-head"><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div></div>
+    <div class="dlg-head"><button type="button" class="dv-back nl-only" id="detBack" title="Back to the list (Esc)">← Back</button><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div></div>
     <nav class="dtabs" id="detTabs" role="tablist" hidden></nav>
     <div class="dlg-body" id="detBody"></div>
     <div class="dlg-foot"><div class="actions" id="detActions"></div><div><button type="button" id="detRefresh">Refresh</button><button class="primary">Close</button></div></div>
@@ -985,6 +1146,8 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
       <div class="rules" id="tRules"></div>
       <button type="button" id="tAddRule">+ Add condition</button>
       <div class="preview" id="tPreview"></div>
+      <label class="tabopt"><input type="checkbox" id="tOverview" checked> Show its health on the Overview <small class="muted">(new look)</small></label>
+      <label class="tabopt"><input type="checkbox" id="tStart"> Open Rollcall on this tab <small class="muted">(just for you)</small></label>
     </div>
     <p class="form-err" id="tErr" role="alert"></p>
     <div class="dlg-foot">
@@ -1384,13 +1547,15 @@ function render() {
     `${data.hosts.length} host${data.hosts.length === 1 ? "" : "s"} · checked every ${every(data.interval)}${data.retry_interval !== data.interval ? `, re-checked after ${every(data.retry_interval)} on a miss` : ""}${data.ping_mode === "tcp" ? " · checked by TCP (ping isn't permitted on this system)" : ""} · updated ${new Date().toLocaleTimeString()}`;
 
   renderTabs();
+  renderSide();
+  renderPageTitle();
   const tab = currentTab();
   document.body.classList.toggle("home-on", !!tab.home);
   document.getElementById("home").hidden = !tab.home;
   if (tab.home) { renderHome(); return; }
-  const hosts = data.hosts
+  const hosts = qfApply(data.hosts
     .filter(h => tabMatch(h, tab))
-    .filter(h => textMatch(h, q))
+    .filter(h => textMatch(h, q)))
     .sort(compare);
   shownHosts = hosts;
   // Searching inside a tab: this tab's matches first, then the ones in other tabs, so nothing is missed
@@ -1921,7 +2086,7 @@ function renderHome() {
   const withAgent = hosts.filter(h => h.agent), agentBad = withAgent.filter(h => h.services.some(s => s.agent && s.key === "agent_agent" && s.status !== "green")).length;
   const tile = (cls, dot, label, value, sub, go) =>
     `<button type="button" class="tile ${cls}" data-hometab="${go}"><span class="lbl">${dot ? `<span class="dot ${dot}"></span>` : ""}${label}</span><b>${value}</b><small>${sub}</small></button>`;
-  let html = `<div class="tiles">
+  let html = (newLook() ? ovNewHtml(hosts, now) : "") + `<div class="tiles">
     ${tile("", "", "Devices", hosts.length, `${withAgent.length} with an agent`, "all")}
     ${tile("", "green", "Up", up, up === hosts.length ? "everything" : `${Math.round(up / hosts.length * 100)}% of devices`, "q:up")}
     ${tile(deg ? "warm" : "", "degraded", "Need attention", deg, deg ? `device${deg === 1 ? "" : "s"} with alerts` : "none", "q:attention")}
@@ -2463,6 +2628,8 @@ function openTab(v) {
   document.getElementById("tEditOnly").style.visibility = v ? "visible" : "hidden";
   document.getElementById("tTemplates").innerHTML = TEMPLATES.map((t, i) => `<button type="button" class="mini" data-tpl="${i}">${esc(t.label)}</button>`).join("");
   drawRules(v ? v.rules.map(r => ({...r})) : [{field: "name", op: "begins", value: ""}]);
+  document.getElementById("tOverview").checked = !v || v.overview !== false;
+  document.getElementById("tStart").checked = !!(v && UIP.start === v.id);
   tabDlg.showModal();
   document.getElementById("tName").focus();
 }
@@ -2510,9 +2677,14 @@ document.getElementById("tabForm").addEventListener("submit", async e => {
   if (!name) { err.textContent = "Give the tab a name."; return; }
   if (rules.some(r => !r.value)) { err.textContent = "Fill in a value for every condition, or remove the empty ones."; return; }
   const id = editingTab ? editingTab.id : Math.random().toString(36).slice(2, 10);
-  const tab = {id, name, match: document.getElementById("tMatch").value, rules};
+  const tab = {id, name, match: document.getElementById("tMatch").value, rules, ...(document.getElementById("tOverview").checked ? {} : {overview: false})};
   const list = editingTab ? views.map(v => v.id === id ? tab : v) : views.concat([tab]);
-  if (await saveViews(list, id)) tabDlg.close();
+  if (await saveViews(list, id)) {
+    tabDlg.close();
+    const start = document.getElementById("tStart").checked;
+    const saved = views.find(v => v.name === name) || {id};   // the server may give a new tab another id
+    if (start && UIP.start !== saved.id) setUi({start: saved.id}); else if (!start && UIP.start === (editingTab || {}).id) setUi({start: ""});
+  }
 });
 document.getElementById("tDelete").addEventListener("click", async () => {
   if (!editingTab || !confirm(`Delete the "${editingTab.name}" tab? The devices in it aren't affected.`)) return;
@@ -3148,6 +3320,7 @@ function applyStatus(fresh) {
     document.body.classList.add("loaded");
     if (viewOnly) ["dlg", "agDlg", "bkDlg", "tabDlg", "stDlg"].forEach(id => { const d = document.getElementById(id); if (d && d.open) d.close(); });
     document.getElementById("err").hidden = true;
+    uiFromServer(data.ui);
     render();
     if (detDlg.open) renderDetActions();
   }
@@ -4375,7 +4548,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   const bad = {};
   for (const x of d.checks || []) if (x.status !== "green" && JUMP[x.key]) bad[JUMP[x.key][0]] = (bad[JUMP[x.key][0]] || 0) + 1;
   if (T.sectop) { T.security = T.sectop + (T.security || ""); delete T.sectop; }
-  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + (T.overview || ""); }  // what needs acknowledging first
+  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + (newLook() ? devSummaryHtml(d) : "") + (T.overview || ""); }  // what needs acknowledging first
   const order = Object.keys(names).filter(k => T[k] && !(sh && (k === "software" || k === "events")));  // nothing there from a router
   if (!order.includes(detTab)) detTab = "overview";
   const body = document.getElementById("detBody"), top = body.scrollTop;
@@ -4385,6 +4558,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   appendSourceTabs(detKey);
   if (notesEditing()) return;  // don't throw away notes being typed
   body.innerHTML = order.map(k => `<div class="dpane" data-pane="${k}"${k === detTab ? "" : " hidden"}>${T[k]}</div>`).join("");
+  foldSections();
   body.scrollTop = top;
   fillMetrics();
   fillElog();
@@ -8469,6 +8643,270 @@ document.getElementById("sortMobile").addEventListener("change", e => {
   const [key, dir] = e.target.value.split(":");
   setSort(key, +dir);
 });
+// ---- The new look (1.124): the same dashboard in a second style, chosen by each person and kept for them by
+// Rollcall (uiprefs.py), with "classic" for anyone who hasn't chosen unless an admin changes Settings, Display.
+// Everything underneath is shared: tabs, dialogs, checks and data. Only how it's laid out differs.
+const UIP = {style: "classic", theme: "auto", start: "", default_style: "classic"};
+try { Object.assign(UIP, JSON.parse(localStorage.getItem("pm_ui") || "{}")); } catch (e) {}
+let uiStarted = false, uiSaving = 0, qfil = "all", qfTab = null;
+const newLook = () => UIP.style === "new";
+function applyUiLook() {
+  const root = document.documentElement;
+  if (UIP.theme === "light" || UIP.theme === "dark") root.dataset.theme = UIP.theme; else delete root.dataset.theme;
+  document.body.classList.toggle("ui-new", newLook());
+  document.querySelectorAll("[data-uistyle]").forEach(b => b.setAttribute("aria-pressed", b.dataset.uistyle === UIP.style));
+  const th = document.getElementById("sdTheme"); if (th) th.value = UIP.theme;
+}
+applyUiLook();  // straight away, from this browser's last copy, so the other style doesn't flash up first
+function uiFromServer(u) {
+  if (!u || uiSaving) return;
+  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", default_style: u.default_style});
+  try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
+  applyUiLook();
+  if (!uiStarted) {   // the tab this person chose to open on, once (Rollcall otherwise opens on the Overview)
+    uiStarted = true;
+    if (UIP.start && UIP.start !== "home" && allTabs().some(t => t.id === UIP.start)) tabId = UIP.start;
+  }
+}
+async function setUi(changes) {
+  Object.assign(UIP, changes);
+  try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
+  applyUiLook();
+  render();
+  if (detDlg.open && lastDetails && detMode === "agent") renderDetails(lastDetails);
+  uiSaving++;
+  try {
+    const r = await fetch("api/ui", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(changes)});
+    if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `Couldn't save that (${r.status})`); }
+  } catch (e) { /* kept in this browser; saved for the person next time it reaches Rollcall */ }
+  finally { uiSaving--; }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-uistyle]");
+  if (b && b.dataset.uistyle !== UIP.style) setUi({style: b.dataset.uistyle});
+});
+
+// What the Overview counts across every device, from the checks already running; each opens its own list
+const svcBad = s => (s.status === "red" || s.status === "amber") && !s.acked;
+const anySvc = (h, keys) => h.services.some(s => keys.includes(s.key) && svcBad(s));
+const ATTENTION = [
+  {id: "q:restart", name: "Restart needed", sev: "warn", of: "agent", match: h => !!(h.agent && h.agent.pending_reboot && !h.off_schedule), describe: "Waiting for a restart, usually after updates"},
+  {id: "q:updates", name: "Updates waiting", sev: "warn", of: "agent", describe: "Updates to install, or not patched for a while",
+    match: h => h.services.some(s => ["agent_updates", "agent_mecm", "agent_action1"].includes(s.key) && svcBad(s) && !/^(reboot|restart) (pending|needed)\.?$/i.test((s.detail || "").trim()))},
+  {id: "q:vulns", name: "Known vulnerabilities", sev: "bad", of: "agent", match: h => anySvc(h, ["agent_vulns", "agent_wordpress"]), describe: "Known vulnerabilities with an alert"},
+  {id: "q:disks", name: "Disk space", sev: "warn", of: "agent", match: h => anySvc(h, ["agent_disk", "agent_storage"]), describe: "Disks running out of space, or storage with problems"},
+  {id: "q:certs", name: "Certificates", sev: "warn", of: "all", match: h => h.services.some(s => (s.kind === "cert" || s.key === "agent_certs") && svcBad(s)), describe: "Certificates expiring soon or expired"},
+  {id: "q:backups", name: "Backups", sev: "bad", of: "agent", match: h => anySvc(h, ["agent_backups"]), describe: "Backups that failed or haven't run"},
+  {id: "q:tls", name: "Weak TLS", sev: "warn", of: "agent", match: h => anySvc(h, ["agent_tls"]) || h.services.some(s => s.kind === "cert" && svcBad(s) && /TLS|cipher|SSL/.test(s.detail || "")), describe: "Old protocols or weak ciphers still allowed"},
+  {id: "q:security", name: "Security", sev: "bad", of: "agent", match: h => anySvc(h, ["agent_security", "agent_defender", "agent_secrets", "agent_bitlocker", "agent_laps", "agent_integrity", "agent_firewall", "agent_domain"]), describe: "Security events, Defender, BitLocker, LAPS and passwords in files"},
+  {id: "q:services", name: "Services stopped", sev: "bad", of: "agent", match: h => anySvc(h, ["agent_services", "agent_iis", "agent_sql", "agent_exchange"]), describe: "Services that should be running and aren't"},
+  {id: "q:agentbad", name: "Agents not reporting", sev: "bad", of: "agent", match: h => QUICK["q:agentbad"].match(h)},
+];
+for (const a of ATTENTION) if (!QUICK[a.id]) QUICK[a.id] = {name: a.name, match: a.match, describe: a.describe};
+
+function ovNewHtml(hosts, now) {
+  const list = alerts(), withAlert = new Set(list.map(a => a.h.key));
+  const n = f => hosts.filter(f).length;
+  const paused = n(h => h.status === "maintenance" || h.off_schedule), down = n(h => h.status === "red" && !h.unreachable && !h.off_schedule);
+  const unr = n(h => h.unreachable && !h.maint_until && !h.off_schedule);
+  const att = n(h => !(h.status === "maintenance" || h.off_schedule) && h.status !== "red" && !h.unreachable && (PROBLEM.has(h.status) || h.status === "amber" || withAlert.has(h.key)));
+  const up = Math.max(0, hosts.length - paused - down - unr - att), total = hosts.length || 1;
+  const segs = [["Up", up, "var(--green)", "q:up"], ["Need attention", att, "var(--amber)", "q:attention"], ["Down", down, "var(--red)", "q:down"],
+    ...(unr ? [["Unreachable", unr, "var(--grey)", "q:down"]] : []), ["Paused or off", paused, "var(--blue)", "q:quiet"]];
+  const C = 2 * Math.PI * 52;
+  let off = 0;
+  const arcs = segs.filter(s => s[1]).map(([, v, col]) => {
+    const len = v / total * C, gap = segs.filter(s => s[1]).length > 1 ? 1.5 : 0;
+    const a = `<circle cx="66" cy="66" r="52" fill="none" stroke="${col}" stroke-width="16" stroke-dasharray="${Math.max(0, len - gap).toFixed(2)} ${(C - Math.max(0, len - gap)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 66 66)"/>`;
+    off += len; return a;
+  }).join("");
+  const pct = Math.round(up / total * 100);
+  const ring = `<div class="ov-card"><h3>Devices now</h3><div class="ov-ring">
+    <svg viewBox="0 0 132 132" role="img" aria-label="${segs.map(s => `${s[1]} ${s[0].toLowerCase()}`).join(", ")}"><circle cx="66" cy="66" r="52" fill="none" stroke="color-mix(in srgb,var(--muted) 16%,transparent)" stroke-width="16"/>${arcs}
+      <text class="pct" x="66" y="68" text-anchor="middle">${pct}%</text><text class="sub" x="66" y="87" text-anchor="middle">all clear</text></svg>
+    <div class="ov-legend">${segs.map(([l, v, col, go]) => `<button type="button" data-hometab="${go}"><span class="sw" style="background:${col}"></span>${l}<b>${v}</b></button>`).join("")}</div></div></div>`;
+  // Red alerts by hour, the last 24 hours (Rollcall keeps the times only)
+  const reds = ((data.overview || {}).reds || []).filter(r => r[0] > now - 86400), bins = Array(24).fill(0);
+  for (const [t] of reds) bins[Math.min(23, Math.max(0, 23 - Math.floor((now - t) / 3600)))]++;
+  const max = Math.max(1, ...bins), still = reds.filter(r => !r[1]).length;
+  const hourAt = i => new Date((now - (23 - i) * 3600) * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const redCard = `<div class="ov-card"><h3>Red alerts, last 24 hours</h3>
+    <div class="ov-big"><b>${reds.length}</b><span>${reds.length ? `${reds.length - still} cleared · ${still} still red` : "none"}</span></div>
+    <div class="ov-bars" role="img" aria-label="Red alerts per hour">${bins.map((v, i) => `<span class="${v ? "r" : ""}" style="height:${v ? 12 + Math.round(v / max * 46) : 4}px" title="${v} red alert${v === 1 ? "" : "s"} in the hour to ${hourAt(i)}"></span>`).join("")}</div>
+    <div class="ov-axis"><span>${hourAt(0)}</span><span>Now</span></div></div>`;
+  // Every device's uptime together, day by day
+  const week = ((data.overview || {}).week || []).filter(d => d.pct != null);
+  let weekCard;
+  if (week.length) {
+    const vals = week.map(d => d.pct), lo = Math.min(99, ...vals) - 0.3, hi = 100;
+    const X = i => week.length === 1 ? 150 : i * 300 / (week.length - 1), Y = v => 6 + (hi - v) / (hi - lo) * 50;
+    const low = week.reduce((m, d) => d.pct < m.pct ? d : m, week[0]), avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const dname = d => new Date(d + "T12:00:00").toLocaleDateString([], {weekday: "long"});
+    weekCard = `<div class="ov-card"><h3>Uptime, last ${week.length} day${week.length === 1 ? "" : "s"}</h3>
+      <div class="ov-big"><b>${avg.toFixed(2)}%</b><span>every device together</span></div>
+      <svg class="ov-line" viewBox="0 0 300 62" preserveAspectRatio="none" role="img" aria-label="Uptime by day">
+        <polyline points="${week.map((d, i) => `${X(i).toFixed(1)},${Y(d.pct).toFixed(1)}`).join(" ")}" vector-effect="non-scaling-stroke"/>
+        ${week.map((d, i) => `<circle class="${d === low && low.pct < 100 ? "low" : ""}" cx="${X(i).toFixed(1)}" cy="${Y(d.pct).toFixed(1)}" r="3.5"><title>${esc(dname(d.day))}: ${d.pct}%</title></circle>`).join("")}</svg>
+      <div class="ov-note">${low.pct < 100 ? `Lowest: ${esc(dname(low.day))}, ${low.pct}%` : "Everything up every day"}</div></div>`;
+  } else weekCard = `<div class="ov-card"><h3>Uptime, last 7 days</h3><div class="ov-note">Not enough history yet.</div></div>`;
+  // Needs attention: one tile per kind of problem, across every device
+  const agentN = hosts.filter(h => h.agent).length;
+  const tiles = ATTENTION.filter(a => a.id !== "q:agentbad" || agentN).map(a => {
+    const k = hosts.filter(a.match).length, of = a.of === "agent" ? agentN : hosts.length;
+    const names = hosts.filter(a.match).map(h => h.name);
+    return `<button type="button" class="ov-t ${k ? a.sev : "zero"}" data-hometab="${a.id}" title="${esc(a.describe || "")}${names.length ? ": " + esc(nameList(names.slice(0, 12))) : ""}">
+      <span class="top">${esc(a.name)}<i></i></span><b>${k}</b><small>${k ? (of ? `of ${of} ${a.of === "agent" ? "with an agent" : "devices"}` : "") : "none"}</small>
+      <span class="meter"><span style="width:${of ? Math.round(k / of * 100) : 0}%"></span></span></button>`;
+  }).join("");
+  // Your tabs, each with its health
+  const mine = views.filter(v => v.overview !== false);
+  const tabsHtml = mine.length ? `<div class="ov-tabs">${mine.map(v => {
+    const l = hosts.filter(h => tabMatch(h, v)), c = f => l.filter(f).length;
+    const dn = c(h => h.status === "red" && !h.off_schedule), q = c(h => h.status === "maintenance" || h.off_schedule);
+    const wa = c(h => !(h.status === "maintenance" || h.off_schedule) && h.status !== "red" && (PROBLEM.has(h.status) || h.status === "amber" || withAlert.has(h.key)));
+    const u = l.length - dn - q - wa, pc = x => l.length ? (x / l.length * 100).toFixed(1) + "%" : "0";
+    return `<button type="button" class="ov-tab" data-hometab="${esc(v.id)}"><span class="row"><b>${esc(v.name)}</b><span>${l.length ? `${u} of ${l.length} up${dn ? ` · ${dn} down` : ""}` : "empty"}</span></span>
+      <span class="ov-stack">${u ? `<span style="width:${pc(u)};background:var(--green)"></span>` : ""}${wa ? `<span style="width:${pc(wa)};background:var(--amber)"></span>` : ""}${dn ? `<span style="width:${pc(dn)};background:var(--red)"></span>` : ""}${q ? `<span style="width:${pc(q)};background:var(--blue)"></span>` : ""}</span></button>`;
+  }).join("")}<div class="ov-key"><span><i style="background:var(--green)"></i>Up</span><span><i style="background:var(--amber)"></i>Need attention</span><span><i style="background:var(--red)"></i>Down</span><span><i style="background:var(--blue)"></i>Paused or off</span></div></div>`
+    : `<div class="ov-tabs"><div class="ov-note">Make tabs of your own (+ New tab, in the menu) and each one's health shows here.</div></div>`;
+  return `<div class="ov-top">${ring}${redCard}${weekCard}</div>
+    <section class="ov-sec"><div class="hd"><h2>Needs attention</h2><span>Across every device, from the checks already running</span></div><div class="ov-att">${tiles}</div></section>
+    <section class="ov-sec"><div class="hd"><h2>Your tabs</h2>${views.length ? `<span>Untick “Show its health on the Overview” in a tab's Edit to leave it out</span>` : ""}</div>${tabsHtml}</section>`;
+}
+
+// The menu down the side: the tabs, then everything in Manage (the same buttons, so nothing goes missing)
+function renderSide() {
+  const el = document.getElementById("side");
+  if (!el || !data || !newLook()) return;
+  const hosts = data.hosts, cur = currentTab(), list = alerts();
+  const one = t => {
+    const l = hosts.filter(h => tabMatch(h, t)), red = l.filter(h => h.status === "red" && !h.unreachable).length, bad = l.filter(h => PROBLEM.has(h.status)).length;
+    const custom = !t.builtin && t.id !== "all" && !t.quick;
+    return `<button type="button" class="sd-i${t.id === cur.id ? " on" : ""}" data-sdtab="${esc(t.id)}" title="${esc(t.quick ? t.desc || "" : describe(t))}"><span class="lbl">${esc(t.name)}</span>`
+      + (bad && t.id !== "problems" ? `<span class="bad${red ? " red" : ""}">${bad}</span>` : `<span class="n">${l.length}</span>`)
+      + (custom ? `<span class="pen edit-only" data-tabedit="${esc(t.id)}" title="Edit this tab">✎</span>` : t.quick ? `<span class="pen" data-sdtab="${t.id === "q:search" ? esc(searchFrom || "home") : "all"}" title="Close">×</span>` : "") + `</button>`;
+  };
+  const tabs = allTabs(), built = tabs.filter(t => !t.home && (t.id === "all" || t.builtin)), yours = tabs.filter(t => !t.builtin && t.id !== "all");
+  const red = list.some(a => a.sev <= 1);
+  let html = `<div class="sd-logo">${document.querySelector("h1 .logo").outerHTML}Rollcall</div>
+    <button type="button" class="sd-i${cur.home ? " on" : ""}" data-sdtab="home"><span class="lbl">Overview</span>${list.length ? `<span class="bad${red ? " red" : ""}">${list.length}</span>` : ""}</button>
+    <div class="sd-h">Devices</div>${built.map(one).join("")}
+    ${yours.length ? `<div class="sd-h">Your tabs</div>${yours.map(one).join("")}` : ""}
+    ${cur.quick ? `<div class="sd-h">Showing</div>${one(cur)}` : ""}
+    <button type="button" class="sd-i sd-add edit-only" data-sdnew="1"><span class="lbl">+ New tab</span></button>`;
+  for (const c of document.getElementById("mainMenu").children) {
+    if (c.classList.contains("menuhead")) html += `<div class="sd-h">${esc(c.textContent === "Devices" ? "Manage" : c.textContent)}</div>`;
+    else if (c.tagName === "BUTTON" && !c.hidden) html += `<button type="button" class="sd-i ${c.className}" data-proxy="${esc(c.id)}" title="${esc(c.title || "")}">${c.innerHTML.replace(/ id="[^"]*"/g, "")}</button>`;
+  }
+  html += `<div class="sd-foot"><label>Look<select id="sdTheme" aria-label="Light or dark"><option value="auto">Device's own</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <div class="ver"><span>${esc(data.version ? "Rollcall " + data.version : "Rollcall")}</span>${data.can_admin ? `<button type="button" data-proxy="wnBtn">What's new</button>` : ""}</div></div>`;
+  const top = el.scrollTop;
+  el.innerHTML = html;
+  el.scrollTop = top;
+  document.getElementById("sdTheme").value = UIP.theme;
+}
+function goTab(id) {
+  if (tabId === "q:search" && id !== "q:search") document.getElementById("filter").value = "";
+  tabId = id;
+  if (!QUICK[tabId]) try { localStorage.setItem("pm_tab", tabId); } catch (err) {}
+  document.body.classList.remove("side-open");
+  render();
+  window.scrollTo(0, 0);
+}
+document.getElementById("side").addEventListener("click", e => {
+  const pen = e.target.closest("[data-tabedit]");
+  if (pen) { e.stopPropagation(); return openTab(views.find(v => v.id === pen.dataset.tabedit)); }
+  const t = e.target.closest("[data-sdtab]");
+  if (t) return goTab(t.dataset.sdtab);
+  if (e.target.closest("[data-sdnew]")) return openTab(null);
+  const p = e.target.closest("[data-proxy]");
+  if (p) { document.body.classList.remove("side-open"); const b = document.getElementById(p.dataset.proxy); if (b) b.click(); document.getElementById("mainMenu").hidden = true; }
+});
+document.getElementById("side").addEventListener("change", e => { if (e.target.id === "sdTheme") setUi({theme: e.target.value}); });
+document.getElementById("sideBtn").addEventListener("click", () => document.body.classList.toggle("side-open"));
+document.addEventListener("click", e => { if (document.body.classList.contains("side-open") && !e.target.closest("#side, #sideBtn")) document.body.classList.remove("side-open"); });
+
+// The page's heading in the new look: what's shown, and for your own tab, its rule
+function renderPageTitle() {
+  if (!newLook()) return;
+  const cur = currentTab(), custom = !cur.builtin && cur.id !== "all" && !cur.quick && !cur.home;
+  document.getElementById("pageTitleTxt").textContent = cur.home ? "Overview" : cur.id === "all" ? "All devices" : cur.name;
+  const d = document.getElementById("pageDesc");
+  d.innerHTML = cur.home ? "" : cur.quick ? esc(cur.desc || "") : custom ? `${esc(describe(cur))}${data.can_edit ? ` · <button type="button" class="linkish" data-tabedit="${esc(cur.id)}">Edit tab</button>` : ""}` : esc(cur.id === "all" ? "" : describe(cur));
+}
+document.getElementById("pageDesc").addEventListener("click", e => {
+  const b = e.target.closest("[data-tabedit]"); if (b) openTab(views.find(v => v.id === b.dataset.tabedit));
+});
+
+// Show within a tab: narrows what the tab lists without leaving it
+const QF = [
+  ["all", "Everything", () => true, ""],
+  ["down", "Down", h => h.status === "red", "down"],
+  ["attention", "Need attention", h => h.status !== "red" && alerts().some(a => a.h.key === h.key), "warn"],
+  ["restart", "Restart needed", h => !!(h.agent && h.agent.pending_reboot), ""],
+  ["updates", "Updates waiting", h => QUICK["q:updates"].match(h), ""],
+  ["paused", "Paused or off", h => h.status === "maintenance" || !!h.off_schedule, ""],
+];
+function qfApply(hosts) {
+  if (!newLook()) return hosts;
+  if (qfTab !== tabId) { qfTab = tabId; qfil = "all"; }
+  const el = document.getElementById("qf"), f = QF.find(x => x[0] === qfil) || QF[0];
+  el.innerHTML = `<span class="lbl">Show</span>` + QF.map(([id, name, m, cls]) => {
+    const k = hosts.filter(m).length;
+    return k || id === "all" || id === qfil ? `<button type="button" class="${cls}${id === qfil ? " on" : ""}" data-qf="${id}">${name}<span class="n">${k}</span></button>` : "";
+  }).join("");
+  return hosts.filter(f[2]);
+}
+document.getElementById("qf").addEventListener("click", e => { const b = e.target.closest("[data-qf]"); if (b) { qfil = b.dataset.qf; render(); } });
+
+// A device's own page: what needs attention first, then its headline figures
+function devSummaryHtml(d) {
+  const r = d.report || {}, h = data && data.hosts.find(x => x.key === detKey);
+  const bad = (d.checks || []).filter(x => x.status === "red" || x.status === "amber");
+  const its = bad.map(x => {
+    const j = JUMP[x.key], tab = j ? (TAB_LABEL[j[0]] || j[0].replace(/^./, c => c.toUpperCase())) : "";
+    const ack = !x.acked && !TIME_ACK.includes(x.key) && !NO_ACK.includes(x.key) && x.key !== "agent" && x.key !== "events" && x.key !== "security";
+    return `<div class="it${x.status === "red" ? " r" : ""}"><i></i><div class="w"><b>${esc(x.label)}</b><small>${esc(x.detail || "")}</small></div>
+      ${j && j[0] !== "overview" ? `<button type="button" class="linkish" data-jump="${esc(x.key)}">Open ${esc(tab)}</button>` : ""}
+      ${ack ? `<button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" title="Counts as OK while it stays like this: alerts again if it gets worse, or clears and comes back">Acknowledge</button>` : ""}</div>`;
+  }).join("");
+  const att = `<div class="dv-att"><h3>Needs attention${bad.length ? ` <span class="muted">${bad.length}</span>` : ""}</h3>${its || `<div class="ok">✓ Nothing: every check is OK</div>`}</div>`;
+  const lf = d.live_figures || {};
+  const cpu = lf.cpu ?? r.cpu_pct, mem = lf.mem ?? (r.mem_total_mb ? Math.round(100 * (1 - (r.mem_free_mb || 0) / r.mem_total_mb)) : null);
+  const lvl = (v, w, c) => v >= c ? "r" : v >= w ? "w" : "";
+  const disks = (r.disks || []).filter(x => x.size_gb > 0.5).map(x => ({n: x.name, pct: Math.round(100 * (1 - (x.free_gb || 0) / x.size_gb)), size: x.size_gb}))
+    .sort((a, b) => b.pct - a.pct).slice(0, 3);
+  const upd = r.uptime_s != null ? fmtDur(r.uptime_s) : "—";
+  const tiles = `<div class="dv-tiles">
+    <div class="dv-tile"><span>CPU</span><b>${cpu != null ? Math.round(cpu) + "%" : "—"}</b><div class="dv-meter"><span class="${lvl(cpu || 0, 80, 95)}" style="width:${Math.min(100, cpu || 0)}%"></span></div></div>
+    <div class="dv-tile"><span>Memory</span><b>${mem != null ? Math.round(mem) + "%" : "—"}${r.mem_total_mb ? ` <small>of ${Math.round(r.mem_total_mb / 1024)} GB</small>` : ""}</b><div class="dv-meter"><span class="${lvl(mem || 0, 85, 95)}" style="width:${Math.min(100, mem || 0)}%"></span></div></div>
+    <div class="dv-tile"><span>Disks</span>${disks.length ? disks.map(x => `<div class="dv-disk"><div><span>${esc(x.n)}</span><span>${x.pct}% of ${x.size >= 1000 ? (x.size / 1024).toFixed(1) + " TB" : Math.round(x.size) + " GB"}</span></div><div class="dv-meter"><span class="${lvl(x.pct, 85, 95)}" style="width:${x.pct}%"></span></div></div>`).join("") : "<b>—</b>"}</div>
+    <div class="dv-tile"><span>Up for</span><b>${esc(upd)}</b><small>${h && h.uptime_24h != null ? `${h.uptime_24h}% over 24 hours` : ""}${r.pending_reboot ? " · restart waiting" : ""}</small></div></div>`;
+  return `<div class="dv-sum">${att}${tiles}</div>`;
+}
+function fmtDur(s) {
+  s = Math.max(0, +s || 0);
+  return s >= 86400 ? `${Math.floor(s / 86400)} day${s >= 172800 ? "s" : ""}` : s >= 3600 ? `${Math.floor(s / 3600)} h` : `${Math.max(1, Math.floor(s / 60))} min`;
+}
+// Boxes with nothing wrong fold down to their heading on a device's page; a click opens them (and keeps them open)
+const sectOpen = new Set();
+function foldSections() {
+  if (!newLook()) return;
+  document.querySelectorAll("#detBody .dpane:not([data-pane=overview]) .sect").forEach(s => {
+    const h3 = s.querySelector(":scope > h3"); if (!h3) return;
+    const key = (s.closest(".dpane").dataset.pane || "") + "|" + h3.textContent;
+    const trouble = s.querySelector(".hl, .failtxt, .old, .dot.red, .dot.amber, .dot.degraded, .ackbar, .bad, input, textarea, select");
+    if (!trouble && !sectOpen.has(key)) s.classList.add("fold"); else if (!trouble) s.classList.add("unfold");
+  });
+}
+document.getElementById("detBack").addEventListener("click", () => detDlg.close());
+document.getElementById("detBody").addEventListener("click", e => {
+  const h3 = e.target.closest(".sect.fold > h3, .sect.unfold > h3");
+  if (!h3 || !newLook()) return;
+  const s = h3.parentElement, key = (s.closest(".dpane").dataset.pane || "") + "|" + h3.textContent.replace(/All good ▸$/, "");
+  if (s.classList.contains("fold")) { s.classList.replace("fold", "unfold"); sectOpen.add(key); } else { s.classList.replace("unfold", "fold"); sectOpen.delete(key); }
+});
+
 renderHead();
 showSnapshot();  // the last view, at once, if this tab has one
 Promise.all([loadViews(), loadIcons()]).then(load);

@@ -25,7 +25,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 ## Contents
 
 1. [Quick start](#quick-start)
-2. [Using the dashboard](#using-the-dashboard): Overview, tabs, Details, adding devices, discovering devices, icons
+2. [Using the dashboard](#using-the-dashboard): new or classic, Overview, tabs, Details, adding devices, discovering devices, icons
 3. [Checks](#checks): how status works, presets, custom checks, certificates, SIP, other addresses, Home Assistant sensors
 4. [Watching devices](#watching-devices): SNMP (Cisco and Juniper too), syslog, HPE iLO, VMware, OPNsense, Jellyfin, Plex, Starlink, linked Home Assistant devices (Pi-hole, myenergi), upstream devices
 5. [Windows agent](#windows-agent)
@@ -53,6 +53,29 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 ---
 
 ## Using the dashboard
+
+### New or classic
+
+The dashboard comes in two styles, and each person chooses their own:
+
+- **Classic** is the dashboard as it has always been: status chips, a row of tabs and the **Manage** menu.
+- **New** has a menu down the side (your tabs, then everything in **Manage**), an Overview with charts, a **Show** row to narrow down a tab, and a full page for each device.
+
+Choose **Try the new look** (classic) or **New / Classic** at the top (new). The new look also has a **Look** choice at the bottom of its menu: the device's own light or dark, or always light, or always dark. Rollcall keeps each person's choices, so they follow them to any computer or phone. People who haven't chosen start on the **Dashboard style for new users** setting (Settings, Display; classic unless an admin changes it).
+
+Both styles show the same devices, tabs, checks and dialogs: switching changes only how they're laid out.
+
+**The new Overview** adds, above the alerts:
+
+- **Devices now**: a ring of how many are up, need attention, are down, or are paused or off. Click a line to list them.
+- **Red alerts, last 24 hours**, by hour, and how many have cleared.
+- **Uptime** of every device together, day by day for the last week.
+- **Needs attention**: one tile per kind of problem across every device (restart needed, updates waiting, known vulnerabilities, disk space, certificates, backups, weak TLS, security, services stopped, agents not reporting). Click one to list those devices.
+- **Your tabs**, each with a bar of its health. Untick **Show its health on the Overview** in a tab's Edit to leave it out.
+
+**A device's page** (new look) puts its tabs down the left with a count of what's wrong in each, starts with **Needs attention** and its CPU, memory, disks and uptime, and folds boxes with nothing wrong down to one line (**All good**; click to open).
+
+A tab's Edit also has **Open Rollcall on this tab**, just for you. Rollcall otherwise opens on the Overview.
 
 ### The Overview
 
@@ -2058,6 +2081,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `secret_ignore_folders` | `[]` | Folders whose password-scan findings never count, on every device; `*` for any part of a folder's name, `*\` at the start for any depth |
 | `ip_ranges` | `[]` | Names for parts of your network, shown next to each device's address and in Details, e.g. `Servers=10.0.1.0/24`, `IoT=192.168.20.10-200`, `Workstations=10.0.2.*`. Several ranges can share a name (`Servers=10.0.1.0/24, 10.0.3.0/24`); where they overlap, the smallest wins. The search box matches them too |
 | `name_line` | auto | What the list shows under each name, unless a device has its own choice: `auto`, `model`, `os`, `address` or `none` (see **Line under the name** in the Edit form) |
+| `ui_style` | classic | The dashboard style for people who haven't chosen their own: `classic` or `new` (see [New or classic](#new-or-classic)) |
 | `agent_patch_days` | 60 | Amber if no update installed for this long (0 turns it off) |
 | `agent_sfc` | off | Which Windows devices run the weekly read-only system file check: `off`, `servers`, `workstations` or `all` (see [System file check](#system-file-check)) |
 | `agent_sfc_day` | sunday | The day it runs, in Rollcall's time |
@@ -2153,6 +2177,7 @@ In the add-on's data folder (included in Home Assistant backups). Everything in 
 |---|---|
 | `hosts.json` | Devices and their checks |
 | `views.json` | Tabs |
+| `ui_prefs.json` | Each person's dashboard choices: style, light or dark, the tab it opens on |
 | `agents.json` | Agent approvals, token hashes and the enrolment key |
 | `agent_settings.json` | Ignores, thresholds, acknowledgements, agent addresses |
 | `backup_windows.json` | When each server was being backed up, from Veeam servers' agents (8 days) |

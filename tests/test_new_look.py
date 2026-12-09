@@ -1,0 +1,206 @@
+"""The new look (1.124): each person's own dashboard choices, the Overview's red alerts and week of uptime, tabs that
+stay off the Overview, and the dashboard itself in both styles. Made-up names only (SRV01, PC01, 127.0.0.x)."""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+import types
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+APP = ROOT / "rollcall" / "app"
+sys.path.insert(0, str(APP))
+sys.path.insert(0, str(ROOT / "tests"))
+import uiprefs  # noqa: E402
+
+HTML = (APP / "web" / "index.html").read_text()
+
+
+# -- each person's choices ---------------------------------------------------------------------------------------
+def test_choices_are_checked_and_kept_per_person(tmp_path):
+    p = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")
+    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "chosen": False, "default_style": "classic"}
+    assert p.get("u1", "new")["style"] == "new"                       # nobody chose: the Settings default
+    p.set("u1", {"style": "new", "theme": "dark"})
+    p.set("u1", {"start": "ab12cd34"})
+    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "chosen": True, "default_style": "classic"}
+    assert p.get("u2", "classic")["style"] == "classic"                # someone else is untouched
+    again = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")                 # kept across restarts
+    assert again.get("u1", "classic")["theme"] == "dark"
+    for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"]):
+        with pytest.raises(ValueError):
+            p.set("u1", bad)
+    assert p.get("u1", "classic")["style"] == "new"                    # a refused change changes nothing
+    (tmp_path / "broken.json").write_text("{not json")
+    assert uiprefs.UiPrefs(tmp_path / "broken.json").get("u1", "classic")["style"] == "classic"
+
+
+def test_a_tab_can_stay_off_the_overview():
+    import main
+    got = main.clean_views([{"id": "abc", "name": "Printers", "rules": [], "overview": False},
+                            {"id": "def", "name": "Servers", "rules": []},
+                            {"id": "ghi", "name": "Odd", "rules": [], "overview": "no"}])
+    assert got[0]["overview"] is False and "overview" not in got[1] and "overview" not in got[2]
+
+
+# -- the Overview's charts ---------------------------------------------------------------------------------------
+def _monitor():
+    import main
+    saved = []
+    m = types.SimpleNamespace(agent_settings={}, _save_agent_settings=lambda: saved.append(1), RED_LOG_MAX=5)
+    m.note_red = types.MethodType(main.Monitor.note_red, m)
+    m.reds_24h = types.MethodType(main.Monitor.reds_24h, m)
+    return m, saved
+
+
+def test_red_alerts_are_counted_by_time_only():
+    m, saved = _monitor()
+    m.note_red("red", "ping_monitor_srv01")
+    m.note_red("amber", "ping_monitor_pc01")                            # not red: not counted
+    m.note_red("red", None)                                             # nothing to tie it to
+    m.note_red("ok", "ping_monitor_pc01")                               # back up, but it was never red here
+    assert len(m.reds_24h()) == 1 and m.reds_24h()[0][1] is None
+    m.note_red("ok", "ping_monitor_srv01")
+    assert m.reds_24h()[0][1] is not None                               # cleared
+    assert set(m.agent_settings["red_log"][0]) == {"t", "tag", "cleared"}  # no titles or messages kept
+    m.agent_settings["red_log"].append({"t": time.time() - 90000, "tag": "old"})
+    assert len(m.reds_24h()) == 1                                       # older than a day: gone
+    for i in range(9):
+        m.note_red("red", f"ping_monitor_x{i}")
+    assert len(m.agent_settings["red_log"]) == 5                        # kept to a limit
+    assert saved
+
+
+def test_a_week_of_uptime_for_every_device_together(tmp_path, monkeypatch):
+    import main
+    store = main.Store(tmp_path / "h.db")
+    now = time.time()
+    for t in range(int(now - 3 * 86400), int(now), 300):
+        store.add("srv01", t, True, 1.0)
+        store.add("pc01", t, not (now - 2 * 86400 < t < now - 2 * 86400 + 3600), 1.0)  # an hour down two days ago
+    store.flush()
+    m = types.SimpleNamespace(store=store, hosts={"srv01": 1, "pc01": 1}, max_gap=900, WEEK_CACHE=900)
+    monkeypatch.setattr(main, "TZ", main.ZoneInfo("UTC"))
+    week = main.Monitor.uptime_week(m, now)
+    assert len(week) == 7 and [d["pct"] for d in week[:3]] == [None, None, None]   # no history then
+    assert week[-1]["pct"] == 100.0
+    assert min(d["pct"] for d in week if d["pct"] is not None) < 99.0              # the day with the hour down
+    store.add("srv01", now, False, None)
+    assert main.Monitor.uptime_week(m, now + 5) == week                             # kept for a while
+    store.close()
+
+
+# -- the add-on itself --------------------------------------------------------------------------------------------
+def test_choices_through_the_add_on(tmp_path):
+    from test_update_signing_e2e import UI, Addon, call
+    addon = Addon(tmp_path / "addon").start()
+    try:
+        st = json.loads(call(addon.ui + "/api/status", headers=UI)[1])
+        assert st["ui"]["style"] == "classic" and st["ui"]["chosen"] is False      # classic until chosen
+        assert set(st["overview"]) == {"reds", "week"} and len(st["overview"]["week"]) == 7
+        other = {"X-Remote-User-Id": "u-someone", "X-Remote-User-Name": "someone"}
+        code, body = call(addon.ui + "/api/ui", {"style": "new", "theme": "light"}, UI)
+        assert code == 200 and json.loads(body)["style"] == "new", body
+        assert call(addon.ui + "/api/ui", {"style": "pink"}, UI)[0] == 400
+        assert json.loads(call(addon.ui + "/api/status", headers=UI)[1])["ui"]["theme"] == "light"
+        assert json.loads(call(addon.ui + "/api/status", headers=other)[1])["ui"]["style"] == "classic"
+        # An admin makes the new look the default: people who haven't chosen get it, the others keep theirs
+        assert call(addon.ui + "/api/settings", {"values": {"ui_style": "new"}}, UI)[0] == 200
+        assert json.loads(call(addon.ui + "/api/status", headers=other)[1])["ui"]["style"] == "new"
+        call(addon.ui + "/api/ui", {"style": "classic"}, other)
+        assert json.loads(call(addon.ui + "/api/status", headers=other)[1])["ui"]["style"] == "classic"
+        assert json.loads((tmp_path / "addon" / "ui_prefs.json").read_text())["users"]["u-someone"] == {"style": "classic"}
+    finally:
+        addon.stop()
+
+
+# -- the dashboard ------------------------------------------------------------------------------------------------
+def test_the_dashboard_script_parses():
+    if not shutil.which("node"):
+        pytest.skip("needs node")
+    scripts = re.findall(r"<script>(.*?)</script>", HTML, re.S)
+    f = Path(__file__).with_name("_dash_check.js")
+    try:
+        f.write_text(max(scripts, key=len))
+        p = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr[-2000:]
+    finally:
+        f.unlink(missing_ok=True)
+
+
+def test_classic_is_left_as_it_was():
+    # The new look only adds: the classic page's own parts are all still there, and the new ones hide in classic
+    for part in ('id="tabs"', 'id="summary"', 'id="menuBtn"', 'id="mainMenu"', 'id="home"', '<h1 class="cl-only">'):
+        assert part in HTML
+    assert "body:not(.ui-new) .nl-only{display:none!important}" in HTML
+    for nid in ("qf", "pageTitle", "pageDesc"):
+        assert re.search(rf'<[^>]+id="{nid}"[^>]*class="[^"]*nl-only|<[^>]+class="[^"]*nl-only[^"]*"[^>]*id="{nid}"', HTML), nid
+    # Forced light or dark only where someone chose it: classic follows the device as before
+    assert ":root:not([data-theme=light])" in HTML and ":root[data-theme=dark]" in HTML
+
+
+def _browser():
+    try:
+        from playwright.sync_api import sync_playwright  # noqa: F401
+    except ImportError:
+        pytest.skip("needs Playwright")
+    exe = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+    if not exe:
+        pytest.skip("needs Chrome")
+    return exe
+
+
+def test_both_styles_in_a_browser(tmp_path):
+    exe = _browser()
+    from playwright.sync_api import sync_playwright
+    from test_update_signing_e2e import UI, Addon, call
+    addon = Addon(tmp_path / "addon").start()
+    try:
+        for name, host in (("SRV01", "127.0.0.1"), ("PC01", "127.0.0.2")):
+            assert call(addon.ui + "/api/hosts", {"name": name, "host": host}, UI)[0] == 201
+        call(addon.ui + "/api/views", {"views": [{"name": "Servers", "match": "all", "rules": [{"field": "name", "op": "begins", "value": "SRV"}]},
+                                                  {"name": "Hidden", "match": "all", "rules": [{"field": "name", "op": "begins", "value": "PC"}], "overview": False}]}, UI, "PUT")
+        with sync_playwright() as p:
+            b = p.chromium.launch(executable_path=exe, args=["--no-sandbox"])
+            pg = b.new_page(viewport={"width": 1400, "height": 900})
+            pg.set_extra_http_headers(UI)
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(addon.ui + "/")
+            pg.wait_for_selector("#tabs .tab")
+            assert pg.is_visible("#tabs") and not pg.is_visible("#side") and not pg.is_visible("#qf")    # classic
+            pg.click("button.cl-only[data-uistyle=new]")
+            pg.wait_for_selector("#side .sd-i")
+            assert pg.is_visible("#side") and not pg.is_visible("#tabs") and pg.is_visible(".ov-top")
+            assert pg.inner_text("#pageTitleTxt") == "Overview"
+            tabs = pg.inner_text(".ov-tabs")
+            assert "Servers" in tabs and "Hidden" not in tabs                     # left off the Overview
+            pg.click('#side [data-sdtab="all"]')
+            assert pg.inner_text("#pageTitleTxt") == "All devices" and pg.is_visible("#qf")
+            pg.click('#side [data-proxy="settingsBtn"]')                         # Manage's buttons, from the menu
+            pg.wait_for_selector("#stDlg[open]")
+            pg.keyboard.press("Escape")
+            pg.select_option("#sdTheme", "dark")
+            assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
+            time.sleep(1)
+            st = json.loads(call(addon.ui + "/api/status", headers=UI)[1])["ui"]
+            assert st["style"] == "new" and st["theme"] == "dark"                  # kept by Rollcall, not just here
+            pg.reload()
+            pg.wait_for_selector("#side .sd-i")
+            assert pg.evaluate("document.body.classList.contains('ui-new')")
+            pg.click('.uiseg [data-uistyle=classic]')                              # and back again
+            assert pg.is_visible("#tabs") and not pg.is_visible("#side")
+            pg.set_viewport_size({"width": 390, "height": 800})                    # a phone: the menu folds away
+            pg.click("button.cl-only[data-uistyle=new]")
+            assert not pg.evaluate("document.getElementById('side').getBoundingClientRect().right > 0")
+            pg.click("#sideBtn")
+            pg.wait_for_timeout(300)
+            assert pg.evaluate("document.getElementById('side').getBoundingClientRect().left >= 0")
+            assert not errors, errors
+            b.close()
+    finally:
+        addon.stop()

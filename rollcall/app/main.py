@@ -88,6 +88,7 @@ import msi as msilib
 import settingslib
 import whatsnew as wnlib
 import checklist as cklib
+import uiprefs as uilib
 import offline as offlib
 from agents import AgentStore, clean_enrol_info, evaluate
 
@@ -168,6 +169,7 @@ OFFLINE_PATH = DB_PATH.parent / "offline.json"  # the last offline data bundle i
 SOFTWARE_DIR = Path(os.environ.get("PM_SOFTWARE", str(DB_PATH.parent / "software")))  # each agent's installed software
 SECRETS_DIR = Path(os.environ.get("PM_SECRETS", str(DB_PATH.parent / "secrets")))  # where each agent found passwords (never the passwords)
 VIEWS_PATH = Path(os.environ.get("PM_VIEWS", str(DB_PATH.parent / "views.json")))
+UI_PREFS_PATH = Path(os.environ.get("PM_UI_PREFS", str(DB_PATH.parent / "ui_prefs.json")))  # each person's dashboard choices
 CLAUDE_HINTS_PATH = Path(os.environ.get("PM_CLAUDE_HINTS", str(DB_PATH.parent / "claude_hints.json")))  # hints from Claude: cache and today's count
 DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_health.json")))  # the last database check
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
@@ -289,6 +291,7 @@ DEFAULTS = {
     "agent_sfc_ignore": ["LServer_PKConfig.xml", "tls_branding_config.xml"],
     "agent_service": "off",
     "name_line": "auto",
+    "ui_style": "classic",
     "ip_ranges": [],
     "agent_exchange_queue_warn": 250,
     "agent_time_warn_seconds": 60,
@@ -4074,6 +4077,60 @@ class Monitor:
                 await self.notify(f"🟢 {h.name}: {s.label} is back up",
                                   f"{s.label} ({s.desc}) on {h.name} is responding again.", tag, cat=cat)
 
+    # -- The new Overview's charts (1.124) ------------------------------------------------------------------------------
+    RED_LOG_MAX = 1000
+
+    def note_red(self, level: str, tag: str | None) -> None:
+        """Every red alert, and when the same thing came back, for the last 24 hours: the Overview's red alerts by
+        hour. Only times and whether it cleared, kept whether or not email is set up (email_reds is the email's own)."""
+        if level not in ("red", "ok") or not tag:
+            return
+        now = time.time()
+        log_ = [r for r in (self.agent_settings.get("red_log") or []) if isinstance(r, dict) and r.get("t", 0) > now - DAY]
+        if level == "red":
+            log_.append({"t": round(now), "tag": tag})
+        else:
+            for r in reversed(log_):
+                if r.get("tag") == tag and not r.get("cleared"):
+                    r["cleared"] = round(now)
+                    break
+            else:
+                return
+        self.agent_settings["red_log"] = log_[-self.RED_LOG_MAX:]
+        self._save_agent_settings()
+
+    def reds_24h(self, now: float | None = None) -> list[list]:
+        now = now or time.time()
+        return [[r["t"], r.get("cleared")] for r in (self.agent_settings.get("red_log") or [])
+                if isinstance(r, dict) and r.get("t", 0) > now - DAY]
+
+    WEEK_CACHE = 900
+
+    def uptime_week(self, now: float | None = None) -> list[dict]:
+        """Every device's uptime together, day by day for the last 7 days (today so far last), as the Overview's
+        line: time up over time up or down, so a device that's often off doesn't count for more. Worked out at most
+        every WEEK_CACHE seconds, from the same history as each device's 24-hour uptime."""
+        now = now or time.time()
+        hit = getattr(self, "_week_cache", None)
+        if hit and now - hit[0] < (self.WEEK_CACHE if hit[1][-1]["pct"] is not None else 60):   # nothing yet today: soon again
+            return hit[1]
+        tz = TZ or ZoneInfo("UTC")
+        today = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        days = [(today - timedelta(days=i)) for i in range(6, -1, -1)]
+        bounds = [(d.timestamp(), min(now, (d + timedelta(days=1)).timestamp()), d.strftime("%Y-%m-%d")) for d in days]
+        up = [0.0] * 7
+        down = [0.0] * 7
+        for key in list(self.hosts):
+            rows = self.store.rows(key, bounds[0][0] - self.max_gap)
+            for i, (a, b, _d) in enumerate(bounds):
+                u, dn, _m = coverage(rows, a, b, self.max_gap)
+                up[i] += u
+                down[i] += dn
+        out = [{"day": d, "pct": round(100.0 * up[i] / (up[i] + down[i]), 2) if up[i] + down[i] > 0 else None}
+               for i, (_a, _b, d) in enumerate(bounds)]
+        self._week_cache = (now, out)
+        return out
+
     def _quiet(self, tag: str | None) -> bool:
         """Notifications for a device set to never alert are dropped here, in one place.
         Every per-computer tag is ping_monitor_<key> or ping_monitor_<key>__<what>."""
@@ -4100,6 +4157,7 @@ class Monitor:
             return
         if level is None:
             level = "ok" if title.startswith("🟢") else "info" if title.startswith("⬆") else "red"
+        self.note_red(level, tag)
         self.email.alert(title, message, level, cat, tag)
         for svc in self.opts.get("notify_services") or []:
             svc = svc.strip().removeprefix("notify.")
@@ -7845,6 +7903,9 @@ class Monitor:
 # --------------------------------------------------------------------------
 # Access control
 # --------------------------------------------------------------------------
+UI_PREFS = uilib.UiPrefs(UI_PREFS_PATH)
+
+
 class Access:
     """Decides who may change things (add/edit/delete/pause/reset).
 
@@ -8130,6 +8191,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             # What changed since this admin last looked: admins only, once each (closing it marks it seen)
             snap["whats_new"] = wn.unseen(user["id"])
         snap["messages_on"] = bool(monitor.opts.get("messages"))
+        # This person's dashboard choices (new or classic, light or dark, the tab it opens on), and the new Overview's
+        # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
+        snap["ui"] = UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic"))
+        try:
+            snap["overview"] = {"reds": monitor.reds_24h(), "week": await asyncio.to_thread(monitor.uptime_week)}
+        except Exception as e:  # noqa: BLE001  (never let it stop the dashboard)
+            log.debug("Overview charts: %s", e)
         if snap["can_admin"]:   # Get more from Rollcall (1.120): how many things aren't in use yet, for the header chip
             try:
                 snap["checklist_todo"] = cklib.view(monitor, monitor.agent_settings.get("checklist_skip"), snap["version"])["todo"]
@@ -8159,6 +8227,20 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     if sv["key"] in SECURITY_KEYS:
                         sv["detail"] = SECURITY_HIDDEN
         return web.json_response(snap)
+
+    async def ui_set(req):
+        """This person's own dashboard choices (uiprefs.py): open to everyone who can see the dashboard, since it
+        changes nothing but how it looks to them."""
+        try:
+            body = await req.json()
+        except (json.JSONDecodeError, ValueError):
+            raise web.HTTPBadRequest(text="invalid JSON")
+        user = await access.who(req)
+        try:
+            await asyncio.to_thread(UI_PREFS.set, user["id"], body)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response(UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic")))
 
     async def settings_get(req):
         """The add-on's settings for Manage > Settings."""
@@ -10192,6 +10274,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/", index)
     app.router.add_get("/api/status", status)
     app.router.add_get("/api/views", views_get)
+    app.router.add_post("/api/ui", ui_set)  # this person's own dashboard choices only, so open to all viewers
     app.router.add_get("/api/settings", editor_only(settings_get))
     app.router.add_post("/api/settings", editor_only(settings_post))
     app.router.add_get("/api/export", admin_only(export_data))  # holds the update-signing and HTTPS private keys
@@ -10342,7 +10425,8 @@ def clean_views(raw) -> list[dict]:
                 except re.error:
                     raise ValueError(f"'{name}': '{value}' isn't a valid pattern")
             clean.append({"field": field, "op": op, "value": value})
-        out.append({"id": vid, "name": name, "match": "any" if v.get("match") == "any" else "all", "rules": clean})
+        out.append({"id": vid, "name": name, "match": "any" if v.get("match") == "any" else "all", "rules": clean,
+                    **({"overview": False} if v.get("overview") is False else {})})  # its health bar on the new Overview
     return out
 
 
@@ -10371,7 +10455,7 @@ REPORT_NAME = re.compile(r"^agent_reports/[0-9a-f]{6,32}\.json\Z")
 
 def backup_files() -> dict[str, Path]:
     return {"hosts.json": HOSTS_PATH, "maintenance.json": MAINT_PATH, "agents.json": AGENTS_PATH,
-            "agent_settings.json": AGENT_SETTINGS, "views.json": VIEWS_PATH, "imported_options.json": IMPORT_MARK,
+            "agent_settings.json": AGENT_SETTINGS, "views.json": VIEWS_PATH, "ui_prefs.json": UI_PREFS_PATH, "imported_options.json": IMPORT_MARK,
             # the key that signs agent updates: restored with everything else, agents keep trusting updates
             "update_key.pem": UPDATE_KEY_PATH,
             # built-in HTTPS: the same key, so agents keep trusting it after a restore

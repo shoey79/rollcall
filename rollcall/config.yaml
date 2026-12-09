@@ -120,6 +120,7 @@ options:
     - LServer_PKConfig.xml
     - tls_branding_config.xml
   name_line: auto
+  ui_style: classic
   ip_ranges: []
   agent_exchange_queue_warn: 250
   agent_time_warn_seconds: 60
@@ -256,6 +257,7 @@ schema:
   agent_sfc_ignore:
     - str
   name_line: list(auto|model|os|address|user|none)
+  ui_style: list(classic|new)
   ip_ranges:
     - str
   agent_exchange_queue_warn: int(1,1000000)

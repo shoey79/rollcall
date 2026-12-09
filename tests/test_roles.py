@@ -40,7 +40,8 @@ EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "
                "/api/logs/search", "/api/logs/setup"}  # every device's logs, saved searches and hide rules
 ADMIN_GETS = {"/api/messages", "/api/changelog", "/api/offline", "/api/offline/export"}  # What's new and its changelog: admins only
 # Routes anyone viewing the panel may use, though they're not GETs (they change nothing)
-OPEN = {("POST", "/api/check/{key}")}   # Check now: only asks for a fresh check
+OPEN = {("POST", "/api/check/{key}"),   # Check now: only asks for a fresh check
+        ("POST", "/api/ui")}             # each person's own dashboard choices (1.124): changes nothing for anyone else
 
 
 class HA(FakeHA):
