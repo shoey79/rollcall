@@ -28,6 +28,11 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
+- New look, scroll bars (owner, 9 Dec): the side menu shows Windows' plain white scroll bar against the dark menu.
+  Thin, dark scroll bar in the side menu that only shows while the pointer is over it (`scrollbar-width: thin`,
+  `scrollbar-color`, and `::-webkit-scrollbar` for older Chrome/Edge); the page, device page and dialogs use thin
+  scroll bars in the theme's colours, light and dark.
+
 ## Requested features (not started)
 
 (none)
