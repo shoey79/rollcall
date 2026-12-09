@@ -39,6 +39,7 @@ Remove each line once it's released.
   More from the owner's review (9 Dec):
   - Device page: keep Rollcall's side menu on the left; the device page fills the rest of the screen, with the
     device's own tabs inside that space (not a full-screen page over everything).
+    Desktop only: on a phone the device page stays full screen with the menu hidden, as now.
   - Manage: not listed out in the side menu all the time. One Manage button (as in classic) that opens the list
     when clicked.
   - "Your tabs" in the side menu only: can be folded and unfolded to save scrolling, remembered per person.
