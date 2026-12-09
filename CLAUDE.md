@@ -32,6 +32,8 @@ Remove each line once it's released.
   Thin, dark scroll bar in the side menu that only shows while the pointer is over it (`scrollbar-width: thin`,
   `scrollbar-color`, and `::-webkit-scrollbar` for older Chrome/Edge); the page, device page and dialogs use thin
   scroll bars in the theme's colours, light and dark.
+- New look, device page (owner, 9 Dec): a Close button at the top right, after Refresh, as well as Back (top
+  left). Both go back to the list. Today the classic Close is hidden in the new look.
 
 ## Requested features (not started)
 
