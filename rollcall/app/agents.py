@@ -606,6 +606,8 @@ def normalize_report(r) -> dict:
         for j in b["jobs"]:
             j["runs"] = [str(x) for x in _as_list(j.get("runs")) if x][-12:]
             j["issue"] = _veeam_issue(j.get("issue")) if j.get("result") in ("Warning", "Failed") else None
+            f = j.get("fails")   # Windows agent 1.0.81+: failed runs in a row, since the last that didn't fail
+            j["fails"] = f if isinstance(f, int) and not isinstance(f, bool) and 0 <= f <= 99 else 0
         w = _as_dict(b.get("windows"))   # Veeam backup windows (Windows agent 1.0.70+): each VM's, and jobs running now
         if w or "windows" in b:
             b["windows"] = {"windows": [{**{k: str(x.get(k) or "")[:100] for k in ("vm", "job")}, **{k: str(x.get(k) or "")[:30] for k in ("start", "end", "state")}}
@@ -2080,7 +2082,7 @@ def policy_computers(jobs: list, others: list) -> list:
                 if j.get("source") != "Veeam Agent" or not jn.lower().startswith(pre):
                     continue
                 comp = jn[len(pre):].strip() or dev
-                out.append({k: j.get(k) for k in ("result", "finished", "last_success", "runs", "detail", "retry", "issue", "session")}
+                out.append({k: j.get(k) for k in ("result", "finished", "last_success", "runs", "detail", "retry", "issue", "session", "fails")}
                            | {"source": "Veeam Agent", "id": f"{p.get('id') or name}\\{comp}", "name": f"{name}\\{comp}",
                               "type": "Agent backup", "from_device": dev})
     return out
@@ -2174,13 +2176,29 @@ def repo_space_only(j: dict) -> str | None:
     return hits[0] if hits and len(hits) == len(lines) else None
 
 
+RETRY_HOLD = 3 * 3600   # a failed run Veeam will retry is amber this long; no success by then and it's red
+
+
 def backup_job_state(j: dict, now: float) -> tuple[str, str]:
-    """(level, why) for one Veeam job: its last result, and whether it's overdue."""
+    """(level, why) for one Veeam job: its last result, and whether it's overdue.
+
+    A failed run Veeam says it will retry is amber, for RETRY_HOLD at most: its retries can't succeed if they never
+    run or never report, e.g. a backup server that switches itself off at a set time (owner's report, 9 Dec). And a
+    run stopped part-way after failed tries (`fails`, from the agent: failed runs since the last that didn't fail) is
+    the job failing, not someone cancelling it: red."""
     res = (j.get("result") or "").lower()
     if j.get("source") == "Microsoft 365" and j.get("enabled") is False:
         return OK, "disabled"
+    fails = int(j.get("fails") or 0) if str(j.get("fails") or "0").isdigit() else 0
     if res == "failed":
-        return (WARN, "failed, will be retried") if j.get("retry") else (CRIT, "failed")
+        if not j.get("retry"):
+            return CRIT, f"failed {fails} times in a row" if fails > 1 else "failed"
+        done = _ts(j.get("finished"))
+        if done and now - done > RETRY_HOLD:
+            return CRIT, f"failed, and no successful retry in {int((now - done) // 3600)} h"
+        return WARN, "failed, will be retried"
+    if res == "stopped" and fails:
+        return CRIT, f"failed {fails} time{'s' if fails > 1 else ''}, then the last try was stopped (cancelled, or the server shut down)"
     if res in ("stopped", "disconnected", "notconfigured"):
         return WARN, res
     if j.get("source") == "Microsoft 365":

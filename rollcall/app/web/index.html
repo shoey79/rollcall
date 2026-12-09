@@ -743,7 +743,7 @@ body.ui-new{--side-w:236px;--side-bg:#141b26;--side-text:#c9d2df;--side-muted:#7
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) body.ui-new{--side-bg:#0b0f14;--side-on:#1c2738;--side-line:#1d2633}}
 body.ui-new #side{display:flex;flex-direction:column;gap:1px;position:fixed;top:0;bottom:0;left:0;width:var(--side-w);background:var(--side-bg);color:var(--side-text);padding:18px 12px 16px;overflow-y:auto;z-index:20}
 body.ui-new main{max-width:1500px;margin:0 0 0 var(--side-w);padding:22px 32px 48px}
-body.ui-new #tabs,body.ui-new header .summary,body.ui-new .menuwrap{display:none!important}
+body.ui-new #tabs,body.ui-new header .summary{display:none!important}
 .sd-logo{display:flex;align-items:center;gap:10px;padding:2px 10px 18px;color:#fff;font-weight:700;font-size:17px}
 .sd-logo svg{width:28px;height:28px}
 .sd-h{padding:14px 12px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--side-muted)}
@@ -759,6 +759,8 @@ body.ui-new #tabs,body.ui-new header .summary,body.ui-new .menuwrap{display:none
 .sd-i svg.mi{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;opacity:.8}
 .sd-i .badge{margin-left:auto}
 .sd-i.sd-add{color:#8fb1ff}
+.sd-fold{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;font:inherit;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--side-muted);text-align:left;cursor:pointer}
+.sd-fold:hover{color:#fff}.sd-fold .n{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;padding-right:10px}
 .sd-i.danger{color:#f3a3a3}
 .sd-foot{margin-top:auto;padding:16px 10px 0;border-top:1px solid var(--side-line);display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--side-muted)}
 .sd-foot label{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -825,16 +827,18 @@ body.ui-new #home[hidden]{display:none}
 .ov-t .meter span{display:block;height:6px;border-radius:3px;background:var(--grey)}
 .ov-t.warn .top i,.ov-t.warn .meter span{background:var(--amber)}
 .ov-t.bad .top i,.ov-t.bad .meter span{background:var(--red)}
-.ov-t.zero{opacity:.62}.ov-t.zero b{color:var(--muted)}
+.ov-clear{grid-column:1/-1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;color:var(--green);font-weight:600}
 .ov-tabs{background:var(--card);border:1px solid var(--line);border-radius:var(--card-r);padding:16px 20px;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px 28px}
 .ov-tab{display:flex;flex-direction:column;gap:6px;border:0;background:none;color:var(--text);font:inherit;text-align:left;padding:4px;margin:-4px;border-radius:8px;cursor:pointer}
 .ov-tab:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.ov-tab .row em.dn{font-style:normal;color:var(--red);font-weight:600}
 .ov-tab .row{display:flex;justify-content:space-between;font-size:14px;gap:8px}.ov-tab .row b{font-weight:600}.ov-tab .row span{color:var(--muted);font-size:13px}
 .ov-stack{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px;background:color-mix(in srgb,var(--muted) 14%,transparent)}
 .ov-stack span{height:10px}
 .ov-key{display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap}.ov-key span{display:inline-flex;align-items:center;gap:6px}.ov-key i{width:10px;height:10px;border-radius:2px}
 /* A device's own page */
 body.ui-new #detDlg{width:100vw;max-width:none;height:100vh;max-height:none;margin:0;border:0;border-radius:0;padding:0;background:var(--bg)}
+body.ui-new #detDlg:not(:modal){position:fixed;inset:0 0 0 var(--side-w);width:auto;height:auto;z-index:15;box-shadow:-1px 0 0 var(--line)}
 body.ui-new #detDlg form{display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100%;max-height:none}
 body.ui-new #detDlg .dlg-head{grid-column:1/-1;grid-row:1;background:var(--card);border-bottom:1px solid var(--line);padding:16px 28px}
 body.ui-new #detDlg .dlg-head h2{font-size:22px}
@@ -3571,7 +3575,9 @@ async function openDetails(key, jump) {
   }
   detKey = key;
   renderDetActions();
-  if (!detDlg.open) { detDlg.showModal(); if (newLook()) detDlg.focus(); }  // a page, not a form: no button lit up on opening
+  // New look on a desktop: a page beside Rollcall's own menu, which stays usable (owner's review, 9 Dec); on a phone,
+  // and in classic, the whole screen as before
+  if (!detDlg.open) { if (devBeside()) detDlg.show(); else detDlg.showModal(); if (newLook()) detDlg.focus(); }
   try {
     const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/details", {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
@@ -8670,7 +8676,7 @@ function applyUiLook() {
 applyUiLook();  // straight away, from this browser's last copy, so the other style doesn't flash up first
 function uiFromServer(u) {
   if (!u || uiSaving) return;
-  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", default_style: u.default_style});
+  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, default_style: u.default_style});
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
   if (!uiStarted) {   // the tab this person chose to open on, once (Rollcall otherwise opens on the Overview)
@@ -8721,7 +8727,7 @@ function ovNewHtml(hosts, now) {
   const unr = n(h => h.unreachable && !h.maint_until && !h.off_schedule);
   const att = n(h => !(h.status === "maintenance" || h.off_schedule) && h.status !== "red" && !h.unreachable && (PROBLEM.has(h.status) || h.status === "amber" || withAlert.has(h.key)));
   const up = Math.max(0, hosts.length - paused - down - unr - att), total = hosts.length || 1;
-  const segs = [["Up", up, "var(--green)", "q:up"], ["Need attention", att, "var(--amber)", "q:attention"], ["Down", down, "var(--red)", "q:down"],
+  const segs = [["Up, all clear", up, "var(--green)", "q:up"], ["Up, needs attention", att, "var(--amber)", "q:attention"], ["Down", down, "var(--red)", "q:down"],
     ...(unr ? [["Unreachable", unr, "var(--grey)", "q:down"]] : []), ["Paused or off", paused, "var(--blue)", "q:quiet"]];
   const C = 2 * Math.PI * 52;
   let off = 0;
@@ -8761,30 +8767,34 @@ function ovNewHtml(hosts, now) {
   } else weekCard = `<div class="ov-card"><h3>Uptime, last 7 days</h3><div class="ov-note">Not enough history yet.</div></div>`;
   // Needs attention: one tile per kind of problem, across every device
   const agentN = hosts.filter(h => h.agent).length;
+  // only the kinds with something in them, each just its number (owner's review, 9 Dec)
   const tiles = ATTENTION.filter(a => a.id !== "q:agentbad" || agentN).map(a => {
-    const k = hosts.filter(a.match).length, of = a.of === "agent" ? agentN : hosts.length;
     const names = hosts.filter(a.match).map(h => h.name);
-    return `<button type="button" class="ov-t ${k ? a.sev : "zero"}" data-hometab="${a.id}" title="${esc(a.describe || "")}${names.length ? ": " + esc(nameList(names.slice(0, 12))) : ""}">
-      <span class="top">${esc(a.name)}<i></i></span><b>${k}</b><small>${k ? (of ? `of ${of} ${a.of === "agent" ? "with an agent" : "devices"}` : "") : "none"}</small>
-      <span class="meter"><span style="width:${of ? Math.round(k / of * 100) : 0}%"></span></span></button>`;
-  }).join("");
+    return names.length ? `<button type="button" class="ov-t ${a.sev}" data-hometab="${a.id}" title="${esc(a.describe || "")}: ${esc(nameList(names.slice(0, 12)))}">
+      <span class="top">${esc(a.name)}<i></i></span><b>${names.length}</b></button>` : "";
+  }).join("") || `<div class="ov-clear">✓ Nothing needs attention</div>`;
   // Your tabs, each with its health
   const mine = views.filter(v => v.overview !== false);
   const tabsHtml = mine.length ? `<div class="ov-tabs">${mine.map(v => {
     const l = hosts.filter(h => tabMatch(h, v)), c = f => l.filter(f).length;
     const dn = c(h => h.status === "red" && !h.off_schedule), q = c(h => h.status === "maintenance" || h.off_schedule);
-    const wa = c(h => !(h.status === "maintenance" || h.off_schedule) && h.status !== "red" && (PROBLEM.has(h.status) || h.status === "amber" || withAlert.has(h.key)));
-    const u = l.length - dn - q - wa, pc = x => l.length ? (x / l.length * 100).toFixed(1) + "%" : "0";
-    return `<button type="button" class="ov-tab" data-hometab="${esc(v.id)}"><span class="row"><b>${esc(v.name)}</b><span>${l.length ? `${u} of ${l.length} up${dn ? ` · ${dn} down` : ""}` : "empty"}</span></span>
+    const was = l.filter(h => !(h.status === "maintenance" || h.off_schedule) && h.status !== "red" && (PROBLEM.has(h.status) || h.status === "amber" || withAlert.has(h.key)));
+    const wa = was.length, u = l.length - dn - q - wa, pc = x => l.length ? (x / l.length * 100).toFixed(1) + "%" : "0";
+    // Up is every device that answers (owner's report, 9 Dec): "1 of 4 up" for 3 that only wanted a restart read as down
+    const why = was.map(h => [h, list.filter(a => a.h.key === h.key)]);
+    const restartOnly = why.length && why.every(([h, al]) => h.agent && h.agent.pending_reboot && al.every(a => /^(Updates|Restart)/.test(a.title || "") || /reboot|restart/i.test(a.detail || "")));
+    const amberWord = wa ? ` · ${wa} ${restartOnly ? `need${wa === 1 ? "s" : ""} a restart` : `need${wa === 1 ? "s" : ""} attention`}` : "";
+    const tip = why.map(([h, al]) => `${h.name}: ${al.length ? al.map(a => [a.title, a.detail].filter(Boolean).join(": ")).join("; ") : h.agent && h.agent.pending_reboot ? "restart needed" : statusLabel(h)}`).join("\n");
+    return `<button type="button" class="ov-tab" data-hometab="${esc(v.id)}" title="${esc(tip)}"><span class="row"><b>${esc(v.name)}</b><span>${l.length ? `${u + wa} of ${l.length} up${dn ? ` · <em class="dn">${dn} down</em>` : ""}${amberWord}` : "empty"}</span></span>
       <span class="ov-stack">${u ? `<span style="width:${pc(u)};background:var(--green)"></span>` : ""}${wa ? `<span style="width:${pc(wa)};background:var(--amber)"></span>` : ""}${dn ? `<span style="width:${pc(dn)};background:var(--red)"></span>` : ""}${q ? `<span style="width:${pc(q)};background:var(--blue)"></span>` : ""}</span></button>`;
-  }).join("")}<div class="ov-key"><span><i style="background:var(--green)"></i>Up</span><span><i style="background:var(--amber)"></i>Need attention</span><span><i style="background:var(--red)"></i>Down</span><span><i style="background:var(--blue)"></i>Paused or off</span></div></div>`
+  }).join("")}<div class="ov-key"><span><i style="background:var(--green)"></i>Up, all clear</span><span><i style="background:var(--amber)"></i>Up, needs attention</span><span><i style="background:var(--red)"></i>Down</span><span><i style="background:var(--blue)"></i>Paused or off</span></div></div>`
     : `<div class="ov-tabs"><div class="ov-note">Make tabs of your own (+ New tab, in the menu) and each one's health shows here.</div></div>`;
   return `<div class="ov-top">${ring}${redCard}${weekCard}</div>
     <section class="ov-sec"><div class="hd"><h2>Needs attention</h2><span>Across every device, from the checks already running</span></div><div class="ov-att">${tiles}</div></section>
     <section class="ov-sec"><div class="hd"><h2>Your tabs</h2>${views.length ? `<span>Untick “Show its health on the Overview” in a tab's Edit to leave it out</span>` : ""}</div>${tabsHtml}</section>`;
 }
 
-// The menu down the side: the tabs, then everything in Manage (the same buttons, so nothing goes missing)
+// The menu down the side: the Overview and the tabs. Manage stays a button that opens its list (owner's review, 9 Dec)
 function renderSide() {
   const el = document.getElementById("side");
   if (!el || !data || !newLook()) return;
@@ -8801,13 +8811,9 @@ function renderSide() {
   let html = `<div class="sd-logo">${document.querySelector("h1 .logo").outerHTML}Rollcall</div>
     <button type="button" class="sd-i${cur.home ? " on" : ""}" data-sdtab="home"><span class="lbl">Overview</span>${list.length ? `<span class="bad${red ? " red" : ""}">${list.length}</span>` : ""}</button>
     <div class="sd-h">Devices</div>${built.map(one).join("")}
-    ${yours.length ? `<div class="sd-h">Your tabs</div>${yours.map(one).join("")}` : ""}
+    ${yours.length ? `<button type="button" class="sd-h sd-fold" data-sdfold="1" aria-expanded="${!UIP.fold_tabs}">Your tabs <span aria-hidden="true">${UIP.fold_tabs ? "▸" : "▾"}</span>${UIP.fold_tabs ? `<span class="n">${yours.length}</span>` : ""}</button>${UIP.fold_tabs ? (yours.some(t => t.id === cur.id) ? one(cur) : "") : yours.map(one).join("")}` : ""}
     ${cur.quick ? `<div class="sd-h">Showing</div>${one(cur)}` : ""}
     <button type="button" class="sd-i sd-add edit-only" data-sdnew="1"><span class="lbl">+ New tab</span></button>`;
-  for (const c of document.getElementById("mainMenu").children) {
-    if (c.classList.contains("menuhead")) html += `<div class="sd-h">${esc(c.textContent === "Devices" ? "Manage" : c.textContent)}</div>`;
-    else if (c.tagName === "BUTTON" && !c.hidden) html += `<button type="button" class="sd-i ${c.className}" data-proxy="${esc(c.id)}" title="${esc(c.title || "")}">${c.innerHTML.replace(/ id="[^"]*"/g, "")}</button>`;
-  }
   html += `<div class="sd-foot"><label>Look<select id="sdTheme" aria-label="Light or dark"><option value="auto">Device's own</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <div class="ver"><span>${esc(data.version ? "Rollcall " + data.version : "Rollcall")}</span>${data.can_admin ? `<button type="button" data-proxy="wnBtn">What's new</button>` : ""}</div></div>`;
   const top = el.scrollTop;
@@ -8815,7 +8821,12 @@ function renderSide() {
   el.scrollTop = top;
   document.getElementById("sdTheme").value = UIP.theme;
 }
+function devBeside() { return newLook() && !matchMedia("(max-width:760px)").matches; }
+document.addEventListener("keydown", e => {   // Esc closes a device page beside the menu (shown, not modal), unless a dialog is on top
+  if (e.key === "Escape" && detDlg.open && !detDlg.matches(":modal") && !document.querySelector("dialog:modal")) { e.preventDefault(); detDlg.close(); }
+});
 function goTab(id) {
+  if (detDlg.open && !detDlg.matches(":modal")) detDlg.close();   // picking from the menu leaves the device page
   if (tabId === "q:search" && id !== "q:search") document.getElementById("filter").value = "";
   tabId = id;
   if (!QUICK[tabId]) try { localStorage.setItem("pm_tab", tabId); } catch (err) {}
@@ -8829,6 +8840,7 @@ document.getElementById("side").addEventListener("click", e => {
   const t = e.target.closest("[data-sdtab]");
   if (t) return goTab(t.dataset.sdtab);
   if (e.target.closest("[data-sdnew]")) return openTab(null);
+  if (e.target.closest("[data-sdfold]")) return setUi({fold_tabs: !UIP.fold_tabs});
   const p = e.target.closest("[data-proxy]");
   if (p) { document.body.classList.remove("side-open"); const b = document.getElementById(p.dataset.proxy); if (b) b.click(); document.getElementById("mainMenu").hidden = true; }
 });

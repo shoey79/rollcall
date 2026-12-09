@@ -2987,6 +2987,7 @@ class Monitor:
                     log.exception("System file check turns: carrying on")
                 await self.email_summary_tick(now)
                 await self.db_health_tick(now)
+                await self.backup_retry_tick(now)
                 if not self._pub_all or self._pub_all.done():  # in the background: a slow Home Assistant mustn't hold up checks
                     self._pub_all = asyncio.create_task(self._publish_all())
             if now - last_prune >= 3600:
@@ -6600,6 +6601,25 @@ class Monitor:
         return {"running": bool(sc), "summary": sc.summary() if sc else self.discovery["summary"], "results": out,
                 "ranges": self.discovery["ranges"], "suggested": discovery.suggest_ranges(ips, nets),
                 "ha_networks": nets, "networks": nv}
+
+    async def backup_retry_tick(self, now: float) -> None:
+        """A failed backup that Veeam said it would retry turns red RETRY_HOLD after, with no new report needed: the
+        backup server may have switched itself off before the retries ran (owner's report, 9 Dec). Its alert goes
+        out then, even outside the server's schedule, as a backup failure always does (_backup_alerts)."""
+        for h in list(self.hosts.values()):
+            jobs = (((h.agent_report or {}).get("checks") or {}).get("backups") or {}).get("jobs") or []
+            due = [j for j in jobs if isinstance(j, dict) and str(j.get("result") or "").lower() == "failed" and j.get("retry")
+                   and (agentlib._ts(j.get("finished")) or now) <= now - agentlib.RETRY_HOLD]
+            mark = {f"{h.key}|{j.get('id') or j.get('name')}|{j.get('session') or j.get('finished')}" for j in due}
+            done = getattr(self, "_retry_judged", set())
+            if mark <= done:
+                continue  # already turned red for these runs: wait for the next report
+            self._retry_judged = (done | mark) if len(done) < 2000 else mark
+            try:
+                await self._backup_alerts(h, h.agent_report)
+                await self.reevaluate(h)
+            except Exception:  # noqa: BLE001
+                log.exception("%s: backup retries", h.name)
 
     async def _backup_alerts(self, h: Host, report: dict) -> None:
         """One notification per failed Veeam job run, and one when a job becomes overdue."""

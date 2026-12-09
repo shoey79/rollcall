@@ -59,7 +59,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 The dashboard comes in two styles, and each person chooses their own:
 
 - **Classic** is the dashboard as it has always been: status chips, a row of tabs and the **Manage** menu.
-- **New** has a menu down the side (your tabs, then everything in **Manage**), an Overview with charts, a **Show** row to narrow down a tab, and a full page for each device.
+- **New** has a menu down the side with your tabs (the **Your tabs** heading folds them away), **Manage** as a button at the top as in classic, an Overview with charts, a **Show** row to narrow down a tab, and a page for each device beside the menu.
 
 Choose **Try the new look** (classic) or **New / Classic** at the top (new). The new look also has a **Look** choice at the bottom of its menu: the device's own light or dark, or always light, or always dark. Rollcall keeps each person's choices, so they follow them to any computer or phone. People who haven't chosen start on the **Dashboard style for new users** setting (Settings, Display; classic unless an admin changes it).
 
@@ -67,13 +67,13 @@ Both styles show the same devices, tabs, checks and dialogs: switching changes o
 
 **The new Overview** adds, above the alerts:
 
-- **Devices now**: a ring of how many are up, need attention, are down, or are paused or off. Click a line to list them.
+- **Devices now**: a ring of how many are up with nothing to do (**Up, all clear**), up with something to do (**Up, needs attention**), down, or paused or off. Click a line to list them.
 - **Red alerts, last 24 hours**, by hour, and how many have cleared.
 - **Uptime** of every device together, day by day for the last week.
-- **Needs attention**: one tile per kind of problem across every device (restart needed, updates waiting, known vulnerabilities, disk space, certificates, backups, weak TLS, security, services stopped, agents not reporting). Click one to list those devices.
-- **Your tabs**, each with a bar of its health. Untick **Show its health on the Overview** in a tab's Edit to leave it out.
+- **Needs attention**: a tile for each kind of problem that some device has (restart needed, updates waiting, known vulnerabilities, disk space, certificates, backups, weak TLS, security, services stopped, agents not reporting), with how many devices. Kinds with none are left out. Click one to list those devices.
+- **Your tabs**, each with a bar of its health: how many are up (every device that answers, including those with something to do), what the amber is (*3 need a restart*, or *need attention* when the reasons differ), and how many are down. Point at a bar to see each device's reason. Untick **Show its health on the Overview** in a tab's Edit to leave it out.
 
-**A device's page** (new look) puts its tabs down the left with a count of what's wrong in each, starts with **Needs attention** and its CPU, memory, disks and uptime, and folds boxes with nothing wrong down to one line (**All good**; click to open).
+**A device's page** (new look) opens beside Rollcall's menu (full screen on a phone). **Back**, Esc or anything in the menu leaves it. It has **Check now**, **Pause** and **Edit** at the top, puts its tabs down the left with a count of what's wrong in each, starts with **Needs attention** and its CPU, memory, disks and uptime, and folds boxes with nothing wrong down to one line (**All good**; click to open).
 
 A tab's Edit also has **Open Rollcall on this tab**, just for you. Rollcall otherwise opens on the Overview.
 
@@ -910,7 +910,7 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 | **DHCP** | A scope 85% or more used | 95% or more used |
 | **Hyper-V** | | A VM in a critical state |
 | **Printers** (print servers) | A shared printer not ready (paper jam, offline…) | |
-| **Backups** (Veeam) | A warning, a failure Veeam will retry, or a job overdue | A failed job |
+| **Backups** (Veeam) | A warning, a failure Veeam will retry (for up to 3 hours), a job stopped, or a job overdue | A failed job, including one whose retries didn't work or were stopped |
 | **Defender** | Definitions over 7 days old | Real-time protection off, or malware not removed |
 | **Security** | Notable events in the last 24 h | `agent_failed_logons` (20) or more failed logons in one report |
 | **LAPS** (where a LAPS policy applies) | Rotation more than a day overdue, the last LAPS run failed, the managed account missing, or LAPS set but not working | Rotation more than `agent_laps_overdue_days` (3) overdue (two reports) |
@@ -980,7 +980,8 @@ Other hardware RAID controllers aren't covered; use the vendor's own alerting.
 **Veeam backups.** On a Veeam server, or a device backed up by Veeam Agent, the agent adds a **Backups** check and tab:
 
 - **Backup & Replication** (v12/13): every job's result is read from the *Veeam Backup* event log (backup, replication, backup copy, agent backup jobs managed by the backup server, and others).
-  - A failed job is red, with one notification per failed run giving Veeam's reason. A failure Veeam will retry, or a warning, is amber.
+  - A failed job is red, with one notification per failed run giving Veeam's reason. A warning is amber.
+  - **A failure Veeam will retry** is amber for up to 3 hours. If no run has worked by then, it turns red and alerts, even if the backup server has since switched itself off (Rollcall works this out on its own clock). A job that failed and then had its next try stopped part-way (cancelled, or the server shut down before the retries finished) is red too, saying how many times it failed (Windows agent 1.0.81 or later). A job stopped on its own, with no failure before it, stays amber.
   - **Why?** on a job that warned or failed shows what went wrong in its latest run: each VM or item with its result, Veeam's reason and its own warning lines (e.g. *Cannot use CBT…* for a disk), and the run's warning and error lines. Well-known reasons get a 💡 explaining them. On the backup server it's read from Veeam's own record of the run (Veeam's PowerShell module, installed with the console). Backup & Replication 13's module needs PowerShell 7.6, so the agent (Windows agent 1.0.55+) runs the lookup in PowerShell 7 when it's installed; without it, the agent's log says so. Otherwise, and for Veeam Agent jobs, it comes from the warnings and errors in the Veeam event log during the run, which say that a VM warned but not why. Each run is looked up once.
   - **Backup copy jobs** that copy several source jobs log each copy as `<copy job>\<source job>`, and the copy job itself only logs when one of its own sessions ends. So a failed result for the copy job itself (e.g. a failed retry) counts as superseded once copies have finished since it and none of them failed. Its row then shows *Last run failed; N copy sessions have succeeded since*.
   - **A warning you've looked at?** **Acknowledge** on a job that finished with warnings turns it green until the job runs again. If that run warns or fails too, it's back; **Undo** takes the acknowledgement back.

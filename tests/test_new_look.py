@@ -23,15 +23,15 @@ HTML = (APP / "web" / "index.html").read_text()
 # -- each person's choices ---------------------------------------------------------------------------------------
 def test_choices_are_checked_and_kept_per_person(tmp_path):
     p = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")
-    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "chosen": False, "default_style": "classic"}
+    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "chosen": False, "default_style": "classic"}
     assert p.get("u1", "new")["style"] == "new"                       # nobody chose: the Settings default
     p.set("u1", {"style": "new", "theme": "dark"})
-    p.set("u1", {"start": "ab12cd34"})
-    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "chosen": True, "default_style": "classic"}
+    p.set("u1", {"start": "ab12cd34", "fold_tabs": True})
+    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "chosen": True, "default_style": "classic"}
     assert p.get("u2", "classic")["style"] == "classic"                # someone else is untouched
     again = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")                 # kept across restarts
     assert again.get("u1", "classic")["theme"] == "dark"
-    for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"]):
+    for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"], {"fold_tabs": "yes"}):
         with pytest.raises(ValueError):
             p.set("u1", bad)
     assert p.get("u1", "classic")["style"] == "new"                    # a refused change changes nothing
@@ -179,16 +179,38 @@ def test_both_styles_in_a_browser(tmp_path):
             assert pg.inner_text("#pageTitleTxt") == "Overview"
             tabs = pg.inner_text(".ov-tabs")
             assert "Servers" in tabs and "Hidden" not in tabs                     # left off the Overview
+            assert "Up, all clear" in pg.inner_text(".ov-legend")
+            att = pg.inner_text(".ov-att")                                        # only kinds with something in them
+            assert "Nothing needs attention" in att or "of " not in att
+            assert "Disk space" not in att and "Weak TLS" not in att
             pg.click('#side [data-sdtab="all"]')
             assert pg.inner_text("#pageTitleTxt") == "All devices" and pg.is_visible("#qf")
-            pg.click('#side [data-proxy="settingsBtn"]')                         # Manage's buttons, from the menu
+            assert not pg.query_selector('#side [data-proxy="settingsBtn"]')         # Manage isn't listed in the menu...
+            pg.click("#menuBtn")                                                  # ...it's one button, as in classic
+            pg.click("#settingsBtn")
             pg.wait_for_selector("#stDlg[open]")
             pg.keyboard.press("Escape")
+            # Your tabs fold away in the menu, and stay folded for this person
+            pg.click('#side [data-sdfold]')
+            assert not pg.query_selector('#side [data-sdtab]:has-text("Servers")')
+            # A device's page sits beside the menu on a desktop, which still works; Esc goes back
+            key = json.loads(call(addon.ui + "/api/status", headers=UI)[1])["hosts"][0]["key"]
+            pg.evaluate(f"openDetails({json.dumps(key)})")
+            pg.wait_for_selector("#detDlg[open]")
+            assert pg.evaluate("!document.getElementById('detDlg').matches(':modal')") and pg.is_visible("#side")
+            box = pg.evaluate("document.getElementById('detDlg').getBoundingClientRect().left")
+            assert box >= pg.evaluate("document.getElementById('side').getBoundingClientRect().right") - 1
+            pg.keyboard.press("Escape")
+            assert not pg.is_visible("#detDlg")
+            pg.evaluate(f"openDetails({json.dumps(key)})")
+            pg.wait_for_selector("#detDlg[open]")
+            pg.click('#side [data-sdtab="home"]')                                 # the menu leaves the device page
+            assert not pg.is_visible("#detDlg")
             pg.select_option("#sdTheme", "dark")
             assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
             time.sleep(1)
             st = json.loads(call(addon.ui + "/api/status", headers=UI)[1])["ui"]
-            assert st["style"] == "new" and st["theme"] == "dark"                  # kept by Rollcall, not just here
+            assert st["style"] == "new" and st["theme"] == "dark" and st["fold_tabs"] is True   # kept by Rollcall, not just here
             pg.reload()
             pg.wait_for_selector("#side .sd-i")
             assert pg.evaluate("document.body.classList.contains('ui-new')")

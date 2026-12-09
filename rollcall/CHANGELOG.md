@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **A failed backup is red even when the retries never finish.** A Veeam job that failed, was retried, and had its last try cut short by the backup server switching itself off for the day stayed amber, because "will be retried" and "stopped" are both amber on their own. Now:
+  - a failure Veeam will retry is amber for up to 3 hours; if nothing has worked by then it turns red and alerts, worked out by Rollcall's own clock, so it doesn't wait for the server to come back on that night;
+  - a job stopped part-way after failing is red, saying how many times it failed (Windows agent 1.0.81);
+  - a job stopped on its own, with no failure before it, is still amber.
+
+- **The new look, tidied after its first night out.** From your review:
+  - **Up means up.** A tab whose four servers all answer but three want a restart said "1 of 4 up", which reads like three are down. It now says "4 of 4 up · 3 need a restart" (or "need attention" when the reasons differ), with each device's reason when you point at the bar. The ring says **Up, all clear** and **Up, needs attention**.
+  - **Needs attention** only shows the kinds of problem you have, each with just its number. All clear? It says so.
+  - **A device's page opens beside the menu** on a desktop, so the menu still works; picking anything in it, Back or Esc leaves the device. On a phone it's still the whole screen.
+  - **Manage is one button again**, as in classic, rather than listed down the menu.
+  - **Your tabs fold away** in the menu, and stay folded for you.
+
 ## 1.124.0 - 2026-12-09
 
 - **A new look, if you want it.** Rollcall now comes in two styles, and everyone picks their own. **Classic** stays exactly as it was, for anyone who'd rather not have their furniture moved. **New** has:

@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.80'
+$AgentVersion = '1.0.81'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -2977,7 +2977,7 @@ function Get-VeeamJobs($State) {
             foreach ($p in ($State.veeam | ConvertFrom-Json).PSObject.Properties) {
                 $v = $p.Value
                 $jobs[$p.Name] = @{ name = [string]$v.name; type = [string]$v.type; result = [string]$v.result; finished = (ConvertTo-IsoText $v.finished)
-                    retry = [bool]$v.retry; detail = [string]$v.detail; last_success = (ConvertTo-IsoText $v.last_success); session = [string]$v.session
+                    retry = [bool]$v.retry; fails = [int]$v.fails; detail = [string]$v.detail; last_success = (ConvertTo-IsoText $v.last_success); session = [string]$v.session
                     runs = @($v.runs | Where-Object { $_ } | ForEach-Object { ConvertTo-IsoText $_ }); issue = $v.issue }
             }
         } catch { }
@@ -3043,6 +3043,8 @@ function Get-VeeamJobs($State) {
             $id = if ([string]$vals[1] -match '^[0-9a-fA-F-]{36}$') { [string]$vals[1] } else { $jname }
             $when = ConvertTo-UtcString $e.TimeCreated
             $j = if ($jobs.ContainsKey($id)) { $jobs[$id] } else { @{ runs = @(); last_success = '' } }
+            # Failed runs in a row (a stop part-way keeps the count: retries cut off by a shutdown are still failing)
+            if (@($j.runs) -notcontains $when) { $j.fails = $(if ($res -eq 'Failed') { [int]$j.fails + 1 } elseif ($res -eq 'Stopped') { [int]$j.fails } else { 0 }) }
             $j.name = $jname; $j.type = $jtype; $j.result = $res; $j.finished = $when
             $j.detail = Limit-Text $jdetail 200; $j.session = [string]$vals[0]
             $j.retry = ($res -eq 'Failed' -and $vals.Count -gt 5 -and [string]$vals[5] -eq 'True')
@@ -3077,7 +3079,7 @@ function Get-VeeamJobs($State) {
         running = @(foreach ($k in $win.started.Keys) { $x = $win.started[$k]; if (-not $x.done) { [ordered]@{ job = $(if ($x.name) { $x.name } elseif ($jobs.ContainsKey($k)) { $jobs[$k].name } else { $k }); start = $x.start } } }) }
     $list = @(foreach ($k in $jobs.Keys) { $j = $jobs[$k]
         [ordered]@{ source = 'Backup & Replication'; id = $k; name = $j.name; type = $j.type; result = $j.result; finished = $j.finished
-            retry = [bool]$j.retry; detail = $j.detail; last_success = $j.last_success; session = $j.session; runs = @($j.runs); issue = $j.issue } })
+            retry = [bool]$j.retry; fails = [int]$j.fails; detail = $j.detail; last_success = $j.last_success; session = $j.session; runs = @($j.runs); issue = $j.issue } })
     # Agent policies: each computer's own backups, listed under the policy as "<policy>\<computer>"
     $pol = @($list | Where-Object { [string]$_.type -match '(?i)\b(agent|backup) policy\b' })
     if ($pol.Count) {
@@ -3117,7 +3119,7 @@ function Get-VeeamAgentJobs($State) {
             foreach ($p in ($State.veeam_agent | ConvertFrom-Json).PSObject.Properties) {
                 $v = $p.Value
                 $jobs[$p.Name] = @{ name = [string]$v.name; result = [string]$v.result; finished = (ConvertTo-IsoText $v.finished)
-                    retry = [bool]$v.retry; detail = [string]$v.detail; last_success = (ConvertTo-IsoText $v.last_success)
+                    retry = [bool]$v.retry; fails = [int]$v.fails; detail = [string]$v.detail; last_success = (ConvertTo-IsoText $v.last_success)
                     runs = @($v.runs | Where-Object { $_ } | ForEach-Object { ConvertTo-IsoText $_ }); issue = $v.issue }
             }
         } catch { }
@@ -3151,6 +3153,7 @@ function Get-VeeamAgentJobs($State) {
             $id = "agent:$jname"
             $when = ConvertTo-UtcString $e.TimeCreated
             $j = if ($jobs.ContainsKey($id)) { $jobs[$id] } else { @{ runs = @(); last_success = '' } }
+            if (@($j.runs) -notcontains $when) { $j.fails = $(if ($res -eq 'Failed') { [int]$j.fails + 1 } elseif ($res -eq 'Stopped') { [int]$j.fails } else { 0 }) }
             $j.name = $jname; $j.result = $res; $j.finished = $when; $j.detail = Limit-Text $detail 200
             $j.retry = ($e.Id -eq 191)
             if ($res -ne 'Failed') { $j.last_success = $when }
@@ -3170,7 +3173,7 @@ function Get-VeeamAgentJobs($State) {
     $State.veeam_agent = ($jobs | ConvertTo-Json -Depth 7 -Compress)
     return @(foreach ($k in $jobs.Keys) { $j = $jobs[$k]
         [ordered]@{ source = 'Veeam Agent'; id = $k; name = $j.name; type = 'Agent backup (this device)'; result = $j.result; finished = $j.finished
-            retry = [bool]$j.retry; detail = $j.detail; last_success = $j.last_success; session = $j.finished; runs = @($j.runs); issue = $j.issue } })
+            retry = [bool]$j.retry; fails = [int]$j.fails; detail = $j.detail; last_success = $j.last_success; session = $j.finished; runs = @($j.runs); issue = $j.issue } })
 }
 
 # ---- Other backup products ----------------------------------------------------------------------------------------
