@@ -30,7 +30,11 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-(none)
+- New look, Overview "Your tabs" bars (owner's report, 9 Dec): "1 of 4 up" when all 4 are up and 3 only need a
+  restart reads as 3 down. Count every device that answers as up ("4 of 4 up") and say what the amber is instead
+  ("3 need a restart", or "3 need attention" when the reasons differ); tooltip lists the devices and reasons. Same
+  wording fix on the "Devices now" ring: "Up" there means up with nothing to do, so call it "Up, all clear" and
+  "Up, needs attention". No code yet: proposal agreed first.
 
 ## Built, waiting for release
 
