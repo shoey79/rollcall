@@ -63,6 +63,10 @@ Remove each line once it's released.
   the Agent service shows amber "Blocked by Defender ASR (rule name); add an ASR exclusion for
   C:\ProgramData\Rollcall\RollcallService.exe" with the GPO/Intune/PowerShell ways; DOCS section on it. The folder
   is SYSTEM and Administrators only, so excluding that one file is safe. Rollcall never changes Defender itself.
+- New look, device page tiles (owner, 9 Dec): a small graph of recent use behind the CPU and Memory figures, in the
+  style of Home Assistant's sensor card (a filled line along the bottom of the tile). Last 24 hours from the
+  device's metrics; the last 2 hours at 30 s steps when the agent service is connected (agentlive). Colour follows
+  the meter (green / amber / red); hover shows the time and value. Agentless devices with SNMP CPU/memory too.
 
 ## Requested features (not started)
 
