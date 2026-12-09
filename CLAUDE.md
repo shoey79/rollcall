@@ -43,6 +43,10 @@ Remove each line once it's released.
   services running. Other automatic services stopped: X, Y". Lead with the problem only: "Set to start
   automatically but stopped: X, Y" (Linux: "Failed systemd units: ..."), leaving out what's running. Same for the
   "still starting after a restart" part: only when it's the point. agents.py, the services check (~line 2398).
+- Vulnerabilities tab, end-of-life OS (owner, 9 Dec): when the OS's vulnerabilities aren't alerted (end of life,
+  e.g. Windows 10, or the device marked end of life), fold the Operating system list away under its banner: a one-line
+  summary ("96 vulnerabilities, 23 known exploited, highest 9.8; not alerted") with Show list / Hide. Remembered per
+  person (uiprefs), both styles. Alerted lists stay open as now.
 
 ## Requested features (not started)
 
