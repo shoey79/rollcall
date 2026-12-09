@@ -56,6 +56,13 @@ Remove each line once it's released.
   openOverview (plain devices), openOpnsense, openVmware, openJellyfin, openPlex, openFireTV, openStarlink, openIlo,
   openHa (index.html ~5218-5790). Fix: one helper, openDetDlg(), used by all ten. Browser test: an agentless device
   opens beside the menu, not modal.
+- Agent service blocked by Defender ASR (owner, 9 Dec): "Block executable files from running unless they meet a
+  prevalence, age, or trusted list criteria" (01443614-cd74-433a-b99e-2ecdc07bfc25) blocks RollcallService.exe,
+  because the agent compiles it on each computer (new, unsigned, seen nowhere else; every update is a new file).
+  Proposed: the agent notices (Defender Operational event 1121 naming its exe, or the service failing to start) and
+  the Agent service shows amber "Blocked by Defender ASR (rule name); add an ASR exclusion for
+  C:\ProgramData\Rollcall\RollcallService.exe" with the GPO/Intune/PowerShell ways; DOCS section on it. The folder
+  is SYSTEM and Administrators only, so excluding that one file is safe. Rollcall never changes Defender itself.
 
 ## Requested features (not started)
 
