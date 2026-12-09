@@ -30,7 +30,9 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-(none)
+- A prettier dashboard (owner's request, 9 Dec): a refreshed look, and an overview with charts of status and combined
+  counts (devices needing a restart, patches waiting and the like). Optional: the existing interface stays available
+  for anyone who prefers it. Mock-ups first, for the owner to choose from.
 
 ## Built, waiting for release
 
