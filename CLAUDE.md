@@ -36,6 +36,15 @@ Remove each line once it's released.
   wording fix on the "Devices now" ring: "Up" there means up with nothing to do, so call it "Up, all clear" and
   "Up, needs attention". A pending restart stays amber (owner, 9 Dec). Wait: the owner is reviewing the
   rest of the new look first and may add to this.
+  More from the owner's review (9 Dec):
+  - Device page: keep Rollcall's side menu on the left; the device page fills the rest of the screen, with the
+    device's own tabs inside that space (not a full-screen page over everything).
+  - Manage: not listed out in the side menu all the time. One Manage button (as in classic) that opens the list
+    when clicked.
+  - "Your tabs": can be folded and unfolded to save scrolling (side menu list and the Overview section), each
+    remembered per person.
+  - Overview, Needs attention: only tiles with something in them; hide the zeros (say "Nothing needs attention"
+    when all are clear).
 
 ## Built, waiting for release
 
