@@ -34,6 +34,11 @@ Remove each line once it's released.
   scroll bars in the theme's colours, light and dark.
 - New look, device page (owner, 9 Dec): a Close button at the top right, after Refresh, as well as Back (top
   left). Both go back to the list. Today the classic Close is hidden in the new look.
+- Bug (owner, 9 Dec): a Veeam job marked "Runs by hand" (an agent policy computer, "reported by PC01's own
+  agent") is green in the Backups table but the Backups check is amber "no successful run for 42 h". Cause:
+  agents.evaluate() calls backup_jobs_view() without the host's backup_manual or the unscheduled policies, so the
+  check still treats the job as scheduled; the table (main.py) passes both. Fix: main puts them in settings before
+  evaluate, evaluate passes them on; a test that the check and the table agree.
 
 ## Requested features (not started)
 
