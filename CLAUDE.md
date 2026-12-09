@@ -51,6 +51,11 @@ Remove each line once it's released.
   and the click handler skips clicks on buttons inside a [data-jump] item (inItemControl, index.html) - including
   the item itself. Fix: inItemControl ignores the [data-jump] element itself (c !== j). Browser test: each
   "Open ..." switches tab.
+- Bug (owner, 9 Dec): new look, a device without an agent opens full screen over the side menu; with an agent it
+  opens beside it. Only openDetails() (agents) uses devBeside(); the other openers still call detDlg.showModal():
+  openOverview (plain devices), openOpnsense, openVmware, openJellyfin, openPlex, openFireTV, openStarlink, openIlo,
+  openHa (index.html ~5218-5790). Fix: one helper, openDetDlg(), used by all ten. Browser test: an agentless device
+  opens beside the menu, not modal.
 
 ## Requested features (not started)
 
