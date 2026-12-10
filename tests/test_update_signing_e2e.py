@@ -310,8 +310,14 @@ class WindowsAgent:
         return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
 
     def log(self):
+        # Windows refuses a read while the agent (a run the service started, say) is writing the log: try again
         p = self.data / "agent.log"
-        return p.read_text(errors="replace") if p.exists() else ""
+        for _ in range(20):
+            try:
+                return p.read_text(errors="replace") if p.exists() else ""
+            except PermissionError:
+                time.sleep(0.25)
+        return p.read_text(errors="replace")
 
 
 def raised_copy(tmp: Path, kind: str, version: str) -> Path:
