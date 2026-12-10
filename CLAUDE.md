@@ -28,7 +28,9 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Machine keys: a web.config on a UNC path (`\\server\share`, a virtual folder on another server) that the agent can't
+  read isn't listed under "Couldn't read"; still checked when it can be read; the section's hint says how many on other
+  servers weren't checked. (Owner, 10 Dec: such a folder on his Exchange server, no keys in it.)
 
 ## Requested features (not started)
 
