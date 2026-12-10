@@ -32,7 +32,10 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-(none)
+- Messages delivered straight away: on Send, ask each target device's agent service to run now (the existing "run"
+  request, as Check now does), so the message shows and "shown in N sessions" comes back in about a minute instead of
+  up to 10. The service still accepts nothing else; devices without it carry on at their next report. (Owner, 10 Dec:
+  no read receipts via the service.)
 
 ## Built, waiting for release
 
