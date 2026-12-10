@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.126.0 - 2026-12-10
 
 - **The new look, fixed where it let you down.** From your first days with it:
   - **Open …** in a device's Needs attention now opens the tab. It was a button that Rollcall carefully ignored, because it was a button.

@@ -32,7 +32,7 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-(none)
+- Small CPU and memory graphs on the device page for devices checked over SNMP (no agent), like the agent tiles.
 
 ## Built, waiting for release
 
@@ -41,7 +41,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- The 14 queued items from the owner's review (9-10 Dec): Open buttons, every device page beside the menu, folding
-  judged by the tab's checks, Close button, Runs-by-hand backups, tile graphs and the resources line, hover text,
-  scroll bars, sticky menu top, Services wording, end-of-life list folded, agent service recovery/restarts/Defender
-  ASR (Windows agent 1.0.82, Linux 1.0.32). Tests: tests/test_new_look_fixes.py, tests/test_agent_service_health.py.
+(none)
