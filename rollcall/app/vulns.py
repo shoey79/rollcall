@@ -453,11 +453,19 @@ def summarise(findings: list[dict], min_score: float) -> tuple[str, str]:
         return "ok", f"No known vulnerabilities scoring {min_score:g} or more"
     findings = sorted(findings, key=lambda f: (not f["exploited"], -(f["score"] or 0), f["cve"]))
     expl = [f for f in findings if f["exploited"]]
+    # The version that fixes all of a program's CVEs, as the Vulnerabilities tab shows it: one CVE's own fix can be an
+    # older version that still leaves the others (owner, 10 Dec)
+    nat = lambda v: [(0, int(t), "") if t.isdigit() else (1, 0, t.lower()) for t in re.split(r"(\d+)", str(v)) if t]  # noqa: E731
+    fix_all: dict = {}
+    for f in findings:
+        v = str(f.get("fixed") or "")
+        if v and (f["what"] not in fix_all or (bool(re.search(r"\d", v)), nat(v)) > (bool(re.search(r"\d", fix_all[f["what"]])), nat(fix_all[f["what"]]))):
+            fix_all[f["what"]] = v
     parts = []
     for f in findings[:3]:
         tag = ([f"{f['score']:.1f}"] if f["score"] else []) + (["exploited"] if f["exploited"] else [])
         parts.append(f"{f['what']} {f['cve']}" + (f" ({', '.join(tag)})" if tag else "")
-                     + (f", fixed in {f['fixed']}" if f["what"] != "Windows" else ""))
+                     + (f", fixed in {fix_all.get(f['what']) or f['fixed']}" if f["what"] != "Windows" else ""))
     head = (f"{len(expl)} known-exploited, " if expl else "") + f"{len(findings)} CVE{'s' if len(findings) != 1 else ''}"
     win = [f["fixed"] for f in findings if f["what"] == "Windows"]
     tail = f"; Windows fixed in build {max(win, key=lambda v: _build(v) or ())}" if win else ""

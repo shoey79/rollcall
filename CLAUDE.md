@@ -47,3 +47,5 @@ rename and version bump in the release commit, push the code, wait for CI, then 
   on #22 that it's out (and that a newer fixed key isn't amber, only one past the age, as Exchange and farms need one).
 - SNMP CPU and memory tiles with graphs (HOST-RESOURCES-MIB, Cisco, Juniper). Tests: tests/test_key_rotation.py,
   tests/test_snmp_load.py.
+- Vulnerabilities check's "fixed in" names the version that fixes all of a program's CVEs, as the tab does.
+  Test: tests/test_vulns.py::test_summary_names_the_version_that_fixes_them_all.

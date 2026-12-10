@@ -9,6 +9,8 @@
 
 - **CPU and memory graphs for devices without an agent.** Devices read over SNMP that have the standard HOST-RESOURCES-MIB (NAS units, the Windows SNMP service and other Linux-based kit), and Cisco and Juniper kit, get CPU and Memory tiles at the top of their SNMP tab, with the same small graph of the last day as an agent's. Memory leaves out Linux's cache and buffers, which Linux counts as used and nobody else does.
 
+- **"Fixed in" means fixed.** The Vulnerabilities check named each CVE's own fix, which could be an older version that still leaves the program's other CVEs open; the Vulnerabilities tab named the one that fixes them all. The check now says what the tab says: update to that and the lot goes.
+
 ## 1.126.0 - 2026-12-10
 
 - **The new look, fixed where it let you down.** From your first days with it:

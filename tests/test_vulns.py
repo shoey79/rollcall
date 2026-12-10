@@ -330,3 +330,17 @@ def test_old_saved_microsoft_data_is_downloaded_again(tmp_path):
                      "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Nov": msrc_doc(), vulns.KEV_URL: {"vulnerabilities": [{"cveID": "CVE-2026-0001"}]}})
     asyncio.run(f.refresh(s, 1e9 + 60, "off", set(), []))                   # ...and is downloaded again straight away
     assert "10.0.17763/server" in f.msrc and f.meta["msrc_format"] == vulns.MSRC_FORMAT
+
+
+def test_summary_names_the_version_that_fixes_them_all():
+    # Owner, 10 Dec: the check said "fixed in" each CVE's own fix, an older version that still leaves the others;
+    # the Vulnerabilities tab said the one that fixes them all. Both now say the latter.
+    f = [{"cve": f"CVE-2026-90{i}", "score": s, "exploited": False, "what": "Google Chrome", "installed": "158.0.8100.50",
+          "fixed": fx, "source": "nvd"} for i, (s, fx) in enumerate([(9.6, "158.0.8127.107"), (9.6, "158.0.8127.107"),
+                                                                      (9.6, "158.0.8127.107"), (9.0, "158.0.8127.120"),
+                                                                      (9.0, "158.0.8127.99"), (9.0, "see the CVE")])]
+    level, detail = vulns.summarise(f, 9.0)
+    assert level == "warn" and detail.count("fixed in 158.0.8127.120") == 3 and "8127.107" not in detail
+    # 9 beats 10 as text, not as a version
+    f2 = [dict(f[0], fixed="9.10.2"), dict(f[1], fixed="9.9.8")]
+    assert "fixed in 9.10.2" in vulns.summarise(f2, 9.0)[1]
