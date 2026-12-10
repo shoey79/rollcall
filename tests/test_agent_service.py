@@ -374,7 +374,15 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         assert "Rollcall asked for the checks now: started the task 'Rollcall Agent'" in service_log()
         # The report says how the service is doing
         det = addon.api(f"/api/hosts/{hkey}/details")
-        assert det["report"]["service"] == {"on": True, "running": True, "version": "1.5.0", "error": ""}, det["report"].get("service")
+        svc = det["report"]["service"]
+        assert {k: svc.get(k) for k in ("on", "running", "version", "error")} == {"on": True, "running": True, "version": "1.5.0", "error": ""}, svc
+        # 1.0.82: the restart count rides along (0 on a fresh install), and no Defender block is reported
+        assert svc.get("restarts_24h") == 0 and not svc.get("asr"), svc
+        # ...and Windows has been told to restart the service if it ever stops on its own
+        q = subprocess.run(["sc.exe", "qfailure", "RollcallAgent"], capture_output=True, text=True).stdout
+        assert "RESTART" in q.upper(), q
+        f = subprocess.run(["sc.exe", "qfailureflag", "RollcallAgent"], capture_output=True, text=True).stdout
+        assert "TRUE" in f.upper(), f
 
         # Live event watching: a watched System event, and failed logons past the threshold (3 here), each start the
         # agent's run straight away (once the minute since the last one is up)
