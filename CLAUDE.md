@@ -44,10 +44,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- History database and threads: worker threads read through their own connections (Store.conn), all writes on the
-  monitoring loop's, a failed save keeps its results ("Couldn't save 22 check results: bad parameter or other API
-  misuse"). Test: tests/test_db_threads.py.
-- Machine keys: unreadable folders on another server (UNC) counted, not listed (was queued). Windows agent 1.0.85.
-  Test: tests/test_key_rotation.py::test_a_folder_on_another_server_is_counted_not_listed.
-- Overview uptime box: 24h / 7d / 30d buttons (ranges History keeps), per-person choice (uiprefs uptime_range).
-  Test: tests/test_new_look.py::test_uptime_over_24_hours_or_30_days.
+(none)

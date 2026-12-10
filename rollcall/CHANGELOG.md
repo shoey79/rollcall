@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.129.0 - 2026-12-10
 
 - **The uptime box does more than a week.** **24h**, **7d** and **30d** buttons in the Overview's uptime box: the last 24 hours hour by hour, or 7 or 30 days day by day, with "Lowest" naming the worst hour or day. Each person's choice is remembered. 30 days appears once History keeps that long; a week's history can't be stretched to a month, however nicely it's asked.
 
