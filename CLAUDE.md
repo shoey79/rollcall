@@ -28,7 +28,9 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Phone: the hover text (#rtip, 1.126) shows "Menu" over the side menu when Rollcall opens and stays there: a tap
+  counts as a hover. Don't show Rollcall's own hover text on touch screens (`(hover: none)`), and hide it on any tap,
+  scroll or menu opening. (Owner, 10 Dec, screenshot from a phone.)
 
 ## Requested features (not started)
 
