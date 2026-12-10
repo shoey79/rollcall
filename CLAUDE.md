@@ -78,6 +78,17 @@ Remove each line once it's released.
   vulnerable-program row matches none of them. Fix: judge by the checks, not the markup: never fold a box on a tab
   that has an amber or red check (JUMP / the tab's badge), and fold only on tabs whose checks are all OK; keep the
   markup guess as a second safety. Browser test: a device with an amber Vulnerabilities check shows Programs open.
+- New look, side menu (owner, 10 Dec): the Rollcall logo and Overview stay fixed at the top on desktop while the
+  tabs below them scroll (sticky header in #side).
+- Agent service keeps itself running (owner, 10 Dec). Already: Windows recovery (restart after 1, 1, 5 min) set when
+  the service is first installed, the 5-minute agent starts it if it's stopped, Linux unit Restart=always. Harden:
+  the agent checks the recovery settings every run and puts them back if missing (older installs, or someone
+  changed them), adds "restart on stops with errors" (sc failureflag 1), and the Agent tab shows how often it was
+  restarted in the last day. Not for other services: Rollcall never starts or stops anything else.
+- Hover text (owner, 10 Dec): the browser's own tooltips run lines together (Overview tiles, tab bars, everywhere).
+  A Rollcall tooltip instead: padding, one item per line, a little space between lines, wrapped at a sensible width,
+  theme colours; shown on hover and keyboard focus, both styles. Done by taking over `title` text at hover, so
+  every existing tooltip benefits without rewriting each one.
 
 ## Requested features (not started)
 
