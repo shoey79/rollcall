@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Keys that never get changed, now noticed** ([#22](https://github.com/shoey79/rollcall/issues/22), thanks to [tomvining](https://github.com/tomvining) for the request). Windows agent 1.0.83:
+  - **ASP.NET machine keys** on IIS servers. A site with a fixed key is listed on the device's Security tab, and goes **red** if the key is one of the 3,000-odd that Microsoft found copied from documentation and code samples onto real servers. Whoever has the key can run code on the server, so this is not one to leave for later. **Amber** once a fixed key has gone unchanged for 180 days (`agent_machine_key_days`). The keys never leave the server: the agent compares them there with Microsoft's list.
+  - **Entra Seamless SSO.** Where it's set up, the `AZUREADSSOACC` account's key goes amber after 30 days without a rollover (`agent_sso_key_days`), as Microsoft recommends and almost nobody does.
+  - **KRBTGT's 180 days is now a setting** (`agent_krbtgt_days`), for those with a stricter policy.
+
+- **CPU and memory graphs for devices without an agent.** Devices read over SNMP that have the standard HOST-RESOURCES-MIB (NAS units, the Windows SNMP service and other Linux-based kit), and Cisco and Juniper kit, get CPU and Memory tiles at the top of their SNMP tab, with the same small graph of the last day as an agent's. Memory leaves out Linux's cache and buffers, which Linux counts as used and nobody else does.
+
 ## 1.126.0 - 2026-12-10
 
 - **The new look, fixed where it let you down.** From your first days with it:

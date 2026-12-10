@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.82'
+$AgentVersion = '1.0.83'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -216,6 +216,7 @@ function Read-State {
             if ($raw.exch_dbs) { $state.exch_dbs = [string]$raw.exch_dbs }
             if ($raw.exch_checked) { try { $state.exch_checked = [int64]$raw.exch_checked } catch { } }
             if ($raw.ad_report) { $state.ad_report = [string]$raw.ad_report }
+            if ($raw.mk_seen) { $state.mk_seen = [string]$raw.mk_seen }
             if ($raw.ad_checked) { try { $state.ad_checked = [int64]$raw.ad_checked } catch { } }
             if ($raw.laps_ad_at) { try { $state.laps_ad_at = [int64]$raw.laps_ad_at; $state.laps_ad_exp = [string]$raw.laps_ad_exp; $state.laps_ad_attr = [string]$raw.laps_ad_attr } catch { } }
             if ($raw.patch) {
@@ -1991,6 +1992,10 @@ function Get-DomainSecurity($State) {
     }
     $k = @(Find-AdObjects '(&(objectCategory=person)(objectClass=user)(sAMAccountName=krbtgt))' @('pwdLastSet') 1) | Select-Object -First 1
     if ($k) { $out.krbtgt_pwd_set = & $ft $k.pwdLastSet }
+    # Entra Seamless SSO (1.0.83): its computer account's password is the Kerberos key shared with Entra ID, and it
+    # never changes by itself. Only there when Seamless SSO has been set up.
+    $sso = @(Find-AdObjects '(&(objectCategory=computer)(sAMAccountName=AZUREADSSOACC$))' @('pwdLastSet') 1) | Select-Object -First 1
+    if ($sso) { $out.sso_pwd_set = & $ft $sso.pwdLastSet }
     $enabled = '(!(userAccountControl:1.2.840.113556.1.4.803:=2))'
     $out.never_expires = @(Find-AdObjects "(&(objectCategory=person)(objectClass=user)$enabled(userAccountControl:1.2.840.113556.1.4.803:=65536))" $props 200 | ForEach-Object { & $acct $_ })
     $out.no_password = @(Find-AdObjects "(&(objectCategory=person)(objectClass=user)$enabled(userAccountControl:1.2.840.113556.1.4.803:=32))" $props 100 | ForEach-Object { & $acct $_ })
@@ -2001,6 +2006,96 @@ function Get-DomainSecurity($State) {
     $out.stale_computers = @(Find-AdObjects "(&(objectCategory=computer)$enabled$stale)" $props 200 | ForEach-Object { & $acct $_ })
     $State.ad_report = ($out | ConvertTo-Json -Depth 5 -Compress)
     $State.ad_checked = $nowTs
+    return $out
+}
+
+# ---------------------------------------------------------------------------
+# ASP.NET machine keys (1.0.83): a fixed validationKey or decryptionKey lets whoever has it forge ViewState, and that
+# runs code on the server. Looks in machine.config and the root web.config of each .NET version, and the web.config
+# of each IIS site, application and virtual folder. The keys themselves never leave this server: each is hashed here
+# and compared here with Microsoft's list of publicly disclosed keys (SHA-256 of the key in capitals, the first 16
+# hex digits), which Rollcall sends once. The report says only which file has a fixed key, since when, and whether
+# it's on that list. Since when: the first time this agent saw that key, starting from the file's last change (the
+# key can't be newer than that); a new key starts the count again.
+function Get-MachineKeyFiles {
+    $out = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    $add = { param($path, $site)
+        if (-not $path) { return }
+        $p = [Environment]::ExpandEnvironmentVariables([string]$path)
+        $k = $p.ToLower()
+        if ($seen.ContainsKey($k)) { return }
+        $seen[$k] = 1
+        if (Test-Path -LiteralPath $p -PathType Leaf) { $out.Add([pscustomobject]@{ path = $p; site = [string]$site }) }
+    }
+    if ($env:windir) {
+        foreach ($fw in 'Framework', 'Framework64') {
+            foreach ($v in 'v2.0.50727', 'v4.0.30319') {
+                $cfg = Join-Path $env:windir "Microsoft.NET\$fw\$v\Config"
+                & $add (Join-Path $cfg 'machine.config') ''
+                & $add (Join-Path $cfg 'web.config') ''
+            }
+        }
+    }
+    $vd = Invoke-AppCmd @('list', 'vdir', '/xml')
+    if ($vd) {
+        foreach ($d in @(([xml]$vd).appcmd.VDIR)) {
+            if (-not $d -or -not $d.physicalPath) { continue }
+            $phys = [Environment]::ExpandEnvironmentVariables([string]$d.physicalPath)
+            & $add (Join-Path $phys 'web.config') ((([string]$d.'VDIR.NAME') -split '/')[0])
+        }
+    }
+    return $out
+}
+
+function Get-MachineKeys($State) {
+    $listV = ''; $list = $null
+    $lp = Join-Path $DataPath 'disclosed-keys.txt'
+    if (Test-Path -LiteralPath $lp) {
+        $lines = @(Get-Content -LiteralPath $lp)
+        if ($lines.Count -gt 1) {
+            $listV = [string]$lines[0]
+            $list = New-Object 'System.Collections.Generic.HashSet[string]'
+            foreach ($l in $lines[1..($lines.Count - 1)]) { $null = $list.Add(([string]$l).Trim().ToUpper()) }
+        }
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fp = { param($k) ([BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(([string]$k).ToUpper()))) -replace '-', '').Substring(0, 16) }
+    $was = @{}
+    if ($State.mk_seen) { try { foreach ($p in ($State.mk_seen | ConvertFrom-Json).PSObject.Properties) { $was[$p.Name] = $p.Value } } catch { } }
+    $now = @{}
+    $files = @(Get-MachineKeyFiles)
+    $keys = New-Object System.Collections.Generic.List[object]
+    foreach ($f in $files) {
+        $x = $null
+        try { $x = [xml](Get-Content -LiteralPath $f.path -Raw) } catch { continue }   # unreadable or not XML: nothing to say
+        $n = 0
+        foreach ($m in @($x.SelectNodes("//*[local-name()='machineKey']"))) {
+            $fixed = { param($v) $v -and -not ([string]$v).StartsWith('AutoGenerate', [StringComparison]::OrdinalIgnoreCase) }
+            $vk = $m.GetAttribute('validationKey'); $dk = $m.GetAttribute('decryptionKey')
+            $hasV = & $fixed $vk; $hasD = & $fixed $dk
+            if (-not ($hasV -or $hasD)) { continue }
+            $fv = if ($hasV) { & $fp $vk } else { '' }
+            $fd = if ($hasD) { & $fp $dk } else { '' }
+            $vk = $null; $dk = $null
+            $id = "$($f.path.ToLower())#$n"; $n++
+            $print = "$fv/$fd"
+            # Kept as seconds: PowerShell 7's ConvertFrom-Json turns a date string into a local-format date
+            $at = [int64]0
+            if ($was.ContainsKey($id) -and [string]$was[$id].fp -eq $print) { try { $at = [int64]$was[$id].at } catch { } }
+            if ($at -le 0) { $at = [DateTimeOffset]::new((Get-Item -LiteralPath $f.path).LastWriteTimeUtc).ToUnixTimeSeconds() }
+            $now[$id] = [ordered]@{ fp = $print; at = $at }
+            $since = ConvertTo-UtcString ([DateTimeOffset]::FromUnixTimeSeconds($at).UtcDateTime)
+            $which = @(); if ($hasV) { $which += 'validation' }; if ($hasD) { $which += 'decryption' }
+            $e = [ordered]@{ file = $f.path; site = $f.site; keys = ($which -join ' and '); since = $since }
+            if ($list) { $e.disclosed = [bool](($fv -and $list.Contains($fv)) -or ($fd -and $list.Contains($fd))) }
+            $keys.Add($e)
+        }
+    }
+    $sha.Dispose()
+    $State.mk_seen = ($now | ConvertTo-Json -Depth 3 -Compress)
+    $out = [ordered]@{ files = $files.Count; keys = @($keys | Select-Object -First 50) }
+    if ($listV) { $out.list = $listV }
     return $out
 }
 
@@ -2444,6 +2539,11 @@ function Get-RoleChecks($Roles, [DateTime]$Since, $State) {
                 }
             }
         } catch { Add-CollectorError 'iis' $_ }
+    }
+    }
+    $null = Measure-Step 'machine keys' {
+    if ($Roles -contains 'IIS') {
+        try { $mk = Get-MachineKeys $State; if ($mk) { $checks.machine_keys = $mk } } catch { Add-CollectorError 'machine keys' $_ }
     }
     }
     $null = Measure-Step 'ad replication' {
@@ -5798,6 +5898,15 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body -and $res.body.send_secrets) { $state.secrets_sent = $null }
     if ($report.Contains('event_logs') -and $report.event_logs.Contains('list')) { $state.elog_listed = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
     if ($res.body -and $res.body.send_log_list) { $state.elog_listed = $null }
+    # Microsoft's list of publicly disclosed ASP.NET machine keys (hash prefixes only), sent once to IIS servers
+    # that have a fixed key; the next run compares against it (Get-MachineKeys)
+    $mkl = if ($res.body) { $res.body.machine_key_list } else { $null }
+    if ($mkl -and $mkl.v -and $mkl.h) {
+        try {
+            $hs = @(([string]$mkl.h) -split ',' | Where-Object { $_ -match '^[0-9A-F]{16}$' })
+            if ($hs.Count) { Set-Content -LiteralPath (Join-Path $DataPath 'disclosed-keys.txt') -Value (@(([string]$mkl.v).Substring(0, [Math]::Min(40, ([string]$mkl.v).Length))) + $hs) -Encoding ASCII }
+        } catch { Write-AgentLog "WARN Couldn't save the list of disclosed machine keys: $($_.Exception.Message)" }
+    }
     $sc = if ($res.body) { $res.body.secret_scan } else { $null }
     if ($sc) {
         $state.secret_scan = @{ on = [bool]$sc.on; paths = @(@($sc.paths) | Where-Object { $_ } | ForEach-Object { ([string]$_).Substring(0, [Math]::Min(260, ([string]$_).Length)) } | Select-Object -First 20)

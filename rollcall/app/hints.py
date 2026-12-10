@@ -258,7 +258,7 @@ def known(check: str, text: str, limit: int = 2) -> list[dict]:
 # 2. Hints from an AI provider (off unless an admin turns them on)
 # ---------------------------------------------------------------------------------------------------------------------
 TEST_BASE = os.environ.get("PM_AI_TEST_BASE", "")  # tests point this at a stand-in API; never set in the add-on
-NEVER = {"security", "secrets", "domain", "integrity", "vulns", "aduser"}  # never sent, whatever they say
+NEVER = {"security", "secrets", "domain", "integrity", "vulns", "aduser", "machinekeys"}  # never sent, whatever they say
 SYSTEM = ("You help IT administrators understand monitoring alerts from Rollcall, a Home Assistant add-on that checks "
           "servers and PCs. Given one failing check, say in 2 to 4 short sentences what the error usually means and what "
           "to try first, naming the exact command or setting where there is one. Plain text, no headings, no lists, no "

@@ -32,15 +32,7 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- Small CPU and memory graphs on the device page for devices checked over SNMP (no agent), like the agent tiles.
-- Key rotation ([#22](https://github.com/shoey79/rollcall/issues/22), from tomvining):
-  - ASP.NET machine keys on IIS servers: the agent looks for fixed `<machineKey>` keys in machine.config and each site's
-    web.config. Amber for a fixed key (site and file named), and amber once that file is over 180 days old (age taken
-    from the file's last change). Red when the key matches Microsoft's published hashes of disclosed keys, compared on
-    the server. The key itself never leaves the server.
-  - Entra Seamless SSO: the PDC emulator reads AZUREADSSOACC's last password change; amber after 30 days (Microsoft's
-    advice). Nothing shown when the account doesn't exist.
-  - Make the KRBTGT age (180 days now, fixed) a setting.
+(none)
 
 ## Built, waiting for release
 
@@ -49,4 +41,9 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- Key rotation ([#22](https://github.com/shoey79/rollcall/issues/22), from tomvining): ASP.NET machine keys (red when on
+  Microsoft's disclosed list, compared on the server; amber when unchanged past `agent_machine_key_days`), Entra Seamless SSO
+  key age (`agent_sso_key_days`), KRBTGT age as a setting (`agent_krbtgt_days`). Windows agent 1.0.83. After release, post
+  on #22 that it's out (and that a newer fixed key isn't amber, only one past the age, as Exchange and farms need one).
+- SNMP CPU and memory tiles with graphs (HOST-RESOURCES-MIB, Cisco, Juniper). Tests: tests/test_key_rotation.py,
+  tests/test_snmp_load.py.

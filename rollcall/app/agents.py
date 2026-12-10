@@ -499,6 +499,14 @@ def normalize_report(r) -> dict:
             iis[k] = [x for x in _as_list(iis.get(k)) if isinstance(x, dict)]
             for x in iis[k]:
                 x["protocols"] = _as_list(x.get("protocols"))
+    if "machine_keys" in c:
+        mk = _as_dict(c["machine_keys"])
+        c["machine_keys"] = {"files": int(mk.get("files") or 0) if isinstance(mk.get("files"), (int, float)) else 0,
+                             "list": str(mk.get("list") or "")[:40],
+                             "keys": [{"file": str(k.get("file") or "")[:300], "site": str(k.get("site") or "")[:120],
+                                       "keys": str(k.get("keys") or "")[:30], "since": str(k.get("since") or "")[:25],
+                                       "disclosed": k.get("disclosed") if isinstance(k.get("disclosed"), bool) else None}
+                                      for k in _as_list(mk.get("keys")) if isinstance(k, dict) and k.get("file")][:50]}
     if "ad" in c:
         ad = c["ad"] = _as_dict(c["ad"])
         ad["replication"] = [x for x in _as_list(ad.get("replication")) if isinstance(x, dict)]
@@ -568,6 +576,7 @@ def normalize_report(r) -> dict:
         lst = lambda k, n=200: [acct(a) for a in _as_list(dm.get(k)) if isinstance(a, dict) and a.get("name")][:n]  # noqa: E731
         c["domain"] = {"domain": str(dm.get("domain") or "")[:120], "checked": str(dm.get("checked") or "")[:25],
                        "krbtgt_pwd_set": str(dm.get("krbtgt_pwd_set") or "")[:25],
+                       "sso_pwd_set": str(dm.get("sso_pwd_set") or "")[:25],
                        "groups": [{"name": str(g.get("name") or "")[:64], "members": [acct(a) for a in _as_list(g.get("members")) if isinstance(a, dict) and a.get("name")][:100]}
                                   for g in _as_list(dm.get("groups")) if isinstance(g, dict) and g.get("name")][:12],
                        **{k: lst(k) for k in ("never_expires", "no_password", "stale_users", "stale_computers")}}
@@ -1332,7 +1341,7 @@ def _days_since(iso: str | None, now: float) -> float | None:
 
 
 DAY = 86400
-IGNORE_KINDS = ("service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret")
+IGNORE_KINDS = ("service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey")
 
 
 def disk_key(name) -> str:
@@ -1350,7 +1359,7 @@ def clean_ignore_item(kind: str, value: str) -> str:
     value = str(value or "").strip()
     if kind not in IGNORE_KINDS:
         raise ValueError(f"unknown kind '{kind}'")
-    if not value or len(value) > (600 if kind == "secret" else 128) or any(c in value for c in "\r\n\t"):
+    if not value or len(value) > (600 if kind in ("secret", "machinekey") else 128) or any(c in value for c in "\r\n\t"):
         raise ValueError("invalid value")
     if kind == "event" and not value.isdigit():
         raise ValueError("an event must be a number")
@@ -1922,10 +1931,10 @@ def domain_key(group: str, name: str) -> str:
 
 
 def domain_state(dm: dict, changes: list, now: float, krbtgt_days: int = 180, ign: "Ignore | None" = None,
-                 ack_at: float = 0) -> tuple[str, str]:
+                 ack_at: float = 0, sso_days: int = 30) -> tuple[str, str]:
     """Domain-wide security, from the PDC emulator: recent additions to privileged groups (24 h, unless
-    acknowledged since), an old KRBTGT password, and enabled accounts that don't need a password.
-    Other lists are for review."""
+    acknowledged since), an old KRBTGT password, an old Entra Seamless SSO key (AZUREADSSOACC, only where
+    that account exists), and enabled accounts that don't need a password. Other lists are for review."""
     bad = []
     added = [c for c in changes or [] if c.get("change") == "added" and now - (c.get("time") or 0) < DAY
              and (c.get("time") or 0) > ack_at]
@@ -1934,6 +1943,9 @@ def domain_state(dm: dict, changes: list, now: float, krbtgt_days: int = 180, ig
     k = _ts(dm.get("krbtgt_pwd_set")) if dm.get("krbtgt_pwd_set") else None
     if k and now - k > krbtgt_days * DAY:
         bad.append(f"KRBTGT password last reset {int((now - k) / DAY)} days ago")
+    sso = _ts(dm.get("sso_pwd_set")) if dm.get("sso_pwd_set") else None
+    if sso and now - sso > sso_days * DAY:
+        bad.append(f"Seamless SSO key (AZUREADSSOACC) last rolled over {int((now - sso) / DAY)} days ago")
     nopw = [a for a in dm.get("no_password") or [] if not (ign and ign.has("aduser", a["name"]))]
     if nopw:
         bad.append(f"{len(nopw)} enabled account(s) don't require a password ({', '.join(a['name'] for a in nopw[:3])})")
@@ -1943,9 +1955,65 @@ def domain_state(dm: dict, changes: list, now: float, krbtgt_days: int = 180, ig
     parts = [f"{len(priv)} privileged user account(s)"]
     if k:
         parts.append(f"KRBTGT reset {int((now - k) / DAY)} days ago")
+    if sso:
+        parts.append(f"Seamless SSO key rolled over {int((now - sso) / DAY)} days ago")
     if dm.get("stale_computers") or dm.get("stale_users"):
         parts.append(f"{len(dm.get('stale_computers') or [])} stale computer(s), {len(dm.get('stale_users') or [])} stale user(s) to review")
     return OK, "; ".join(parts)
+
+
+_MK_LIST: tuple[str, str] | None = None
+
+
+def machine_key_list() -> tuple[str, str]:
+    """(version, comma-separated hash prefixes) of Microsoft's publicly disclosed machine keys (machinekeys.txt)."""
+    global _MK_LIST
+    if _MK_LIST is None:
+        ver, hs = "", []
+        try:
+            for line in (Path(__file__).parent / "machinekeys.txt").read_text().splitlines():
+                if line.startswith("# version:"):
+                    ver = line.split(":", 1)[1].strip()
+                elif re.fullmatch(r"[0-9A-F]{16}", line.strip()):
+                    hs.append(line.strip())
+        except OSError:
+            pass
+        _MK_LIST = (ver if hs else "", ",".join(hs))
+    return _MK_LIST
+
+
+def machine_key_list_due(report: dict) -> bool:
+    """Whether to send the list with this reply: an agent with a fixed key that hasn't the current list."""
+    mk = (report.get("checks") or {}).get("machine_keys") if isinstance(report.get("checks"), dict) else None
+    if not isinstance(mk, dict) or not mk.get("keys"):
+        return False
+    ver = machine_key_list()[0]
+    return bool(ver) and str(mk.get("list") or "") != ver
+
+
+def machine_key_state(mk: dict, now: float, days: int = 180, ign: "Ignore | None" = None) -> tuple[str, str]:
+    """ASP.NET machine keys on an IIS server. Red for a key on Microsoft's list of publicly disclosed keys (the agent
+    compares, so the key never leaves the server); amber for a fixed key unchanged for longer than `days` (0: never).
+    A newer fixed key is listed but fine: Exchange, SharePoint and web farms need one."""
+    keys = [k for k in mk.get("keys") or [] if not (ign and ign.has("machinekey", k.get("file")))]
+    where = lambda k: (k.get("site") or "the server's .NET configuration") + f" ({k.get('file')})"  # noqa: E731
+    bad = [k for k in keys if k.get("disclosed")]
+    if bad:
+        return CRIT, "Publicly disclosed ASP.NET machine key in " + where(bad[0]) + (f"; {len(bad) - 1} more" if len(bad) > 1 else "")
+    old = []
+    for k in keys:
+        t = _ts(k.get("since"))
+        if days and t and now - t > days * DAY:
+            old.append((int((now - t) / DAY), k))
+    if old:
+        old.sort(key=lambda x: -x[0])
+        n, k = old[0]
+        return WARN, f"Fixed ASP.NET machine key unchanged for {n} days in " + where(k) + (f"; {len(old) - 1} more" if len(old) > 1 else "")
+    files = mk.get("files") or 0
+    if not keys:
+        return OK, f"No fixed ASP.NET machine keys ({files} configuration file(s) checked)"
+    tail = "" if mk.get("list") else "; checking against Microsoft's list of disclosed keys from the next report"
+    return OK, f"{len(keys)} fixed machine key(s), none disclosed or older than {days} days{tail}" if days else f"{len(keys)} fixed machine key(s), none disclosed{tail}"
 
 
 EX_NORMALLY_INACTIVE = {"forwardsyncdaemon", "provisioningrps"}
@@ -2505,6 +2573,11 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
             checks.append(_check("iis", "IIS", OK, f"{len(iis.get('app_pools') or [])} app pools and "
                                  f"{len(iis.get('sites') or [])} sites started"))
 
+    mk = rc.get("machine_keys")
+    if mk:
+        res = machine_key_state(mk, now, int(opts.get("agent_machine_key_days", 180)), ign)
+        checks.append(_check("machinekeys", "ASP.NET machine keys", res[0], res[1]))
+
     ad = rc.get("ad")
     if ad:
         fails = ad.get("replication") or []
@@ -2698,7 +2771,8 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
 
     dm = rc.get("domain")
     if dm and not ign.has("domain", "domain"):
-        res = domain_state(dm, settings.get("domain_changes") or [], now, 180, ign, settings.get("domain_ack") or 0)
+        res = domain_state(dm, settings.get("domain_changes") or [], now, int(opts.get("agent_krbtgt_days", 180)), ign,
+                           settings.get("domain_ack") or 0, int(opts.get("agent_sso_key_days", 30)))
         checks.append(_check("domain", "Domain security", res[0], res[1]))
 
     ex = rc.get("exchange")

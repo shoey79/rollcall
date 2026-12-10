@@ -191,6 +191,15 @@ configuration:
   agent_laps_overdue_days:
     name: LAPS overdue (days)
     description: The LAPS check goes red once a password rotation is this many days overdue.
+  agent_krbtgt_days:
+    name: KRBTGT password age (days)
+    description: Domain security goes amber once the KRBTGT password is older than this. Checked on the domain controller holding the PDC emulator role.
+  agent_sso_key_days:
+    name: Seamless SSO key age (days)
+    description: Domain security goes amber once the Entra Seamless SSO key (the AZUREADSSOACC computer account) hasn't been rolled over for this long. Microsoft recommends at least every 30 days. Only where Seamless SSO is set up.
+  agent_machine_key_days:
+    name: ASP.NET machine key age (days)
+    description: On IIS servers, a site with a fixed ASP.NET machine key goes amber once the file holding it hasn't changed for this long. 0 turns the age check off; a fixed key is still reported.
   agent_bitlocker_require:
     name: Require BitLocker on
     description: Which physical devices with a TPM must use BitLocker. "workstations" means Windows 10 and 11. Devices that already use BitLocker are always checked; virtual machines never are.

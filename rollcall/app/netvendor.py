@@ -249,6 +249,17 @@ def evaluate(nv: dict, add, limits: dict | None = None) -> None:
         add("warn", "OSPF", "neighbour(s) down: " + ", ".join(n["neighbour"] for n in od[:5]))
 
 
+def load(nv: dict) -> tuple[float | None, float | None]:
+    """(CPU %, memory %) for the device page's graphs: the busiest CPU (5-minute average) or routing engine, and the
+    fullest memory pool that isn't an I/O pool. None where the device didn't say."""
+    cpus = [c.get("pct_5m") for c in nv.get("cpu") or [] if c.get("pct_5m") is not None]
+    cpus += [c["cpu_pct"] for c in nv.get("components") or [] if c.get("cpu_pct") is not None and "routing engine" in c["name"].lower()]
+    mems = [100 * m["used"] / ((m["used"] or 0) + (m["free"] or 0)) for m in nv.get("memory") or []
+            if (m.get("used") or 0) + (m.get("free") or 0) and not IO_POOL.search(m.get("name") or "")]
+    mems += [c["mem_pct"] for c in nv.get("components") or [] if c.get("mem_pct") is not None and "routing engine" in c["name"].lower()]
+    return (float(max(cpus)) if cpus else None, round(float(max(mems)), 1) if mems else None)
+
+
 def chips(nv: dict) -> list[str]:
     """Short readings for the dashboard's chips: CPU, memory, temperature, stack and neighbours."""
     out = []

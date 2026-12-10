@@ -953,6 +953,38 @@ def _smart(v) -> str:
     return str(v)
 
 
+HR_CPU = "1.3.6.1.2.1.25.3.3.1.2"      # hrProcessorLoad: each processor's load over the last minute, %
+HR_STORAGE = "1.3.6.1.2.1.25.2.3.1"     # hrStorageEntry: .2 type, .3 description, .4 unit size, .5 size, .6 used
+HR_RAM = "1.3.6.1.2.1.25.2.1.2"         # hrStorageRam
+
+
+async def read_hr_load(s: "Session", known: dict | None = None) -> dict:
+    """CPU and memory from HOST-RESOURCES-MIB, for the device page's graphs (Linux-based kit such as NAS units, the
+    Windows SNMP service, and others that have it). Memory is the RAM row's use less Linux's cache and buffers, which
+    net-snmp lists as their own rows and counts as used; which rows those are is looked up every 6 hours."""
+    out: dict = {}
+    loads = [v for v in (await s.walk(HR_CPU, limit=256)).values() if isinstance(v, int) and 0 <= v <= 100]
+    if loads:
+        out["cpu_pct"] = round(sum(loads) / len(loads), 1)
+    rows = known if known and time.time() - (known.get("at") or 0) < 6 * 3600 else None
+    if rows is None:
+        types = await s.walk(HR_STORAGE + ".2", limit=200)
+        descr = await s.walk(HR_STORAGE + ".3", limit=200)
+        ram = [i for i, v in types.items() if str(v).strip(".") == HR_RAM]
+        named = lambda word: next((i for i, v in descr.items() if str(v).strip().lower() == word), None)  # noqa: E731
+        rows = {"at": time.time(), "ram": ram[0] if ram else None, "cached": named("cached memory"), "buffers": named("memory buffers")}
+    out["hr_mem"] = rows
+    if rows.get("ram"):
+        idx = [rows["ram"]] + [rows[k] for k in ("cached", "buffers") if rows.get(k)]
+        vals = await s.get([f"{HR_STORAGE}.{c}.{i}" for i in idx for c in (4, 5, 6)])
+        num = lambda c, i: vals.get(f"{HR_STORAGE}.{c}.{i}") if isinstance(vals.get(f"{HR_STORAGE}.{c}.{i}"), int) else None  # noqa: E731
+        unit, size, used = num(4, rows["ram"]) or 1, num(5, rows["ram"]), num(6, rows["ram"])
+        if size and used is not None:
+            spare = sum((num(6, rows[k]) or 0) * (num(4, rows[k]) or 1) for k in ("cached", "buffers") if rows.get(k))
+            out["mem_pct"] = round(max(0.0, min(100.0, 100 * (used * unit - spare) / (size * unit))), 1)
+    return out
+
+
 async def get_many(s: "Session", oids: list[str], batch: int = 10) -> dict[str, object]:
     """GET a list of OIDs, a batch per request. A batch that fails is retried an OID at a time
     (some devices reject a whole request if one OID is unknown)."""
@@ -1018,6 +1050,13 @@ async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161,
             finally:
                 s.retries = retries
                 timing["device uptime"] = int((time.monotonic() - t) * 1000)
+
+        # CPU and memory for the device page's graphs: only from a device that answered for its own uptime just now,
+        # since some switches stall when asked for what they haven't got
+        if out["hr"]:
+            got = await timed("CPU and memory", read_hr_load(s, (prev or {}).get("hr_mem")))
+            if got:
+                out.update(got)
 
         # Discovery (every 6 hours, or when there's none): which interfaces are physical ports, their
         # names and descriptions, and which are PoE ports. Each check then only fetches the live values
@@ -1143,6 +1182,11 @@ async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161,
                 got = None
             if got and len(got) > 1:
                 out["netvendor"] = got
+                cpu, mem = netvendor.load(got)   # their own MIBs say more than HOST-RESOURCES, where both answer
+                if cpu is not None:
+                    out["cpu_pct"] = cpu
+                if mem is not None:
+                    out["mem_pct"] = mem
         if reader:
             got = await timed("UPS", reader(s))
             if got:

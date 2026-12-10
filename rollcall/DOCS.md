@@ -557,6 +557,7 @@ Rollcall reads the device at every check while it answers ping. The **SNMP** tab
 - **Sophos RED** (Remote Ethernet Device): each RED shows in **Ports** as `reds1`, `reds2` and so on, marked RED. The firewall always reports a RED's interface as up, even with the RED unplugged, so Rollcall goes by what it receives instead. A connected RED sends a keepalive every 15 seconds, so a RED interface that has received nothing since the previous check (at least 45 seconds earlier) shows **Disconnected**. Tick **Alert** on it to go red and be told when that happens, and when it's back. It takes up to two checks to notice (about 10 minutes with the default 5-minute interval).
 
 ![A Sophos firewall over SNMP: its IPsec connections, one down and one partly up, and its RED connected](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/firewall.png)
+- **CPU and memory**: devices that have the standard HOST-RESOURCES-MIB (Linux-based kit such as NAS units, the Windows SNMP service, and others), and Cisco and Juniper kit, show CPU and Memory tiles at the top of the SNMP tab, with a small graph of the last 24 hours, like an agent's. Memory leaves out Linux's cache and buffers, which aren't really in use. Kit without it (many switches, UPS cards and printers) just doesn't show them. Only asked of devices that answered for their own uptime, since some switches stall when asked for things they haven't got.
 - **Restarts**: amber for an hour after the device restarts. If it was planned or expected, choose **Acknowledge** next to it (SNMP tab or Overview, admins and editors). That clears the warning for that restart only; a later restart still shows. Devices that don't report their own uptime (many switches, APC cards) count a restart of their SNMP service or management card too.
 - **Acknowledging a problem:** any other problem SNMP finds can be acknowledged from **Checks** in the SNMP details, e.g. a server that's meant to be powered off, or a known non-critical fault waiting for a part. It's greyed out and stops counting, so the device can go green, for as long as it stays the same or better (its figures may change, e.g. a UPS's runtime). If it gets worse (amber to red, e.g. non-critical to critical) it shows and alerts again, and the acknowledgement is dropped. If it clears and later comes back, it alerts again too. **Undo** takes an acknowledgement back.
 - **Ignoring a problem on one device:** for something that's normal for that device every time, e.g. **Server: powered off** on the iDRAC of a server that's only on some of the time, choose **Ignore** next to it in **Checks**. It never alerts on that device again, whether or not it clears and comes back, and the device stays green. It stays listed, greyed out ("ignored on this device"), and while it isn't showing, **Checks** lists it under **Ignored on this device**. **Stop ignoring** makes it alert again. Other devices aren't affected, and other problems on the same device still alert.
@@ -906,6 +907,7 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 | **Vulnerabilities** | A known vulnerability scoring `vuln_min_score` (9) or more: in Windows, fixed by a later Windows update; in one of the programs Rollcall checks; or in a WordPress site's core, plugins or themes (see [Known vulnerabilities](#known-vulnerabilities)) | One that's known to be exploited |
 | **WordPress** | WordPress, plugin or theme updates waiting, or a plugin closed on wordpress.org (see [WordPress sites](#wordpress-sites)) | |
 | **IIS** | | An app pool or site stopped (two reports) |
+| **ASP.NET machine keys** (IIS servers, agent 1.0.83) | A fixed machine key unchanged for over `agent_machine_key_days` (180) days | A key on Microsoft's list of publicly disclosed keys |
 | **Storage** | A disk predicting failure, or a RAID volume rebuilding | A failed disk, a degraded mirror, RAID-5 or Storage Space, a missing dynamic disk, or an unhealthy disk (two reports) |
 | **Hardware** (Dell OMSA) | Non-Critical chassis health | Critical chassis health |
 | **AD** (domain controllers) | | Replication failing, or SYSVOL/NETLOGON not shared (two reports) |
@@ -917,7 +919,7 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 | **Security** | Notable events in the last 24 h | `agent_failed_logons` (20) or more failed logons in one report |
 | **LAPS** (where a LAPS policy applies) | Rotation more than a day overdue, the last LAPS run failed, the managed account missing, or LAPS set but not working | Rotation more than `agent_laps_overdue_days` (3) overdue (two reports) |
 | **BitLocker** (physical devices that use it, and Windows 10/11 with a TPM by default) | A fixed drive not encrypted, protection suspended, encryption paused or being removed, a drive locked, or no recovery password on the Windows drive | |
-| **Domain security** (the PDC emulator) | For 24 h after someone is added to a privileged group; KRBTGT password over 180 days old; an enabled account that doesn't require a password | |
+| **Domain security** (the PDC emulator) | For 24 h after someone is added to a privileged group; KRBTGT password over `agent_krbtgt_days` (180) days old; the Entra Seamless SSO key not rolled over for `agent_sso_key_days` (30) days; an enabled account that doesn't require a password | |
 | **Exchange** (Exchange servers) | Back pressure Medium, `agent_exchange_queue_warn` (250) or more messages waiting, anything in the poison queue, maintenance mode or a component inactive, a copy suspended or behind | Back pressure High, or a database copy failed or dismounted (two reports) |
 | **Group Policy** (domain members) | Failing, and not applied for 3 hours | |
 | **Time** (domain members) | Clock `agent_time_warn_seconds` (60) out from its domain controller, or Windows Time not syncing; on the PDC emulator, running on its own clock | `agent_time_crit_seconds` (240) out (two reports) |
@@ -1210,12 +1212,25 @@ The agent (1.0.23 or later) lists the certificates with a private key in the dev
 - Windows' own self-signed Remote Desktop certificate isn't checked, because Windows renews it.
 - To leave one out, use **Ignore** on its row (`cert:<thumbprint>`, or `cert:<name>`); to leave the check off a device, ignore the whole check (`cert:certs`).
 
+### ASP.NET machine keys
+
+On IIS servers (agent 1.0.83 or later), the agent looks for fixed ASP.NET machine keys: a `<machineKey>` with its own `validationKey` or `decryptionKey` rather than `AutoGenerate`. It reads `machine.config` and the root `web.config` of each .NET version, and the `web.config` of each site, application and virtual folder. Whoever has a site's machine key can make ViewState the site trusts, and that runs code on the server. They're on the device's **Security** tab.
+
+- **Red:** a key on [Microsoft's list of publicly disclosed machine keys](https://github.com/microsoft/mstic/tree/master/RapidReleaseTI) (keys copied from documentation and code samples, over 3,000 of them).
+- **Amber:** a fixed key unchanged for over `agent_machine_key_days` (180) days. `0` turns the age off.
+- A newer fixed key is listed but fine: Exchange, SharePoint and web farms need the same key on every server.
+- **How old:** a key doesn't record when it was made, so the count starts from the file's last change (the key can't be newer than that). After that the agent remembers the key, so a file rewritten with the same key (an update, say) keeps its age, and a new key starts again.
+- **The keys never leave the server.** The agent hashes each one there (SHA-256) and compares it there with Microsoft's list, which Rollcall sends once to IIS servers that have a fixed key. The report says only which file, since when, and whether it's on the list. The list is Microsoft Threat Intelligence's, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **To fix:** remove the fixed keys so ASP.NET makes its own, or put new ones in (IIS Manager → the site → **Machine Key** → **Generate Keys**) on every server that shares them, then restart IIS. If a disclosed key was in use, new keys alone aren't enough: the server may already have something left behind, so check it.
+- To accept one, use **Ignore** on its row (`machinekey:<file>`).
+
 ### Domain security
 
 The domain-wide checks run on one domain controller only: the one holding the **PDC emulator** role (agent 1.0.28 or later). They're read from Active Directory once an hour, as the DC's own account, and are on its **Domain** tab, with Group Policy and Time. Like security events, they're shown to admins and editors only.
 
 - **Privileged groups:** the members of Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Server Operators, Backup Operators, Print Operators, DnsAdmins and Group Policy Creator Owners. Rollcall remembers who was there; anyone added later is highlighted with the time, and the check is **amber for 24 hours**. Removals are listed too. Members there when Rollcall first looked show as *before monitoring*. The DC's security log still reports each change as it happens (events 4728/4732/4756); this check covers changes made on any DC and gives the full picture.
-- **KRBTGT:** **amber** once its password is over 180 days old. Reset it twice, some hours apart, so tickets issued with the old key expire in between.
+- **KRBTGT:** **amber** once its password is over `agent_krbtgt_days` (180) days old. Reset it twice, some hours apart, so tickets issued with the old key expire in between.
+- **Entra Seamless SSO** (agent 1.0.83; only where Seamless SSO is set up): the `AZUREADSSOACC` computer account's password is the Kerberos key shared with Entra ID, and it never changes by itself. **Amber** once it hasn't been rolled over for `agent_sso_key_days` (30) days, as Microsoft recommends. Roll it over with `Update-AzureADSSOForest` (from Entra Connect's AzureADSSO module), for each forest. Where the account doesn't exist, nothing is shown.
 - **Accounts that don't require a password** (enabled, with *password not required* set): **amber**. To accept one, use **Ignore** on its row (`aduser:<name>`).
 - **For review, without alerting:** enabled accounts whose password never expires, and enabled users and devices with no logon for 90 days. *Last logon* is AD's replicated value (`lastLogonTimestamp`), which can be up to 14 days behind.
 
@@ -2070,6 +2085,9 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `messages` | false | Lets admins send short messages to the screens of agent devices they include (Manage → Messages) |
 | `agent_failed_logons` | 20 | Failed logons in one report that count as an attack |
 | `agent_laps_overdue_days` | 3 | LAPS goes red once rotation is this many days overdue |
+| `agent_krbtgt_days` | 180 | Domain security: amber once the KRBTGT password is older than this |
+| `agent_sso_key_days` | 30 | Domain security: amber once the Entra Seamless SSO key (`AZUREADSSOACC`) hasn't been rolled over for this long |
+| `agent_machine_key_days` | 180 | ASP.NET machine keys: amber once a fixed key has been unchanged this long (0: never) |
 | `agent_bitlocker_require` | workstations | Which physical devices with a TPM must use BitLocker: `workstations` (Windows 10/11), `all` or `off`. Physical devices that use it are always checked; virtual machines never are |
 | `agent_sql_backup_hours` | 36 | SQL Server: amber when a database has had no full or differential backup for this long |
 | `agent_exchange_queue_warn` | 250 | Exchange: amber when this many messages are waiting for delivery |

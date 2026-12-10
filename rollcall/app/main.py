@@ -270,6 +270,9 @@ DEFAULTS = {
     "messages": False,
     "agent_failed_logons": 20,
     "agent_laps_overdue_days": 3,
+    "agent_krbtgt_days": 180,
+    "agent_sso_key_days": 30,
+    "agent_machine_key_days": 180,
     "agent_bitlocker_require": "workstations",
     "agent_sql_backup_hours": 36,
     "printer_supply_warn": 10,
@@ -1869,7 +1872,7 @@ class HomeAssistant:
 # --------------------------------------------------------------------------
 # Monitor
 # --------------------------------------------------------------------------
-SECURITY_CHECKS = ("security", "defender", "secrets", "integrity", "domain", "vulns")  # emailed under "Security"
+SECURITY_CHECKS = ("security", "defender", "secrets", "integrity", "domain", "vulns", "machinekeys")  # emailed under "Security"
 TIME_ACK_KINDS = ("events", "security", "secrets", "integrity", "domain")
 SECURITY_KINDS = ("security", "failed_logons")  # kept until acknowledged, not just 24 hours
 NO_ACK = ("defender",)  # cleared on the device itself (a threat removed), then the next report shows it
@@ -2948,7 +2951,7 @@ class Monitor:
                 task.cancel()
                 self._winget_task = asyncio.create_task(self.winget_loop())
         thresholds = {"cert_warn_days", "cert_crit_days", "agent_disk_warn", "agent_disk_crit", "agent_memory_warn", "agent_memory_crit", "agent_cpu_warn", "agent_cpu_reports", "agent_patch_days",
-                      "agent_laps_overdue_days", "agent_bitlocker_require", "agent_sql_backup_hours",
+                      "agent_laps_overdue_days", "agent_krbtgt_days", "agent_sso_key_days", "agent_machine_key_days", "agent_bitlocker_require", "agent_sql_backup_hours",
                       "agent_exchange_queue_warn", "agent_time_warn_seconds", "agent_time_crit_seconds", "agent_failed_logons", "agent_event_watch", "agent_event_logs", "agent_security_alert_ids",
                       "agent_watch_services", "agent_ignore", "ups_runtime_warn_minutes", "ups_runtime_crit_minutes",
                       "ups_load_warn", "printer_supply_warn", "agent_secret_scan"}
@@ -3506,6 +3509,18 @@ class Monitor:
                 self.metrics.record(h.key, now, vals)
             except sqlite3.Error as e:
                 log.warning("%s: couldn't record its iDRAC readings: %s", h.name, e)
+        # CPU and memory (HOST-RESOURCES-MIB, or Cisco's and Juniper's own MIBs): for the device page's small graphs,
+        # kept at most every 5 minutes, as an agent's are
+        load = {k: float(d[f"{k}_pct"]) for k in ("cpu", "mem") if isinstance(d.get(f"{k}_pct"), (int, float))}
+        last = (prev or {}).get("load_at") or 0
+        if load and now - last >= 290:
+            try:
+                self.metrics.record(h.key, now, load)
+                d["load_at"] = now
+            except sqlite3.Error as e:
+                log.warning("%s: couldn't record its CPU and memory: %s", h.name, e)
+        elif load:
+            d["load_at"] = last
         h.snmp_rediscover = False
         worst, items = self.snmp_eval(h, d, prev, prune=True)
         h.snmp_items = items
@@ -4367,7 +4382,7 @@ class Monitor:
         return None
 
     AGENT_CHECK_KEYS = ("agent", "disk", "services", "updates", "iis", "ad", "dhcp", "hyperv", "printers",
-                        "defender", "security", "events", "immich", "storage", "hardware", "backups", "laps", "bitlocker", "certs", "tasks", "sql", "gpo", "sysvol", "exchange", "domain", "nics", "secrets", "integrity")
+                        "defender", "security", "events", "immich", "storage", "hardware", "backups", "laps", "bitlocker", "certs", "tasks", "sql", "gpo", "sysvol", "exchange", "domain", "nics", "secrets", "integrity", "machinekeys")
 
     async def _unlink(self, h: Host, report: dict | None = None) -> None:
         """Take an agent's checks and sensors off a dashboard entry it was wrongly linked to.
@@ -6878,7 +6893,8 @@ class Monitor:
                  "printer": "Printer", "vm": "VM", "storage": "Storage", "hardware": "Hardware", "update": "Update", "backup": "Backup job",
                  "laps": "LAPS", "bitlocker": "BitLocker", "cert": "Certificate", "task": "Scheduled task", "sqldb": "SQL database",
                  "sqljob": "SQL job", "gpo": "Group Policy", "sysvol": "SYSVOL", "dfsr": "DFS Replication", "time": "Time", "wan": "WAN",
-                 "exchange": "Exchange", "domain": "Domain", "aduser": "AD account", "secret": "Password found in"}
+                 "exchange": "Exchange", "domain": "Domain", "aduser": "AD account", "secret": "Password found in",
+                 "machinekey": "ASP.NET machine key in"}
 
         def said(item):  # "service:Spooler" -> "Service Spooler"
             kind, _, val = str(item).partition(":")
@@ -7912,7 +7928,7 @@ class Monitor:
         self.syslog_sweep()
         return {"now": time.time(), "interval": self.interval,
                 "relays": self.relays(),
-                "agent_stale_minutes": int(self.opts.get("agent_stale_minutes", 15)), "laps_overdue_days": int(self.opts.get("agent_laps_overdue_days", 3)), "bitlocker_require": str(self.opts.get("agent_bitlocker_require", "workstations")), "cert_warn_days": int(self.opts.get("cert_warn_days", 30)), "cert_crit_days": int(self.opts.get("cert_crit_days", 7)), "sql_backup_hours": int(self.opts.get("agent_sql_backup_hours", 36)), "exchange_queue_warn": int(self.opts.get("agent_exchange_queue_warn", 250)), "time_warn": int(self.opts.get("agent_time_warn_seconds", 60)), "time_crit": int(self.opts.get("agent_time_crit_seconds", 240)), "mem_warn": int(self.opts.get("agent_memory_warn", 90)), "mem_crit": int(self.opts.get("agent_memory_crit", 95)), "cpu_warn": int(self.opts.get("agent_cpu_warn", 90)), "name_line": str(self.opts.get("name_line", "auto")),
+                "agent_stale_minutes": int(self.opts.get("agent_stale_minutes", 15)), "laps_overdue_days": int(self.opts.get("agent_laps_overdue_days", 3)), "krbtgt_days": int(self.opts.get("agent_krbtgt_days", 180)), "sso_key_days": int(self.opts.get("agent_sso_key_days", 30)), "machine_key_days": int(self.opts.get("agent_machine_key_days", 180)), "bitlocker_require": str(self.opts.get("agent_bitlocker_require", "workstations")), "cert_warn_days": int(self.opts.get("cert_warn_days", 30)), "cert_crit_days": int(self.opts.get("cert_crit_days", 7)), "sql_backup_hours": int(self.opts.get("agent_sql_backup_hours", 36)), "exchange_queue_warn": int(self.opts.get("agent_exchange_queue_warn", 250)), "time_warn": int(self.opts.get("agent_time_warn_seconds", 60)), "time_crit": int(self.opts.get("agent_time_crit_seconds", 240)), "mem_warn": int(self.opts.get("agent_memory_warn", 90)), "mem_crit": int(self.opts.get("agent_memory_crit", 95)), "cpu_warn": int(self.opts.get("agent_cpu_warn", 90)), "name_line": str(self.opts.get("name_line", "auto")),
                 "syslog_port": self.syslog_port, "syslog_unknown": [{k: v for k, v in u.items() if k != "held"} for u in sorted(self.syslog_unknown.values(), key=lambda u: -u["last"])[:20]],
                 "retry_interval": self.retry_interval,
                 "maintenance_minutes": int(self.opts["maintenance_minutes"]),
@@ -10838,6 +10854,9 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             resp["service"] = monitor.service_config(agent)  # Linux agent 1.0.29 on
         if agent["id"] in monitor.want_secrets:
             resp["send_secrets"] = True
+        if agentlib.machine_key_list_due(body):  # Windows agent 1.0.83 on: compares its fixed machine keys locally
+            ver, hashes = agentlib.machine_key_list()
+            resp["machine_key_list"] = {"v": ver, "h": hashes}
         monitor.rollout_seen(agent, body)
         offer = monitor.agent_update_offer(agent, body)
         if offer:
