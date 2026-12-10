@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.81'
+$AgentVersion = '1.0.82'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -226,7 +226,10 @@ function Read-State {
             if ($raw.perm_checked) { $state.perm_checked = $true }
             if ($raw.svc_hash) { $state.svc_hash = [string]$raw.svc_hash }
             if ($raw.service) { $state.service = [ordered]@{ on = [bool]$raw.service.on; running = [bool]$raw.service.running; version = [string]$raw.service.version }
-                if ($raw.service.error) { $state.service.error = [string]$raw.service.error } }
+                if ($raw.service.error) { $state.service.error = [string]$raw.service.error }
+                if ($null -ne $raw.service.restarts_24h) { $state.service.restarts_24h = [int]$raw.service.restarts_24h }
+                if ($raw.service.asr) { $state.service.asr = [ordered]@{ at = [string]$raw.service.asr.at; rule = [string]$raw.service.asr.rule; path = [string]$raw.service.asr.path } } }
+            if ($raw.svc_starts) { $state.svc_starts = @($raw.svc_starts | ForEach-Object { [string]$_ }) }
             if ($raw.tls) { $state.tls = @{ port = [int]$raw.tls.port; pin = [string]$raw.tls.pin; off = [bool]$raw.tls.off } }
             if ($raw.messages_log) { $state.messages_log = @($raw.messages_log | Where-Object { $_ -and $_.id } | Select-Object -Last 20 | ForEach-Object {
                     $e = [ordered]@{ id = [string]$_.id; sessions = [int]$_.sessions }; if ($_.error) { $e.error = [string]$_.error }; $e }) }
@@ -5550,8 +5553,10 @@ function Sync-AgentService($State, $Conf) {
             $path = $null; try { $path = [string](Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction Stop).PathName } catch { }
             if ($path -and $path -ne $bin) { $null = & sc.exe config $ServiceName binPath= $bin 2>&1; Write-AgentLog "The agent service now runs from $exe" }
         }
+        Set-ServiceRecovery
         $svc = Get-Service -Name $ServiceName -ErrorAction Stop
         if ([string]$svc.Status -ne 'Running') {
+            if (-not $installed) { $State.svc_starts = @(@($State.svc_starts) + @([DateTime]::UtcNow.ToString('o'))) }
             Start-Service -Name $ServiceName -ErrorAction Stop
             Wait-ServiceStatus 'Running' 15
             if (-not $installed) { Write-AgentLog "The agent service wasn't running: started it" }
@@ -5562,7 +5567,51 @@ function Sync-AgentService($State, $Conf) {
         $st.error = Limit-Text ([string]$_.Exception.Message) 300
         Write-AgentLog "WARN Agent service: $($st.error)"
     }
+    try { $st.restarts_24h = Get-ServiceRestarts $State } catch { }
+    try { $asr = Get-AsrBlock; if ($asr) { $st.asr = $asr } } catch { }
     $State.service = $st
+}
+
+function Set-ServiceRecovery {
+    # Windows restarts the service if it stops: after 1 minute, 1 minute, then 5. Set when it's installed; put back
+    # here if it's gone (an older install, or someone changed it), and for stops with an error too, not just crashes.
+    $ErrorActionPreference = 'Continue'
+    $q = (& sc.exe qfailure $ServiceName 2>&1) -join ' '
+    if ($q -notmatch 'RESTART') {
+        $null = & sc.exe failure $ServiceName reset= 86400 actions= restart/60000/restart/60000/restart/300000 2>&1
+        Write-AgentLog "Put back the agent service's restart settings"
+    }
+    $f = (& sc.exe qfailureflag $ServiceName 2>&1) -join ' '
+    if ($f -notmatch 'TRUE') { $null = & sc.exe failureflag $ServiceName 1 2>&1 }
+}
+
+function Get-ServiceRestarts($State) {
+    # Times in the last day the service stopped when it shouldn't have: Windows' own records of it ending
+    # unexpectedly (7031, 7034), plus the times this agent found it stopped and started it
+    $since = [DateTime]::UtcNow.AddDays(-1)
+    $State.svc_starts = @(@($State.svc_starts) | Where-Object { $_ -and [DateTime]::Parse($_).ToUniversalTime() -gt $since })
+    $n = @($State.svc_starts).Count
+    try {
+        $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7031, 7034; StartTime = $since.ToLocalTime() } -ErrorAction Stop
+        $n += @($ev | Where-Object { [string]$_.Properties[0].Value -eq 'Rollcall Agent service' }).Count
+    } catch { }
+    return $n
+}
+
+function Get-AsrBlock {
+    # Microsoft Defender's attack surface reduction blocking the service (owner's report, 10 Dec): the agent builds it
+    # here, so to the "prevalence, age, or trusted list" rule it's always a brand-new, unknown program. Rollcall
+    # says so; changing Defender is left to the admin.
+    $ev = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1121; StartTime = (Get-Date).AddDays(-1) } -MaxEvents 50 -ErrorAction SilentlyContinue
+    foreach ($e in @($ev)) {
+        if (-not $e) { continue }
+        $x = [xml]$e.ToXml(); $d = @{}
+        foreach ($n in $x.Event.EventData.Data) { $d[[string]$n.Name] = [string]$n.'#text' }
+        if ([string]$d['Path'] -match '(?i)\\RollcallService\.exe') {
+            return [ordered]@{ at = $e.TimeCreated.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); rule = Limit-Text ([string]$d['ID']) 60; path = Limit-Text ([string]$d['Path']) 200 }
+        }
+    }
+    return $null
 }
 
 # ---------------------------------------------------------------------------

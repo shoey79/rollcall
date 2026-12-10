@@ -265,6 +265,39 @@ def mecm_window(rc_mecm: dict | None, now: float) -> float | None:
     return None
 
 
+ASR_RULES = {  # Defender attack surface reduction rules that can stop a program the agent builds itself
+    "01443614-cd74-433a-b99e-2ecdc07bfc25": "Block executable files from running unless they meet a prevalence, age, or trusted list criteria",
+    "d1e49aac-8f56-4280-b9ba-993a6d77406c": "Block process creations originating from PSExec and WMI commands",
+    "e6db77e5-3df2-4cf1-b95a-636979351e5b": "Block persistence through WMI event subscription",
+}
+SERVICE_EXE = r"C:\ProgramData\Rollcall\RollcallService.exe"
+
+
+def service_check(sv: dict | None, now: float) -> dict | None:
+    """The agent service, when it's on: amber when Defender's attack surface reduction blocked it in the last day
+    (owner's report, 10 Dec), saying what to exclude; otherwise how often it had to be restarted. Rollcall never
+    changes Defender or starts anything but its own service."""
+    if not isinstance(sv, dict) or not sv.get("on"):
+        return None
+    asr = sv.get("asr") or {}
+    at = _ts(asr.get("at"))
+    if at and now - at < DAY and not sv.get("running"):
+        rule = ASR_RULES.get(asr.get("rule") or "", "an attack surface reduction rule")
+        return _check("agentsvc", "Agent service", WARN,
+                      f"Blocked by Microsoft Defender ({rule}). The agent builds the service on this computer, so to "
+                      f"Defender it's always new and unknown. Add an ASR exclusion for {SERVICE_EXE}: Group Policy, "
+                      "Intune, or Add-MpPreference -AttackSurfaceReductionOnlyExclusions. The checks still run every "
+                      "5 minutes; only the live connection is missing.")
+    n = sv.get("restarts_24h")
+    if isinstance(n, int) and n >= 3:
+        return _check("agentsvc", "Agent service", WARN, f"Stopped and was restarted {n} times in the last day; see "
+                      "service.log in the agent folder")
+    if sv.get("running"):
+        return _check("agentsvc", "Agent service", OK, "running" + (f"; restarted {n} time{'s' if n > 1 else ''} in the "
+                      "last day" if isinstance(n, int) and n else ""))
+    return None
+
+
 def tls_check(t: dict | None, mode: str = "warn") -> dict | None:
     """Old TLS and weak algorithms the computer still allows (agent 1.0.80 / Linux 1.0.31): amber, saying what to turn
     off; "show" keeps it in the details without going amber; "off", no check. Acknowledging it covers what's there now."""
@@ -449,6 +482,16 @@ def normalize_report(r) -> dict:
         g = _as_dict(r["service"])
         r["service"] = {"on": g.get("on") is True, "running": g.get("running") is True,
                         "version": str(g.get("version") or "")[:20], "error": str(g.get("error") or "")[:300]}
+        n = g.get("restarts_24h")   # Windows 1.0.82: times it stopped when it shouldn't have, in the last day
+        if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 10000:
+            r["service"]["restarts_24h"] = n
+        n = g.get("restarts")       # Linux 1.0.32: systemd's restarts of it since it was last started
+        if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 100000:
+            r["service"]["restarts"] = n
+        a = _as_dict(g.get("asr"))  # Windows 1.0.82: Defender's attack surface reduction blocked it
+        if a.get("at"):
+            r["service"]["asr"] = {"at": str(a.get("at"))[:30], "rule": str(a.get("rule") or "")[:60].lower(),
+                                   "path": str(a.get("path") or "")[:200]}
     c = r["checks"] = _as_dict(r.get("checks"))
     if "iis" in c:
         iis = c["iis"] = _as_dict(c["iis"])
@@ -2403,8 +2446,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
                              "Stopped: " + ", ".join(s.get("display") or s.get("name") for s in down),
                              confirm=True))
     elif other:
-        checks.append(_check("services", "Services", WARN, running + ". "
-                             + ("Failed systemd units: " if linux else "Other automatic services stopped: ")
+        # Just what's wrong (owner, 9 Dec): the watched ones running is the OK case, not news here
+        checks.append(_check("services", "Services", WARN,
+                             ("Failed systemd units: " if linux else "Set to start automatically but stopped: ")
                              + ", ".join(s.get("display") or s.get("name") for s in other[:8])
                              + (f" and {len(other) - 8} more" if len(other) > 8 else "")))
     else:
@@ -2506,6 +2550,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     if isinstance(rc.get("pbs"), dict):
         checks.append(pbs_check(rc["pbs"]))
     mode = str(opts.get("agent_weak_tls", "warn"))
+    sc = service_check(report.get("service"), now or time.time())
+    if sc:
+        checks.append(sc)
     tc = tls_check(rc.get("tls"), "show" if settings.get("weak_tls_ok") and mode != "off" else mode)
     if tc:
         checks.append(tc)
@@ -2609,7 +2656,10 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     if bk is not None:
         now_ = now or time.time()
         bad, warn, n = [], [], 0
-        for j in backup_jobs_view(bk.get("jobs") or [], settings.get("backup_forgot"), settings.get("backup_ack")):
+        # "Runs by hand" and agent policies with no schedule, as the Backups table has them (owner's report, 9 Dec: the
+        # table said Success, the check said no successful run for 42 h)
+        for j in backup_jobs_view(bk.get("jobs") or [], settings.get("backup_forgot"), settings.get("backup_ack"),
+                                  settings.get("backup_manual"), settings.get("backup_unscheduled")):
             if ign.has("backup", j.get("name")):
                 continue
             n += 1

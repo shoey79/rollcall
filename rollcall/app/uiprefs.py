@@ -33,9 +33,9 @@ def clean(changes) -> dict:
         elif k == "theme":
             if v not in THEMES:
                 raise ValueError("theme is auto, light or dark")
-        elif k == "fold_tabs":   # the side menu's "Your tabs" folded away (owner's review, 9 Dec)
+        elif k in ("fold_tabs", "eol_open"):   # "Your tabs" folded (9 Dec); an end-of-life OS's vulnerabilities shown (10 Dec)
             if not isinstance(v, bool):
-                raise ValueError("fold_tabs is true or false")
+                raise ValueError(f"{k} is true or false")
         elif k == "start":
             v = str(v or "")
             if v and v != "home" and not _TAB.match(v):
@@ -72,7 +72,8 @@ class UiPrefs:
         mine = self.users.get(uid or "local") or {}
         style = mine.get("style") if mine.get("style") in STYLES else (default_style if default_style in STYLES else "classic")
         return {"style": style, "theme": mine.get("theme") if mine.get("theme") in THEMES else "auto",
-                "start": str(mine.get("start") or ""), "fold_tabs": mine.get("fold_tabs") is True, "chosen": "style" in mine,
+                "start": str(mine.get("start") or ""), "fold_tabs": mine.get("fold_tabs") is True,
+                "eol_open": mine.get("eol_open") is True, "chosen": "style" in mine,
                 "default_style": default_style}
 
     def set(self, uid: str, changes: dict) -> None:

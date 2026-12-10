@@ -744,6 +744,14 @@ body.ui-new{--side-w:236px;--side-bg:#141b26;--side-text:#c9d2df;--side-muted:#7
 body.ui-new #side{display:flex;flex-direction:column;gap:1px;position:fixed;top:0;bottom:0;left:0;width:var(--side-w);background:var(--side-bg);color:var(--side-text);padding:18px 12px 16px;overflow-y:auto;z-index:20}
 body.ui-new main{max-width:1500px;margin:0 0 0 var(--side-w);padding:22px 32px 48px}
 body.ui-new #tabs,body.ui-new header .summary{display:none!important}
+/* The logo and Overview stay put while the tabs scroll (owner, 10 Dec) */
+.sd-top{position:sticky;top:-18px;margin:-18px -12px 0;padding:18px 12px 6px;background:var(--side-bg);z-index:1;display:flex;flex-direction:column;gap:1px}
+/* Thin scroll bars in the theme's colours; the menu's shows only while the pointer is over it (owner, 9 Dec) */
+html:has(> body.ui-new),body.ui-new *{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
+body.ui-new #side{scrollbar-color:transparent transparent}
+body.ui-new #side:hover,body.ui-new #side:focus-within{scrollbar-color:#3a4860 transparent}
+:root[data-theme=dark]:has(> body.ui-new){color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]):has(> body.ui-new){color-scheme:dark}}
 .sd-logo{display:flex;align-items:center;gap:10px;padding:2px 10px 18px;color:#fff;font-weight:700;font-size:17px}
 .sd-logo svg{width:28px;height:28px}
 .sd-h{padding:14px 12px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--side-muted)}
@@ -835,7 +843,7 @@ body.ui-new #home[hidden]{display:none}
 .ov-tab .row{display:flex;justify-content:space-between;font-size:14px;gap:8px}.ov-tab .row b{font-weight:600}.ov-tab .row span{color:var(--muted);font-size:13px}
 .ov-stack{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px;background:color-mix(in srgb,var(--muted) 14%,transparent)}
 .ov-stack span{height:10px}
-.ov-key{display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap}.ov-key span{display:inline-flex;align-items:center;gap:6px}.ov-key i{width:10px;height:10px;border-radius:2px}
+.ov-key{grid-column:1/-1;display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap}.ov-key span{display:inline-flex;align-items:center;gap:6px}.ov-key i{width:10px;height:10px;border-radius:2px}
 /* A device's own page */
 body.ui-new #detDlg{width:100vw;max-width:none;height:100vh;max-height:none;margin:0;border:0;border-radius:0;padding:0;background:var(--bg)}
 body.ui-new #detDlg:not(:modal){position:fixed;inset:0 0 0 var(--side-w);width:auto;height:auto;z-index:15;box-shadow:-1px 0 0 var(--line)}
@@ -852,7 +860,7 @@ body.ui-new #detDlg .dlg-foot{grid-column:1/-1;grid-row:1;justify-self:end;align
 body.ui-new #detDlg .dlg-foot button{font-size:14px;font-weight:600;padding:9px 16px;border-radius:10px}
 body.ui-new #detDlg .dlg-foot [data-dcheck]{background:var(--accent);border-color:var(--accent);color:#fff}
 body.ui-new #detDlg .dlg-foot [data-dcheck]:disabled{opacity:.7}
-body.ui-new #detDlg .dlg-foot button.primary{display:none}
+body.ui-new #detDlg .dlg-foot button.primary{background:var(--card);border-color:var(--line);color:var(--text)}
 body.ui-new #detDlg .dlg-foot #detActions small{align-self:center}
 body.ui-new #detDlg .dlg-head{padding-right:420px}
 #detDlg:focus{outline:none}
@@ -880,6 +888,24 @@ body.ui-new #detBody .sect.unfold > h3{cursor:pointer}
 .dv-tile small{font-size:12px;color:var(--muted)}
 .dv-meter{height:7px;border-radius:4px;background:color-mix(in srgb,var(--muted) 16%,transparent);overflow:hidden}.dv-meter span{display:block;height:7px;background:var(--green)}
 .dv-meter span.w{background:var(--amber)}.dv-meter span.r{background:var(--red)}
+.dv-tile.dv-g{position:relative;padding-bottom:52px;overflow:hidden}
+.dv-tile b.w{color:var(--amber)}.dv-tile b.r{color:var(--red)}
+.dv-spark{position:absolute;left:0;right:0;bottom:0;height:46px;padding:0;margin:0;border:0;background:none;cursor:pointer;display:block}
+.dv-spark svg{width:100%;height:100%;display:block}
+.dv-spark .ln{fill:none;stroke:var(--green);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.dv-spark .ar{fill:var(--green);opacity:.16}
+.dv-spark.w .ln{stroke:var(--amber)}.dv-spark.w .ar{fill:var(--amber)}.dv-spark.r .ln{stroke:var(--red)}.dv-spark.r .ar{fill:var(--red)}
+.dv-spark .lim{stroke:var(--amber);stroke-width:1;stroke-dasharray:3 3;opacity:.7;vector-effect:non-scaling-stroke}
+.dv-spark:hover .ar{opacity:.26}.dv-spark:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.dv-spark .none{font-size:11px;fill:var(--muted)}
+.dv-resslot .resline{margin:0!important;padding:0 2px}
+body.ui-new #detBody .mbtn[data-mtoggle=sys]{display:none}
+.eolfold{margin:6px 0 10px}.eolfold > summary{cursor:pointer;padding:8px 2px;list-style:none;font-size:14px}
+.eolfold > summary::-webkit-details-marker{display:none}
+.eolfold .eol-sw{margin-left:8px;color:var(--accent);font-weight:600}.eolfold .eol-sw::after{content:attr(data-show) " ▸"}
+.eolfold[open] .eol-sw::after{content:attr(data-hide) " ▾"}
+#rtip{position:fixed;z-index:1000;max-width:min(420px,calc(100vw - 16px));padding:10px 12px;border-radius:10px;background:var(--card);color:var(--text);border:1px solid var(--line);box-shadow:0 8px 28px rgba(0,0,0,.28);font-size:12.5px;line-height:1.45;pointer-events:none;white-space:normal;overflow-wrap:anywhere;margin:0}
+#rtip > div + div{margin-top:5px}#rtip .gap{height:2px}
 .dv-disk{display:flex;flex-direction:column;gap:3px;font-size:12.5px}.dv-disk div:first-child{display:flex;justify-content:space-between;gap:6px}
 body.home-on #qf{display:none!important}
 .tabopt{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px}
@@ -3577,7 +3603,7 @@ async function openDetails(key, jump) {
   renderDetActions();
   // New look on a desktop: a page beside Rollcall's own menu, which stays usable (owner's review, 9 Dec); on a phone,
   // and in classic, the whole screen as before
-  if (!detDlg.open) { if (devBeside()) detDlg.show(); else detDlg.showModal(); if (newLook()) detDlg.focus(); }
+  openDetDlg();
   try {
     const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/details", {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
@@ -3735,7 +3761,7 @@ function renderDetails(d) {
     const memTxt = hungry && !(own.mem_warn != null || own.mem_crit != null) ? `memory not checked (${esc(hungry)} keeps memory for itself)`
       : [lvl(L.mem_warn, "memory amber"), lvl(L.mem_crit, "red")].filter(Boolean).join(", ") || "memory not checked";
     const cpuTxt = L.cpu_warn ? `CPU amber at ${L.cpu_warn}% for ${L.cpu_reports} report${L.cpu_reports > 1 ? "s" : ""} in a row` : "CPU not checked";
-    html += `<div class="diskset" style="margin:-2px 0 6px">${resEditing
+    html += `<div class="diskset resline" style="margin:-2px 0 6px">${resEditing
       ? `<label>Memory amber at <input type="number" min="0" max="100" id="rMemWarn" value="${own.mem_warn ?? ""}" placeholder="${(data && data.mem_warn) ?? 90}">%</label>
          <label>red at <input type="number" min="0" max="100" id="rMemCrit" value="${own.mem_crit ?? ""}" placeholder="${(data && data.mem_crit) ?? 95}">%</label>
          <label>CPU amber at <input type="number" min="0" max="100" id="rCpuWarn" value="${own.cpu_warn ?? ""}" placeholder="${(data && data.cpu_warn) ?? 90}">%</label>
@@ -4480,8 +4506,8 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       const osBody = (vu.excluded ? notAlerted(vu.excluded, vu.excluded_here, "End-of-life systems") : "") + eolSw + offNote
         + (!vu.checked ? `<p class="empty-note">${esc(vu.why_not || "Not checked.")}</p>`
         : !osF.length ? `<p class="empty-note">✓ No known vulnerabilities scoring ${vu.min_score} or more${linux ? " that an update fixes" : " in this build of Windows"}.</p>`
-        : tbl(["CVE", "Score", linux ? "Package" : "In", "Installed", "Fixed in"], osF.map(f =>
-            `<tr><td>${cveCell(f)}</td><td class="num">${score(f)}</td><td>${esc(f.what)}</td><td>${esc(f.installed)}</td><td>${esc(f.fixed)}${f.ref && !/^https:\/\//.test(f.ref) ? ` <small class="muted">${esc(f.ref)}</small>` : ""}</td></tr>`)))
+        : (vu.excluded ? eolFold(osF) : "") + tbl(["CVE", "Score", linux ? "Package" : "In", "Installed", "Fixed in"], osF.map(f =>
+            `<tr><td>${cveCell(f)}</td><td class="num">${score(f)}</td><td>${esc(f.what)}</td><td>${esc(f.installed)}</td><td>${esc(f.fixed)}${f.ref && !/^https:\/\//.test(f.ref) ? ` <small class="muted">${esc(f.ref)}</small>` : ""}</td></tr>`)) + (vu.excluded ? "</details>" : ""))
         + `<p class="hint">CVEs scoring ${vu.min_score} or more out of 10 (CVSS), ${linux ? "in packages a newer version fixes" : "fixed in a later build of this device's Windows (desktop Windows and Windows Server are updated separately, even on the same build number)"}. Ones known to be exploited are always listed, <b>whatever their score</b>, and turn the check red; the rest are amber. From ${srcs.join(" and ")}.${errs.length ? ` ⚠ Couldn't update: ${errs.map(([k, v]) => `${esc(k)} (${esc(v)})`).join(", ")}.` : ""}</p>`;
       html += sect(`Operating system${osF.length ? ` (${osF.length})` : ""}`, osBody);
       // Other programs (curated list, from the NVD)
@@ -4575,6 +4601,8 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   if (notesEditing()) return;  // don't throw away notes being typed
   body.innerHTML = order.map(k => `<div class="dpane" data-pane="${k}"${k === detTab ? "" : " hidden"}>${T[k]}</div>`).join("");
   foldSections();
+  placeResLine();
+  fillSparks(d);
   body.scrollTop = top;
   fillMetrics();
   fillElog();
@@ -4839,6 +4867,9 @@ document.addEventListener("click", e => {
     const k = detKey + "|" + t.dataset.mtoggle;
     if (mOpen[k]) delete mOpen[k]; else mOpen[k] = {range: mCfg[t.dataset.mtoggle].range || "7d", peak: false};
     if (detMode === "snmp" && lastSnmp) renderSnmp(lastSnmp); else renderDetails(lastDetails);
+    if (t.dataset.spark && mOpen[k]) setTimeout(() => {   // from a tile's small graph: bring the full one into view
+      const p = document.querySelector('#detBody .mpanel[data-mid="sys"]'); if (p) p.closest(".sect").scrollIntoView({behavior: "smooth", block: "start"});
+    }, 60);
   } else {
     const st = mOpen[detKey + "|" + t.dataset.mfor]; if (!st) return;
     if (t.dataset.mrange) st.range = t.dataset.mrange; else st.peak = t.dataset.mpeak === "1";
@@ -5215,7 +5246,7 @@ async function openOverview(key) {
     document.getElementById("detBody").innerHTML = `<p class="empty-note">Loading…</p>`;
   }
   detMode = "overview"; detKey = key; renderDetActions();
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   const get = async url => { try { const r = await fetch(url, {cache: "no-store"}); return r.ok ? await r.json() : null; } catch (e) { return null; } };
   const base = "api/hosts/" + encodeURIComponent(key);
   const [sn, lg, ha] = await Promise.all([h.snmp ? get(base + "/snmp") : null, h.syslog ? get(base + "/syslog?sev=4&limit=6") : null,
@@ -5311,7 +5342,7 @@ function openOpnsense(key) {
   document.getElementById("detTitle").textContent = h.name;
   detMode = "opnsense"; detKey = key; renderDetActions();
   showSourceTabs(key, "opnsense");
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   const d = h.opnsense, chk = h.services.find(x => x.kind === "opnsense"), body = document.getElementById("detBody"), nowS = Date.now() / 1000;
   document.getElementById("detSub").textContent = d && !d._error ? [d.name, d.fw && d.fw.version ? "OPNsense " + d.fw.version : "", "read " + ago(d.read, nowS)].filter(Boolean).join(" · ") : "OPNsense";
   if (!d || d._error) { body.innerHTML = sect("OPNsense", `<p class="empty-note">${esc(d && d._error ? "Couldn't read it: " + d._error : chk && chk.detail ? chk.detail : "Not read yet: it's read at each check.")}</p>`); return; }
@@ -5329,7 +5360,7 @@ function openVmware(key) {
   document.getElementById("detTitle").textContent = h.name;
   detMode = "vmware"; detKey = key; renderDetActions();
   showSourceTabs(key, "vmware");
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   renderVmware(h);
 }
 function renderVmware(h) {
@@ -5423,7 +5454,7 @@ function openJellyfin(key) {
   document.getElementById("detTitle").textContent = h.name;
   detMode = "jellyfin"; detKey = key; renderDetActions();
   showSourceTabs(key, "jellyfin");
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   renderJellyfin(h);
 }
 // What a media server (Jellyfin or Plex) is playing: who, what, how far through, and played directly or transcoded
@@ -5443,7 +5474,7 @@ function openPlex(key) {
   document.getElementById("detTitle").textContent = h.name;
   detMode = "plex"; detKey = key; renderDetActions();
   showSourceTabs(key, "plex");
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   const px = h.plex, chk = h.services.find(x => x.kind === "plex"), body = document.getElementById("detBody"), top = body.scrollTop;
   document.getElementById("detSub").textContent = px ? [px.name, "Plex " + String(px.version || "").split("-")[0]].filter(Boolean).join(" · ") : "Plex";
   if (!px) { body.innerHTML = sect("Plex", `<p class="empty-note">${esc(chk && chk.detail ? "Couldn't read Plex: " + chk.detail : "Not read yet: it's read at each check.")}</p>`); return; }
@@ -5477,7 +5508,7 @@ function openFireTV(key) {
   document.getElementById("detTitle").textContent = h.name;
   detMode = "firetv"; detKey = key; renderDetActions();
   showSourceTabs(key, "firetv");
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   const f = h.firetv, chk = h.services.find(x => x.kind === "firetv"), body = document.getElementById("detBody"), top = body.scrollTop;
   document.getElementById("detSub").textContent = f ? [f.make, f.model, f.fire_os ? "Fire OS " + f.fire_os : "Android " + (f.android || "")].filter(Boolean).join(" · ") : "Fire TV";
   const fp = data.firetv_key ? `<p class="hint">Rollcall's key, as the TV's prompt shows it: <code>${esc(data.firetv_key)}</code></p>` : "";
@@ -5523,7 +5554,7 @@ function openStarlink(key) {
   document.getElementById("detTitle").textContent = h.name;
   detMode = "starlink"; detKey = key; renderDetActions();
   showSourceTabs(key, "starlink");
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   const sl = h.starlink, chk = h.services.find(x => x.kind === "starlink"), body = document.getElementById("detBody"), top = body.scrollTop;
   const via = h.starlink_source === "account" ? "through the Starlink account" : "from the dish at " + (h.starlink_addr || "192.168.100.1:9200");
   document.getElementById("detSub").textContent = ["Starlink", sl && sl.hardware, h.starlink_source === "account" ? h.starlink_dish_name : ""].filter(Boolean).join(" · ");
@@ -5697,7 +5728,7 @@ async function openIlo(key) {
     document.getElementById("detBody").innerHTML = `<p class="empty-note">Loading…</p>`;
   }
   detMode = "ilo"; detKey = key; renderDetActions();
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   let x = null;
   try { const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/ilo", {cache: "no-store"}); if (r.ok) x = await r.json(); } catch (e) { }
   if (detMode !== "ilo" || detKey !== key) return;
@@ -5787,7 +5818,7 @@ async function openHa(key) {
     document.getElementById("detBody").innerHTML = `<p class="empty-note">Loading…</p>`;
   }
   detMode = "ha"; detKey = key; renderDetActions();
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   let ha = null;
   try { const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/ha", {cache: "no-store"}); if (r.ok) ha = await r.json(); } catch (e) { }
   if (detMode !== "ha" || detKey !== key) return;
@@ -5938,7 +5969,7 @@ async function openSnmp(key) {
     document.getElementById("detBody").innerHTML = `<p class="empty-note">Loading…</p>`;
   }
   detMode = "snmp"; detKey = key; renderDetActions();
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   try {
     const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/snmp", {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
@@ -6350,6 +6381,11 @@ function serviceSection(cf, rep, ver, linux) {
     if (st === "live" && sx.last_run && sx.last_run.why)
       inner += `<div><span>Last early run</span>${esc(sx.last_run.why)} <small class="muted">${sx.last_run.ago_s != null ? esc(ago(Date.now() / 1000 - sx.last_run.ago_s, Date.now() / 1000)) : ""}</small></div>`;
     if (rep && rep.error) inner += `<div><span>Last run</span><b class="old">${esc(rep.error)}</b></div>`;
+    if (rep && rep.asr) inner += `<div style="grid-column:1/-1"><span>Blocked</span><b class="failtxt">By Microsoft Defender's attack surface reduction</b> <small class="muted">${esc(new Date(rep.asr.at).toLocaleString())}${rep.asr.rule ? ` · rule ${esc(rep.asr.rule)}` : ""}</small><br><small>The agent builds this service here, so Defender always sees a new, unknown program. Add an exclusion for <code>C:\\ProgramData\\Rollcall\\RollcallService.exe</code> (the file, not the folder: only SYSTEM and Administrators can change it): Group Policy <i>Exclude files and paths from Attack Surface Reduction Rules</i>, Intune's per-rule exclusions, or <code>Add-MpPreference -AttackSurfaceReductionOnlyExclusions "C:\\ProgramData\\Rollcall\\RollcallService.exe"</code>. Rollcall doesn't change Defender itself.</small></div>`;
+    if (rep && (rep.restarts_24h != null || rep.restarts != null)) {
+      const n = rep.restarts_24h ?? rep.restarts;
+      inner += `<div><span>Restarts</span>${n ? `<b${n >= 3 ? ' class="old"' : ""}>${n}</b>` : "None"} <small class="muted">${rep.restarts_24h != null ? "in the last day" : "since it was last started"}; ${linux ? "systemd" : "Windows"} restarts it if it stops${linux ? "" : ", and so does the agent's next run"}</small></div>`;
+    }
     if ((cf.relay_for || []).length) inner += `<div><span>Relay for</span>${cf.relay_for.map(esc).join(", ")} <small class="muted">checked from here, on this device's network</small></div>`;
     else if (cf.on) inner += `<div><span>Relay for</span><span class="muted">Nothing yet. To check devices on this network that Home Assistant can't reach from here, choose this device under <b>Checked from</b> in their Edit.</span></div>`;
     if ((cf.relay_for || []).length && (cf.relay_syslog || (lv && lv.status && lv.status.syslog_listening != null))) {
@@ -6495,7 +6531,7 @@ async function openLogs(key) {
     document.getElementById("detBody").innerHTML = `<p class="empty-note">Loading…</p>`;
   }
   detMode = "syslog"; detKey = key; renderDetActions();
-  if (!detDlg.open) detDlg.showModal();
+  openDetDlg();
   try {
     const fwView = logView !== "messages";
     const [r, f] = await Promise.all([fetch(`api/hosts/${encodeURIComponent(key)}/syslog?sev=${logSev}&q=${encodeURIComponent(fwView ? "" : logQ)}&limit=${fwView ? 1 : 500}`, {cache: "no-store"}),
@@ -6644,7 +6680,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
 
 // Which tab (and section) each agent check lives in, for jumping from the Checks cards.
 const TAB_LABEL = {vulns: "Vulnerabilities", wordpress: "WordPress"};  // tab names the Overview's links show where the key alone reads oddly
-const JUMP = {agent: ["agent", "Agent run"], resources: ["overview", "System"], nics: ["network", "Network adapters"], disk: ["storage", "Disks"], storage: ["storage", "Storage health"], hardware: ["storage", "Hardware"],
+const JUMP = {agent: ["agent", "Agent run"], agentsvc: ["agent", "Agent service"], resources: ["overview", "System"], nics: ["network", "Network adapters"], disk: ["storage", "Disks"], storage: ["storage", "Storage health"], hardware: ["storage", "Hardware"],
   services: ["services"], iis: ["services", "IIS"], updates: ["overview", "System"], ad: ["roles", "Active Directory"], dhcp: ["roles", "DHCP"],
   hyperv: ["roles", "Hyper-V"], printers: ["roles", "Shared printers"], immich: ["roles", "Immich"], defender: ["security", "Microsoft Defender"],
   security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], domain: ["domain", "Domain security"], vulns: ["vulns", "Known vulnerabilities"], wordpress: ["wordpress"]};
@@ -6695,7 +6731,7 @@ function allVersions(name) {
 // A Needs attention item jumps to its check's tab, except for clicks on what's inside its hint (Ask Claude, "What
 // would be sent", the text in it) or on any other control in it.
 const ITEM_CONTROLS = ".hintbox, details, summary, pre, button, a[href], input, textarea, select, label";
-const inItemControl = (e, sel = "[data-jump]") => { const c = e.target.closest(ITEM_CONTROLS), j = e.target.closest(sel); return !!(c && j && j.contains(c)); };
+const inItemControl = (e, sel = "[data-jump]") => { const c = e.target.closest(ITEM_CONTROLS), j = e.target.closest(sel); return !!(c && j && c !== j && j.contains(c)); };  // a jump that's a button itself (new look's "Open ...") still jumps
 document.getElementById("detBody").addEventListener("keydown", e => {
   const j = !inItemControl(e) && e.target.closest("[data-jump]");
   if (j && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); showDetTab(...JUMP[j.dataset.jump]); }
@@ -8676,7 +8712,7 @@ function applyUiLook() {
 applyUiLook();  // straight away, from this browser's last copy, so the other style doesn't flash up first
 function uiFromServer(u) {
   if (!u || uiSaving) return;
-  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, default_style: u.default_style});
+  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, default_style: u.default_style});
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
   if (!uiStarted) {   // the tab this person chose to open on, once (Rollcall otherwise opens on the Overview)
@@ -8684,12 +8720,14 @@ function uiFromServer(u) {
     if (UIP.start && UIP.start !== "home" && allTabs().some(t => t.id === UIP.start)) tabId = UIP.start;
   }
 }
-async function setUi(changes) {
+async function setUi(changes, quiet) {
   Object.assign(UIP, changes);
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
-  render();
-  if (detDlg.open && lastDetails && detMode === "agent") renderDetails(lastDetails);
+  if (!quiet) {
+    render();
+    if (detDlg.open && lastDetails && detMode === "agent") renderDetails(lastDetails);
+  }
   uiSaving++;
   try {
     const r = await fetch("api/ui", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(changes)});
@@ -8808,8 +8846,8 @@ function renderSide() {
   };
   const tabs = allTabs(), built = tabs.filter(t => !t.home && (t.id === "all" || t.builtin)), yours = tabs.filter(t => !t.builtin && t.id !== "all");
   const red = list.some(a => a.sev <= 1);
-  let html = `<div class="sd-logo">${document.querySelector("h1 .logo").outerHTML}Rollcall</div>
-    <button type="button" class="sd-i${cur.home ? " on" : ""}" data-sdtab="home"><span class="lbl">Overview</span>${list.length ? `<span class="bad${red ? " red" : ""}">${list.length}</span>` : ""}</button>
+  let html = `<div class="sd-top"><div class="sd-logo">${document.querySelector("h1 .logo").outerHTML}Rollcall</div>
+    <button type="button" class="sd-i${cur.home ? " on" : ""}" data-sdtab="home"><span class="lbl">Overview</span>${list.length ? `<span class="bad${red ? " red" : ""}">${list.length}</span>` : ""}</button></div>
     <div class="sd-h">Devices</div>${built.map(one).join("")}
     ${yours.length ? `<button type="button" class="sd-h sd-fold" data-sdfold="1" aria-expanded="${!UIP.fold_tabs}">Your tabs <span aria-hidden="true">${UIP.fold_tabs ? "▸" : "▾"}</span>${UIP.fold_tabs ? `<span class="n">${yours.length}</span>` : ""}</button>${UIP.fold_tabs ? (yours.some(t => t.id === cur.id) ? one(cur) : "") : yours.map(one).join("")}` : ""}
     ${cur.quick ? `<div class="sd-h">Showing</div>${one(cur)}` : ""}
@@ -8822,6 +8860,13 @@ function renderSide() {
   document.getElementById("sdTheme").value = UIP.theme;
 }
 function devBeside() { return newLook() && !matchMedia("(max-width:760px)").matches; }
+// Every kind of device page opens here (agent, plain, SNMP, iLO, VMware, Home Assistant, logs and the rest): in the
+// new look on a desktop, beside Rollcall's menu, which stays usable; on a phone, and in classic, the whole screen
+function openDetDlg() {
+  if (detDlg.open) return;
+  if (devBeside()) detDlg.show(); else detDlg.showModal();
+  if (newLook()) detDlg.focus();   // a page, not a form: no button lit up on opening
+}
 document.addEventListener("keydown", e => {   // Esc closes a device page beside the menu (shown, not modal), unless a dialog is on top
   if (e.key === "Escape" && detDlg.open && !detDlg.matches(":modal") && !document.querySelector("dialog:modal")) { e.preventDefault(); detDlg.close(); }
 });
@@ -8899,22 +8944,118 @@ function devSummaryHtml(d) {
   const disks = (r.disks || []).filter(x => x.size_gb > 0.5).map(x => ({n: x.name, pct: Math.round(100 * (1 - (x.free_gb || 0) / x.size_gb)), size: x.size_gb}))
     .sort((a, b) => b.pct - a.pct).slice(0, 3);
   const upd = r.uptime_s != null ? fmtDur(r.uptime_s) : "—";
+  // CPU and memory with a small graph of recent use along the bottom (owner, 9 Dec), drawn by fillSparks(); a click
+  // opens the full graph below, and a faint line marks where the Resources check turns amber
+  const Lm = (d.settings || {}).res_limits || {mem_warn: 90, mem_crit: 95, cpu_warn: 90}, own = (d.settings || {}).resources || {}, off = own.off;
+  // SQL Server and Exchange keep memory for themselves, so it isn't checked there unless the device has its own limit
+  const memChecked = !(r.roles || []).some(x => x === "SQL Server" || x === "Exchange") || own.mem_warn != null || own.mem_crit != null;
+  const spark = (k, warn) => `<button type="button" class="dv-spark" data-mtoggle="sys" data-spark="${k}" data-warn="${off ? "" : warn || ""}" aria-label="${k === "cpu" ? "CPU" : "Memory"} over time: open the graph" title="Open the CPU and memory graph"><svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"></svg></button>`;
   const tiles = `<div class="dv-tiles">
-    <div class="dv-tile"><span>CPU</span><b>${cpu != null ? Math.round(cpu) + "%" : "—"}</b><div class="dv-meter"><span class="${lvl(cpu || 0, 80, 95)}" style="width:${Math.min(100, cpu || 0)}%"></span></div></div>
-    <div class="dv-tile"><span>Memory</span><b>${mem != null ? Math.round(mem) + "%" : "—"}${r.mem_total_mb ? ` <small>of ${Math.round(r.mem_total_mb / 1024)} GB</small>` : ""}</b><div class="dv-meter"><span class="${lvl(mem || 0, 85, 95)}" style="width:${Math.min(100, mem || 0)}%"></span></div></div>
+    <div class="dv-tile dv-g"><span>CPU</span><b class="${lvl(cpu || 0, Lm.cpu_warn || 101, 101)}">${cpu != null ? Math.round(cpu) + "%" : "—"}</b>${spark("cpu", Lm.cpu_warn)}</div>
+    <div class="dv-tile dv-g"><span>Memory</span><b class="${memChecked ? lvl(mem || 0, Lm.mem_warn || 101, Lm.mem_crit || 101) : ""}">${mem != null ? Math.round(mem) + "%" : "—"}${r.mem_total_mb ? ` <small>of ${Math.round(r.mem_total_mb / 1024)} GB</small>` : ""}</b>${spark("mem", memChecked ? Lm.mem_warn : 0)}</div>
     <div class="dv-tile"><span>Disks</span>${disks.length ? disks.map(x => `<div class="dv-disk"><div><span>${esc(x.n)}</span><span>${x.pct}% of ${x.size >= 1000 ? (x.size / 1024).toFixed(1) + " TB" : Math.round(x.size) + " GB"}</span></div><div class="dv-meter"><span class="${lvl(x.pct, 85, 95)}" style="width:${x.pct}%"></span></div></div>`).join("") : "<b>—</b>"}</div>
     <div class="dv-tile"><span>Up for</span><b>${esc(upd)}</b><small>${[h && h.uptime_24h != null ? `${h.uptime_24h}% over 24 hours` : "", r.pending_reboot ? "restart waiting" : ""].filter(Boolean).join(" · ")}</small></div></div>`;
-  return `<div class="dv-sum">${att}${tiles}</div>`;
+  return `<div class="dv-sum">${att}${tiles}<div class="dv-resslot"></div></div>`;
 }
+// The Resources check's line (limits, Change) goes under the CPU and memory tiles in the new look, where it applies
+function placeResLine() {
+  const slot = document.querySelector("#detBody .dv-resslot"), line = document.querySelector("#detBody .dpane[data-pane=overview] .resline");
+  if (slot && line && newLook()) slot.appendChild(line);
+}
+// The tiles' small graphs: the last 2 hours from the agent service when it's connected, else the last 24 hours
+async function fillSparks(d) {
+  const els = [...document.querySelectorAll("#detBody .dv-spark")];
+  if (!els.length) return;
+  const key = detKey, live = !!d.live_figures;
+  const ck = `${key}|spark|${live ? "live" : "24h"}`;
+  let resp = mCache[ck] && Date.now() - mCache[ck].at < 60000 ? mCache[ck].data : null;
+  if (!resp) {
+    try {
+      const r = await fetch(live ? `api/hosts/${encodeURIComponent(key)}/live` : `api/hosts/${encodeURIComponent(key)}/metrics?range=24h&series=cpu,mem`, {cache: "no-store"});
+      if (!r.ok) throw new Error(r.status);
+      resp = await r.json();
+      mCache[ck] = {at: Date.now(), data: resp};
+    } catch (e) { return; }
+  }
+  if (detKey !== key) return;
+  const end = resp.now || resp.end || Date.now() / 1000, start = live ? end - 7200 : end - 86400;
+  for (const el of document.querySelectorAll("#detBody .dv-spark")) {
+    const k = el.dataset.spark, pts = ((resp.series || {})[k] || []).filter(p => p[0] >= start && p[1] != null), svg = el.querySelector("svg");
+    if (pts.length < 2) { svg.innerHTML = `<text class="none" x="100" y="26" text-anchor="middle">no history yet</text>`; continue; }
+    const X = t => ((t - start) / (end - start) * 200).toFixed(1), Y = v => (38 - Math.min(100, Math.max(0, v)) / 100 * 34).toFixed(1);
+    const line = pts.map(p => `${X(p[0])},${Y(p[1])}`).join(" "), warn = +el.dataset.warn || 0, last = pts[pts.length - 1][1];
+    el.classList.toggle("r", warn && last >= Math.max(warn + 5, 95));
+    el.classList.toggle("w", warn && last >= warn && !el.classList.contains("r"));
+    svg.innerHTML = `<polygon class="ar" points="${X(pts[0][0])},40 ${line} ${X(pts[pts.length - 1][0])},40"/><polyline class="ln" points="${line}"/>`
+      + (warn ? `<line class="lim" x1="0" x2="200" y1="${Y(warn)}" y2="${Y(warn)}"/>` : "");
+    const hi = Math.max(...pts.map(p => p[1])), lo = Math.min(...pts.map(p => p[1]));
+    el.title = `${k === "cpu" ? "CPU" : "Memory"}, last ${live ? "2 hours (live)" : "24 hours"}: ${Math.round(lo)}% to ${Math.round(hi)}%, now ${Math.round(last)}%${warn ? `; amber from ${warn}%` : ""}\nClick for the full graph`;
+  }
+}
+// An end-of-life system's own vulnerabilities, which don't alert: folded under a one-line summary (owner, 9 Dec), both
+// styles; open or folded is kept for the person (uiprefs eol_open)
+function eolFold(list) {
+  const ex = list.filter(f => f.exploited).length, hi = Math.max(0, ...list.map(f => f.score || 0));
+  return `<details class="eolfold"${UIP.eol_open ? " open" : ""}><summary><b>${list.length} vulnerabilit${list.length === 1 ? "y" : "ies"}</b>${ex ? `, ${ex} known exploited` : ""}${hi ? `, highest score ${hi.toFixed(1)}` : ""}: not alerted <span class="eol-sw" data-show="Show list" data-hide="Hide list"></span></summary>`;
+}
+document.addEventListener("toggle", e => {
+  if (e.target.classList && e.target.classList.contains("eolfold") && UIP.eol_open !== e.target.open) setUi({eol_open: e.target.open}, true);
+}, true);
+// Rollcall's own hover text (owner, 10 Dec): the browser's tooltips run lines together. Any element's `title` is shown
+// in a box with room to breathe, one line each, on hover and on keyboard focus, in both styles. The title is moved
+// aside while it shows (so the browser's own doesn't appear too) and put back after, for screen readers.
+const rtip = document.createElement("div");
+rtip.id = "rtip"; rtip.setAttribute("role", "tooltip"); rtip.hidden = true;
+let rtipFor = null, rtipTimer = null;
+function rtipShow(el) {
+  const text = el.dataset.rtip || "";
+  if (!text.trim()) return;
+  const host = el.closest("dialog[open]") || document.body;   // a modal dialog is on top of everything else
+  if (rtip.parentNode !== host) host.appendChild(rtip);
+  rtip.innerHTML = text.split(/\n/).map(l => l.trim() ? `<div>${esc(l)}</div>` : `<div class="gap"></div>`).join("");
+  rtip.hidden = false;
+  const r = el.getBoundingClientRect(), w = rtip.offsetWidth, h = rtip.offsetHeight, vw = innerWidth, vh = innerHeight;
+  let x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), vw - w - 8), y = r.bottom + 8;
+  if (y + h > vh - 8 && r.top - h - 8 > 8) y = r.top - h - 8;
+  rtip.style.left = x + "px"; rtip.style.top = Math.max(8, y) + "px";
+  clearInterval(rtipWatch);
+  rtipWatch = setInterval(() => { if (!rtipFor || !rtipFor.isConnected) { clearInterval(rtipWatch); rtip.hidden = true; rtipFor = null; } }, 400);  // redrawn underneath
+}
+let rtipWatch = null;
+function rtipHide() {
+  clearTimeout(rtipTimer);
+  rtip.hidden = true;
+  if (rtipFor && rtipFor.dataset.rtip != null) { rtipFor.setAttribute("title", rtipFor.dataset.rtip); delete rtipFor.dataset.rtip; }
+  rtipFor = null;
+}
+function rtipOn(e) {
+  const el = e.target.closest && e.target.closest("[title]");
+  if (!el || el === rtipFor || el.tagName === "IFRAME" || el.closest("svg title")) return;
+  rtipHide();
+  rtipFor = el;
+  el.dataset.rtip = el.getAttribute("title");
+  el.removeAttribute("title");
+  rtipTimer = setTimeout(() => { if (rtipFor === el && el.isConnected) rtipShow(el); }, e.type === "focusin" ? 0 : 350);
+}
+document.addEventListener("mouseover", rtipOn);
+document.addEventListener("focusin", e => { if (e.target.matches && e.target.matches(":focus-visible")) rtipOn(e); });
+document.addEventListener("mouseout", e => { if (rtipFor && (!e.relatedTarget || !rtipFor.contains(e.relatedTarget))) rtipHide(); });
+document.addEventListener("focusout", e => { if (rtipFor && e.target === rtipFor) rtipHide(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !rtip.hidden) rtipHide(); }, true);
+document.addEventListener("scroll", () => { if (!rtip.hidden) rtipHide(); }, true);
 function fmtDur(s) {
   s = Math.max(0, +s || 0);
   return s >= 86400 ? `${Math.floor(s / 86400)} day${s >= 172800 ? "s" : ""}` : s >= 3600 ? `${Math.floor(s / 3600)} h` : `${Math.max(1, Math.floor(s / 60))} min`;
 }
-// Boxes with nothing wrong fold down to their heading on a device's page; a click opens them (and keeps them open)
+// Boxes with nothing wrong fold down to their heading on a device's page; a click opens them (and keeps them open).
+// Only on tabs whose checks are all OK (no count on the tab): a box's look alone can't tell (owner's report, 10 Dec:
+// a vulnerable program folded as "All good"), so a tab with a problem keeps every box open
 const sectOpen = new Set();
 function foldSections() {
   if (!newLook()) return;
+  const troubled = new Set([...document.querySelectorAll("#detTabs .dtab")].filter(b => b.querySelector(".bad")).map(b => b.dataset.dtab));
   document.querySelectorAll("#detBody .dpane:not([data-pane=overview]) .sect").forEach(s => {
+    if (troubled.has(s.closest(".dpane").dataset.pane)) return;
     const h3 = s.querySelector(":scope > h3"); if (!h3) return;
     const key = (s.closest(".dpane").dataset.pane || "") + "|" + h3.textContent;
     const trouble = s.querySelector(".hl, .failtxt, .old, .dot.red, .dot.amber, .dot.degraded, .ackbar, .bad, input, textarea, select");

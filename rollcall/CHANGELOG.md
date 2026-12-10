@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- **The new look, fixed where it let you down.** From your first days with it:
+  - **Open …** in a device's Needs attention now opens the tab. It was a button that Rollcall carefully ignored, because it was a button.
+  - **Every device's page opens beside the menu**, not only ones with an agent: plain devices, SNMP, iLO, VMware, Home Assistant and the rest were still taking over the whole screen.
+  - **"All good" means all good.** A box only folds away on a tab with nothing wrong; a vulnerable program could fold up as "All good" while its tab said 1.
+  - **Close** sits after Refresh at the top of a device's page, beside Back.
+
+- **A job you run by hand stays green.** The Backups table knew a Veeam job was **Runs by hand**, but the Backups check didn't, so after a couple of days it went amber "no successful run". They now agree, agent policies with no schedule included.
+
+- **Device pages, nicer to read** (new look):
+  - CPU and Memory have a small graph of recent use along the bottom of their tiles, like a Home Assistant sensor card, with a dotted line where the check turns amber; click for the full graph (so the Graph buttons lower down have gone).
+  - The Resources check's limits and **Change** sit under those tiles, where they apply, instead of floating between two boxes.
+
+- **Hover text you can read.** Pointing at a tile, a tab's bar or anything else with more to say shows Rollcall's own box, one line each with room to breathe, instead of the browser's squashed tooltip. It shows for the keyboard too. Both styles.
+
+- **Smaller things:**
+  - Thin scroll bars in the theme's colours; the side menu's only shows while you're pointing at it, instead of Windows' white slab.
+  - The side menu's logo and Overview stay put while your tabs scroll.
+  - Services' amber says what's wrong and only that: "Set to start automatically but stopped: …", not first how many are fine.
+  - An end-of-life system's own vulnerabilities (Windows 10, say) fold under a one-line summary, since they don't alert and there can be a hundred of them. **Show list** opens it; Rollcall remembers.
+
+- **The agent service looks after itself** (Windows agent 1.0.82, Linux agent 1.0.32):
+  - It always had Windows set to restart it; the agent now puts that back if it's gone, and adds restarting after a stop with an error, not just a crash.
+  - The Agent tab shows how many times it had to be restarted, and a new **Agent service** check goes amber at 3 or more in a day.
+  - **Blocked by Defender:** when Microsoft Defender's attack surface reduction stops it (the "prevalence, age, or trusted list" rule dislikes a program built on the spot, which this one is), the check says so and how to allow that one file. Rollcall still never touches Defender, or any service but its own.
+
 ## 1.125.0 - 2026-12-09
 
 - **A failed backup is red even when the retries never finish.** A Veeam job that failed, was retried, and had its last try cut short by the backup server switching itself off for the day stayed amber, because "will be retried" and "stopped" are both amber on their own. Now:

@@ -7258,6 +7258,7 @@ class Monitor:
         except sqlite3.Error:
             settings["cpu_recent"] = []
         settings["backup"] = {**self.bw_settings(h, time.time(), report), "at": received}   # when it (or its VMs) was being backed up
+        settings["backup_unscheduled"] = self.unscheduled_policies()
         bk = (report.get("checks") or {}).get("backups")
         if isinstance(bk, dict) and any(agentlib.is_policy(j) for j in bk.get("jobs") or []):
             # A backup server's agent policies: their computers' backups, from those computers' own agents

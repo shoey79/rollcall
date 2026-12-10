@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.31"
+AGENT_VERSION = "1.0.32"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -2645,6 +2645,10 @@ def sync_live(state, sc, conf):
         st["running"] = bool(PREFIX) or run(["systemctl", "is-active", LIVE_UNIT + ".service"])[1].strip() == "active"
         if not st["running"]:
             st["error"] = "it was started but stopped again; see journalctl -u " + LIVE_UNIT
+        if not PREFIX:   # how often systemd had to restart it (Restart=always) since the unit was last started
+            n = run(["systemctl", "show", LIVE_UNIT + ".service", "-p", "NRestarts", "--value"])[1].strip()
+            if n.isdigit():
+                st["restarts"] = int(n)
     except Exception as err:  # noqa: BLE001
         st["error"] = limit(str(err), 300)
         log("WARN Agent service: %s" % st["error"])

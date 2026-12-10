@@ -23,15 +23,15 @@ HTML = (APP / "web" / "index.html").read_text()
 # -- each person's choices ---------------------------------------------------------------------------------------
 def test_choices_are_checked_and_kept_per_person(tmp_path):
     p = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")
-    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "chosen": False, "default_style": "classic"}
+    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "eol_open": False, "chosen": False, "default_style": "classic"}
     assert p.get("u1", "new")["style"] == "new"                       # nobody chose: the Settings default
     p.set("u1", {"style": "new", "theme": "dark"})
     p.set("u1", {"start": "ab12cd34", "fold_tabs": True})
-    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "chosen": True, "default_style": "classic"}
+    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "eol_open": False, "chosen": True, "default_style": "classic"}
     assert p.get("u2", "classic")["style"] == "classic"                # someone else is untouched
     again = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")                 # kept across restarts
     assert again.get("u1", "classic")["theme"] == "dark"
-    for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"], {"fold_tabs": "yes"}):
+    for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"], {"fold_tabs": "yes"}, {"eol_open": 1}):
         with pytest.raises(ValueError):
             p.set("u1", bad)
     assert p.get("u1", "classic")["style"] == "new"                    # a refused change changes nothing
