@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.127.0 - 2026-12-10
 
 - **Keys that never get changed, now noticed** ([#22](https://github.com/shoey79/rollcall/issues/22), thanks to [tomvining](https://github.com/tomvining) for the request). Windows agent 1.0.83:
   - **ASP.NET machine keys** on IIS servers. A site with a fixed key is listed on the device's Security tab, and goes **red** if the key is one of the 3,000-odd that Microsoft found copied from documentation and code samples onto real servers. Whoever has the key can run code on the server, so this is not one to leave for later. **Amber** once a fixed key has gone unchanged for 180 days (`agent_machine_key_days`). The keys never leave the server: the agent compares them there with Microsoft's list.

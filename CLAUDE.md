@@ -28,7 +28,9 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Post on [#22](https://github.com/shoey79/rollcall/issues/22) that key rotation is out in 1.127.0 (needs the owner's OK
+  first). Owner's decision (10 Dec): a fixed machine key is amber only once past `agent_machine_key_days`, not just for
+  being fixed; keep it and see how it pans out.
 
 ## Requested features (not started)
 
@@ -41,11 +43,4 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-- Key rotation ([#22](https://github.com/shoey79/rollcall/issues/22), from tomvining): ASP.NET machine keys (red when on
-  Microsoft's disclosed list, compared on the server; amber when unchanged past `agent_machine_key_days`), Entra Seamless SSO
-  key age (`agent_sso_key_days`), KRBTGT age as a setting (`agent_krbtgt_days`). Windows agent 1.0.83. After release, post
-  on #22 that it's out (and that a newer fixed key isn't amber, only one past the age, as Exchange and farms need one).
-- SNMP CPU and memory tiles with graphs (HOST-RESOURCES-MIB, Cisco, Juniper). Tests: tests/test_key_rotation.py,
-  tests/test_snmp_load.py.
-- Vulnerabilities check's "fixed in" names the version that fixes all of a program's CVEs, as the tab does.
-  Test: tests/test_vulns.py::test_summary_names_the_version_that_fixes_them_all.
+(none)
