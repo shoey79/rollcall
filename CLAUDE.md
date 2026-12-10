@@ -33,6 +33,14 @@ Remove each line once it's released.
 ## Requested features (not started)
 
 - Small CPU and memory graphs on the device page for devices checked over SNMP (no agent), like the agent tiles.
+- Key rotation ([#22](https://github.com/shoey79/rollcall/issues/22), from tomvining):
+  - ASP.NET machine keys on IIS servers: the agent looks for fixed `<machineKey>` keys in machine.config and each site's
+    web.config. Amber for a fixed key (site and file named), and amber once that file is over 180 days old (age taken
+    from the file's last change). Red when the key matches Microsoft's published hashes of disclosed keys, compared on
+    the server. The key itself never leaves the server.
+  - Entra Seamless SSO: the PDC emulator reads AZUREADSSOACC's last password change; amber after 30 days (Microsoft's
+    advice). Nothing shown when the account doesn't exist.
+  - Make the KRBTGT age (180 days now, fixed) a setting.
 
 ## Built, waiting for release
 
