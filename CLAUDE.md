@@ -28,9 +28,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Post on [#22](https://github.com/shoey79/rollcall/issues/22) that key rotation is out in 1.127.0 (needs the owner's OK
-  first). Owner's decision (10 Dec): a fixed machine key is amber only once past `agent_machine_key_days`, not just for
-  being fixed; keep it and see how it pans out.
+(none)
 
 ## Requested features (not started)
 
