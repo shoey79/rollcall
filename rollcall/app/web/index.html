@@ -817,6 +817,11 @@ body.ui-new #home[hidden]{display:none}
 .ov-bars span.r{background:var(--red)}
 .ov-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
 .ov-line{width:100%;height:64px;overflow:visible}
+.ov-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ov-rng{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.ov-rng button{border:0;background:none;color:var(--muted);font:inherit;font-size:11px;padding:2px 8px;cursor:pointer}
+.ov-rng button+button{border-left:1px solid var(--line)}
+.ov-rng button[aria-pressed=true]{background:var(--c1);color:#fff}
 .ov-line polyline{fill:none;stroke:var(--c1);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
 .ov-line circle{fill:var(--c1)}.ov-line circle.low{fill:var(--amber)}
 .ov-note{font-size:12px;color:var(--muted)}
@@ -8752,7 +8757,7 @@ function applyUiLook() {
 applyUiLook();  // straight away, from this browser's last copy, so the other style doesn't flash up first
 function uiFromServer(u) {
   if (!u || uiSaving) return;
-  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, default_style: u.default_style});
+  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, uptime_range: u.uptime_range || "7d", default_style: u.default_style});
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
   if (!uiStarted) {   // the tab this person chose to open on, once (Rollcall otherwise opens on the Overview)
@@ -8828,21 +8833,29 @@ function ovNewHtml(hosts, now) {
     <div class="ov-big"><b>${reds.length}</b><span>${reds.length ? `${reds.length - still} cleared · ${still} still red` : "none"}</span></div>
     <div class="ov-bars" role="img" aria-label="Red alerts per hour">${bins.map((v, i) => `<span class="${v ? "r" : ""}" style="height:${v ? 12 + Math.round(v / max * 46) : 4}px" title="${v} red alert${v === 1 ? "" : "s"} in the hour to ${hourAt(i)}"></span>`).join("")}</div>
     <div class="ov-axis"><span>${hourAt(0)}</span><span>Now</span></div></div>`;
-  // Every device's uptime together, day by day
-  const week = ((data.overview || {}).week || []).filter(d => d.pct != null);
+  // Every device's uptime together: hour by hour for 24 hours, day by day for 7 or 30 (each person's choice, 10 Dec;
+  // only the ranges History keeps enough for)
+  const upt = (data.overview || {}).uptime || {ranges: ["7d"], "7d": (data.overview || {}).week || []};
+  const ranges = upt.ranges || ["7d"], rng = ranges.includes(UIP.uptime_range) ? UIP.uptime_range : ranges.includes("7d") ? "7d" : ranges[0];
+  const hourly = rng === "24h", pts = (upt[rng] || []).filter(d => d.pct != null);
+  const when = d => hourly ? new Date(d.day + ":00Z").toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})
+    : new Date(d.day + "T12:00:00").toLocaleDateString([], rng === "7d" ? {weekday: "long"} : {weekday: "short", day: "numeric", month: "short"});
+  const rngBtns = ranges.length > 1 ? `<span class="ov-rng" role="group" aria-label="Uptime over">${ranges.map(r =>
+    `<button type="button" data-uprange="${r}" aria-pressed="${r === rng}" title="${r === "24h" ? "Hour by hour, last 24 hours" : `Day by day, last ${r === "7d" ? 7 : 30} days`}">${r}</button>`).join("")}</span>` : "";
+  const span = hourly ? "24 hours" : `${rng === "7d" ? 7 : 30} days`;
   let weekCard;
-  if (week.length) {
-    const vals = week.map(d => d.pct), lo = Math.min(99, ...vals) - 0.3, hi = 100;
-    const X = i => week.length === 1 ? 150 : i * 300 / (week.length - 1), Y = v => 6 + (hi - v) / (hi - lo) * 50;
-    const low = week.reduce((m, d) => d.pct < m.pct ? d : m, week[0]), avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-    const dname = d => new Date(d + "T12:00:00").toLocaleDateString([], {weekday: "long"});
-    weekCard = `<div class="ov-card"><h3>Uptime, last ${week.length} day${week.length === 1 ? "" : "s"}</h3>
+  if (pts.length) {
+    const vals = pts.map(d => d.pct), lo = Math.min(99, ...vals) - 0.3, hi = 100;
+    const X = i => pts.length === 1 ? 150 : i * 300 / (pts.length - 1), Y = v => 6 + (hi - v) / (hi - lo) * 50;
+    const low = pts.reduce((m, d) => d.pct < m.pct ? d : m, pts[0]), avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const r = pts.length > 12 ? 2.5 : 3.5;
+    weekCard = `<div class="ov-card"><div class="ov-head"><h3>Uptime, last ${span}</h3>${rngBtns}</div>
       <div class="ov-big"><b>${avg.toFixed(2)}%</b><span>every device together</span></div>
-      <svg class="ov-line" viewBox="0 0 300 62" preserveAspectRatio="none" role="img" aria-label="Uptime by day">
-        <polyline points="${week.map((d, i) => `${X(i).toFixed(1)},${Y(d.pct).toFixed(1)}`).join(" ")}" vector-effect="non-scaling-stroke"/>
-        ${week.map((d, i) => `<circle class="${d === low && low.pct < 100 ? "low" : ""}" cx="${X(i).toFixed(1)}" cy="${Y(d.pct).toFixed(1)}" r="3.5"><title>${esc(dname(d.day))}: ${d.pct}%</title></circle>`).join("")}</svg>
-      <div class="ov-note">${low.pct < 100 ? `Lowest: ${esc(dname(low.day))}, ${low.pct}%` : "Everything up every day"}</div></div>`;
-  } else weekCard = `<div class="ov-card"><h3>Uptime, last 7 days</h3><div class="ov-note">Not enough history yet.</div></div>`;
+      <svg class="ov-line" viewBox="0 0 300 62" preserveAspectRatio="none" role="img" aria-label="Uptime by ${hourly ? "hour" : "day"}">
+        <polyline points="${pts.map((d, i) => `${X(i).toFixed(1)},${Y(d.pct).toFixed(1)}`).join(" ")}" vector-effect="non-scaling-stroke"/>
+        ${pts.map((d, i) => `<circle class="${d === low && low.pct < 100 ? "low" : ""}" cx="${X(i).toFixed(1)}" cy="${Y(d.pct).toFixed(1)}" r="${r}"><title>${esc(when(d))}: ${d.pct}%</title></circle>`).join("")}</svg>
+      <div class="ov-note">${low.pct < 100 ? `Lowest: ${esc(when(low))}, ${low.pct}%` : `Everything up every ${hourly ? "hour" : "day"}`}</div></div>`;
+  } else weekCard = `<div class="ov-card"><div class="ov-head"><h3>Uptime, last ${span}</h3>${rngBtns}</div><div class="ov-note">Not enough history yet.</div></div>`;
   // Needs attention: one tile per kind of problem, across every device
   const agentN = hosts.filter(h => h.agent).length;
   // only the kinds with something in them, each just its number (owner's review, 9 Dec)
@@ -9038,6 +9051,10 @@ function eolFold(list) {
   const ex = list.filter(f => f.exploited).length, hi = Math.max(0, ...list.map(f => f.score || 0));
   return `<details class="eolfold"${UIP.eol_open ? " open" : ""}><summary><b>${list.length} vulnerabilit${list.length === 1 ? "y" : "ies"}</b>${ex ? `, ${ex} known exploited` : ""}${hi ? `, highest score ${hi.toFixed(1)}` : ""}: not alerted <span class="eol-sw" data-show="Show list" data-hide="Hide list"></span></summary>`;
 }
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-uprange]");
+  if (b && UIP.uptime_range !== b.dataset.uprange) setUi({uptime_range: b.dataset.uprange});   // redrawn with the new range
+});
 document.addEventListener("toggle", e => {
   if (e.target.classList && e.target.classList.contains("eolfold") && UIP.eol_open !== e.target.open) setUi({eol_open: e.target.open}, true);
 }, true);

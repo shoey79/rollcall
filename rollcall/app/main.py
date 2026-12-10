@@ -31,7 +31,7 @@ import io
 import shutil
 import tempfile
 import zipfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import socket
 import sqlite3
@@ -4167,20 +4167,38 @@ class Monitor:
 
     WEEK_CACHE = 900
 
+    UPTIME_RANGES = {"24h": 1, "7d": 7, "30d": 30}   # each range and the days of history it needs
+
     def uptime_week(self, now: float | None = None) -> list[dict]:
-        """Every device's uptime together, day by day for the last 7 days (today so far last), as the Overview's
-        line: time up over time up or down, so a device that's often off doesn't count for more. Worked out at most
-        every WEEK_CACHE seconds, from the same history as each device's 24-hour uptime."""
+        """The Overview's line for the last 7 days (see uptime_range)."""
+        return Monitor.uptime_range(self, "7d", now)
+
+    def uptime_range(self, rng: str, now: float | None = None) -> list[dict]:
+        """Every device's uptime together, as the Overview's line: hour by hour for "24h" (this hour so far last), day
+        by day for "7d" and "30d" (today so far last). Time up over time up or down, so a device that's often off
+        doesn't count for more. Worked out at most every WEEK_CACHE seconds (5 minutes for 24 hours), from the same
+        history as each device's 24-hour uptime. Each point: {"day": "YYYY-MM-DD", or "YYYY-MM-DDTHH:00" (UTC) for
+        an hour, "pct": or None with no history then}."""
         now = now or time.time()
-        hit = getattr(self, "_week_cache", None)
-        if hit and now - hit[0] < (self.WEEK_CACHE if hit[1][-1]["pct"] is not None else 60):   # nothing yet today: soon again
+        caches = getattr(self, "_uptime_cache", None)
+        if caches is None:
+            caches = self._uptime_cache = {}
+        hit = caches.get(rng)
+        keep = 300 if rng == "24h" else self.WEEK_CACHE
+        if hit and now - hit[0] < (keep if hit[1][-1]["pct"] is not None else 60):   # nothing yet this hour or day: soon again
             return hit[1]
-        tz = TZ or ZoneInfo("UTC")
-        today = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
-        days = [(today - timedelta(days=i)) for i in range(6, -1, -1)]
-        bounds = [(d.timestamp(), min(now, (d + timedelta(days=1)).timestamp()), d.strftime("%Y-%m-%d")) for d in days]
-        up = [0.0] * 7
-        down = [0.0] * 7
+        if rng == "24h":
+            top = int(now // 3600) * 3600   # this hour (whole-hour time zones; hours are shown in the browser's own)
+            bounds = [(top - i * 3600, min(now, top - i * 3600 + 3600), datetime.fromtimestamp(top - i * 3600, timezone.utc).strftime("%Y-%m-%dT%H:00"))
+                      for i in range(23, -1, -1)]
+        else:
+            n = 30 if rng == "30d" else 7
+            tz = TZ or ZoneInfo("UTC")
+            today = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            days = [(today - timedelta(days=i)) for i in range(n - 1, -1, -1)]
+            bounds = [(d.timestamp(), min(now, (d + timedelta(days=1)).timestamp()), d.strftime("%Y-%m-%d")) for d in days]
+        up = [0.0] * len(bounds)
+        down = [0.0] * len(bounds)
         for key in list(self.hosts):
             rows = self.store.rows(key, bounds[0][0] - self.max_gap)
             for i, (a, b, _d) in enumerate(bounds):
@@ -4189,8 +4207,14 @@ class Monitor:
                 down[i] += dn
         out = [{"day": d, "pct": round(100.0 * up[i] / (up[i] + down[i]), 2) if up[i] + down[i] > 0 else None}
                for i, (_a, _b, d) in enumerate(bounds)]
-        self._week_cache = (now, out)
+        caches[rng] = (now, out)
         return out
+
+    def uptime_all(self, now: float | None = None) -> dict:
+        """The Overview's uptime box: each range History keeps enough for (24 hours always), and its line."""
+        hist = int(self.opts.get("history_days") or 7)
+        ranges = [r for r, need in self.UPTIME_RANGES.items() if need <= max(1, hist)]
+        return {"ranges": ranges, **{r: self.uptime_range(r, now) for r in ranges}}
 
     def _quiet(self, tag: str | None) -> bool:
         """Notifications for a device set to never alert are dropped here, in one place.
@@ -8278,7 +8302,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
         snap["ui"] = UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic"))
         try:
-            snap["overview"] = {"reds": monitor.reds_24h(), "week": await asyncio.to_thread(monitor.uptime_week)}
+            up = await asyncio.to_thread(monitor.uptime_all)
+            snap["overview"] = {"reds": monitor.reds_24h(), "week": up.get("7d") or [], "uptime": up}
         except Exception as e:  # noqa: BLE001  (never let it stop the dashboard)
             log.debug("Overview charts: %s", e)
         if snap["can_admin"]:   # Get more from Rollcall (1.120): how many things aren't in use yet, for the header chip

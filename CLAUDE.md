@@ -32,9 +32,6 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- Overview's "Uptime, last 7 days" tile: buttons in the box for 24h (hourly points), 7d and 30d (daily), the line and
-  "Lowest" following; a range offered only if History (`history_days`) keeps that much. Remember the choice per person
-  (ui prefs). (Owner, 10 Dec.)
 - Messages delivered straight away: on Send, ask each target device's agent service to run now (the existing "run"
   request, as Check now does), so the message shows and "shown in N sessions" comes back in about a minute instead of
   up to 10. The service still accepts nothing else; devices without it carry on at their next report. (Owner, 10 Dec:
@@ -52,3 +49,5 @@ rename and version bump in the release commit, push the code, wait for CI, then 
   misuse"). Test: tests/test_db_threads.py.
 - Machine keys: unreadable folders on another server (UNC) counted, not listed (was queued). Windows agent 1.0.85.
   Test: tests/test_key_rotation.py::test_a_folder_on_another_server_is_counted_not_listed.
+- Overview uptime box: 24h / 7d / 30d buttons (ranges History keeps), per-person choice (uiprefs uptime_range).
+  Test: tests/test_new_look.py::test_uptime_over_24_hours_or_30_days.

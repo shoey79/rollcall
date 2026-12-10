@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The uptime box does more than a week.** **24h**, **7d** and **30d** buttons in the Overview's uptime box: the last 24 hours hour by hour, or 7 or 30 days day by day, with "Lowest" naming the worst hour or day. Each person's choice is remembered. 30 days appears once History keeps that long; a week's history can't be stretched to a month, however nicely it's asked.
+
 - **Check results no longer go missing now and then.** The log's occasional "Couldn't save 22 check results: bad parameter or other API misuse" was two threads using one database connection at once: a page reading history in the background (the Overview's week, a device's graphs, the Logs search) while the monitoring loop saved, and a second of results was lost each time. Background reads now have connections of their own, all saving stays with the monitoring loop, and a save that fails anyway keeps its results and tries again a second later, saying once a minute rather than every second.
 
 - **Machine keys: folders on another server are counted, not listed.** A virtual folder on `\\server\share` that the server's own account may not read (usual: IIS reaches it with its own credentials) sat under "Couldn't read" on every report, looking like a problem. It's now checked when it can be read and otherwise just counted ("1 folder on another server not checked"). Windows agent 1.0.85.

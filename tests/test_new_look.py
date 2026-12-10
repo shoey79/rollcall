@@ -23,15 +23,15 @@ HTML = (APP / "web" / "index.html").read_text()
 # -- each person's choices ---------------------------------------------------------------------------------------
 def test_choices_are_checked_and_kept_per_person(tmp_path):
     p = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")
-    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "eol_open": False, "chosen": False, "default_style": "classic"}
+    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "eol_open": False, "uptime_range": "7d", "chosen": False, "default_style": "classic"}
     assert p.get("u1", "new")["style"] == "new"                       # nobody chose: the Settings default
     p.set("u1", {"style": "new", "theme": "dark"})
     p.set("u1", {"start": "ab12cd34", "fold_tabs": True})
-    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "eol_open": False, "chosen": True, "default_style": "classic"}
+    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "eol_open": False, "uptime_range": "7d", "chosen": True, "default_style": "classic"}
     assert p.get("u2", "classic")["style"] == "classic"                # someone else is untouched
     again = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")                 # kept across restarts
     assert again.get("u1", "classic")["theme"] == "dark"
-    for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"], {"fold_tabs": "yes"}, {"eol_open": 1}):
+    for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"], {"fold_tabs": "yes"}, {"eol_open": 1}, {"uptime_range": "1y"}):
         with pytest.raises(ValueError):
             p.set("u1", bad)
     assert p.get("u1", "classic")["style"] == "new"                    # a refused change changes nothing
@@ -94,6 +94,31 @@ def test_a_week_of_uptime_for_every_device_together(tmp_path, monkeypatch):
     store.close()
 
 
+def test_uptime_over_24_hours_or_30_days(tmp_path, monkeypatch):
+    # Owner, 10 Dec: the uptime box can show 24 hours (hour by hour) or 30 days (day by day) as well as 7
+    import main
+    store = main.Store(tmp_path / "h.db")
+    now = time.time()
+    for t in range(int(now - 10 * 86400), int(now), 300):
+        store.add("srv01", t, not (now - 5 * 3600 < t < now - 4.5 * 3600), 1.0)   # down for half an hour, 5 hours ago
+    store.flush()
+    m = types.SimpleNamespace(store=store, hosts={"srv01": 1}, max_gap=900, WEEK_CACHE=900, UPTIME_RANGES=main.Monitor.UPTIME_RANGES,
+                              opts={"history_days": 7}, uptime_range=lambda r, n=None: main.Monitor.uptime_range(m, r, n))
+    monkeypatch.setattr(main, "TZ", main.ZoneInfo("UTC"))
+    day = main.Monitor.uptime_range(m, "24h", now)
+    assert len(day) == 24 and all("T" in d["day"] for d in day)
+    worst = min(day, key=lambda d: d["pct"])
+    assert 45 <= worst["pct"] <= 60 and day.index(worst) in (18, 19)             # the hour it was down
+    month = main.Monitor.uptime_range(m, "30d", now)
+    assert len(month) == 30 and month[0]["pct"] is None and month[-1]["pct"] is not None
+    # Only the ranges History keeps enough for
+    assert main.Monitor.uptime_all(m, now)["ranges"] == ["24h", "7d"]
+    m.opts["history_days"] = 30
+    got = main.Monitor.uptime_all(m, now)
+    assert got["ranges"] == ["24h", "7d", "30d"] and len(got["30d"]) == 30
+    store.close()
+
+
 # -- the add-on itself --------------------------------------------------------------------------------------------
 def test_choices_through_the_add_on(tmp_path):
     from test_update_signing_e2e import UI, Addon, call
@@ -101,7 +126,11 @@ def test_choices_through_the_add_on(tmp_path):
     try:
         st = json.loads(call(addon.ui + "/api/status", headers=UI)[1])
         assert st["ui"]["style"] == "classic" and st["ui"]["chosen"] is False      # classic until chosen
-        assert set(st["overview"]) == {"reds", "week"} and len(st["overview"]["week"]) == 7
+        assert set(st["overview"]) == {"reds", "week", "uptime"} and len(st["overview"]["week"]) == 7
+        assert st["overview"]["uptime"]["ranges"] == ["24h", "7d"] and len(st["overview"]["uptime"]["24h"]) == 24   # History: 7 days
+        code, body = call(addon.ui + "/api/ui", {"uptime_range": "24h"}, UI)
+        assert code == 200 and json.loads(body)["uptime_range"] == "24h", body
+        assert call(addon.ui + "/api/ui", {"uptime_range": "1y"}, UI)[0] == 400
         other = {"X-Remote-User-Id": "u-someone", "X-Remote-User-Name": "someone"}
         code, body = call(addon.ui + "/api/ui", {"style": "new", "theme": "light"}, UI)
         assert code == 200 and json.loads(body)["style"] == "new", body

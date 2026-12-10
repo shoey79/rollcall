@@ -36,6 +36,9 @@ def clean(changes) -> dict:
         elif k in ("fold_tabs", "eol_open"):   # "Your tabs" folded (9 Dec); an end-of-life OS's vulnerabilities shown (10 Dec)
             if not isinstance(v, bool):
                 raise ValueError(f"{k} is true or false")
+        elif k == "uptime_range":   # the Overview's uptime box (10 Dec)
+            if v not in ("24h", "7d", "30d"):
+                raise ValueError("uptime_range is 24h, 7d or 30d")
         elif k == "start":
             v = str(v or "")
             if v and v != "home" and not _TAB.match(v):
@@ -73,7 +76,9 @@ class UiPrefs:
         style = mine.get("style") if mine.get("style") in STYLES else (default_style if default_style in STYLES else "classic")
         return {"style": style, "theme": mine.get("theme") if mine.get("theme") in THEMES else "auto",
                 "start": str(mine.get("start") or ""), "fold_tabs": mine.get("fold_tabs") is True,
-                "eol_open": mine.get("eol_open") is True, "chosen": "style" in mine,
+                "eol_open": mine.get("eol_open") is True,
+                "uptime_range": mine.get("uptime_range") if mine.get("uptime_range") in ("24h", "7d", "30d") else "7d",
+                "chosen": "style" in mine,
                 "default_style": default_style}
 
     def set(self, uid: str, changes: dict) -> None:

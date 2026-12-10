@@ -69,7 +69,7 @@ Both styles show the same devices, tabs, checks and dialogs: switching changes o
 
 - **Devices now**: a ring of how many are up with nothing to do (**Up, all clear**), up with something to do (**Up, needs attention**), down, or paused or off. Click a line to list them.
 - **Red alerts, last 24 hours**, by hour, and how many have cleared.
-- **Uptime** of every device together, day by day for the last week.
+- **Uptime** of every device together: **24h** hour by hour, **7d** day by day, or **30d** day by day, from the buttons in the box (each person's choice is remembered). 30 days is offered only when **History** (`history_days`) keeps 30 days or more.
 - **Needs attention**: a tile for each kind of problem that some device has (restart needed, updates waiting, known vulnerabilities, disk space, certificates, backups, weak TLS, security, services stopped, agents not reporting), with how many devices. Kinds with none are left out. Click one to list those devices.
 - **Your tabs**, each with a bar of its health: how many are up (every device that answers, including those with something to do), what the amber is (*3 need a restart*, or *need attention* when the reasons differ), and how many are down. Point at a bar to see each device's reason. Untick **Show its health on the Overview** in a tab's Edit to leave it out.
 
