@@ -73,6 +73,11 @@ Remove each line once it's released.
   Change button float on their own between the System and Hardware boxes. Move them to where they apply: under the
   CPU and Memory tiles, as "Alerts at: memory 90% (red 95%) · CPU 90% for 3 reports in a row · Change", also marked
   on each tile's graph as a faint line at the amber level. Classic stays as it is.
+- Bug (owner, 10 Dec): new look, a device page's Vulnerabilities tab (badge 1, check amber for a program) folded
+  "Programs (1)" as "All good". foldSections() guesses from the box's markup (.hl, .failtxt, .old, ...), and the
+  vulnerable-program row matches none of them. Fix: judge by the checks, not the markup: never fold a box on a tab
+  that has an amber or red check (JUMP / the tab's badge), and fold only on tabs whose checks are all OK; keep the
+  markup guess as a second safety. Browser test: a device with an amber Vulnerabilities check shows Programs open.
 
 ## Requested features (not started)
 
