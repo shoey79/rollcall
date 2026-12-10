@@ -124,7 +124,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.agent == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30  # three steps of real Windows runs: about 20 minutes now
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
