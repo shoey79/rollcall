@@ -1191,7 +1191,7 @@ class Store:
     def flush(self) -> int:
         """Save the results waiting, in one transaction: all of them, or (if it fails) none, and the database is as it
         was; then they're kept and tried again at the next save, rather than lost (up to MAX_PENDING of them: past
-        that, the oldest go). Only on the monitoring loop's thread: elsewhere it leaves them for the loop, which saves
+        that, the oldest go), unless a row in it is bad, which no retry would fix. Only on the monitoring loop's thread: elsewhere it leaves them for the loop, which saves
         every second. Returns how many were saved."""
         if not self.pending or threading.get_ident() != self._owner:
             return 0
@@ -1199,7 +1199,10 @@ class Store:
         try:
             with self.db:   # commits, or rolls back on an error
                 self.db.executemany(self.INSERT, rows)
-        except sqlite3.Error as e:
+        except sqlite3.IntegrityError as e:   # a bad row: trying again wouldn't help, so this batch goes
+            log.warning("Couldn't save %d check results: %s", len(rows), e)
+            return 0
+        except sqlite3.Error as e:            # busy, or the misuse above: kept for the next save
             self.pending = (rows + self.pending)[-self.MAX_PENDING:]
             now = time.time()
             if now - self._fail_logged > 60:   # once a minute while it lasts, not every second
