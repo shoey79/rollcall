@@ -506,7 +506,11 @@ def normalize_report(r) -> dict:
                              "keys": [{"file": str(k.get("file") or "")[:300], "site": str(k.get("site") or "")[:120],
                                        "keys": str(k.get("keys") or "")[:30], "since": str(k.get("since") or "")[:25],
                                        "disclosed": k.get("disclosed") if isinstance(k.get("disclosed"), bool) else None}
-                                      for k in _as_list(mk.get("keys")) if isinstance(k, dict) and k.get("file")][:50]}
+                                      for k in _as_list(mk.get("keys")) if isinstance(k, dict) and k.get("file")][:50],
+                             # files the agent couldn't read (1.0.84): listed, so a folder SYSTEM may not look in shows
+                             "unreadable": [{"file": str(k.get("file") or "")[:300], "site": str(k.get("site") or "")[:120],
+                                             "error": str(k.get("error") or "")[:160]}
+                                            for k in _as_list(mk.get("unreadable")) if isinstance(k, dict) and k.get("file")][:10]}
     if "ad" in c:
         ad = c["ad"] = _as_dict(c["ad"])
         ad["replication"] = [x for x in _as_list(ad.get("replication")) if isinstance(x, dict)]
@@ -2010,9 +2014,11 @@ def machine_key_state(mk: dict, now: float, days: int = 180, ign: "Ignore | None
         n, k = old[0]
         return WARN, f"Fixed ASP.NET machine key unchanged for {n} days in " + where(k) + (f"; {len(old) - 1} more" if len(old) > 1 else "")
     files = mk.get("files") or 0
+    nr = len(mk.get("unreadable") or [])
+    unread = f"; couldn't read {nr} file(s)" if nr else ""
     if not keys:
-        return OK, f"No fixed ASP.NET machine keys ({files} configuration file(s) checked)"
-    tail = "" if mk.get("list") else "; checking against Microsoft's list of disclosed keys from the next report"
+        return OK, f"No fixed ASP.NET machine keys ({files} configuration file(s) checked{unread})"
+    tail = ("" if mk.get("list") else "; checking against Microsoft's list of disclosed keys from the next report") + unread
     return OK, f"{len(keys)} fixed machine key(s), none disclosed or older than {days} days{tail}" if days else f"{len(keys)} fixed machine key(s), none disclosed{tail}"
 
 

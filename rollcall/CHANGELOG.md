@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **One locked folder no longer hides every machine key.** On a server with a site in a folder SYSTEM isn't allowed to read, the whole ASP.NET machine keys check gave up with "Access is denied", so that server's Security tab had no machine keys section while its identical twins did. The agent now skips what it can't read, checks the rest, and lists the files it couldn't read and why. Windows agent 1.0.84.
+
 ## 1.127.0 - 2026-12-10
 
 - **Keys that never get changed, now noticed** ([#22](https://github.com/shoey79/rollcall/issues/22), thanks to [tomvining](https://github.com/tomvining) for the request). Windows agent 1.0.83:

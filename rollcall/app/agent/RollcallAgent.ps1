@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.83'
+$AgentVersion = '1.0.84'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -2026,7 +2026,11 @@ function Get-MachineKeyFiles {
         $k = $p.ToLower()
         if ($seen.ContainsKey($k)) { return }
         $seen[$k] = 1
-        if (Test-Path -LiteralPath $p -PathType Leaf) { $out.Add([pscustomobject]@{ path = $p; site = [string]$site }) }
+        # A folder SYSTEM may not look in (a share, or permissions changed by hand) is listed, not the end of the
+        # check (1.0.84: one such folder on one server stopped it, "Access is denied")
+        $there = $false; $err = ''
+        try { $there = Test-Path -LiteralPath $p -PathType Leaf } catch { $err = $_.Exception.Message }
+        if ($there -or $err) { $out.Add([pscustomobject]@{ path = $p; site = [string]$site; error = $err }) }
     }
     if ($env:windir) {
         foreach ($fw in 'Framework', 'Framework64') {
@@ -2066,9 +2070,16 @@ function Get-MachineKeys($State) {
     $now = @{}
     $files = @(Get-MachineKeyFiles)
     $keys = New-Object System.Collections.Generic.List[object]
+    $unreadable = New-Object System.Collections.Generic.List[object]
+    $checked = 0
     foreach ($f in $files) {
-        $x = $null
-        try { $x = [xml](Get-Content -LiteralPath $f.path -Raw) } catch { continue }   # unreadable or not XML: nothing to say
+        if ($f.error) { $unreadable.Add([ordered]@{ file = $f.path; site = $f.site; error = $f.error }); continue }
+        $x = $null; $raw = $null
+        try { $raw = Get-Content -LiteralPath $f.path -Raw }
+        catch { $unreadable.Add([ordered]@{ file = $f.path; site = $f.site; error = $_.Exception.Message }); continue }
+        $checked++
+        try { $x = [xml]$raw } catch { continue }   # not XML: nothing to say (IIS wouldn't read it either)
+        $raw = $null
         $n = 0
         foreach ($m in @($x.SelectNodes("//*[local-name()='machineKey']"))) {
             $fixed = { param($v) $v -and -not ([string]$v).StartsWith('AutoGenerate', [StringComparison]::OrdinalIgnoreCase) }
@@ -2083,7 +2094,9 @@ function Get-MachineKeys($State) {
             # Kept as seconds: PowerShell 7's ConvertFrom-Json turns a date string into a local-format date
             $at = [int64]0
             if ($was.ContainsKey($id) -and [string]$was[$id].fp -eq $print) { try { $at = [int64]$was[$id].at } catch { } }
-            if ($at -le 0) { $at = [DateTimeOffset]::new((Get-Item -LiteralPath $f.path).LastWriteTimeUtc).ToUnixTimeSeconds() }
+            if ($at -le 0) {
+                try { $at = [DateTimeOffset]::new((Get-Item -LiteralPath $f.path).LastWriteTimeUtc).ToUnixTimeSeconds() } catch { $at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+            }
             $now[$id] = [ordered]@{ fp = $print; at = $at }
             $since = ConvertTo-UtcString ([DateTimeOffset]::FromUnixTimeSeconds($at).UtcDateTime)
             $which = @(); if ($hasV) { $which += 'validation' }; if ($hasD) { $which += 'decryption' }
@@ -2094,7 +2107,8 @@ function Get-MachineKeys($State) {
     }
     $sha.Dispose()
     $State.mk_seen = ($now | ConvertTo-Json -Depth 3 -Compress)
-    $out = [ordered]@{ files = $files.Count; keys = @($keys | Select-Object -First 50) }
+    $out = [ordered]@{ files = $checked; keys = @($keys | Select-Object -First 50) }
+    if ($unreadable.Count) { $out.unreadable = @($unreadable | Select-Object -First 10) }
     if ($listV) { $out.list = $listV }
     return $out
 }

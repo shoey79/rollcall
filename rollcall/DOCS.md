@@ -1223,6 +1223,7 @@ On IIS servers (agent 1.0.83 or later), the agent looks for fixed ASP.NET machin
 - **The keys never leave the server.** The agent hashes each one there (SHA-256) and compares it there with Microsoft's list, which Rollcall sends once to IIS servers that have a fixed key. The report says only which file, since when, and whether it's on the list. The list is Microsoft Threat Intelligence's, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **To fix:** remove the fixed keys so ASP.NET makes its own, or put new ones in (IIS Manager → the site → **Machine Key** → **Generate Keys**) on every server that shares them, then restart IIS. If a disclosed key was in use, new keys alone aren't enough: the server may already have something left behind, so check it.
 - To accept one, use **Ignore** on its row (`machinekey:<file>`).
+- **Couldn't read:** a file the agent may not read (it runs as SYSTEM: usually a folder whose permissions leave SYSTEM out, or a site served from a share) is listed under **Couldn't read** with the reason, and the rest are still checked (agent 1.0.84). Give SYSTEM, or the server's computer account for a share, read access to have it checked.
 
 ### Domain security
 

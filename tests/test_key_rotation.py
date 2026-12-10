@@ -210,3 +210,63 @@ def test_the_agent_finds_fixed_keys_and_compares_them_itself(tmp_path):
     r = agents.normalize_report(report({"machine_keys": out["second"]}))
     c = check(agents.evaluate(r, {}, time.time(), {}), "machinekeys")
     assert c["level"] == agents.CRIT and "Shop" in c["detail"]
+
+
+DENIED = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
+foreach ($n in 'Get-MachineKeyFiles', 'Get-MachineKeys', 'ConvertTo-UtcString') {
+  $f = $ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }.GetNewClosure(), $true)
+  . ([scriptblock]::Create($f.Extent.Text))
+}
+$DataPath = '__DATA__'
+$env:windir = '__WIN__'
+function Invoke-AppCmd([string[]]$Arguments) { return (Get-Content -Raw '__VDIRS__') }
+# What SYSTEM met on one server (owner, 10 Dec): a folder it may not look in, and a file it may not read
+function Test-Path {
+  param([string]$LiteralPath, $PathType)
+  if ($LiteralPath -like '*locked*') { throw [UnauthorizedAccessException]'Access is denied' }
+  Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
+}
+function Get-Content {
+  param([string]$LiteralPath, [switch]$Raw)
+  if ($LiteralPath -like '*private*') { throw [UnauthorizedAccessException]"Access to the path '$LiteralPath' is denied." }
+  Microsoft.PowerShell.Management\Get-Content @PSBoundParameters
+}
+$State = @{}
+Get-MachineKeys $State | ConvertTo-Json -Depth 6 -Compress
+"""
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_a_folder_system_cannot_read_doesnt_stop_the_check(tmp_path):
+    data, win = tmp_path / "data", tmp_path / "win"
+    data.mkdir()
+    (win / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "Config").mkdir(parents=True)
+    shop, locked, private = tmp_path / "shop", tmp_path / "locked", tmp_path / "private"
+    for d in (shop, locked, private):
+        d.mkdir()
+        (d / "web.config").write_text(_web_config(KEY_OWN))
+    vdirs = tmp_path / "vdirs.xml"
+    vdirs.write_text('<?xml version="1.0"?>\n<appcmd>\n'
+                     f'<VDIR VDIR.NAME="Shop/" physicalPath="{shop}" />\n'
+                     f'<VDIR VDIR.NAME="Files/" physicalPath="{locked}" />\n'
+                     f'<VDIR VDIR.NAME="Intranet/" physicalPath="{private}" />\n</appcmd>\n')
+    f = tmp_path / "t.ps1"
+    f.write_text(DENIED.replace("__AGENT__", str(AGENT)).replace("__DATA__", str(data)).replace("__WIN__", str(win))
+                 .replace("__VDIRS__", str(vdirs)))
+    p = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)],
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr[-3000:]
+    raw = p.stdout.strip().splitlines()[-1]
+    out = json.loads(raw)
+    assert KEY_OWN not in raw
+    # The readable site is still checked...
+    assert [Path(k["file"]).parent.name for k in out["keys"]] == ["shop"] and out["files"] == 1
+    # ...and the two it couldn't read are named, with why
+    un = {u["site"]: u for u in out["unreadable"]}
+    assert set(un) == {"Files", "Intranet"} and all("denied" in u["error"] for u in un.values())
+    r = agents.normalize_report(report({"machine_keys": out}))
+    assert len(r["checks"]["machine_keys"]["unreadable"]) == 2
+    c = check(agents.evaluate(r, {}, time.time(), {}), "machinekeys")
+    assert c["level"] == agents.OK and "couldn't read 2 file(s)" in c["detail"]

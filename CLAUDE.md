@@ -44,4 +44,6 @@ releasing; remove each line once it's released. Built changes waiting for releas
 (force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
 rename and version bump in the release commit, push the code, wait for CI, then the bump.
 
-(none)
+- Machine keys: a file or folder SYSTEM can't read is skipped and listed ("Couldn't read"), not the end of the check
+  (owner's Exchange server, "Access is denied"). Windows agent 1.0.84.
+  Test: tests/test_key_rotation.py::test_a_folder_system_cannot_read_doesnt_stop_the_check.

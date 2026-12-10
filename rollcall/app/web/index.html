@@ -4369,6 +4369,9 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         <td>${bad ? ignBtn("machinekey", k.file, "the machine key in " + k.file) : ""}</td></tr>`;
     }));
     else inner += `<p class="empty-note">No fixed keys: ASP.NET makes its own at run time.</p>`;
+    if ((mk.unreadable || []).length) inner += `<h4 class="subh">Couldn't read</h4>` + tbl(["Site", "File", "Why"], mk.unreadable.map(u =>
+      `<tr><td>${esc(u.site || "All sites (.NET)")}</td><td class="msg"><code>${esc(u.file)}</code></td><td><small>${esc(u.error)}</small></td></tr>`))
+      + `<p class="hint">The agent runs as SYSTEM, so these are usually a folder whose permissions leave SYSTEM out, or a site served from a share the server's own account can't read. IIS reads them as its app pool's identity, so the site may still work; give SYSTEM (or the server's computer account, for a share) read access to check them.</p>`;
     inner += `<p class="hint">Checked ${mk.files || 0} file(s): machine.config, the root web.config of each .NET version, and each site's and application's web.config.
       Red for a key on Microsoft's list of publicly disclosed keys (whoever has it can run code on the server); amber for a fixed key unchanged for over ${days || "—"} days${days ? "" : " (age check off)"}.
       The age starts from the file's last change and carries on while the key stays the same. The keys never leave the server: the agent compares them there.
