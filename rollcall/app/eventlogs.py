@@ -198,7 +198,9 @@ def applocker_row(d: dict) -> tuple[str, str, str, str]:
 class LogStore:
     """Events from the chosen logs, per host key, and the list of logs each computer has."""
 
-    def __init__(self, db: sqlite3.Connection, per_host: int = 50000):
+    def __init__(self, db: sqlite3.Connection, per_host: int = 50000, conn=None):
+        # Reads go through conn(): in a worker thread, a connection of that thread's own (main.py, Store.conn)
+        self.conn = conn or (lambda: db)
         self.db, self.per_host = db, per_host
         db.execute("CREATE TABLE IF NOT EXISTS elog_events (id INTEGER PRIMARY KEY, host TEXT NOT NULL, ts REAL NOT NULL,"
                    " log TEXT NOT NULL, eid INTEGER NOT NULL, data TEXT NOT NULL)")
@@ -226,17 +228,17 @@ class LogStore:
         return len(rows)
 
     def has_list(self, host: str) -> bool:
-        return self.db.execute("SELECT 1 FROM elog_list WHERE host = ? LIMIT 1", (host,)).fetchone() is not None
+        return self.conn().execute("SELECT 1 FROM elog_list WHERE host = ? LIMIT 1", (host,)).fetchone() is not None
 
     def host_list(self, host: str) -> list[dict]:
         return [{"name": n, "records": r, "kb": kb, "last": w} for n, r, kb, w in
-                self.db.execute("SELECT name, records, kb, last FROM elog_list WHERE host = ? ORDER BY last DESC", (host,))]
+                self.conn().execute("SELECT name, records, kb, last FROM elog_list WHERE host = ? ORDER BY last DESC", (host,))]
 
     def catalog(self, hosts: set | None = None) -> list[dict]:
         """Every log any computer has, with how many have it and how full they are: suggested ones first, then the
         ones on the most computers."""
         agg: dict = {}
-        for host, n, r, w in self.db.execute("SELECT host, name, records, last FROM elog_list"):
+        for host, n, r, w in self.conn().execute("SELECT host, name, records, last FROM elog_list"):
             if hosts is not None and host not in hosts:
                 continue
             a = agg.setdefault(n, {"name": n, "devices": 0, "records": 0, "last": ""})
@@ -269,7 +271,8 @@ class LogStore:
         return out
 
     def flush(self) -> None:
-        if not self.pending:
+        # Only on the monitoring loop's thread (it saves every second); a worker thread reading reads what's saved
+        if not self.pending or self.conn() is not self.db:
             return
         rows = list(self.pending)
         self.pending.clear()
@@ -285,14 +288,14 @@ class LogStore:
 
     def counts(self, host: str) -> dict:
         self.flush()
-        return dict(self.db.execute("SELECT log, COUNT(*) FROM elog_events WHERE host = ? GROUP BY log", (host,)).fetchall())
+        return dict(self.conn().execute("SELECT log, COUNT(*) FROM elog_events WHERE host = ? GROUP BY log", (host,)).fetchall())
 
     def query(self, host: str, log: str, q: str = "", since: float = 0, limit: int = 300, now: float | None = None,
               skip=None) -> dict:
         """The newest events from one log, filtered by q, with counts per day, the commonest events and, for
         AppLocker, what it blocked grouped by program and user."""
         self.flush()
-        rows = self.db.execute("SELECT ts, data FROM elog_events WHERE host = ? AND log = ? AND ts >= ? ORDER BY ts DESC, id DESC",
+        rows = self.conn().execute("SELECT ts, data FROM elog_events WHERE host = ? AND log = ? AND ts >= ? ORDER BY ts DESC, id DESC",
                                (host, log, since)).fetchall()
         ql = q.strip().lower()
         out, per_day, top, n, hidden = [], Counter(), Counter(), 0, 0

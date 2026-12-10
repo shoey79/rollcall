@@ -510,7 +510,9 @@ def normalize_report(r) -> dict:
                              # files the agent couldn't read (1.0.84): listed, so a folder SYSTEM may not look in shows
                              "unreadable": [{"file": str(k.get("file") or "")[:300], "site": str(k.get("site") or "")[:120],
                                              "error": str(k.get("error") or "")[:160]}
-                                            for k in _as_list(mk.get("unreadable")) if isinstance(k, dict) and k.get("file")][:10]}
+                                            for k in _as_list(mk.get("unreadable")) if isinstance(k, dict) and k.get("file")][:10],
+                             # folders on other servers it couldn't read (1.0.85): only counted
+                             "remote_unchecked": min(999, int(mk.get("remote_unchecked") or 0)) if isinstance(mk.get("remote_unchecked"), (int, float)) else 0}
     if "ad" in c:
         ad = c["ad"] = _as_dict(c["ad"])
         ad["replication"] = [x for x in _as_list(ad.get("replication")) if isinstance(x, dict)]

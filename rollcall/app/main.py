@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 import socket
 import sqlite3
 import ssl
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1145,8 +1146,16 @@ class Store:
 
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.pending: list[tuple] = []
+        # One connection can't be used by two threads at once: a worker thread reading history for a page (the
+        # Overview's week, a device's graphs) while the monitoring loop saved results failed with "bad parameter or
+        # other API misuse", and those results were lost (owner, 10 Dec). So the main connection is the monitoring
+        # loop's alone, every write happens there, and a worker thread reads through its own (conn()).
+        self._owner = threading.get_ident()
+        self._local = threading.local()
+        self._fail_logged = 0.0
         try:
             mode = self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0]
             self.db.execute("PRAGMA synchronous=NORMAL")
@@ -1166,18 +1175,40 @@ class Store:
         if len(self.pending) >= self.MAX_PENDING:
             self.flush()
 
+    def conn(self) -> sqlite3.Connection:
+        """The connection for the calling thread: the main one on the monitoring loop's thread; in a worker thread, one
+        of its own that can only read (kept for that thread). Results still waiting to be saved aren't seen there:
+        they're saved within a second."""
+        if threading.get_ident() == self._owner:
+            return self.db
+        c = getattr(self._local, "db", None)
+        if c is None:
+            c = sqlite3.connect(self.path, timeout=10)
+            c.execute("PRAGMA query_only = ON")
+            self._local.db = c
+        return c
+
     def flush(self) -> int:
         """Save the results waiting, in one transaction: all of them, or (if it fails) none, and the database is as it
-        was. Returns how many were saved."""
-        if not self.pending:
+        was; then they're kept and tried again at the next save, rather than lost (up to MAX_PENDING of them: past
+        that, the oldest go). Only on the monitoring loop's thread: elsewhere it leaves them for the loop, which saves
+        every second. Returns how many were saved."""
+        if not self.pending or threading.get_ident() != self._owner:
             return 0
         rows, self.pending = self.pending, []
         try:
             with self.db:   # commits, or rolls back on an error
                 self.db.executemany(self.INSERT, rows)
         except sqlite3.Error as e:
-            log.warning("Couldn't save %d check results: %s", len(rows), e)
+            self.pending = (rows + self.pending)[-self.MAX_PENDING:]
+            now = time.time()
+            if now - self._fail_logged > 60:   # once a minute while it lasts, not every second
+                self._fail_logged = now
+                log.warning("Couldn't save %d check results yet, will try again: %s", len(rows), e)
             return 0
+        if self._fail_logged:
+            log.info("Saved the %d check results that were waiting", len(rows))
+            self._fail_logged = 0.0
         return len(rows)
 
     def close(self) -> None:
@@ -1221,11 +1252,12 @@ class Store:
     def rows(self, key: str, since: float) -> list[tuple[float, int]]:
         """Checks since `since`, plus the one just before it (state carried in)."""
         self.flush()
-        prev = self.db.execute(
+        db = self.conn()
+        prev = db.execute(
             "SELECT ts, ok FROM checks WHERE host = ? AND ts < ? ORDER BY ts DESC LIMIT 1",
             (key, since),
         ).fetchall()
-        rest = self.db.execute(
+        rest = db.execute(
             "SELECT ts, ok FROM checks WHERE host = ? AND ts >= ? ORDER BY ts",
             (key, since),
         ).fetchall()
@@ -1574,6 +1606,16 @@ async def http_check(url: str, timeout: float, fallback: bool = False,
 # --------------------------------------------------------------------------
 # Home Assistant
 # --------------------------------------------------------------------------
+
+def _vacuum_own_connection() -> tuple[int, int, float]:
+    """Manage > Database > Compact, run in a worker thread, so with a connection of its own (see Store.conn). While it
+    runs the monitoring loop's saves wait, and keep their results for the next try if it takes too long."""
+    db = sqlite3.connect(DB_PATH, timeout=30)
+    try:
+        return dblib.vacuum(db, DB_PATH)
+    finally:
+        db.close()
+
 class HomeAssistant:
     def __init__(self, session: ClientSession):
         self.session = session
@@ -2116,10 +2158,10 @@ class Monitor:
         self.opts = opts
         self.store = store
         self.logs = sysloglib.LogStore(store.db)
-        self.fw = sophoslog.EventStore(store.db)  # Sophos firewall mail and attack events, from its syslog
-        self.elogs = eventlogs.LogStore(store.db)  # other Windows event logs chosen in Settings, and each computer's list
+        self.fw = sophoslog.EventStore(store.db, conn=store.conn)  # Sophos firewall mail and attack events, from its syslog
+        self.elogs = eventlogs.LogStore(store.db, conn=store.conn)  # other Windows event logs chosen in Settings, and each computer's list
         self.agentlog = logsearch.AgentLog(store.db)  # agents' events and security events, for the Logs search
-        self.metrics = metricslib.Metrics(store.db)
+        self.metrics = metricslib.Metrics(store.db, conn=store.conn)
         self.dbh = dblib.Health(DB_HEALTH_PATH)  # Manage > Database (dbhealth.py)
         self.claude = hintlib.ClaudeHints(CLAUDE_HINTS_PATH)  # hints for errors (hints.py)
         self.db_started = time.time()
@@ -6380,7 +6422,7 @@ class Monitor:
         """SQLite's quick_check on Rollcall's database; damage is red with an alert."""
         self.dbh.busy = "check"
         try:
-            ok, found, took = await asyncio.to_thread(dblib.quick_check, self.store.db)
+            ok, found, took = await asyncio.to_thread(lambda: dblib.quick_check(self.store.conn()))
         finally:
             self.dbh.busy = ""
         was = self.dbh.state.get("ok")
@@ -6400,7 +6442,7 @@ class Monitor:
 
     def db_details(self) -> dict:
         """Everything Manage > Database shows (run in a worker thread: counting rows takes a moment)."""
-        rows, pages = dblib.tables(self.store.db, self.opts, self.logs.per_host)
+        rows, pages = dblib.tables(self.store.conn(), self.opts, self.logs.per_host)
         return {"path": str(DB_PATH), "tables": rows, **pages, "folder": dblib.folder(DB_PATH.parent, DB_PATH.name),
                 "summary": self.dbh.summary(DB_PATH), "state": self.dbh.state,
                 "disk_warn": dblib.DISK_WARN, "disk_crit": dblib.DISK_CRIT}
@@ -8191,7 +8233,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("%s compacted the database", user["display"] or "an admin")
         monitor.dbh.busy = "compact"
         try:
-            before, after, took = await asyncio.to_thread(dblib.vacuum, monitor.store.db, DB_PATH)
+            monitor.store.flush()
+            before, after, took = await asyncio.to_thread(_vacuum_own_connection)
         except sqlite3.Error as e:
             log.warning("Couldn't compact the database: %s", e)
             return web.json_response({"error": f"Couldn't compact the database: {e}"}, status=500)
@@ -9897,7 +9940,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             pick = logsearch.clean_pick(json.loads(qs.get("pick") or "null"))
         except ValueError:
             return web.json_response({"error": "bad tick boxes"}, status=400)
-        res = await asyncio.to_thread(logsearch.search, monitor.store.db, names, q, since, until, split("sources") or None,
+        res = await asyncio.to_thread(lambda *a: logsearch.search(monitor.store.conn(), *a), names, q, since, until, split("sources") or None,
                                       split("levels") or None, admin, 10000 if csvout else 500, now, monitor.log_rules(),
                                       qs.get("hidden") == "1", pick)
         if csvout:
@@ -10045,7 +10088,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         srcs.discard("security")  # never sent
         if not srcs:
             return web.json_response({"error": "Nothing to sum up (security events are never sent)."}, status=400)
-        res = await asyncio.to_thread(logsearch.search, monitor.store.db, names, str(body.get("q") or "")[:500], since, until,
+        res = await asyncio.to_thread(lambda *a: logsearch.search(monitor.store.conn(), *a), names, str(body.get("q") or "")[:500], since, until,
                                       srcs, {x for x in body.get("levels") or [] if x in logsearch.LEVELS} or None, False,
                                       20000, now, monitor.log_rules(), False, logsearch.clean_pick(body.get("pick")))
         groups = logsearch.digest(res["rows"], names)

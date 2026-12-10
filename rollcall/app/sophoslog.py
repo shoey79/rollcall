@@ -83,7 +83,9 @@ def event(msg: str) -> tuple[str, dict] | None:
 class EventStore:
     """Mail and attack events per host key, in the same SQLite file as check history."""
 
-    def __init__(self, db: sqlite3.Connection, per_host: int = 100000):
+    def __init__(self, db: sqlite3.Connection, per_host: int = 100000, conn=None):
+        # Reads go through conn(): in a worker thread, a connection of that thread's own (main.py, Store.conn)
+        self.conn = conn or (lambda: db)
         self.db, self.per_host = db, per_host
         db.execute("CREATE TABLE IF NOT EXISTS fw_events (id INTEGER PRIMARY KEY, host TEXT NOT NULL, ts REAL NOT NULL,"
                    " kind TEXT NOT NULL, data TEXT NOT NULL)")
@@ -102,7 +104,8 @@ class EventStore:
         return True
 
     def flush(self) -> None:
-        if not self.pending:
+        # Only on the monitoring loop's thread (it saves every second); a worker thread reading reads what's saved
+        if not self.pending or self.conn() is not self.db:
             return
         rows = list(self.pending)
         self.pending.clear()
@@ -119,14 +122,14 @@ class EventStore:
     def has(self, host: str) -> dict:
         """{"mail": n, "attack": n}: how many of each are kept for this host."""
         self.flush()
-        return dict(self.db.execute("SELECT kind, COUNT(*) FROM fw_events WHERE host = ? GROUP BY kind", (host,)).fetchall())
+        return dict(self.conn().execute("SELECT kind, COUNT(*) FROM fw_events WHERE host = ? GROUP BY kind", (host,)).fetchall())
 
     def query(self, host: str, kind: str, since: float = 0, q: str = "", limit: int = 500, now: float | None = None,
               skip=None) -> dict:
         """The newest events of one kind (filtered by q, any column), with counts per day and the top sources."""
         self.flush()
         now = now or time.time()
-        rows = self.db.execute("SELECT ts, data FROM fw_events WHERE host = ? AND kind = ? AND ts >= ? ORDER BY id DESC",
+        rows = self.conn().execute("SELECT ts, data FROM fw_events WHERE host = ? AND kind = ? AND ts >= ? ORDER BY id DESC",
                                (host, kind, since)).fetchall()
         ql = q.strip().lower()
         out, per_day, top, top2, n, hidden = [], Counter(), Counter(), Counter(), 0, 0

@@ -270,3 +270,34 @@ def test_a_folder_system_cannot_read_doesnt_stop_the_check(tmp_path):
     assert len(r["checks"]["machine_keys"]["unreadable"]) == 2
     c = check(agents.evaluate(r, {}, time.time(), {}), "machinekeys")
     assert c["level"] == agents.OK and "couldn't read 2 file(s)" in c["detail"]
+
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_a_folder_on_another_server_is_counted_not_listed(tmp_path):
+    # Owner, 10 Dec: a virtual folder on another server, which this server's account may not read, sat under
+    # "Couldn't read" on every report. Now it's counted; a local folder SYSTEM may not read is still listed.
+    data, win = tmp_path / "data", tmp_path / "win"
+    data.mkdir()
+    (win / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "Config").mkdir(parents=True)
+    shop, private = tmp_path / "shop", tmp_path / "private"
+    for d in (shop, private):
+        d.mkdir()
+        (d / "web.config").write_text(_web_config(KEY_OWN))
+    vdirs = tmp_path / "vdirs.xml"
+    vdirs.write_text('<?xml version="1.0"?>\n<appcmd>\n'
+                     f'<VDIR VDIR.NAME="Shop/" physicalPath="{shop}" />\n'
+                     f'<VDIR VDIR.NAME="Intranet/" physicalPath="{private}" />\n'
+                     '<VDIR VDIR.NAME="Shop/files" physicalPath="\\\\SRV02\\locked-files" />\n</appcmd>\n')
+    f = tmp_path / "t.ps1"
+    f.write_text(DENIED.replace("__AGENT__", str(AGENT)).replace("__DATA__", str(data)).replace("__WIN__", str(win))
+                 .replace("__VDIRS__", str(vdirs)))
+    p = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)],
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr[-3000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out["remote_unchecked"] == 1
+    assert [u["site"] for u in out["unreadable"]] == ["Intranet"]          # the local one is still a problem to show
+    assert [Path(k["file"]).parent.name for k in out["keys"]] == ["shop"]
+    r = agents.normalize_report(report({"machine_keys": out}))
+    assert r["checks"]["machine_keys"]["remote_unchecked"] == 1

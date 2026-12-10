@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.84'
+$AgentVersion = '1.0.85'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -2046,7 +2046,8 @@ function Get-MachineKeyFiles {
         foreach ($d in @(([xml]$vd).appcmd.VDIR)) {
             if (-not $d -or -not $d.physicalPath) { continue }
             $phys = [Environment]::ExpandEnvironmentVariables([string]$d.physicalPath)
-            & $add (Join-Path $phys 'web.config') ((([string]$d.'VDIR.NAME') -split '/')[0])
+            # [IO.Path]::Combine, not Join-Path: Join-Path asks PowerShell's drive for the path, and fails on some
+            & $add ([IO.Path]::Combine($phys, 'web.config')) ((([string]$d.'VDIR.NAME') -split '/')[0])
         }
     }
     return $out
@@ -2071,12 +2072,16 @@ function Get-MachineKeys($State) {
     $files = @(Get-MachineKeyFiles)
     $keys = New-Object System.Collections.Generic.List[object]
     $unreadable = New-Object System.Collections.Generic.List[object]
-    $checked = 0
+    $checked = 0; $remote = 0
     foreach ($f in $files) {
-        if ($f.error) { $unreadable.Add([ordered]@{ file = $f.path; site = $f.site; error = $f.error }); continue }
+        # A folder on another server (\\server\share) is checked when this server may read it; when it may not, it's
+        # only counted: IIS reaches it with its own credentials, and this server's account usually has none there
+        # (1.0.85, owner: a virtual folder on another server listed as a problem on every report)
+        $unc = $f.path.StartsWith('\\')
+        if ($f.error) { if ($unc) { $remote++ } else { $unreadable.Add([ordered]@{ file = $f.path; site = $f.site; error = $f.error }) }; continue }
         $x = $null; $raw = $null
         try { $raw = Get-Content -LiteralPath $f.path -Raw }
-        catch { $unreadable.Add([ordered]@{ file = $f.path; site = $f.site; error = $_.Exception.Message }); continue }
+        catch { if ($unc) { $remote++ } else { $unreadable.Add([ordered]@{ file = $f.path; site = $f.site; error = $_.Exception.Message }) }; continue }
         $checked++
         try { $x = [xml]$raw } catch { continue }   # not XML: nothing to say (IIS wouldn't read it either)
         $raw = $null
@@ -2109,6 +2114,7 @@ function Get-MachineKeys($State) {
     $State.mk_seen = ($now | ConvertTo-Json -Depth 3 -Compress)
     $out = [ordered]@{ files = $checked; keys = @($keys | Select-Object -First 50) }
     if ($unreadable.Count) { $out.unreadable = @($unreadable | Select-Object -First 10) }
+    if ($remote) { $out.remote_unchecked = $remote }
     if ($listV) { $out.list = $listV }
     return $out
 }

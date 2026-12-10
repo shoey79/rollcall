@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Check results no longer go missing now and then.** The log's occasional "Couldn't save 22 check results: bad parameter or other API misuse" was two threads using one database connection at once: a page reading history in the background (the Overview's week, a device's graphs, the Logs search) while the monitoring loop saved, and a second of results was lost each time. Background reads now have connections of their own, all saving stays with the monitoring loop, and a save that fails anyway keeps its results and tries again a second later, saying once a minute rather than every second.
+
+- **Machine keys: folders on another server are counted, not listed.** A virtual folder on `\\server\share` that the server's own account may not read (usual: IIS reaches it with its own credentials) sat under "Couldn't read" on every report, looking like a problem. It's now checked when it can be read and otherwise just counted ("1 folder on another server not checked"). Windows agent 1.0.85.
+
 ## 1.128.0 - 2026-12-10
 
 - **One locked folder no longer hides every machine key.** On a server with a site in a folder SYSTEM isn't allowed to read, the whole ASP.NET machine keys check gave up with "Access is denied", so that server's Security tab had no machine keys section while its identical twins did. The agent now skips what it can't read, checks the rest, and lists the files it couldn't read and why. Windows agent 1.0.84.

@@ -24,7 +24,9 @@ POINTS = 240             # about this many points per graph, whatever the range
 
 
 class Metrics:
-    def __init__(self, db: sqlite3.Connection):
+    def __init__(self, db: sqlite3.Connection, conn=None):
+        # Reads go through conn(): in a worker thread, a connection of that thread's own (main.py, Store.conn)
+        self.conn = conn or (lambda: db)
         self.db = db
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS metrics ("
@@ -50,7 +52,7 @@ class Metrics:
 
     def recent(self, host: str, series: str, since: float, until: float, limit: int = 12) -> list[float]:
         """The raw readings of a series between two times, newest first (e.g. CPU in the last few reports)."""
-        return [r[0] for r in self.db.execute(
+        return [r[0] for r in self.conn().execute(
             "SELECT avg FROM metrics WHERE host = ? AND series = ? AND res = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT ?",
             (host, series, RAW, since, until, limit))]
 
@@ -96,14 +98,14 @@ class Metrics:
         self.db.commit()
 
     def _roll(self, src: int, dst: int, before: float) -> None:
-        rows = self.db.execute(
+        rows = self.conn().execute(
             "SELECT host, series, CAST(ts / ? AS INTEGER) * ?, SUM(avg * n), SUM(n), MIN(lo), MAX(hi)"
             " FROM metrics WHERE res = ? AND ts < ? GROUP BY host, series, CAST(ts / ? AS INTEGER)",
             (dst, dst, src, before, dst)).fetchall()
         if not rows:
             return
         for host, series, bucket, total, n, lo, hi in rows:
-            old = self.db.execute("SELECT avg, n, lo, hi FROM metrics WHERE host = ? AND series = ? AND res = ? AND ts = ?",
+            old = self.conn().execute("SELECT avg, n, lo, hi FROM metrics WHERE host = ? AND series = ? AND res = ? AND ts = ?",
                                   (host, series, dst, bucket)).fetchone()
             if old:  # a bucket partly rolled up before (e.g. the add-on was off for a while)
                 total, n, lo, hi = total + old[0] * old[1], n + old[1], min(lo, old[2]), max(hi, old[3])
@@ -124,12 +126,12 @@ class Metrics:
 
     # -- reading ------------------------------------------------------------------------
     def series(self, host: str) -> list[str]:
-        return [r[0] for r in self.db.execute("SELECT DISTINCT series FROM metrics WHERE host = ?", (host,))]
+        return [r[0] for r in self.conn().execute("SELECT DISTINCT series FROM metrics WHERE host = ?", (host,))]
 
     def query(self, host: str, series: str, start: float, end: float, step: float) -> list[list]:
         """[[bucket start, average, lowest, highest], ...] in buckets of `step` seconds. Each stored row
         counts by how many reports it stands for, so an hourly figure weighs as much as its reports."""
-        rows = self.db.execute(
+        rows = self.conn().execute(
             "SELECT ts, avg, lo, hi, n, res FROM metrics WHERE host = ? AND series = ? AND ts >= ? AND ts < ? ORDER BY ts",
             (host, series, start - DAY, end)).fetchall()
         buckets: dict[int, list] = {}
@@ -154,7 +156,7 @@ class Metrics:
         out = {"range": rng, "start": start, "end": end, "step": step, "series": {}}
         for s in names[:8]:
             out["series"][s] = self.query(host, s, start, end, step)
-        first = self.db.execute("SELECT MIN(ts) FROM metrics WHERE host = ?", (host,)).fetchone()
+        first = self.conn().execute("SELECT MIN(ts) FROM metrics WHERE host = ?", (host,)).fetchone()
         out["since"] = first[0] if first and first[0] else None
         return out
 
