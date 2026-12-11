@@ -28,7 +28,7 @@ from pathlib import Path
 
 MSRC_LIST = "https://api.msrc.microsoft.com/cvrf/v3.0/updates"
 MSRC_MONTHS = 12
-MSRC_FORMAT = 2  # 2: kept apart for Windows Server and desktop Windows (1.85.1); older saved data is downloaded again
+MSRC_FORMAT = 3  # 2: kept apart for Windows Server and desktop Windows (1.85.1); 3: Exchange Server too (1.130); older saved data is downloaded again
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 OSV_ZIP = "https://storage.googleapis.com/osv-vulnerabilities/{eco}/all.zip"
 OSV_BATCH = "https://api.osv.dev/v1/querybatch"
@@ -226,6 +226,13 @@ def _build(v: str) -> tuple[int, ...] | None:
 
 # -- Microsoft -----------------------------------------------------------------------------------
 _WINDOWS_OS = re.compile(r"^Windows (?:\d|Server|RT)(?!.*Hotpatch)", re.I)
+_EXCHANGE = re.compile(r"^Microsoft Exchange Server\b", re.I)
+
+
+def exchange_key(build_prefix: str) -> str:
+    """Exchange's CU (or SE release) is the first three parts of its build (15.2.2562); security updates raise the
+    fourth. Kept in the same index as Windows, under their own keys."""
+    return f"exchange/{build_prefix}"
 
 
 def _val(d) -> str:
@@ -277,10 +284,18 @@ def msrc_compact(doc: dict) -> dict:
             fb = _build(r.get("FixedBuild"))
             if not fb:
                 continue
+            kb = str(_val(r.get("Description")))[:20]
+            ex = [str(p) for p in r.get("ProductID") or [] if _EXCHANGE.match(names.get(str(p), ""))]
+            if ex and fb[0] == 15:  # Exchange Server 2016, 2019 and SE: builds 15.x.y.z
+                score = max((scores.get(p, 0) for p in ex), default=0) or max(scores.values(), default=0)
+                key = exchange_key(f"{fb[0]}.{fb[1]}.{fb[2]}")
+                have = out.setdefault(key, {}).get(cve)
+                if have is None or fb[3] > have[0]:
+                    out[key][cve] = [fb[3], score, exploited, f"KB{kb}" if kb.isdigit() else kb]
+                continue
             pids = [str(p) for p in r.get("ProductID") or [] if _WINDOWS_OS.match(names.get(str(p), ""))]
             if not pids:  # not Windows itself (Office, SQL Server, the Windows SDK…), or a hotpatch-only edition
                 continue
-            kb = str(_val(r.get("Description")))[:20]
             for fam in sorted({msrc_family(names.get(p, "")) for p in pids}):
                 fp = [p for p in pids if msrc_family(names.get(p, "")) == fam]
                 score = max((scores.get(p, 0) for p in fp), default=0) or max(scores.values(), default=0)
@@ -318,6 +333,64 @@ def windows_findings(build: str, idx: dict, kev: set, min_score: float, server: 
             out.append({"cve": cve, "score": score or None, "exploited": exploited, "what": "Windows", "installed": build,
                         "fixed": f"{b[0]}.{b[1]}.{b[2]}.{rev}", "ref": kb, "src": "Microsoft"})
     return out
+
+
+def exchange_findings(build: str, idx: dict, kev: set, min_score: float, product: str = "Exchange") -> list[dict]:
+    """CVEs fixed by a later security update for this Exchange CU (same first three parts of the build)."""
+    b = _build(build)
+    if not b or not idx:
+        return []
+    out = []
+    for cve, (rev, score, expl, kb) in (idx.get(exchange_key(f"{b[0]}.{b[1]}.{b[2]}")) or {}).items():
+        if b[3] >= rev:
+            continue
+        exploited = expl or cve in kev
+        if exploited or score >= min_score:
+            out.append({"cve": cve, "score": score or None, "exploited": exploited, "what": product, "installed": build,
+                        "fixed": f"{b[0]}.{b[1]}.{b[2]}.{rev}", "ref": kb, "src": "Microsoft"})
+    return out
+
+
+def exchange_latest(build: str, idx: dict) -> dict | None:
+    """The newest security update Microsoft lists for this Exchange CU, and a newer CU of the same version if one
+    has security updates: {"build", "ref", "behind", "newer_cu"}."""
+    b = _build(build)
+    if not b or not idx:
+        return None
+    own = idx.get(exchange_key(f"{b[0]}.{b[1]}.{b[2]}")) or {}
+    top = max(own.values(), key=lambda e: e[0], default=None)
+    cus = sorted({tuple(int(x) for x in k.split("/", 1)[1].split(".")) for k in idx if k.startswith(f"exchange/{b[0]}.{b[1]}.")})
+    newer = [c for c in cus if c[2] > b[2]]
+    if not top and not newer:
+        return None
+    return {"build": f"{b[0]}.{b[1]}.{b[2]}.{top[0]}" if top else None, "ref": top[3] if top else None,
+            "behind": bool(top and b[3] < top[0]), "newer_cu": ".".join(map(str, newer[-1])) if newer else None}
+
+
+def exchange_build(apps: list) -> tuple[str, str] | None:
+    """(build, product name) of Exchange Server from a device's installed programs, or None. The program file's
+    version (ExSetup.exe) goes up with security updates; the one Windows lists may stay at the CU's."""
+    for a in apps or []:
+        name = str(a.get("name") or "")
+        if not re.match(r"^Microsoft Exchange Server (20\d\d|Subscription Edition)\b", name, re.I) or re.search(r"Language Pack|Update for|Management Tools", name, re.I):
+            continue
+        cands = [str(v) for v in (a.get("file_ver"), a.get("version")) if _build(str(v or ""))]
+        if not cands:
+            continue
+        best = max(cands, key=_build)
+        return ".".join(str(int(x)) for x in best.split(".")), ("Exchange SE" if "Subscription" in name else "Exchange " + re.search(r"20\d\d", name).group(0))
+    return None
+
+
+def exchange_end(build: str, product: str) -> str | None:
+    """Why this Exchange gets no more security updates, or None. Microsoft's last for 2016 and 2019 was October 2026
+    (and only with paid extended support from October 2025)."""
+    b = _build(build)
+    if not b or b[0] != 15:
+        return None
+    if b[1] < 2 or (b[1] == 2 and b[2] < 2562) or product in ("Exchange 2016", "Exchange 2019"):
+        return f"{product} gets no more security updates (Microsoft's last were October 2026): move to Exchange SE"
+    return None
 
 
 # -- Linux (OSV) ---------------------------------------------------------------------------------
@@ -507,7 +580,8 @@ class Feeds:
     def load(self) -> None:
         self.meta = self._read("meta.json", {}) or {}
         months = ([self._read(f"msrc/{m}.json", {}) or {} for m in self.meta.get("msrc_ids") or []]
-                  if self.meta.get("msrc_format") == MSRC_FORMAT else [])  # saved before 1.85.1: not used
+                  if self.meta.get("msrc_format") in (2, MSRC_FORMAT) else [])  # saved before 1.85.1: not used. Format 2 (no
+        # Exchange) still serves Windows until it's downloaded again, so an air-gapped install keeps its imported data
         self.msrc = msrc_merge(list(reversed(months)))
         self.kev = set(self._read("kev.json", []) or [])
         self.osv = {}

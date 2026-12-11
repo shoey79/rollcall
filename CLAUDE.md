@@ -122,5 +122,9 @@ agents (staged rollout as usual). So:
 - Browser update action asks the updater via COM (Update3WebMachine: check, install), as About does; falls back to
   waking the updater (Windows agent 1.0.88). Test: test_actions.py::test_the_browser_updater_answers_when_asked_directly
   (Windows CI). 1.130.0-test.8.
+- Exchange updates: vulns.py indexes MSRC Exchange fixes under "exchange/15.x.y" (MSRC_FORMAT 3; format 2 still
+  loads); exchange_build from installed programs (file_ver of ExSetup), exchange_findings in extra_findings,
+  exchange_update_check (amber: behind SU / newer CU / 2016-2019 ended; Ignore exchange:updates). Test:
+  tests/test_exchange_updates.py. 1.130.0-test.9.
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.

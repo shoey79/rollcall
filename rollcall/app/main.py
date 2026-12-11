@@ -5912,7 +5912,46 @@ class Monitor:
         if not self.opts.get("vuln_checks", True) or not h.agent_id:
             return []
         ms = float(self.opts.get("vuln_min_score", 9))  # as for Windows and Linux: at or above the score, or exploited
-        return [f for f in self.wp_findings(h) + self.tp_findings(h) if f["exploited"] or (f["score"] or 0) >= ms]
+        return [f for f in self.wp_findings(h) + self.tp_findings(h) + self.exchange_findings(h) if f["exploited"] or (f["score"] or 0) >= ms]
+
+    def exchange_installed(self, h: Host) -> tuple[str, str] | None:
+        """(build, "Exchange SE" / "Exchange 2019" / …) from the device's installed programs (owner, 11 Dec)."""
+        if not h.agent_id:
+            return None
+        return vulnlib.exchange_build(self.software(h.agent_id).get("apps") or [])
+
+    def exchange_findings(self, h: Host) -> list:
+        ex = self.exchange_installed(h)
+        f = self.vulnfeeds
+        if not ex or not f.msrc:
+            return []
+        return vulnlib.exchange_findings(ex[0], f.msrc, f.kev, 0, product=ex[1])
+
+    def exchange_update_check(self, h: Host) -> dict | None:
+        """Exchange updates (1.130; owner, 11 Dec): the build against Microsoft's security updates for its CU, a
+        newer CU, and 2016/2019 getting no more updates. Amber only; Ignore: kind exchange, name "updates"."""
+        ex = self.exchange_installed(h)
+        if not ex or not self.opts.get("vuln_checks", True):
+            return None
+        build, product = ex
+        hs = self.agent_settings["hosts"].get(h.key) or {}
+        ign = agentlib.Ignore(list(self.opts.get("agent_ignore") or []) + (hs.get("ignore") or []))
+        latest = vulnlib.exchange_latest(build, self.vulnfeeds.msrc) if self.vulnfeeds.msrc else None
+        bad = []
+        end = vulnlib.exchange_end(build, product)
+        if end:
+            bad.append(end)
+        if latest and latest["behind"]:
+            n = len({x["cve"] for x in self.exchange_findings(h)})
+            bad.append(f"{product} {build} is behind its latest security update ({latest['build']}, {latest['ref']})" + (f", which fixes {n} CVE(s)" if n else ""))
+        if latest and latest.get("newer_cu") and not end:
+            bad.append(f"a newer {product} update is out (build {latest['newer_cu']}): see Microsoft's Exchange build numbers")
+        out = {"key": "exchange_updates", "label": "Exchange updates", "build": build, "product": product, "latest": latest}
+        if bad and not ign.has("exchange", "updates"):
+            return {**out, "level": agentlib.WARN, "detail": bad[0][0].upper() + bad[0][1:] + (f"; {len(bad) - 1} more" if len(bad) > 1 else "")}
+        if not self.vulnfeeds.msrc:
+            return {**out, "level": agentlib.OK, "detail": f"{product} {build}; Microsoft's update data hasn't downloaded yet"}
+        return {**out, "level": agentlib.OK, "detail": f"{product} {build}" + (": the latest security update" if latest and not bad else "") + (" (ignored: " + "; ".join(bad) + ")" if bad else "")}
 
     def extra_sources(self, h: Host) -> list:
         """What else was checked on this device, for the Vulnerabilities tab."""
@@ -7531,6 +7570,9 @@ class Monitor:
         wc = self.wordpress_check(h)
         if wc:
             checks.append(wc)
+        xc = self.exchange_update_check(h)
+        if xc:
+            checks.append(xc)
         ac = self.action1_check(h)
         if ac:
             checks.append(ac)
