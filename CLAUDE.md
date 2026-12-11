@@ -116,3 +116,5 @@ agents (staged rollout as usual). So:
   signed per device (sha256(token)[:16]) with expiry; agent's own fixed list, run by task "Rollcall Agent (actions)";
   Actions button + Update…/Restart…/Install waiting updates… buttons; history with Withdraw. Test: tests/test_actions.py.
   1.130.0-test.5.
+- Browser updates box: Latest column from the winget catalogue (Index.latest by id; Monitor.browser_latest; details
+  "browser_latest"). Test: test_browser_updates.py::test_the_latest_version_comes_from_the_winget_catalogue. 1.130.0-test.6.

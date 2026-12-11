@@ -932,7 +932,7 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 | **Network** (adapters you tick) | A ticked adapter disabled, or its link slower than when it was ticked (e.g. 1 Gb/s down to 100 Mb/s) | A ticked adapter disconnected or gone (two reports) |
 | **Events** | Alert-worthy events in the last 24 h | |
 
-**Browser updates:** at the top of the **Software** tab, Chrome and Edge, each with its version, whether it updates itself, the policy that decides it and its update task. Chrome and Edge update themselves from scheduled tasks (and services), and Group Policy or Intune can change that with **Update policy override** (`UpdateDefault`, or the browser's own `Update{…}`, which wins):
+**Browser updates:** at the top of the **Software** tab, Chrome and Edge, each with its version, the latest version (from the winget catalogue, as for other programs; "behind" or "up to date"), whether it updates itself, the policy that decides it and its update task. Chrome and Edge update themselves from scheduled tasks (and services), and Group Policy or Intune can change that with **Update policy override** (`UpdateDefault`, or the browser's own `Update{…}`, which wins):
 - **Manual updates only** (2): it only updates when someone opens its About page. **Amber.** Choose **Always allow updates** or **Automatic silent updates only**, or remove the setting.
 - **Updates disabled** (0): **fine** where the Configuration Manager client is installed (Rollcall takes it that Software Center updates it), **amber** where it isn't. `AutoUpdateCheckPeriodMinutes` = 0 is **amber** too.
 - **The update task missing or disabled, or not run for a week** while the computer's been on for over a day: **amber**. Reinstalling the browser puts the task back.

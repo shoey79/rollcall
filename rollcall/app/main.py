@@ -5741,6 +5741,22 @@ class Monitor:
         log.info("%s: software list %s (%d programs%s)", agent.get("hostname"), "updated" if old else "received", len(clean),
                  f", {n} change{'s' if n != 1 else ''}" if old and n > 0 else "")
 
+    BROWSER_IDS = {"Google Chrome": "Google.Chrome", "Microsoft Edge": "Microsoft.Edge"}
+
+    def browser_latest(self) -> dict:
+        """Chrome's and Edge's latest versions from the winget catalogue, for the Browser updates box (owner,
+        11 Dec): {name: version}, empty without a catalogue."""
+        out = {}
+        if self.winget:
+            for name, pid in self.BROWSER_IDS.items():
+                try:
+                    v = self.winget.latest(pid)
+                except Exception:  # noqa: BLE001
+                    v = None
+                if v:
+                    out[name] = v
+        return out
+
     def software_newer(self, agent_id: str | None) -> dict:
         """{index into the agent's list: {"version", "id"?}} for programs with a newer version available:
         from the package manager on Linux, from the winget catalogue on Windows. Only highlighted, never alerted."""
@@ -7865,6 +7881,7 @@ class Monitor:
         return {"key": h.key, "name": h.name, "agent": self._agent_summary(h), "report": r, "history": hist,
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
+                "browser_latest": self.browser_latest(),
                 "wordpress": self.wordpress_view(h),
                 "hardware": self.hardware(h.agent_id).get("hw"),
                 "mgmt": self.mgmt_view(h),

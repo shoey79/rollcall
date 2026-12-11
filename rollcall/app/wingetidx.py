@@ -292,6 +292,14 @@ class Index:
             return None
         return self.packages.get(next(iter(rows)))
 
+    def latest(self, package_id: str) -> str | None:
+        """The catalogue's latest version of a package, by its winget id (e.g. Google.Chrome)."""
+        ids = self.__dict__.get("_by_id")
+        if ids is None:
+            ids = self._by_id = {str(p[0]).casefold(): p for p in self.packages.values()}
+        pkg = ids.get(str(package_id or "").casefold())
+        return str(pkg[2]) if pkg and pkg[2] else None
+
     def newer(self, app: dict) -> dict | None:
         """{"id", "version"} when the catalogue has a newer version than the one installed."""
         pkg = self.match(app)

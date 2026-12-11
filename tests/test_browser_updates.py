@@ -173,3 +173,30 @@ def test_the_agent_reads_policy_tasks_and_services(tmp_path):
     assert got["level"] == agents.WARN
     assert "Chrome only updates when someone opens its About page" in got["detail"]
     assert "Edge's update task is disabled" in got["detail"] and "Edge's update service is disabled" in got["detail"]
+
+
+def _catalogue(rows):
+    """A tiny winget catalogue (index.db) with the tables wingetidx reads."""
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.executescript("""CREATE TABLE packages (id TEXT, name TEXT, latest_version TEXT, arp_min_version TEXT, arp_max_version TEXT);
+        CREATE TABLE productcodes2 (productcode TEXT, package INTEGER); CREATE TABLE norm_names2 (norm_name TEXT, package INTEGER);
+        CREATE TABLE norm_publishers2 (norm_publisher TEXT, package INTEGER);""")
+    con.executemany("INSERT INTO packages VALUES (?, ?, ?, '', '')", rows)
+    con.commit()
+    return con.serialize()
+
+
+def test_the_latest_version_comes_from_the_winget_catalogue():
+    """Owner, 11 Dec: the Browser updates box shows the version to update to, beside what's installed."""
+    import wingetidx
+    idx = wingetidx.Index(_catalogue([("Google.Chrome", "Google Chrome", "159.0.8140.0"), ("Microsoft.Edge", "Microsoft Edge", "159.0.4390.12"),
+                                      ("Google.Chrome.Canary", "Google Chrome Canary", "161.0.1.0")]))
+    assert idx.latest("google.chrome") == "159.0.8140.0" and idx.latest("Microsoft.Edge") == "159.0.4390.12"
+    assert idx.latest("Mozilla.Firefox") is None
+    main = pytest.importorskip("main")
+    m = main.Monitor.__new__(main.Monitor)
+    m.winget = idx
+    assert m.browser_latest() == {"Google Chrome": "159.0.8140.0", "Microsoft Edge": "159.0.4390.12"}
+    m.winget = None
+    assert m.browser_latest() == {}
