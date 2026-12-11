@@ -61,6 +61,25 @@ Remove each line once it's released.
   message to the user first". Motivation: customer PCs where Chrome sits with an update waiting because Chrome is
   never closed (the new version is staged and only applies at its next start) or the machine is rarely used.
 
+- Compromise check ("indicators of compromise"; owner, 11 Dec; design only, mock-ups sent): tripwires compared with
+  each device's own normal (first run is the baseline; anything new amber until marked Expected, per device or
+  "expected everywhere"; several changes on one device within an hour go red together). Off/on per part. Stages:
+  1. Persistence and security switched off: new services (7045), scheduled tasks (4698; hidden window / encoded
+     command / Temp or ProgramData paths stand out), Run keys, startup folders, WMI event subscriptions, IFEO debugger
+     entries, accessibility tools replaced (sethc/utilman), Defender exclusions (local vs GPO) and real-time/tamper
+     protection off, firewall off, RDP newly on, WDigest UseLogonCredential=1 (red at once), new local admins,
+     hidden/$-named accounts, dormant accounts signing in. Unsigned programs noted.
+  2. Web shells: new/changed .aspx/.ashx/.asmx/.php/.jsp under IIS sites, Exchange OWA/ECP, WordPress uploads;
+     Exchange CUs and WordPress/plugin updates become the new normal; a few content rules (e.g. Request -> eval,
+     base64_decode + assert) matched on the server; only name/size/time/rule sent, never contents. Requests to a
+     flagged page from IIS/Exchange logs.
+  3. PowerShell script-block log (4104) matched on the device against a short rule list (encoded commands,
+     download-and-run, credential dumping); only rule + time sent (4104 is never forwarded: $ElogNever).
+  4. Known-bad lists (abuse.ch, free key): addresses matched with Sophos firewall syslog, devices' open connections;
+     hashes with autostart programs. Daily download or offline import (Manage -> Offline data).
+  Overview: "Possible compromise" box and tiles, plus "Seen together" (same address / times across devices).
+  Honest limits in the docs: tripwires and a second opinion, not an EDR; SYSTEM-level attacker can tamper with the agent.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
