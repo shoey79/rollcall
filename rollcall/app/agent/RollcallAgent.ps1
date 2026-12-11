@@ -1754,12 +1754,16 @@ function Get-IocSigner([string]$Path, $Cache) {
     if (-not $f) { return $null }
     $k = "$($f.FullName)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
     if ($Cache.ContainsKey($k)) { return [string]$Cache[$k] }
-    $who = ''
+    # Only a definite answer is kept: a signer's name, or '' for not signed or a broken signature. Anything else
+    # (the check couldn't be done) is $null, unknown, and never counts against the program.
+    $who = $null
     try {
         $s = Get-AuthenticodeSignature -LiteralPath $f.FullName -ErrorAction Stop
-        if ($s.Status -eq 'Valid' -and $s.SignerCertificate) { $who = [string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }
+        $st = [string]$s.Status
+        if ($st -eq 'Valid' -and $s.SignerCertificate) { $who = [string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }
+        elseif ($st -eq 'NotSigned' -or $st -eq 'HashMismatch') { $who = '' }
     } catch { }
-    $Cache[$k] = $who
+    if ($null -ne $who) { $Cache[$k] = $who }
     return $who
 }
 
@@ -1848,7 +1852,7 @@ function Get-IocReport {
             if (-not (Test-Path -LiteralPath $p)) { continue }
             $orig = ''; try { $orig = [string](Get-Item -LiteralPath $p).VersionInfo.OriginalFilename } catch { }
             $sg = Get-IocSigner $p $cache
-            $acc.Add([ordered]@{ n = $n; signer = [string]$sg; orig = Limit-Text $orig 60 })
+            $acc.Add([ordered]@{ n = $n; signer = $sg; orig = Limit-Text $orig 60 })
         }
     } catch { Add-CollectorError 'compromise check' $_ }
     $out.access = $acc.ToArray()

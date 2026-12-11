@@ -52,7 +52,7 @@ def normalize(ioc) -> dict | None:
                           **({"s": _s(i["s"], 80)} if isinstance(i.get("s"), str) else {})})
     d = ioc.get("defender") if isinstance(ioc.get("defender"), dict) else None
     return {"items": items[:3000],
-            "access": [{"n": _s(a.get("n"), 40), "signer": _s(a.get("signer"), 80), "orig": _s(a.get("orig"), 60)}
+            "access": [{"n": _s(a.get("n"), 40), "signer": _s(a["signer"], 80) if isinstance(a.get("signer"), str) else None, "orig": _s(a.get("orig"), 60)}
                        for a in ioc.get("access") or [] if isinstance(a, dict) and a.get("n")][:10],
             "wdigest": ioc.get("wdigest") if isinstance(ioc.get("wdigest"), int) and not isinstance(ioc.get("wdigest"), bool) else None,
             "rdp": ioc.get("rdp") if isinstance(ioc.get("rdp"), bool) else None,
@@ -67,10 +67,11 @@ def normalize(ioc) -> dict | None:
 
 def access_bad(a: dict) -> str | None:
     """Why a sign-in screen accessibility tool isn't Windows' own (the "sticky keys" trick), or None."""
+    # The signature only counts when the agent could check it (None: it couldn't, so it says nothing)
     if a["signer"] and "microsoft" not in a["signer"].lower():
         return f"signed by {a['signer']}, not Microsoft"
-    if not a["signer"]:
-        return "not signed by Microsoft"
+    if a["signer"] == "":
+        return "not signed"
     if a["orig"].lower().replace(".mui", "") in SHELLS:
         return f"it's really {a['orig']}"  # cmd.exe copied over sethc.exe is still signed by Microsoft
     return None

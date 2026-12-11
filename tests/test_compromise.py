@@ -64,6 +64,9 @@ def test_red_at_once_and_several_together(tmp_path):
     bad = [{"n": "sethc.exe", "signer": "", "orig": "cmd.exe"}, {"n": "utilman.exe", "signer": MS, "orig": "utilman.exe"}]
     d = s.update("a1", listing(access=bad, wdigest=1), "h1", now=1000)      # even in the first list
     assert {x["title"] for x in C.findings(d)} == {"Accessibility tool replaced", "Windows set to keep passwords readable in memory"}
+    assert C.access_bad({"n": "utilman.exe", "signer": None, "orig": "utilman2.exe.mui"}) is None   # Windows' own: couldn't check the signature
+    assert C.access_bad({"n": "sethc.exe", "signer": None, "orig": "cmd.exe"})                         # but it's really cmd.exe
+    assert C.access_bad({"n": "osk.exe", "signer": "", "orig": "osk.exe"}) == "not signed"
     assert all(x["level"] == C.CRIT for x in C.findings(d)) and C.check(d)["level"] == C.CRIT
     d = s.update("a1", listing(), "h2", now=2000)                            # put right: gone
     assert C.findings(d) == []
