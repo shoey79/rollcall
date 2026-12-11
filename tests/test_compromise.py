@@ -195,12 +195,14 @@ foreach ($n in 'Test-WebFile', 'Get-WebFilesReport', 'Limit-Text', 'ConvertTo-Ut
   $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
   . ([scriptblock]::Create($f.Extent.Text))
 }
-foreach ($v in 'WebExt', 'WebRules') {
+foreach ($v in 'WebExt') {
   $s = $ast.FindAll({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and "$($args[0].Left)" -eq "`$$v" }, $false) | Select-Object -First 1
   . ([scriptblock]::Create($s.Extent.Text))
 }
 $DataPath = '__DATA__'
-$r = Get-WebFilesReport @('__SITE__')
+$rules = Get-Content -Raw '__RULES__' | ConvertFrom-Json
+$wr = [ordered]@{}; foreach ($p in $rules.web.PSObject.Properties) { $wr[$p.Name] = [string]$p.Value }
+$r = Get-WebFilesReport @('__SITE__') -RuleSet $wr
 ConvertTo-Json -InputObject $r -Depth 5 -Compress
 """
 
@@ -210,6 +212,8 @@ def test_the_agent_finds_new_pages_and_web_shells(tmp_path):
     """The agent's own scan of a site folder: the first look is the normal, except pages that match a rule; after
     that new and changed pages, and many at once as one update line. File contents never leave it."""
     site, data = tmp_path / "site", tmp_path / "data"
+    rules_file = tmp_path / "rules.json"
+    rules_file.write_text(json.dumps({"web": C.WEB_RULES, "ps": C.PS_RULES}))
     (site / "wp-content" / "uploads").mkdir(parents=True)
     data.mkdir()
     (site / "default.aspx").write_text("<%@ Page Language=\"C#\" %><html>Hello</html>")
@@ -217,7 +221,8 @@ def test_the_agent_finds_new_pages_and_web_shells(tmp_path):
     (site / "old.aspx").write_text('<%@ Page Language="Jscript"%><%eval(Request.Item["x"],"unsafe");%>')   # already there
     run = lambda: subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                                   PS_WEB.replace("__AGENT__", str(AGENT_PS).replace("'", "''")).replace("__DATA__", str(data).replace("'", "''"))
-                                  .replace("__SITE__", str(site).replace("'", "''"))], capture_output=True, text=True, timeout=300,
+                                  .replace("__SITE__", str(site).replace("'", "''")).replace("__RULES__", str(rules_file).replace("'", "''"))],
+                                 capture_output=True, text=True, timeout=300,
                                  env={k: v for k, v in os.environ.items() if not (WINDOWS and k == "PSModulePath")})
     p = run()
     assert p.returncode == 0, p.stderr[-2000:]
@@ -236,6 +241,13 @@ def test_the_agent_finds_new_pages_and_web_shells(tmp_path):
     assert ("default.aspx", "changed", []) in got
     assert ("cache.php", "new", ["php_eval"] + (["php_in_uploads"] if WINDOWS else [])) in got, got
     assert "eval" not in json.dumps(out).replace("php_eval", "").replace("aspx_eval", "")   # no file contents sent
+    (data / "web-pending.json").unlink()
+    # Rules that change: every page is read again, and an old page that now matches is sent as a match
+    (data / "web-index.json").write_text((data / "web-index.json").read_text(encoding="utf-8-sig").replace('"|rules":""', '"|rules":"old"'))
+    (site / "default.aspx").write_text('<%@ Page Language="Jscript"%><%eval(Request.Item["y"],"unsafe");%>')
+    out = json.loads(run().stdout.strip().splitlines()[-1])
+    ev = out["events"] if isinstance(out["events"], list) else [out["events"]]
+    assert ("default.aspx", "changed", ["aspx_eval"]) in [(Path(e["p"]).name, e["ev"], e.get("r")) for e in ev]
     (data / "web-pending.json").unlink()
     for i in range(25):
         (site / f"p{i}.aspx").write_text("x")
@@ -281,16 +293,14 @@ $n = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PowerShell/
 [Console]::Error.WriteLine("4104 events in the last 10 minutes: $n")
 $src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
 $ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
-foreach ($n in 'Get-PsRuleHits', 'Limit-Text', 'ConvertTo-UtcString') {
+foreach ($n in 'Get-PsRuleHits', 'Get-IocRules', 'Limit-Text', 'ConvertTo-UtcString') {
   $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
   . ([scriptblock]::Create($f.Extent.Text))
 }
-$s = $ast.FindAll({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and "$($args[0].Left)" -eq '$PsRules' }, $false) | Select-Object -First 1
-. ([scriptblock]::Create($s.Extent.Text))
 $DataPath = 'C:\nowhere'
-$st = @{ ps_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 600 }
+$st = @{ ps_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 600; ioc_rules = '__BLOB__' }
 ConvertTo-Json -InputObject @(Get-PsRuleHits $st) -Depth 4 -Compress
-""".replace("__AGENT__", str(AGENT_PS).replace("'", "''"))
+""".replace("__AGENT__", str(AGENT_PS).replace("'", "''")).replace("__BLOB__", C.rules_blob()[1])
     p = subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, text=True, timeout=300,
                        env={k: v for k, v in os.environ.items() if k != "PSModulePath"})
     assert p.returncode == 0, p.stderr[-2000:]
@@ -367,3 +377,22 @@ def test_per_user_services_follow_their_template(tmp_path):
     d["new"]["service|aarsvc_9999|x"] = {"kind": "service", "name": "AarSvc_9999", "cmd": "x", "extra": "", "first": 2500}
     d = s.update("a1", listing(items=listing()["items"] + tmpl + [lone]), "h4", now=4000)
     assert [x["name"] for x in C.findings(d)] == ["Updater_1a2b"]
+
+
+def test_the_agent_names_no_attack_tools():
+    """Owner, 11 Dec: Defender blocked agent 1.0.91 as "malicious content" because its rules named attack tools. The
+    rules live in the add-on and reach the agent signed and Base64; the agent itself must name none of them."""
+    src = AGENT_PS.read_text(encoding="utf-8").lower()
+    words = ["mimikatz", "sekurlsa", "lsadump", "kerberos::", "amsiutils", "amsiinitfailed", "amsiscanbuffer", "virtualalloc",
+             "createremotethread", "writeprocessmemory", "kerberoast", "sharphound", "bloodhound", "gpppassword", "minidump",
+             "base64_decode", "gzinflate", "shell_exec", "proc_open", "preg_replace", "downloadstring", "sharefinder", '"unsafe"']
+    assert [w for w in words if w in src] == []
+
+
+def test_rules_reach_the_agent_signed(tmp_path):
+    """The rules travel as Base64 JSON, signed with Rollcall's key; the agent keeps them as they came."""
+    import base64
+    v, blob = C.rules_blob()
+    doc = json.loads(base64.b64decode(blob))
+    assert doc == {"web": C.WEB_RULES, "ps": C.PS_RULES} and len(v) == 12
+    assert all(w not in blob.lower() for w in ("mimikatz", "amsiutils"))      # nothing readable on disk either

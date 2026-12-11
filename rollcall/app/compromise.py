@@ -93,6 +93,21 @@ def access_bad(a: dict) -> str | None:
     return None
 
 
+# The rules the Windows agent matches on the device (1.0.92 on): web shells, and PowerShell. They're here and sent to
+# the agent signed, Base64, in the reply to a report, rather than written in the agent: Defender's script scanning
+# (AMSI) blocks a script that merely names these tools (owner, 11 Dec: agent 1.0.91 "contains malicious content").
+WEB_RULES = {'aspx_eval': '(?i)eval\\s*\\(\\s*Request\\b|Request(\\.Item|\\.Form|\\.QueryString)?\\s*\\[[^\\]]{1,40}\\]\\s*,\\s*"unsafe"', 'aspx_assembly': '(?i)Assembly\\s*\\.\\s*Load\\s*\\(\\s*(Convert\\s*\\.\\s*FromBase64String|[a-z_]+\\s*\\(\\s*Convert)', 'aspx_process': '(?i)(ProcessStartInfo|Process\\s*\\.\\s*Start)[\\s\\S]{0,300}(cmd(\\.exe)?|powershell)[\\s\\S]{0,300}Request\\b', 'php_eval': '(?i)\\b(eval|assert)\\s*\\(\\s*(@?\\$_(POST|GET|REQUEST|COOKIE|SERVER)|base64_decode|gzinflate|gzuncompress|str_rot13)', 'php_exec': '(?i)\\b(system|shell_exec|passthru|exec|popen|proc_open)\\s*\\(\\s*@?\\$_(POST|GET|REQUEST|COOKIE)', 'php_preg_e': '(?i)preg_replace\\s*\\(\\s*[\'"][^\'"]{1,80}/e[\'"]'}
+PS_RULES = {'cred_dump': '(?i)\\b(mimikatz|sekurlsa::|lsadump::|kerberos::golden|Invoke-Mimikatz|Out-Minidump)\\b|comsvcs(\\.dll)?[\\s\\S]{0,60}MiniDump', 'amsi_bypass': '(?i)\\b(AmsiUtils|amsiInitFailed|AmsiScanBuffer)\\b', 'shellcode': '(?i)VirtualAlloc[\\s\\S]{0,600}(CreateThread|WriteProcessMemory|CreateRemoteThread)', 'download_run': '(?i)\\b(IEX|Invoke-Expression)\\b[\\s\\S]{0,200}\\b(DownloadString|DownloadData|Invoke-WebRequest|Net\\.WebClient)\\b|\\b(DownloadString|DownloadData)\\s*\\([^)]{0,300}\\)\\s*\\|\\s*(IEX|Invoke-Expression)\\b', 'reflective': '(?i)(Reflection\\.Assembly\\]\\s*::\\s*Load|Assembly\\]::Load)\\s*\\(\\s*\\[(System\\.)?Convert\\]\\s*::\\s*FromBase64String', 'defender_off': '(?i)Set-MpPreference[^\\r\\n]{0,200}-Disable(RealtimeMonitoring|IOAVProtection|BehaviorMonitoring|ScriptScanning)\\s+(\\$true|1)\\b', 'ad_recon': '(?i)\\b(Invoke-Kerberoast|Get-GPPPassword|Invoke-BloodHound|SharpHound|Invoke-ShareFinder|Get-DomainSPNTicket)\\b'}
+
+
+def rules_blob() -> tuple[str, str]:
+    """(version, Base64 of the rules as JSON): what's signed and sent to agents."""
+    import base64
+    import hashlib
+    raw = json.dumps({"web": WEB_RULES, "ps": PS_RULES}, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()[:12], base64.b64encode(raw).decode("ascii")
+
+
 _OWN_DIR = re.compile(r"\\programdata\\(rollcall|pingmonitor)\\", re.I)
 _OWN_STEP = re.compile(r"^\\?rollcall user step [0-9a-f]{8}$", re.I)
 _OWN_STEP_CMD = re.compile(r"(\\taskkill\.exe|\\chrome\.exe|\\msedge\.exe)\b", re.I)

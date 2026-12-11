@@ -145,6 +145,10 @@ agents (staged rollout as usual). So:
   "Rollcall user step" running taskkill/browser) skipped and cleared: compromise.own(). 1.130.0-test.14.
 - Compromise check: per-user services (Name_hex with a template Name in the list) skipped and cleared
   (per_user_base). 1.130.0-test.15.
+- AMSI blocked agent 1.0.91 (rule regexes named attack tools): rules moved to compromise.WEB_RULES/PS_RULES, sent as
+  resp["ioc_rules"] {v, blob(Base64 JSON), sig} when the agent's ioc_rules_v differs (Windows agent 1.0.92); agent keeps
+  the blob, decodes in memory (Get-IocRules); web index re-reads on new rules. NEVER write attack-tool names in the
+  agent: tests/test_compromise.py::test_the_agent_names_no_attack_tools. 1.130.0-test.16.
 - Agent check chips on device rows open Details at that check (data-jump -> JUMP). 1.130.0-test.15.
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.

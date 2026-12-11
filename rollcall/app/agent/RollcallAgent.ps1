@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.91'
+$AgentVersion = '1.0.92'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -222,6 +222,7 @@ function Read-State {
             if ($raw.ioc_at) { try { $state.ioc_at = [int64]$raw.ioc_at } catch { } }
             if ($raw.web_at) { try { $state.web_at = [int64]$raw.web_at } catch { } }
             if ($raw.ps_at) { try { $state.ps_at = [int64]$raw.ps_at } catch { } }
+            if ($raw.ioc_rules) { $state.ioc_rules = [string]$raw.ioc_rules; $state.ioc_rules_v = [string]$raw.ioc_rules_v }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
             if ($raw.wp_cache) { $state.wp_cache = [string]$raw.wp_cache; try { $state.wp_at = [int64]$raw.wp_at } catch { } }
             if ($raw.hw_sent) { $state.hw_sent = [string]$raw.hw_sent }
@@ -1901,14 +1902,8 @@ function Get-IocReport {
 # folder (an Exchange CU, a WordPress or plugin update) are sent as one line, not one per file, unless a page in
 # them matches a rule or is PHP in an uploads folder.
 $WebExt = '\.(aspx|ashx|asmx|asp|php|phtml|jsp|jspx|cshtml)$'
-$WebRules = [ordered]@{
-    aspx_eval     = '(?i)eval\s*\(\s*Request\b|Request(\.Item|\.Form|\.QueryString)?\s*\[[^\]]{1,40}\]\s*,\s*"unsafe"'
-    aspx_assembly = '(?i)Assembly\s*\.\s*Load\s*\(\s*(Convert\s*\.\s*FromBase64String|[a-z_]+\s*\(\s*Convert)'
-    aspx_process  = '(?i)(ProcessStartInfo|Process\s*\.\s*Start)[\s\S]{0,300}(cmd(\.exe)?|powershell)[\s\S]{0,300}Request\b'
-    php_eval      = '(?i)\b(eval|assert)\s*\(\s*(@?\$_(POST|GET|REQUEST|COOKIE|SERVER)|base64_decode|gzinflate|gzuncompress|str_rot13)'
-    php_exec      = '(?i)\b(system|shell_exec|passthru|exec|popen|proc_open)\s*\(\s*@?\$_(POST|GET|REQUEST|COOKIE)'
-    php_preg_e    = '(?i)preg_replace\s*\(\s*[''"][^''"]{1,80}/e[''"]'
-}
+# The web shell rules come from Rollcall, signed, in the reply to a report (Get-IocRules): written out here, their
+# own words made antivirus block this script (owner, 11 Dec: 1.0.91 "contains malicious content").
 
 function Get-WebRoots {
     # Each IIS site's and virtual directory's local folder, without folders inside another one already listed
@@ -1929,7 +1924,7 @@ function Get-WebRoots {
     return $keep
 }
 
-function Test-WebFile([string]$Path) {
+function Test-WebFile([string]$Path, $Rules) {
     # The rules a page matches (names only). PHP in an uploads folder counts whatever it holds.
     $hit = @()
     if ($Path -match '(?i)\\wp-content\\uploads\\.*\.(php|phtml)$') { $hit += 'php_in_uploads' }
@@ -1937,17 +1932,21 @@ function Test-WebFile([string]$Path) {
         $f = Get-Item -LiteralPath $Path -ErrorAction Stop
         if ($f.Length -le 1MB) {
             $text = [IO.File]::ReadAllText($Path)
-            foreach ($k in $WebRules.Keys) { if ($text -match $WebRules[$k]) { $hit += $k } }
+            foreach ($k in $Rules.Keys) { if ($text -match $Rules[$k]) { $hit += $k } }
         }
     } catch { }
     return $hit
 }
 
-function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240) {
+function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240, $RuleSet = $null, [string]$RulesV = '') {
+    # Without Rollcall's rules yet, pages are listed but not read; new rules mean every page is read again
     $idxPath = Join-Path $DataPath 'web-index.json'
     $old = @{}
     $first = -not (Test-Path -LiteralPath $idxPath)
     if (-not $first) { try { $raw = Get-Content -LiteralPath $idxPath -Raw | ConvertFrom-Json; foreach ($p in $raw.PSObject.Properties) { $old[$p.Name] = [string]$p.Value } } catch { $first = $true } }
+    $canRead = [bool]($RuleSet -and $RuleSet.Count)
+    $reread = $canRead -and ([string]$old['|rules'] -ne $RulesV)
+    $old.Remove('|rules')
     $rootList = if ($Roots) { @($Roots | ForEach-Object { [pscustomobject]@{ path = $_; site = '' } }) } else { @(Get-WebRoots) }
     $new = @{}
     $events = New-Object System.Collections.Generic.List[object]
@@ -1962,9 +1961,9 @@ function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240) {
             $sig = "$($f.Length)|$([int64](($f.LastWriteTimeUtc - [DateTime]'1970-01-01').TotalSeconds))"
             $prev = $old[$f.FullName]
             $rules = '?'
-            if ($prev -and $prev.StartsWith("$sig|")) { $rules = $prev.Substring($sig.Length + 1) }
+            if ($prev -and $prev.StartsWith("$sig|") -and -not $reread) { $rules = $prev.Substring($sig.Length + 1) }
             if ($rules -eq '?') {
-                if ((Get-Date) -lt $end) { $rules = (@(Test-WebFile $f.FullName) -join ',') } else { $unchecked++ }
+                if ($canRead -and (Get-Date) -lt $end) { $rules = (@(Test-WebFile $f.FullName $RuleSet) -join ',') } else { $unchecked++ }
             }
             $new[$f.FullName] = "$sig|$rules"
             $what = if (-not $prev) { 'new' } elseif (-not $prev.StartsWith("$sig|")) { 'changed' } else { '' }
@@ -1987,6 +1986,7 @@ function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240) {
             foreach ($e in $loud) { $events.Add($e) }
         } else { foreach ($e in $l) { $events.Add($e) } }
     }
+    if ($canRead) { $new['|rules'] = $RulesV }
     try { Set-Content -LiteralPath $idxPath -Value (ConvertTo-Json -InputObject $new -Compress) -Encoding UTF8 } catch { }
     # Kept until a report gets through, so a page found while Rollcall can't be reached isn't lost
     $pendPath = Join-Path $DataPath 'web-pending.json'
@@ -2003,17 +2003,22 @@ function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240) {
 # (event 4104): all of them where script block logging is on, and ones it finds suspicious anyway. They're matched
 # here against a short list of known tricks, and only which rule, when and how often leave the device, never the
 # script itself (4104 is never forwarded as an event either). The agent's own scripts are skipped.
-$PsRules = [ordered]@{
-    cred_dump    = '(?i)\b(mimikatz|sekurlsa::|lsadump::|kerberos::golden|Invoke-Mimikatz|Out-Minidump)\b|comsvcs(\.dll)?[\s\S]{0,60}MiniDump'
-    amsi_bypass  = '(?i)\b(AmsiUtils|amsiInitFailed|AmsiScanBuffer)\b'
-    shellcode    = '(?i)VirtualAlloc[\s\S]{0,600}(CreateThread|WriteProcessMemory|CreateRemoteThread)'
-    download_run = '(?i)\b(IEX|Invoke-Expression)\b[\s\S]{0,200}\b(DownloadString|DownloadData|Invoke-WebRequest|Net\.WebClient)\b|\b(DownloadString|DownloadData)\s*\([^)]{0,300}\)\s*\|\s*(IEX|Invoke-Expression)\b'
-    reflective   = '(?i)(Reflection\.Assembly\]\s*::\s*Load|Assembly\]::Load)\s*\(\s*\[(System\.)?Convert\]\s*::\s*FromBase64String'
-    defender_off = '(?i)Set-MpPreference[^\r\n]{0,200}-Disable(RealtimeMonitoring|IOAVProtection|BehaviorMonitoring|ScriptScanning)\s+(\$true|1)\b'
-    ad_recon     = '(?i)\b(Invoke-Kerberoast|Get-GPPPassword|Invoke-BloodHound|SharpHound|Invoke-ShareFinder|Get-DomainSPNTicket)\b'
+# The rules come from Rollcall, signed (Get-IocRules), for the same reason as the web shell rules.
+
+function Get-IocRules($State, [string]$Kind) {
+    # Rollcall's rules (web shells, PowerShell): kept Base64 as signed, read into memory only when used
+    $out = [ordered]@{}
+    if (-not $State.ioc_rules) { return $out }
+    try {
+        $doc = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$State.ioc_rules)) | ConvertFrom-Json
+        foreach ($p in @($doc.$Kind.PSObject.Properties)) { $out[$p.Name] = [string]$p.Value }
+    } catch { }
+    return $out
 }
 
-function Get-PsRuleHits($State) {
+function Get-PsRuleHits($State, $Rules = $null) {
+    if ($null -eq $Rules) { $Rules = Get-IocRules $State 'ps' }
+    if (-not $Rules.Count) { return @() }
     $since = [int64]$State.ps_at
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     if ($since -le 0 -or $since -gt $now) { $since = $now - 86400 }  # the first look goes back a day
@@ -2028,8 +2033,8 @@ function Get-PsRuleHits($State) {
         try { $text = [string]$e.Properties[2].Value; $path = [string]$e.Properties[4].Value } catch { }
         if (-not $text) { continue }
         if ($path -and @($mine | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
-        foreach ($k in $PsRules.Keys) {
-            if ($text -notmatch $PsRules[$k]) { continue }
+        foreach ($k in $Rules.Keys) {
+            if ($text -notmatch $Rules[$k]) { continue }
             $id = "$k|$path"
             if (-not $hits.ContainsKey($id)) { $hits[$id] = [ordered]@{ r = $k; p = Limit-Text $path 200; n = 0; t = $null } }
             $hits[$id].n++
@@ -4435,6 +4440,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
             $State.ioc_at = $nowS
         } catch { Add-CollectorError 'compromise check' $_ }
     }
+    if ($State.ioc_on) { $report.ioc_rules_v = [string]$State.ioc_rules_v }  # Rollcall sends its rules when this differs
     if ($State.ioc_on) {
         # Suspicious PowerShell since the last run: rule names, times and counts only
         try { $ph = @(Measure-Step 'powershell rules' { Get-PsRuleHits $State }); if ($ph.Count) { $report.psrules = $ph } } catch { Add-CollectorError 'powershell rules' $_ }
@@ -4448,7 +4454,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     if ($State.ioc_on -and ($nowS - [int64]$State.web_at -ge 21600 -or $nowS -lt [int64]$State.web_at)) {
         # Web files: every 6 hours; what's new or changed since the last look (Get-WebFilesReport)
         try {
-            $wf = Measure-Step 'web files' { Get-WebFilesReport }
+            $wf = Measure-Step 'web files' { Get-WebFilesReport -RuleSet (Get-IocRules $State 'web') -RulesV ([string]$State.ioc_rules_v) }
             if (@($wf.roots).Count) { $report.webfiles = $wf }
             $State.web_at = $nowS
         } catch { Add-CollectorError 'web files' $_ }
@@ -6795,6 +6801,12 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     $iocConf = if ($res.body) { $res.body.compromise } else { $null }
     $state.ioc_on = [bool]($iocConf -and $iocConf.on)
     if (-not $state.ioc_on) { $state.ioc_sent = $null }
+    $ir = if ($res.body) { $res.body.ioc_rules } else { $null }
+    if ($ir -and $ir.blob -and $ir.v) {
+        if (Test-RollcallSignature ([Text.Encoding]::ASCII.GetBytes([string]$ir.blob)) ([string]$ir.sig)) {
+            $state.ioc_rules = [string]$ir.blob; $state.ioc_rules_v = [string]$ir.v
+        } else { Write-AgentLog "WARN Rollcall's compromise check rules didn't have a good signature; kept the ones this agent has" }
+    }
     if ($res.body -and $res.body.send_ioc) { $state.ioc_sent = $null; $state.ioc_at = 0 }  # Rollcall hasn't got the list: next run
     if ($res.body -and $res.body.send_apps) { $state.apps_sent = $null }  # Rollcall hasn't got this list: send it next time
     if ($report.Contains('wordpress')) { $state.wp_sent = $report.wp_hash }

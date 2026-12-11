@@ -4697,6 +4697,9 @@ class Monitor:
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
         ioc_raw = report.pop("ioc", None) if isinstance(report, dict) else None  # compromise check (Windows agent 1.0.89)
+        rv = report.pop("ioc_rules_v", None) if isinstance(report, dict) else None  # which rules it has (1.0.92 on)
+        if rv is not None:
+            agent["ioc_rules_v"] = str(rv)[:20]
         ioc_hash = str(report.pop("ioc_hash", "") or "")[:64] if isinstance(report, dict) else ""
         if self.opts.get("compromise_check", True) and agent.get("id"):
             ioc = ioclib.normalize(ioc_raw)
@@ -11446,6 +11449,13 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         resp["secret_scan"] = monitor.secret_scan_config(agent)
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["compromise"] = {"on": bool(monitor.opts.get("compromise_check", True))}  # Windows agent 1.0.89 on
+            if monitor.opts.get("compromise_check", True) and "ioc_rules_v" in agent:
+                v, blob = ioclib.rules_blob()
+                if agent.get("ioc_rules_v") != v:  # Windows agent 1.0.92 on: its rules, signed
+                    try:
+                        resp["ioc_rules"] = {"v": v, "blob": blob, "sig": SIGNER.sign(blob.encode("ascii"))}
+                    except Exception as err:  # noqa: BLE001
+                        log.warning("Couldn't sign the compromise check rules: %s", err)
             if agent["id"] in monitor.want_ioc:
                 resp["send_ioc"] = True
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
