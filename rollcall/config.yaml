@@ -1,5 +1,5 @@
 name: Rollcall
-version: "1.130.0-test.9"
+version: "1.130.0-test.10"
 slug: ping_monitor
 description: "Who's up, and how are they doing? Server monitoring by ping, service checks, Home Assistant sensors and optional Windows and Linux agents (disk, services, containers, logs, security, updates), with a dashboard and alerts."
 url: https://github.com/shoey79/rollcall
@@ -89,6 +89,7 @@ options:
   agent_cpu_reports: 3
   messages: false
   agent_actions: false
+  compromise_check: true
   agent_failed_logons: 20
   agent_laps_overdue_days: 3
   agent_krbtgt_days: 180
@@ -227,6 +228,7 @@ schema:
   agent_cpu_reports: int(1,12)
   messages: bool
   agent_actions: bool
+  compromise_check: bool
   agent_failed_logons: int(1,100000)
   agent_laps_overdue_days: int(1,60)
   agent_krbtgt_days: int(1,3650)

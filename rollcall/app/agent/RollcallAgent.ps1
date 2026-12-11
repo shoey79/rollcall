@@ -17,6 +17,10 @@
       - role checks: IIS app pools and sites, AD replication and SYSVOL,
         DHCP scope usage, Hyper-V VM state, shared printer status,
         RDS sessions, Microsoft Defender status and detections
+      - compromise check: services, scheduled tasks, Run keys, startup folders,
+        WMI subscriptions, debugger entries, the sign-in screen's accessibility
+        tools, Defender exclusions and protection, firewall, Remote Desktop and
+        WDigest settings, so Rollcall can spot what's new. Read only.
       - if turned on in the dashboard: files with passwords left in them. Only
         where they are is sent (file, line, setting name, length), never the
         passwords themselves.
@@ -77,7 +81,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.88'
+$AgentVersion = '1.0.89'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -208,6 +212,9 @@ function Read-State {
                 queued = [bool]$raw.sfc_conf.queued; go = [int64]$raw.sfc_conf.go } } catch { } }
             if ($raw.vbo) { $state.vbo = [string]$raw.vbo }
             if ($raw.apps_sent) { $state.apps_sent = [string]$raw.apps_sent }
+            if ($raw.ioc_on) { $state.ioc_on = $true }
+            if ($raw.ioc_sent) { $state.ioc_sent = [string]$raw.ioc_sent }
+            if ($raw.ioc_at) { try { $state.ioc_at = [int64]$raw.ioc_at } catch { } }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
             if ($raw.wp_cache) { $state.wp_cache = [string]$raw.wp_cache; try { $state.wp_at = [int64]$raw.wp_at } catch { } }
             if ($raw.hw_sent) { $state.hw_sent = [string]$raw.hw_sent }
@@ -1717,6 +1724,163 @@ function Get-BrowserUpdates {
         })
     }
     return $out.ToArray()
+}
+
+# ---------------------------------------------------------------------------
+# Compromise check (1.0.89; owner, 11 Dec): the ways an intruder stays in, and protections switched off, listed so
+# Rollcall can compare them with this device's own normal. Read only: nothing is changed. Every 15 minutes, and only
+# sent when something in the list changed. Command lines are cut to 300 characters; no file contents are read.
+$IocAccessTools = @('sethc.exe', 'utilman.exe', 'osk.exe', 'magnify.exe', 'narrator.exe', 'displayswitch.exe', 'atbroker.exe')
+
+function Get-ExePath([string]$Command) {
+    # The program a command line runs: quoted, or up to the first .exe
+    $c = [Environment]::ExpandEnvironmentVariables(([string]$Command).Trim())
+    if ($c -match '^"([^"]+)"') { return $Matches[1] }
+    if ($c -match '^(.+?\.(exe|com|bat|cmd|ps1|vbs|js|dll|scr))\b') { return $Matches[1] }
+    return ($c -split '\s+')[0]
+}
+
+function Get-IocSigner([string]$Path, $Cache) {
+    # Who signed a program: its certificate's name, '' if not signed (or the signature is bad), $null if it isn't
+    # there. Remembered by path, size and time, so each file is checked once.
+    $p = Get-ExePath $Path
+    if (-not $p) { return $null }
+    if ($p -notmatch '\\') {
+        $w = Join-Path $env:SystemRoot "System32\$p"
+        if (Test-Path -LiteralPath $w) { $p = $w }
+    }
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $null }
+    $f = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
+    if (-not $f) { return $null }
+    $k = "$($f.FullName)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
+    if ($Cache.ContainsKey($k)) { return [string]$Cache[$k] }
+    $who = ''
+    try {
+        $s = Get-AuthenticodeSignature -LiteralPath $f.FullName -ErrorAction Stop
+        if ($s.Status -eq 'Valid' -and $s.SignerCertificate) { $who = [string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }
+    } catch { }
+    $Cache[$k] = $who
+    return $who
+}
+
+function Get-IocReport {
+    $sigPath = Join-Path $DataPath 'ioc-signers.json'
+    $cache = @{}
+    try { $raw = Get-Content -LiteralPath $sigPath -Raw | ConvertFrom-Json; foreach ($p in $raw.PSObject.Properties) { $cache[$p.Name] = [string]$p.Value } } catch { }
+    $items = New-Object System.Collections.Generic.List[object]
+    $add = {
+        param([string]$Kind, [string]$Name, [string]$Cmd, [string]$Extra)
+        if ($items.Count -ge 3000) { return }
+        $e = [ordered]@{ k = $Kind; n = Limit-Text $Name 200; c = Limit-Text $Cmd 300 }
+        if ($Extra) { $e.x = Limit-Text $Extra 120 }
+        if ($Cmd -and $Kind -ne 'defexcl') { $sg = Get-IocSigner $Cmd $cache; if ($null -ne $sg) { $e.s = Limit-Text $sg 80 } }
+        $items.Add($e)
+    }
+    try {
+        # Services: what each runs, and as whom
+        foreach ($s in @(Get-CimInstance -ClassName Win32_Service -ErrorAction SilentlyContinue)) {
+            & $add 'service' ([string]$s.Name) ([string]$s.PathName) ("$($s.StartMode) as $($s.StartName)")
+        }
+    } catch { Add-CollectorError 'compromise check' $_ }
+    try {
+        # Scheduled tasks: every folder (intruders like \Microsoft\Windows\ too), what each runs
+        foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+            $acts = @($t.Actions | Where-Object { $_.Execute } | ForEach-Object { (([string]$_.Execute) + ' ' + ([string]$_.Arguments)).Trim() })
+            if (-not $acts.Count) { continue }
+            & $add 'task' ("$($t.TaskPath)$($t.TaskName)") ($acts -join ' & ') ([string]$t.Principal.UserId)
+        }
+    } catch { Add-CollectorError 'compromise check' $_ }
+    # Run keys, for the computer and for each user whose profile is loaded
+    $runKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce')
+    foreach ($sid in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' })) {
+        $runKeys += "Registry::HKEY_USERS\$($sid.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Run"
+        $runKeys += "Registry::HKEY_USERS\$($sid.PSChildName)\Software\Microsoft\Windows\CurrentVersion\RunOnce"
+    }
+    foreach ($rk in $runKeys) {
+        $props = $null
+        try { $props = Get-ItemProperty -LiteralPath $rk -ErrorAction Stop } catch { continue }
+        foreach ($p in $props.PSObject.Properties) {
+            if ($p.Name -like 'PS*') { continue }
+            & $add 'run' ((($rk -replace '^Registry::HKEY_USERS\\(S-1-5-21-[\d-]+)', 'HKU\$1') -replace '^HKLM:\\', 'HKLM\') + '\' + $p.Name) ([string]$p.Value) ''
+        }
+    }
+    try {
+        # Startup folders: everyone's, and each profile's
+        $folders = @([Environment]::GetFolderPath('CommonStartup'))
+        foreach ($prof in @(Get-ChildItem (Join-Path $env:SystemDrive 'Users') -Directory -ErrorAction SilentlyContinue)) {
+            $folders += Join-Path $prof.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
+        }
+        foreach ($fd in $folders) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $fd -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })) {
+                & $add 'startup' $f.FullName '' ([string]$f.Length)
+            }
+        }
+        try {
+        } catch { Add-CollectorError 'compromise check' $_ }
+    # WMI event subscriptions: a favourite way to hide something that runs
+        foreach ($cls in 'CommandLineEventConsumer', 'ActiveScriptEventConsumer') {
+            foreach ($c in @(Get-CimInstance -Namespace 'root\subscription' -ClassName $cls -ErrorAction SilentlyContinue)) {
+                $what = if ($cls -eq 'CommandLineEventConsumer') { [string]$c.CommandLineTemplate } else { "script: " + (Limit-Text ([string]$c.ScriptText) 200) }
+                & $add 'wmi' ([string]$c.Name) $what $cls
+            }
+        }
+    } catch { Add-CollectorError 'compromise check' $_ }
+    try {
+        # Debuggers attached to programs (Image File Execution Options), and SilentProcessExit monitors
+        foreach ($base in 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options') {
+            foreach ($k in @(Get-ChildItem -LiteralPath $base -ErrorAction SilentlyContinue)) {
+                $d = Get-BrowserRegValue $k.PSPath 'Debugger'
+                if ($d) { & $add 'ifeo' $k.PSChildName ([string]$d) '' }
+            }
+        }
+        foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit' -ErrorAction SilentlyContinue)) {
+            $m = Get-BrowserRegValue $k.PSPath 'MonitorProcess'
+            if ($m) { & $add 'ifeo' "$($k.PSChildName) (on exit)" ([string]$m) '' }
+        }
+    } catch { Add-CollectorError 'compromise check' $_ }
+    $out = [ordered]@{ items = $items.ToArray() }
+    # Accessibility tools at the sign-in screen: each should be Windows' own program, signed by Microsoft
+    try {
+        $acc = New-Object System.Collections.Generic.List[object]
+        foreach ($n in $IocAccessTools) {
+            $p = Join-Path $env:SystemRoot "System32\$n"
+            if (-not (Test-Path -LiteralPath $p)) { continue }
+            $orig = ''; try { $orig = [string](Get-Item -LiteralPath $p).VersionInfo.OriginalFilename } catch { }
+            $sg = Get-IocSigner $p $cache
+            $acc.Add([ordered]@{ n = $n; signer = [string]$sg; orig = Limit-Text $orig 60 })
+        }
+    } catch { Add-CollectorError 'compromise check' $_ }
+    $out.access = $acc.ToArray()
+    # Settings an intruder changes
+    $out.wdigest = Get-BrowserRegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' 'UseLogonCredential'
+    $out.rdp = $(if ((Get-BrowserRegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections') -eq 0) { $true } else { $false })
+    $fw = New-Object System.Collections.Generic.List[object]
+    try { foreach ($p in @(Get-NetFirewallProfile -ErrorAction Stop)) { $fw.Add([ordered]@{ n = [string]$p.Name; on = [bool]($p.Enabled -eq $true -or [string]$p.Enabled -eq 'True') }) } } catch { }
+    $out.firewall = $fw.ToArray()
+    $def = $null
+    try {
+        $st = Get-MpComputerStatus -ErrorAction Stop
+        $pref = Get-MpPreference -ErrorAction Stop
+        $gpo = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
+        $ex = New-Object System.Collections.Generic.List[object]
+        foreach ($pair in @(@('path', 'ExclusionPath', 'Paths'), @('process', 'ExclusionProcess', 'Processes'), @('extension', 'ExclusionExtension', 'Extensions'))) {
+            $pol = @()
+            try { $pol = @((Get-Item -LiteralPath "$gpo\$($pair[2])" -ErrorAction Stop).Property) } catch { }
+            foreach ($v in @($pref.($pair[1]) | Where-Object { $_ })) {
+                if ($ex.Count -ge 300) { break }
+                $ex.Add([ordered]@{ t = $pair[0]; v = Limit-Text ([string]$v) 200; gpo = [bool]($pol -contains [string]$v) })
+            }
+        }
+        $def = [ordered]@{ realtime = [bool]$st.RealTimeProtectionEnabled; tamper = $(if ($null -ne $st.IsTamperProtected) { [bool]$st.IsTamperProtected } else { $null })
+            exclusions = $ex.ToArray() }
+    } catch { }
+    $out.defender = $def
+    $users = New-Object System.Collections.Generic.List[object]
+    try { foreach ($u in @(Get-LocalUser -ErrorAction Stop | Where-Object { $_.Enabled -and $_.Name.EndsWith('$') })) { $users.Add([string]$u.Name) } } catch { }
+    $out.hidden_users = $users.ToArray()
+    try { Set-Content -LiteralPath $sigPath -Value (ConvertTo-Json -InputObject $cache -Compress) -Encoding UTF8 } catch { }
+    return $out
 }
 
 function Get-TaskReport {
@@ -4104,6 +4268,16 @@ function Get-Report($State, [string[]]$ExtraWatch) {
         if ($State.apps_sent -ne $report.apps_hash) { $report.apps = $apps }  # only when it changed, or Rollcall asked
     } catch { Add-CollectorError 'installed software' $_ }
     try { $report.secrets = Measure-Step 'password scan' { Get-SecretReport $State } } catch { Add-CollectorError 'password scan' $_ }
+    $nowS = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($State.ioc_on -and (-not $State.ioc_sent -or $nowS - [int64]$State.ioc_at -ge 840)) {
+        # Compromise check: every 15 minutes, sent only when something in it changed (or Rollcall asked)
+        try {
+            $ioc = Measure-Step 'compromise check' { Get-IocReport }
+            $report.ioc_hash = Get-TextHash (ConvertTo-Json -InputObject $ioc -Depth 5 -Compress)
+            if ($State.ioc_sent -ne $report.ioc_hash) { $report.ioc = $ioc }
+            $State.ioc_at = $nowS
+        } catch { Add-CollectorError 'compromise check' $_ }
+    }
     if ($State.integrity) { $report.agent_integrity = $State.integrity }  # its folder's permissions had been changed (put back)
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
     if (Test-Path -LiteralPath $ActionsPath) { try { $report.actions_done = @(Get-ActionsDone) } catch { } }  # how far each action from Rollcall got
@@ -6440,6 +6614,11 @@ function Invoke-AgentRun([switch]$ReportOnly) {
 
     if ($res.body -and $res.body.watch_services) { $state.watch = @($res.body.watch_services) } else { $state.watch = @() }
     if ($report.Contains('apps')) { $state.apps_sent = $report.apps_hash }
+    if ($report.Contains('ioc')) { $state.ioc_sent = $report.ioc_hash }
+    $iocConf = if ($res.body) { $res.body.compromise } else { $null }
+    $state.ioc_on = [bool]($iocConf -and $iocConf.on)
+    if (-not $state.ioc_on) { $state.ioc_sent = $null }
+    if ($res.body -and $res.body.send_ioc) { $state.ioc_sent = $null; $state.ioc_at = 0 }  # Rollcall hasn't got the list: next run
     if ($res.body -and $res.body.send_apps) { $state.apps_sent = $null }  # Rollcall hasn't got this list: send it next time
     if ($report.Contains('wordpress')) { $state.wp_sent = $report.wp_hash }
     if ($report.Contains('hardware')) { $state.hw_sent = $report.hw_hash }

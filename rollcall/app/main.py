@@ -48,6 +48,7 @@ import agents as agentlib
 import updatesign
 import messages as msglib
 import actions as actlib
+import compromise as ioclib
 import agenttls
 import wingetidx
 import browserver
@@ -171,6 +172,7 @@ BW_PATH = DB_PATH.parent / "backup_windows.json"   # when each server was being 
 BACKUP_HOLD = 20 * 60  # a device that stops answering while it's being backed up: amber, not down, for up to this long
 OFFLINE_PATH = DB_PATH.parent / "offline.json"  # the last offline data bundle imported: when it was made and imported
 SOFTWARE_DIR = Path(os.environ.get("PM_SOFTWARE", str(DB_PATH.parent / "software")))  # each agent's installed software
+IOC_DIR = Path(os.environ.get("PM_IOC", str(DB_PATH.parent / "compromise")))  # each agent's normal, for the compromise check
 SECRETS_DIR = Path(os.environ.get("PM_SECRETS", str(DB_PATH.parent / "secrets")))  # where each agent found passwords (never the passwords)
 VIEWS_PATH = Path(os.environ.get("PM_VIEWS", str(DB_PATH.parent / "views.json")))
 UI_PREFS_PATH = Path(os.environ.get("PM_UI_PREFS", str(DB_PATH.parent / "ui_prefs.json")))  # each person's dashboard choices
@@ -274,6 +276,7 @@ DEFAULTS = {
     "agent_cpu_reports": 3,
     "messages": False,
     "agent_actions": False,
+    "compromise_check": True,
     "agent_failed_logons": 20,
     "agent_laps_overdue_days": 3,
     "agent_krbtgt_days": 180,
@@ -2114,6 +2117,8 @@ class Monitor:
         self.winget_info: dict = {}
         self._newer: dict = {}       # (agent id, list hash, catalogue) -> {program index: newer version}
         self.want_apps: set = set()  # agents whose software list Rollcall is missing
+        self.want_ioc: set = set()  # agents whose compromise-check list Rollcall is missing
+        self.ioc = ioclib.Store(IOC_DIR)
         self.want_elog_list: set = set()  # host keys asked for their list of event logs
         self.vulnfeeds = vulnlib.Feeds(VULN_DIR, log)  # known vulnerabilities: Microsoft, OSV.dev, CISA (vulns.py)
         try:
@@ -4686,6 +4691,20 @@ class Monitor:
             for a in self.actions.record(agent["host_key"], done, now):
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
+        ioc_raw = report.pop("ioc", None) if isinstance(report, dict) else None  # compromise check (Windows agent 1.0.89)
+        ioc_hash = str(report.pop("ioc_hash", "") or "")[:64] if isinstance(report, dict) else ""
+        if self.opts.get("compromise_check", True) and agent.get("id"):
+            ioc = ioclib.normalize(ioc_raw)
+            if ioc is not None:
+                before = {k for k in (self.ioc.get(agent["id"]).get("new") or {})}
+                d = self.ioc.update(agent["id"], ioc, ioc_hash, self.ioc_everywhere(), now)
+                self.want_ioc.discard(agent["id"])
+                fresh = [e for k, e in (d.get("new") or {}).items() if k not in before]
+                if fresh:
+                    log.warning("%s: compromise check: %d new: %s", agent.get("hostname"), len(fresh),
+                                "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
+            elif ioc_hash and self.ioc.get(agent["id"]).get("hash") != ioc_hash:
+                self.want_ioc.add(agent["id"])
         elog = report.pop("event_logs", None) if isinstance(report, dict) else None  # other event logs: kept apart
         raw_sec = report.get("secrets") if isinstance(report, dict) else None
         findings = raw_sec.get("findings") if isinstance(raw_sec, dict) else None  # kept apart: the tidy-up below drops them
@@ -5913,6 +5932,52 @@ class Monitor:
             return []
         ms = float(self.opts.get("vuln_min_score", 9))  # as for Windows and Linux: at or above the score, or exploited
         return [f for f in self.wp_findings(h) + self.tp_findings(h) + self.exchange_findings(h) if f["exploited"] or (f["score"] or 0) >= ms]
+
+    def ioc_everywhere(self) -> list:
+        """Compromise check: what's expected on every device ("service:Veeam*"), from Settings."""
+        return [str(x) for x in self.agent_settings.get("ioc_everywhere") or [] if str(x).strip()]
+
+    async def compromise_expect(self, h: Host, keys: list, everywhere: bool, who: str | None) -> int:
+        """Expected: on this device (part of its normal from now on) or, for its kind and name, on every device."""
+        d = self.ioc.get(h.agent_id)
+        new = d.get("new") or {}
+        if everywhere:
+            pats = list(self.agent_settings.get("ioc_everywhere") or [])
+            for k in keys:
+                e = new.get(k)
+                if e and e["kind"] not in ("wdigest", "access", "state"):
+                    p = f"{e['kind']}:{e['name']}"
+                    if p.lower() not in {x.lower() for x in pats}:
+                        pats.append(p)
+            self.agent_settings["ioc_everywhere"] = pats[-500:]
+            self._save_agent_settings()
+        n = self.ioc.expect(h.agent_id, keys)
+        log.info("%s: compromise check: %d marked expected%s%s", h.name, n, " everywhere" if everywhere else "", f" by {who}" if who else "")
+        if h.agent_report:
+            await self.reevaluate(h)
+        if everywhere:
+            for o in list(self.hosts.values()):
+                if o is not h and o.agent_id and o.agent_report and (self.ioc.get(o.agent_id).get("new")):
+                    await self.reevaluate(o)
+                    self.publish_soon(o)
+        self.publish_soon(h)
+        return n
+
+    def compromise_check(self, h: Host) -> dict | None:
+        if not h.agent_id or not self.opts.get("compromise_check", True):
+            return None
+        return ioclib.check(self.ioc.get(h.agent_id), self.ioc_everywhere())
+
+    def compromise_view(self, h: Host) -> dict | None:
+        """For the device page's Security tab."""
+        if not h.agent_id:
+            return None
+        d = self.ioc.get(h.agent_id)
+        if not d.get("baseline_at"):
+            return {"on": bool(self.opts.get("compromise_check", True)), "learning": True}
+        return {"on": bool(self.opts.get("compromise_check", True)), "baseline_at": d["baseline_at"], "at": d.get("at"),
+                "counts": d.get("counts") or {}, "findings": ioclib.findings(d, self.ioc_everywhere()), "everywhere": self.ioc_everywhere(),
+                "states": d.get("states") or {}}
 
     def exchange_installed(self, h: Host) -> tuple[str, str] | None:
         """(build, "Exchange SE" / "Exchange 2019" / …) from the device's installed programs (owner, 11 Dec)."""
@@ -7573,6 +7638,9 @@ class Monitor:
         xc = self.exchange_update_check(h)
         if xc:
             checks.append(xc)
+        cc = self.compromise_check(h)
+        if cc:
+            checks.append(cc)
         ac = self.action1_check(h)
         if ac:
             checks.append(ac)
@@ -7967,6 +8035,7 @@ class Monitor:
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
                 "browser_latest": self.browser_latest(),
+                "compromise": self.compromise_view(h) if include_security else None,
                 "wordpress": self.wordpress_view(h),
                 "hardware": self.hardware(h.agent_id).get("hw"),
                 "mgmt": self.mgmt_view(h),
@@ -10089,6 +10158,33 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         await monitor.set_vuln_skip(h, bool(body.get("skip")), user.get("display"), None if prog is None else bool(prog))
         return web.json_response({"ok": True, "excluded": monitor.vuln_skipped(h), "programs_excluded": monitor.vuln_skipped_programs(h)})
 
+    async def host_compromise(req):
+        """Compromise check: mark findings Expected {keys, everywhere}, or start this device's normal again {reset}."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h or not h.agent_id:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        user = await access.who(req)
+        if body.get("reset"):
+            monitor.ioc.forget(h.agent_id)
+            monitor.want_ioc.add(h.agent_id)
+            log.info("%s: compromise check: normal started again by %s", h.name, user.get("display") or "someone")
+            if h.agent_report:
+                await monitor.reevaluate(h)
+            monitor.publish_soon(h)
+            return web.json_response({"ok": True})
+        keys = [str(k)[:700] for k in body.get("keys") or []][:500]
+        n = await monitor.compromise_expect(h, keys, bool(body.get("everywhere")), user.get("display"))
+        return web.json_response({"ok": True, "expected": n})
+
+    async def host_compromise_everywhere(req):
+        """The list of what's expected on every device: {remove: "service:Veeam*"}."""
+        body = await _json_body(req)
+        rm = str(body.get("remove") or "").lower()
+        monitor.agent_settings["ioc_everywhere"] = [x for x in monitor.agent_settings.get("ioc_everywhere") or [] if x.lower() != rm]
+        monitor._save_agent_settings()
+        return web.json_response({"ok": True, "everywhere": monitor.agent_settings["ioc_everywhere"]})
+
     async def host_vuln_quiet(req):
         """Don't alert on one program's (or WordPress item's) vulnerabilities on this device, or alert again. {what, quiet}"""
         h = monitor.hosts.get(req.match_info["key"])
@@ -10626,6 +10722,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/vmware/ignore", editor_only(host_vmware_ignore))
     app.router.add_post("/api/hosts/{key}/agent/vuln-skip", editor_only(host_vuln_skip))
     app.router.add_post("/api/hosts/{key}/agent/vuln-quiet", editor_only(host_vuln_quiet))
+    app.router.add_post("/api/hosts/{key}/agent/compromise", editor_only(host_compromise))
+    app.router.add_post("/api/compromise/everywhere", editor_only(host_compromise_everywhere))
     app.router.add_post("/api/hosts/{key}/notes", editor_only(host_notes))
     app.router.add_post("/api/hosts/{key}/readings", editor_only(host_reading_set))
     app.router.add_delete("/api/hosts/{key}", editor_only(delete_host))
@@ -10831,7 +10929,7 @@ def backup_files() -> dict[str, Path]:
 
 # Folders of one file per agent, exported whole: installed software (with its Recent changes) and where the password
 # scan found passwords (never the passwords). Agents send both again only when they change.
-BACKUP_DIRS = {"software": SOFTWARE_DIR, "secrets": SECRETS_DIR}
+BACKUP_DIRS = {"software": SOFTWARE_DIR, "secrets": SECRETS_DIR, "compromise": IOC_DIR}
 BACKUP_DIR_FILE = re.compile(r"^[A-Za-z0-9_-]{1,64}\.json\Z")
 # Passwords and API keys in the Configuration tab: left out of an export unless asked for, then encrypted with a
 # passphrase (owner, 11 Dec: the Wordfence key was missing after moving)
@@ -11251,6 +11349,10 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if agent["id"] in monitor.want_svc:
             resp["send_services"] = True
         resp["secret_scan"] = monitor.secret_scan_config(agent)
+        if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
+            resp["compromise"] = {"on": bool(monitor.opts.get("compromise_check", True))}  # Windows agent 1.0.89 on
+            if agent["id"] in monitor.want_ioc:
+                resp["send_ioc"] = True
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["sfc"] = monitor.sfc_config(agent)  # Windows agent 1.0.59 on
             resp["service"] = monitor.service_config(agent)  # Windows agent 1.0.72 on: whether to run the agent service

@@ -182,6 +182,9 @@ configuration:
   messages:
     name: Messages to users' screens
     description: Lets admins send a short message to the screens of agent devices they include (Manage → Messages). Off by default.
+  compromise_check:
+    name: Compromise check
+    description: "Windows agents list the ways an intruder stays in (services, scheduled tasks, Run keys, startup folders, WMI subscriptions, debugger entries) and the protections one switches off; anything new since each device's normal is listed until marked Expected. Read only."
   agent_actions:
     name: Actions from Rollcall
     description: "Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default."

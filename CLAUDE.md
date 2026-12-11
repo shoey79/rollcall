@@ -64,7 +64,7 @@ Remove each line once it's released.
 - Compromise check ("indicators of compromise"; owner, 11 Dec; design only, mock-ups sent): tripwires compared with
   each device's own normal (first run is the baseline; anything new amber until marked Expected, per device or
   "expected everywhere"; several changes on one device within an hour go red together). Off/on per part. Stages:
-  1. Persistence and security switched off: new services (7045), scheduled tasks (4698; hidden window / encoded
+  1. BUILT (1.130.0-test.10). Persistence and security switched off: new services (7045), scheduled tasks (4698; hidden window / encoded
      command / Temp or ProgramData paths stand out), Run keys, startup folders, WMI event subscriptions, IFEO debugger
      entries, accessibility tools replaced (sethc/utilman), Defender exclusions (local vs GPO) and real-time/tamper
      protection off, firewall off, RDP newly on, WDigest UseLogonCredential=1 (red at once), new local admins,
@@ -126,5 +126,9 @@ agents (staged rollout as usual). So:
   loads); exchange_build from installed programs (file_ver of ExSetup), exchange_findings in extra_findings,
   exchange_update_check (amber: behind SU / newer CU / 2016-2019 ended; Ignore exchange:updates). Test:
   tests/test_exchange_updates.py. 1.130.0-test.9.
+- Compromise check stage 1 (Windows agent 1.0.89, Get-IocReport every 15 min, sent on change by hash; compromise.py
+  Store per agent in /data/compromise: baseline, new, states; Expected here / everywhere (agent_settings ioc_everywhere);
+  wdigest/access red always; burst of 3 in an hour red; option compromise_check on). Security tab section, q:compromise
+  tile. Tests: tests/test_compromise.py (agent part on Windows CI). 1.130.0-test.10.
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.

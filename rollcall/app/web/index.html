@@ -468,6 +468,11 @@ table.small tr.acked td:first-child{box-shadow:inset 3px 0 0 var(--grey)}
 .hint.ok{color:var(--green)}.hint.bad{color:var(--red)}.hint.warn{color:var(--amber)}
 #detActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #detActions small{font-size:12px}
+.cprow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.cprow:first-child{border-top:0}.cprow > div:nth-child(2){flex:1}.cprow .why{font-size:13px;margin-top:2px;word-break:break-word}
+.cprow .sev{font-size:11px;font-weight:700;padding:2px 7px;border-radius:9px;white-space:nowrap}
+.cprow .sev.r{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}.cprow .sev.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
+.cpbtns{white-space:nowrap}
 .actpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;margin:0 0 12px}
 .actpick h4{grid-column:1/-1;margin:6px 0 0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .actpick button{text-align:left;padding:9px 12px;border-radius:9px}
@@ -4265,6 +4270,27 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   }
   if (c.rds) html += sect("Remote Desktop sessions", `<p class="empty-note">${c.rds.active} active, ${c.rds.disconnected} disconnected</p>`);
   flush("security");  // Defender is protection, not a server role: it sits with its detections
+  if (d.compromise && d.compromise.on) {
+    // Compromise check (1.130): what's new since this device's normal, each with Expected
+    const cp = d.compromise, day = t => new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+    const KN = {service: "services", task: "scheduled tasks", run: "Run keys", startup: "startup files", wmi: "WMI subscriptions", ifeo: "program debuggers", defexcl: "Defender exclusions", user: "hidden accounts"};
+    let inner;
+    if (cp.learning) inner = `<p class="empty-note">Learning this device's normal: it needs Windows agent 1.0.89, and its first list (within 15 minutes of that) becomes the normal.</p>`;
+    else {
+      const f = cp.findings || [];
+      inner = !f.length ? `<p class="empty-note">✓ Nothing new since this device's normal (${esc(day(cp.baseline_at))}).</p>`
+        : f.map(x => `<div class="cprow"><span class="sev ${x.level === "crit" ? "r" : "a"}">${x.level === "crit" ? "Red" : "Amber"}</span><div><b>${esc(x.title)}</b>${x.gone ? ` <small class="muted">(gone again)</small>` : ""}
+            <div class="why">${esc(x.detail)}</div><small class="muted">Found ${esc(day(x.first))}</small></div>
+            <div class="cpbtns"><button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" title="Part of this device's normal from now on">Expected</button>${["wdigest", "access", "state"].includes(x.kind) ? "" : ` <button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" data-cpall="1" title="Expected on every device: ${esc(x.kind + ":" + x.name)}">Expected everywhere</button>`}</div></div>`).join("")
+          + (f.length > 1 ? `<p style="margin:8px 0 0"><button type="button" class="mini edit-only" data-cpexpect="*">All expected</button></p>` : "");
+      const counts = Object.entries(cp.counts || {}).filter(([k, n]) => KN[k]).map(([k, n]) => `${n} ${KN[k]}`).join(" · ");
+      const st = cp.states || {}, sl = [st.realtime === false ? "Defender real-time off in its normal" : "", st.rdp === false ? "Remote Desktop on in its normal" : ""].filter(Boolean);
+      inner += `<p class="hint">Compared with this device's normal from ${esc(day(cp.baseline_at))}, last checked ${esc(day(cp.at))}: ${esc(counts)}; the sign-in screen's accessibility tools, Defender, firewall, Remote Desktop and the passwords-in-memory setting${sl.length ? " (" + esc(sl.join("; ")) + ")" : ""}.
+        Several new things within an hour go red together. ${(cp.everywhere || []).length ? `Expected everywhere: ${cp.everywhere.map(p => `<code>${esc(p)}</code> <a data-cpunall="${esc(p)}" style="cursor:pointer">×</a>`).join(", ")}. ` : ""}
+        <a data-cpreset style="cursor:pointer" class="edit-only">Start this device's normal again</a></p>`;
+    }
+    html += sect("Compromise check", inner);
+  }
   if (c.defender) {
     const df = c.defender, scan = iso => iso ? `${when(iso)} <small class="muted">(${ago(Date.parse(iso) / 1000, Date.now() / 1000)})</small>` : `<span class="muted">${"quick_scan_end" in df ? "Never" : "—"}</span>`;
     html += sect("Microsoft Defender", `<div class="kv">
@@ -6799,7 +6825,7 @@ const TAB_LABEL = {vulns: "Vulnerabilities", wordpress: "WordPress"};  // tab na
 const JUMP = {agent: ["agent", "Agent run"], agentsvc: ["agent", "Agent service"], resources: ["overview", "System"], nics: ["network", "Network adapters"], disk: ["storage", "Disks"], storage: ["storage", "Storage health"], hardware: ["storage", "Hardware"],
   services: ["services"], iis: ["services", "IIS"], updates: ["overview", "System"], ad: ["roles", "Active Directory"], dhcp: ["roles", "DHCP"],
   hyperv: ["roles", "Hyper-V"], printers: ["roles", "Shared printers"], immich: ["roles", "Immich"], defender: ["security", "Microsoft Defender"],
-  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], domain: ["domain", "Domain security"], vulns: ["vulns", "Known vulnerabilities"], wordpress: ["wordpress"]};
+  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], compromise: ["security", "Compromise check"], domain: ["domain", "Domain security"], vulns: ["vulns", "Known vulnerabilities"], wordpress: ["wordpress"]};
 let detTab = "overview";
 function showDetTab(tab, sectionTitle) {
   const body = document.getElementById("detBody");
@@ -7773,6 +7799,27 @@ document.getElementById("actBody").addEventListener("click", async e => {
     b.disabled = false;
     if (d) { actLast = d.now ? "Sent: its agent service is starting it now." : "Sent: it starts at the device's next report."; actPick = null; actLoad(); }
   }
+});
+// Compromise check: Expected (here or everywhere), start the normal again
+document.getElementById("detBody").addEventListener("click", async e => {
+  const b = e.target.closest("[data-cpexpect],[data-cpreset],[data-cpunall]"); if (!b) return;
+  const h = detKey && data.hosts.find(x => x.key === detKey); if (!h) return;
+  e.preventDefault();
+  const post = async (url, body) => { const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `That didn't work (${r.status})`); return false; } return true; };
+  let ok = false;
+  if (b.hasAttribute("data-cpreset")) {
+    if (!confirm(`Start ${h.name}'s normal again? Whatever its agent lists next becomes the normal, including anything listed here now.`)) return;
+    ok = await post(`api/hosts/${encodeURIComponent(h.key)}/agent/compromise`, {reset: true});
+  } else if (b.dataset.cpunall) {
+    ok = await post("api/compromise/everywhere", {remove: b.dataset.cpunall});
+  } else {
+    const all = b.dataset.cpexpect === "*", keys = all ? ((lastDetails.compromise || {}).findings || []).map(x => x.key) : [b.dataset.cpexpect];
+    if (all && !confirm(`Mark all ${keys.length} as expected on ${h.name}? Only do this once you know what each one is.`)) return;
+    if (b.dataset.cpall && !confirm("Expected on every device? Anything with this kind and name won't be listed anywhere.")) return;
+    ok = await post(`api/hosts/${encodeURIComponent(h.key)}/agent/compromise`, {keys, everywhere: !!b.dataset.cpall});
+  }
+  if (ok) openDetails(h.key, ["security", "Compromise check"]);
 });
 // Buttons beside issues on a device's page (Update… by a browser, Restart… by a waiting restart)
 document.getElementById("detBody").addEventListener("click", e => {
@@ -8978,6 +9025,7 @@ const ATTENTION = [
   {id: "q:restart", name: "Restart needed", sev: "warn", of: "agent", match: h => !!(h.agent && h.agent.pending_reboot && !h.off_schedule), describe: "Waiting for a restart, usually after updates"},
   {id: "q:updates", name: "Updates waiting", sev: "warn", of: "agent", describe: "Updates to install, or not patched for a while",
     match: h => h.services.some(s => ["agent_updates", "agent_mecm", "agent_action1"].includes(s.key) && svcBad(s) && !/^(reboot|restart) (pending|needed)\.?$/i.test((s.detail || "").trim()))},
+  {id: "q:compromise", name: "Possible compromise", sev: "crit", of: "agent", match: h => anySvc(h, ["agent_compromise"]), describe: "Something new that an intruder would use to stay in, or a protection switched off"},
   {id: "q:browsers", name: "Browser updates", sev: "warn", of: "agent", match: h => anySvc(h, ["agent_browsers"]), describe: "Chrome or Edge can't update itself (policy, or its update task)"},
   {id: "q:vulns", name: "Known vulnerabilities", sev: "bad", of: "agent", match: h => anySvc(h, ["agent_vulns", "agent_wordpress"]), describe: "Known vulnerabilities with an alert"},
   {id: "q:disks", name: "Disk space", sev: "warn", of: "agent", match: h => anySvc(h, ["agent_disk", "agent_storage"]), describe: "Disks running out of space, or storage with problems"},

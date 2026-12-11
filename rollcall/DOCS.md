@@ -1802,6 +1802,18 @@ Admins can put a short message on the screens of agent devices, e.g. *The file s
 
 For a message every user sees when they sign in, Group Policy's *Interactive logon: Message text for users attempting to log on* is the better tool.
 
+### Compromise check
+
+Tripwires for a break-in, on Windows agent devices (agent 1.0.89). Every 15 minutes the agent lists the ways an intruder stays in and the protections one switches off. The first list is that device's **normal**; after that, anything new is listed on its **Security** tab until someone marks it **Expected**. On by default (`compromise_check`, **Manage → Settings → Agents → Compromise check**). Read only: nothing on the device is changed, and no file contents are read.
+
+- **Compared with the normal:** services and the program each runs (a service pointed at a different program counts as new), scheduled tasks in every folder (intruders like `\Microsoft\Windows\` too) and what they run, Run keys (the computer's and each signed-in user's), files in Startup folders, WMI event subscriptions, debuggers attached to programs (Image File Execution Options, SilentProcessExit), Defender exclusions set on the device (ones from Group Policy aren't compared), and enabled local accounts whose names end in `$`.
+- **Protections switched off:** Defender's real-time or tamper protection, a firewall profile, or Remote Desktop turned on, compared with how each was in the normal. Switched back, it clears by itself.
+- **Red whenever found**, normal or not: the setting that keeps Windows passwords readable in memory (`WDigest\UseLogonCredential = 1`), and an accessibility tool at the sign-in screen (Sticky Keys, Utility Manager and others) that isn't Microsoft's own or is really `cmd.exe` or similar: both are almost never done on purpose.
+- **Amber** for anything else new, saying what stands out: an encoded PowerShell command, a hidden window, a program in Temp, ProgramData or the Public folder, downloading something, or a program that isn't signed. **Three or more new things on one device within an hour go red together.** The Overview has a **Possible compromise** tile.
+- **Expected** makes it part of that device's normal. **Expected everywhere** does it for its kind and name on every device (e.g. `service:VeeamDeploySvc`); the list is shown under the findings, with × to take one off. **Start this device's normal again** makes the agent's next list the normal (after rebuilding a server, say).
+- A device's normal is in the export, so it survives a move to a new install.
+- It's a second opinion and a set of tripwires, not an EDR: someone with full control of a machine can also change what its agent says, and a quiet check means nothing obvious, not proven clean. Defender, Sophos or your EDR still come first.
+
 ### Actions from Rollcall
 
 Admins can ask a Windows agent device to do one of a fixed list of things from its page: useful for a PC whose Chrome has an update waiting because Chrome is never closed, or one that's rarely used. It's **off by default**: turn on **Actions from Rollcall** (`agent_actions`) under **Manage → Settings → Agents** (admins only).
