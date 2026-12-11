@@ -152,6 +152,7 @@ agents (staged rollout as usual). So:
   agent: tests/test_compromise.py::test_the_agent_names_no_attack_tools. 1.130.0-test.16.
 - Tabs: devices left out by hand (view "exclude": host keys, up to 500; tabMatch checks it first; × in the tab
   editor's preview). Test: test_new_look.py::test_a_tab_can_leave_devices_out_by_hand. 1.130.0-test.17.
-- Agent check chips on device rows open Details at that check (data-jump -> JUMP). 1.130.0-test.15.
+- Agent check chips on device rows open Details at that check (data-jump -> JUMP). 1.130.0-test.15. JUMP had no mecm
+  or tls: added; test_every_agent_check_has_somewhere_to_go guards it. 1.130.0-test.19.
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.

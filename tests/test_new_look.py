@@ -269,3 +269,13 @@ def test_a_tab_can_leave_devices_out_by_hand():
         main.clean_views([{"name": "Big", "rules": [], "exclude": [f"k{i}" for i in range(501)]}])
     page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
     assert 'if (t && (t.exclude || []).includes(h.key)) return false;' in page
+
+
+def test_every_agent_check_has_somewhere_to_go():
+    """Owner, 11 Dec: the Updates (MECM) tile didn't open anything. Every agent check's key needs a place in JUMP."""
+    page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
+    jump = re.search(r"^const JUMP = \{(.*?)\};", page, re.M | re.S).group(1)
+    have = set(re.findall(r"(?:^|[{,]\s*)([a-z_]+):\s*\[", jump))
+    src = (ROOT / "rollcall" / "app" / "agents.py").read_text() + (ROOT / "rollcall" / "app" / "main.py").read_text()
+    keys = set(re.findall(r'_check\("([a-z_]+)"', src)) | set(re.findall(r'"key": "([a-z_]+)", "label"', src))
+    assert sorted(keys - have) == []
