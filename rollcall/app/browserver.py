@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import re
 
-CHROME_URL = "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions"
+# Releases being served now, each with the share of stable users it's offered to (owner, 11 Dec: the newest stable
+# version listed was an early release still going out to a few percent, which looked like beta)
+CHROME_URL = "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions/all/releases?filter=endtime=none"
 EDGE_URL = "https://edgeupdates.microsoft.com/api/products"
 _VER = re.compile(r"^\d+(\.\d+){1,3}$")
 
@@ -22,10 +24,41 @@ def newest(*versions) -> str | None:
     return max(good, key=vkey) if good else None
 
 
+MAINSTREAM = 0.2   # offered to at least this share of stable users
+
+
+def _chrome_shares(doc) -> dict:
+    """version -> the largest share of stable users it's being offered to (Google splits users into groups, so one
+    version can show up more than once)."""
+    out: dict = {}
+    for r in (doc or {}).get("releases") or [] if isinstance(doc, dict) else []:
+        if not isinstance(r, dict) or not vkey(r.get("version")):
+            continue
+        try:
+            f = float(r.get("fraction"))
+        except (TypeError, ValueError):
+            f = 0.0
+        out[str(r["version"])] = max(f, out.get(str(r["version"]), 0.0))
+    return out
+
+
 def chrome_from(doc) -> str | None:
-    """Google's version history: {"versions": [{"version": "159.0.8140.0", ...}, ...]}."""
+    """Google's version history, stable releases served now: {"releases": [{"version", "fraction"}, ...]}. The
+    mainstream version is the newest offered to at least a fifth of users: a new one starts at half a percent or
+    so and rises over a week or two (owner, 11 Dec: that early one looked like beta). An older reply with
+    "versions" only: the newest."""
+    shares = _chrome_shares(doc)
+    if shares:
+        wide = [v for v, f in shares.items() if f >= MAINSTREAM]
+        return newest(*wide) if wide else max(shares, key=lambda v: (shares[v], vkey(v)))
     rows = (doc or {}).get("versions") if isinstance(doc, dict) else None
     return newest(*[r.get("version") for r in rows or [] if isinstance(r, dict)])
+
+
+def chrome_rolling(doc) -> str | None:
+    """A newer stable release going out to only a few users so far, if there is one."""
+    main, shares = chrome_from(doc), _chrome_shares(doc)
+    return newest(*[v for v in shares if main and vkey(v) > vkey(main)])
 
 
 def edge_from(doc) -> str | None:
@@ -47,7 +80,9 @@ def latest(feed: dict, winget: dict, seen: dict) -> dict:
     out = {}
     for name in set(feed) | set(winget) | set(seen):
         base, src = (feed.get(name), "feed") if feed.get(name) else (winget.get(name), "winget")
-        top = newest(base, seen.get(name))
+        # The newest on a device only counts without a release feed: with one, a device that got an early release
+        # first shouldn't make every other device look behind
+        top = base if src == "feed" else newest(base, seen.get(name))
         if not top:
             continue
         out[name] = {"version": top, "from": src if top == base else "devices"}

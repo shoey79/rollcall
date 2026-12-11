@@ -119,6 +119,8 @@ agents (staged rollout as usual). So:
 - Browser updates box: Latest column (browserver.py): Google's version history / Microsoft's edgeupdates feeds every 6 h
   (browser_feed_loop, browser_versions.json), winget offline, raised to the newest on any device. Test:
   test_browser_updates.py::test_the_latest_version_comes_from_the_release_feeds. 1.130.0-test.6, feeds 1.130.0-test.8.
+  Chrome = newest served release with fraction >= 0.2 (releases?filter=endtime=none), newer = "rolling"; devices only
+  raise it without a feed. 1.130.0-test.11.
 - Browser update action asks the updater via COM (Update3WebMachine: check, install), as About does; falls back to
   waking the updater (Windows agent 1.0.88). Test: test_actions.py::test_the_browser_updater_answers_when_asked_directly
   (Windows CI). 1.130.0-test.8.

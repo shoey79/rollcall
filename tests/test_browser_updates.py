@@ -198,6 +198,15 @@ def test_the_latest_version_comes_from_the_release_feeds():
                                                {"Platform": "Windows", "Architecture": "x64", "ProductVersion": "159.0.4402.60"},
                                                {"Platform": "Windows", "Architecture": "arm64", "ProductVersion": "159.0.4402.61"}]}]
     assert browserver.chrome_from(chrome) == "159.0.8140.12" and browserver.edge_from(edge) == "159.0.4402.60"
+    # Served now, with the share of users each is offered to (as Google's feed had it on 11 Dec): an early release at
+    # half a percent isn't the mainstream version, it's "rolling out"
+    served = {"releases": [{"version": "158.0.8127.108", "fraction": 0.495}, {"version": "158.0.8127.109", "fraction": 0.2475},
+                           {"version": "159.0.8154.58", "fraction": 0.2475}, {"version": "158.0.8127.110", "fraction": 0.005},
+                           {"version": "160.0.8195.19", "fraction": 0.005}, {"version": "159.0.8154.59", "fraction": 1},
+                           {"version": "159.0.8154.59", "fraction": 0}, {"version": "157.0.8103.81", "fraction": 0}]}
+    assert browserver.chrome_from(served) == "159.0.8154.59" and browserver.chrome_rolling(served) == "160.0.8195.19"
+    assert browserver.chrome_rolling({"releases": [{"version": "159.0.1.1", "fraction": 1}]}) is None
+    assert browserver.chrome_from({"releases": [{"version": "160.0.1.1", "fraction": 0.01}, {"version": "159.0.1.1", "fraction": 0.1}]}) == "159.0.1.1"
     assert browserver.chrome_from({}) is None and browserver.edge_from("nonsense") is None
 
     idx = wingetidx.Index(_catalogue([("Google.Chrome", "Google Chrome", "158.0.8127.100"), ("Microsoft.Edge", "Microsoft Edge", "156.0.4314.58")]))
@@ -215,5 +224,7 @@ def test_the_latest_version_comes_from_the_release_feeds():
     m.browser_feed = {"Google Chrome": {"version": "159.0.8140.12"}, "Microsoft Edge": {"version": "159.0.4402.60"}}
     assert m.browser_latest() == {"Google Chrome": {"version": "159.0.8140.12", "from": "feed"},
                                   "Microsoft Edge": {"version": "159.0.4402.60", "from": "feed"}}
+    m.browser_feed = {"Google Chrome": {"version": "158.0.8127.100", "rolling": "160.0.8195.19"}}
+    assert m.browser_latest()["Google Chrome"] == {"version": "158.0.8127.100", "from": "feed", "rolling": "160.0.8195.19"}  # a device ahead doesn't raise it
     m.winget, m.browser_feed, m.hosts = None, {}, {}
     assert m.browser_latest() == {}

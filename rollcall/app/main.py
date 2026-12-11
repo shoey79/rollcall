@@ -5782,8 +5782,12 @@ class Monitor:
             for b in ((h.agent_report or {}).get("checks") or {}).get("browsers") or []:
                 if isinstance(b, dict) and b.get("name") in self.BROWSER_IDS:
                     seen[b["name"]] = browserver.newest(seen.get(b["name"]), b.get("version"), b.get("staged"))
-        feed = {k: v.get("version") for k, v in (self.__dict__.get("browser_feed") or {}).items() if isinstance(v, dict)}
-        return browserver.latest(feed, wg, {k: v for k, v in seen.items() if v})
+        fd = {k: v for k, v in (self.__dict__.get("browser_feed") or {}).items() if isinstance(v, dict)}
+        out = browserver.latest({k: v.get("version") for k, v in fd.items()}, wg, {k: v for k, v in seen.items() if v})
+        for k, v in out.items():
+            if v["from"] == "feed" and fd.get(k, {}).get("rolling"):
+                v["rolling"] = fd[k]["rolling"]  # newer, but only going out to some users so far
+        return out
 
     async def browser_feed_loop(self) -> None:
         """Every 6 hours when online: the newest stable Chrome and Edge for Windows from Google and Microsoft."""
@@ -5802,9 +5806,13 @@ class Monitor:
                             async with session.get(url) as r:
                                 if r.status != 200:
                                     raise RuntimeError(f"HTTP {r.status}")
-                                v = parse(await r.json(content_type=None))
+                                doc = await r.json(content_type=None)
+                                v = parse(doc)
                         if v:
                             got[name] = {"version": v, "at": int(time.time())}
+                            rolling = browserver.chrome_rolling(doc) if name == "Google Chrome" else None
+                            if rolling:
+                                got[name]["rolling"] = rolling
                     except Exception as err:  # noqa: BLE001
                         log.info("Browser versions: couldn't read %s's release feed (%s)", name, err)
                 if got != self.browser_feed:
