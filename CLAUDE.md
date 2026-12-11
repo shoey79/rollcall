@@ -144,7 +144,8 @@ agents (staged rollout as usual). So:
   1.130.0-test.12 (web), 1.130.0-test.13 (the rest). Rollcall's own tasks/service (cmd in ProgramData\Rollcall, or
   "Rollcall user step" running taskkill/browser) skipped and cleared: compromise.own(). 1.130.0-test.14.
 - Compromise check: per-user services (Name_hex with a template Name in the list) skipped and cleared
-  (per_user_base). 1.130.0-test.15.
+  (per_user_base). 1.130.0-test.15. Also filtered in findings() (a quiet device sends no new list, so update()'s
+  clean-up never ran). Test: test_old_per_user_entries_go_without_a_new_list. 1.130.0-test.18.
 - AMSI blocked agent 1.0.91 (rule regexes named attack tools): rules moved to compromise.WEB_RULES/PS_RULES, sent as
   resp["ioc_rules"] {v, blob(Base64 JSON), sig} when the agent's ioc_rules_v differs (Windows agent 1.0.92); agent keeps
   the blob, decodes in memory (Get-IocRules); web index re-reads on new rules. NEVER write attack-tool names in the

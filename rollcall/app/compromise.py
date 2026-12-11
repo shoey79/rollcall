@@ -419,7 +419,11 @@ class Store:
 def findings(d: dict, everywhere=()) -> list:
     """What's new on this device, newest first, each with its title, words and level."""
     out = []
-    new = d.get("new") or {}
+    # Not only when a fresh list arrives (an agent sends one only when something changes, so a quiet device kept
+    # these: owner, 11 Dec): Rollcall's own tasks and service, and per-user copies of a service whose template is known
+    services = {k.split("|", 2)[1] for k in list(d.get("known") or {}) + list(d.get("new") or {}) if k.startswith("service|")}
+    new = {k: e for k, e in (d.get("new") or {}).items()
+           if not (e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], services))))}
     burst = {k for k, e in new.items() if sum(1 for o in new.values() if abs(o["first"] - e["first"]) <= BURST) >= BURST_N}
     for k, e in new.items():
         if e["kind"] not in ("wdigest", "access", "state") and pattern_hit(everywhere, e):

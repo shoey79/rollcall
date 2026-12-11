@@ -396,3 +396,19 @@ def test_rules_reach_the_agent_signed(tmp_path):
     doc = json.loads(base64.b64decode(blob))
     assert doc == {"web": C.WEB_RULES, "ps": C.PS_RULES} and len(v) == 12
     assert all(w not in blob.lower() for w in ("mimikatz", "amsiutils"))      # nothing readable on disk either
+
+
+def test_old_per_user_entries_go_without_a_new_list(tmp_path):
+    """Owner, 11 Dec: the per-user services were still listed hours later; the device hadn't sent a new list since
+    (nothing on it changed), so the clean-up never ran. They go as soon as the page is shown."""
+    s = C.Store(tmp_path)
+    tmpl = {"k": "service", "n": "AarSvc", "c": r"C:\WINDOWS\system32\svchost.exe -k AarSvcGroup -p", "x": "Manual as ", "s": MS}
+    s.update("a1", listing(items=listing()["items"] + [tmpl]), "h1", now=1000)
+    d = s.get("a1")
+    for n in ("AarSvc_216594", "CDPUserSvc_216594"):
+        d["new"][f"service|{n.lower()}|x"] = {"kind": "service", "name": n, "cmd": "x", "extra": "Manual as ", "first": 2000}
+    d["known"]["service|cdpusersvc|y"] = 1000
+    d["new"]["task|\\rollcall agent|z"] = {"kind": "task", "name": r"\Rollcall Agent", "cmd": r"C:\ProgramData\Rollcall\RollcallAgent.ps1", "extra": "", "first": 2000}
+    d["new"]["service|updater_1a2b|z"] = {"kind": "service", "name": "Updater_1a2b", "cmd": "u.exe", "extra": "", "first": 2000}
+    assert [f["name"] for f in C.findings(d)] == ["Updater_1a2b"]
+    assert C.findings(d)[0]["level"] == C.WARN                                          # and no longer red as a crowd
