@@ -99,8 +99,9 @@ def test_uptime_over_24_hours_or_30_days(tmp_path, monkeypatch):
     import main
     store = main.Store(tmp_path / "h.db")
     now = time.time()
+    top = int(now // 3600) * 3600            # the outage sits inside one clock hour, whatever the time the test runs
     for t in range(int(now - 10 * 86400), int(now), 300):
-        store.add("srv01", t, not (now - 5 * 3600 < t < now - 4.5 * 3600), 1.0)   # down for half an hour, 5 hours ago
+        store.add("srv01", t, not (top - 5 * 3600 <= t < top - 4.5 * 3600), 1.0)   # down for half an hour, 5 hours ago
     store.flush()
     m = types.SimpleNamespace(store=store, hosts={"srv01": 1}, max_gap=900, WEEK_CACHE=900, UPTIME_RANGES=main.Monitor.UPTIME_RANGES,
                               opts={"history_days": 7}, uptime_range=lambda r, n=None: main.Monitor.uptime_range(m, r, n))
@@ -108,7 +109,7 @@ def test_uptime_over_24_hours_or_30_days(tmp_path, monkeypatch):
     day = main.Monitor.uptime_range(m, "24h", now)
     assert len(day) == 24 and all("T" in d["day"] for d in day)
     worst = min(day, key=lambda d: d["pct"])
-    assert 45 <= worst["pct"] <= 60 and day.index(worst) in (18, 19)             # the hour it was down
+    assert 45 <= worst["pct"] <= 60 and day.index(worst) == 18                    # the hour it was down
     month = main.Monitor.uptime_range(m, "30d", now)
     assert len(month) == 30 and month[0]["pct"] is None and month[-1]["pct"] is not None
     # Only the ranges History keeps enough for
