@@ -27,7 +27,7 @@ AS = {"user": {"X-Remote-User-Id": "u-guest", "X-Remote-User-Name": "guest"},
       "admin": {"X-Remote-User-Id": "u-admin", "X-Remote-User-Name": "owner"}}
 
 # Admins only. Anything else that changes something is for editors and admins.
-ADMIN_ONLY = {("GET", "/api/export"), ("POST", "/api/hints/test"), ("POST", "/api/import"), ("POST", "/api/import/chunk"),
+ADMIN_ONLY = {("GET", "/api/export"), ("POST", "/api/export"), ("POST", "/api/hints/test"), ("POST", "/api/import"), ("POST", "/api/import/chunk"),
               ("POST", "/api/database/compact"), ("POST", "/api/agents/tls"), ("POST", "/api/agents/legacy-updates"),
               ("POST", "/api/whats-new/seen"), ("POST", "/api/offline/import"),
               ("GET", "/api/checklist"), ("POST", "/api/checklist/skip")}   # Get more from Rollcall (1.120): admins only
