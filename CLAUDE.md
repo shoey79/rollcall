@@ -33,6 +33,9 @@ Remove each line once it's released.
   (db + wal) straight after. Fix: PRAGMA wal_checkpoint(TRUNCATE) after VACUUM, then measure; test with a WAL database.
 - Overview "Red alerts, last 24 hours" chart (owner, 11 Dec): clean 30-minute bars on the clock (ending :00/:30, so 48
   bars; hover "95 red alerts, 07:30-08:00"), not hours ending at whatever minute it is now (bins in index.html ~9097).
+- Phone: device page footer buttons odd and uneven (owner, 11 Dec; Refresh/Close stretched tall beside the wrapped
+  Check now/Pause/Edit/Actions). Fix tried and looked right: in the phone @media block, #detDlg .dlg-foot as a grid of
+  3 equal columns, its inner divs and #detActions display:contents, buttons width:100%.
 
 ## Requested features (not started)
 
