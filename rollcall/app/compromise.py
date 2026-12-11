@@ -123,14 +123,28 @@ def own(e: dict) -> bool:
 
 
 _PER_USER = re.compile(r"^(.+)_[0-9a-f]{4,8}$", re.I)
+# Windows' own per-user service templates (Windows 10/11, Server 2019/2022/2025). Windows doesn't list the templates
+# themselves to the agent (owner, 11 Dec: still listed after looking for the template), so they're named here.
+WINDOWS_PER_USER = {n.lower() for n in (
+    "AarSvc", "BcastDVRUserService", "BluetoothUserService", "CaptureService", "cbdhsvc", "CDPUserSvc", "CloudBackupRestoreSvc",
+    "ConsentUxUserSvc", "CredentialEnrollmentManagerUserSvc", "DeviceAssociationBrokerSvc", "DevicePickerUserSvc",
+    "DevicesFlowUserSvc", "MessagingService", "NPSMSvc", "OneSyncSvc", "P9RdrService", "PenService", "PimIndexMaintenanceSvc",
+    "PrintWorkflowUserSvc", "UdkUserSvc", "UnistoreSvc", "UserDataSvc", "WpnUserService", "webthreatdefusersvc", "McmSvc",
+    "LxssManagerUser", "GameInputSvc", "AssignedAccessManagerSvc")}
+_WIN_PROGRAM = re.compile(r'^"?(%systemroot%|[a-z]:\\windows)\\system32\\', re.I)
 
 
-def per_user_base(name: str, services: set) -> str | None:
-    """Windows' per-user services (AarSvc_216594, CDPUserSvc_1a2b3c): one copy of a template service for each person
-    who signs in, with a new suffix each time. Their template (AarSvc) is in the same list (owner, 11 Dec: every
-    sign-in listed a dozen "new services")."""
+def per_user_base(name: str, services: set, cmd: str = "") -> str | None:
+    """Windows' per-user services (AarSvc_216594, CDPUserSvc_5f67cf): one copy of a template service for each person
+    who signs in, with a new suffix each time (owner, 11 Dec: every sign-in listed a dozen "new services"). One of
+    Windows' own templates running a program from Windows' System32 folder, or any whose template is in the list."""
     m = _PER_USER.match(name or "")
-    return m.group(1) if m and m.group(1).lower() in services else None
+    if not m:
+        return None
+    base = m.group(1).lower()
+    if base in services or (base in WINDOWS_PER_USER and (not cmd or _WIN_PROGRAM.match(cmd.strip()))):
+        return m.group(1)
+    return None
 
 
 def entries(ioc: dict) -> dict:
@@ -141,7 +155,7 @@ def entries(ioc: dict) -> dict:
     for i in ioc["items"]:
         if own({"kind": i["k"], "name": i["n"], "cmd": i["c"]}):
             continue
-        if i["k"] == "service" and per_user_base(i["n"], services):
+        if i["k"] == "service" and per_user_base(i["n"], services, i["c"]):
             continue  # its template is compared instead
         key = f"{i['k']}|{i['n']}|{i['c']}".lower() if i["k"] != "startup" else f"startup|{i['n']}".lower()
         out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": i["s"]} if "s" in i else {})}
@@ -301,7 +315,7 @@ class Store:
             elif safe:
                 new.pop(key, None)
         svc_names = {i["n"].lower() for i in ioc["items"] if i["k"] == "service"}
-        for k in [k for k, e in new.items() if e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], svc_names)))]:
+        for k in [k for k, e in new.items() if e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], svc_names, e.get("cmd") or "")))]:
             new.pop(k)  # listed before Rollcall knew its own, or a per-user copy of a service
         for k, e in new.items():
             e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip") and k not in cur
@@ -423,7 +437,7 @@ def findings(d: dict, everywhere=()) -> list:
     # these: owner, 11 Dec): Rollcall's own tasks and service, and per-user copies of a service whose template is known
     services = {k.split("|", 2)[1] for k in list(d.get("known") or {}) + list(d.get("new") or {}) if k.startswith("service|")}
     new = {k: e for k, e in (d.get("new") or {}).items()
-           if not (e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], services))))}
+           if not (e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], services, e.get("cmd") or ""))))}
     burst = {k for k, e in new.items() if sum(1 for o in new.values() if abs(o["first"] - e["first"]) <= BURST) >= BURST_N}
     for k, e in new.items():
         if e["kind"] not in ("wdigest", "access", "state") and pattern_hit(everywhere, e):

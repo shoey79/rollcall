@@ -412,3 +412,16 @@ def test_old_per_user_entries_go_without_a_new_list(tmp_path):
     d["new"]["service|updater_1a2b|z"] = {"kind": "service", "name": "Updater_1a2b", "cmd": "u.exe", "extra": "", "first": 2000}
     assert [f["name"] for f in C.findings(d)] == ["Updater_1a2b"]
     assert C.findings(d)[0]["level"] == C.WARN                                          # and no longer red as a crowd
+
+
+def test_windows_per_user_services_without_their_template():
+    """Owner, 11 Dec: still listed. Windows doesn't show the agent the templates, so Windows' own are known by name,
+    as long as they run a program from Windows' System32 folder."""
+    s = C.Store(Path(__import__("tempfile").mkdtemp()))
+    s.update("a1", listing(), "h1", now=1000)
+    win = [{"k": "service", "n": f"{n}_5f67cf", "c": r"C:\Windows\system32\svchost.exe -k " + g, "x": "Manual as ", "s": MS}
+           for n, g in (("CaptureService", "LocalService -p"), ("cbdhsvc", "ClipboardSvcGroup -p"), ("UnistoreSvc", "UnistackSvcGroup"))]
+    win.append({"k": "service", "n": "CredentialEnrollmentManagerUserSvc_5f67cf", "c": r"C:\WINDOWS\system32\CredentialEnrollmentManager.exe", "x": "Manual as "})
+    fake = [{"k": "service", "n": "CDPUserSvc_1a2b3c", "c": r"C:\Users\Public\cdp.exe", "x": "Auto as LocalSystem"}]   # a Windows name, but not Windows' program
+    d = s.update("a1", listing(items=listing()["items"] + win + fake), "h2", now=2000)
+    assert [f["name"] for f in C.findings(d)] == ["CDPUserSvc_1a2b3c"]
