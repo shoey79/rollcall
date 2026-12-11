@@ -42,6 +42,7 @@ SECTIONS = [
     ("tls", "agents", "Old TLS and weak ciphers", "Old protocols and weak algorithms each computer still allows. Certificate checks also say what a service accepts (Device limits, Certificates)."),
     ("secrets", "agents", "Passwords left in files", "Which devices look for passwords saved in plain text, and folders whose findings never count."),
     ("messages", "agents", "Messages to users' screens", "Short messages from admins to the screens of agent devices."),
+    ("actions", "agents", "Actions from Rollcall", "Asking a Windows agent device to install its updates, restart, update its browsers or Defender, from its page."),
     ("vulnalerts", "vulns", "Vulnerability alerts", "Known vulnerabilities in Windows and Linux, and when they alert."),
     ("eol", "vulns", "End-of-life systems", "Operating systems kept on purpose though out of support: their vulnerabilities are listed but don't alert (and their programs' too, if ticked)."),
     ("programs", "vulns", "Other programs", "Programs Windows itself doesn't update: newer versions and known vulnerabilities."),
@@ -120,6 +121,7 @@ _SPEC: dict[str, tuple] = {
     "agent_cpu_warn": ("resources", "int", (0, 100)),
     "agent_cpu_reports": ("resources", "int", (1, 12)),
     "messages": ("messages", "bool", None),
+    "agent_actions": ("actions", "bool", None),
     "agent_sql_backup_hours": ("roles", "int", (1, 8760)),
     "agent_exchange_queue_warn": ("roles", "int", (1, 1000000)),
     "agent_time_warn_seconds": ("roles", "int", (5, 3600)),
@@ -245,6 +247,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "agent_memory_crit": ("Memory alert (% used)", "The Resources check goes red, and alerts, at or above this much memory in use (two reports in a row). 0 turns it off."),
     "agent_cpu_warn": ("CPU warning (% busy)", "The Resources check goes amber when the CPU is at or above this in several reports in a row (below). Amber only: busy isn't broken. 0 turns it off."),
     "messages": ("Messages to users' screens", "Lets admins send a short message to the screens of agent devices they include (Manage → Messages). Off by default."),
+    "agent_actions": ("Actions from Rollcall", "Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default."),
     "agent_cpu_reports": ("CPU warning after (reports in a row)", "How many reports in a row the CPU must be that busy. Agents report every 5 minutes, and each reading is a moment, so one spike doesn't count."),
     "agent_failed_logons": ("Failed logons that count as an attack", "This many failed logons in one agent report turns the Security check red. With the agent service on, this many in 5 minutes also starts the agent's run straight away."),
     "agent_laps_overdue_days": ("LAPS overdue (days)", "The LAPS check goes red once a password rotation is this many days overdue."),
@@ -309,7 +312,7 @@ LABELS: dict[str, tuple[str, str]] = {
 
 AI_KEYS = ("claude_hints", "ai_provider", "claude_api_key", "claude_model", "openai_api_key", "openai_model", "gemini_api_key",
            "gemini_model", "claude_hints_per_day")
-ACCESS_KEYS = ("admin_only_changes", "editors", "messages") + AI_KEYS  # only real Home Assistant admins may change these
+ACCESS_KEYS = ("admin_only_changes", "editors", "messages", "agent_actions") + AI_KEYS  # only real Home Assistant admins may change these
 AGENT_PORT_KEYS = ("agent_ssl", "agent_certfile", "agent_keyfile")
 MAX_ITEMS, MAX_ITEM_LEN = 500, 200
 EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")

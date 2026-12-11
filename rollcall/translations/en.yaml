@@ -182,6 +182,9 @@ configuration:
   messages:
     name: Messages to users' screens
     description: Lets admins send a short message to the screens of agent devices they include (Manage → Messages). Off by default.
+  agent_actions:
+    name: Actions from Rollcall
+    description: "Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default."
   agent_cpu_reports:
     name: CPU warning after (reports in a row)
     description: How many reports in a row the CPU must be that busy. Agents report every 5 minutes, and each reading is a moment, so one spike doesn't count.

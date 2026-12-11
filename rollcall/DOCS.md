@@ -1507,7 +1507,7 @@ Placeholders aren't counted, such as `${DB_PASS}`, `%PASSWORD%`, `$env:API_KEY`,
 
 - **The agents keep their own files locked down.** Each run, the Windows agent checks that its folder (`C:\ProgramData\Rollcall`) and everything in it still belong to SYSTEM or Administrators, give nobody else access and don't take permissions from the folder above. The Linux agent checks its script, settings, data folder and systemd units are root's and not open to others. Anything changed, e.g. someone giving themselves access to read the log, is put back. Rollcall's **Agent files** check then says who changed it and when it was put back, e.g. *Its folder's permissions were changed by CONTOSO\admin; the agent reset them at 14:32 on 19 Nov* (Windows doesn't record who changes permissions, so the "who" is whoever took ownership to change them; otherwise it names the accounts given access). The full list is under **What the agent found** in Details. It's amber for 24 hours or until you press **Acknowledge** (on the check, or in the Security tab), and visible to admins and editors only. A later change turns it amber again. The first check after the agent updates only tidies up, without the amber, as hand-installed agents on Windows 10/11 are owned by whoever installed them.
 - **The password scan never sends passwords**, only where each one is (see [Passwords left in files](#passwords-left-in-files)).
-- **Nothing runs on the servers at the add-on's request**, apart from an agent update you've turned on, signed with a key only Rollcall has (see [Updating agents automatically](#updating-agents-automatically)), messages to users' screens if you turn them on (see [Messages to users' screens](#messages-to-users-screens)), and, with the [agent service](#agent-service) on, a request to run the agent's own checks now (Check now).
+- **Nothing runs on the servers at the add-on's request**, apart from an agent update you've turned on, signed with a key only Rollcall has (see [Updating agents automatically](#updating-agents-automatically)), messages to users' screens if you turn them on (see [Messages to users' screens](#messages-to-users-screens)), actions from a fixed list in the agent itself if you turn them on (see [Actions from Rollcall](#actions-from-rollcall)), and, with the [agent service](#agent-service) on, a request to run the agent's own checks now (Check now).
 - **Limit who can reach the agent ports.** Allow TCP 8100 (and 8101 with HTTPS on) at your firewall only from the networks your agents report from.
 - **Each server has its own token**, generated on the server and stored in `C:\ProgramData\Rollcall` (readable only by SYSTEM and Administrators). The add-on keeps only a hash of it.
 - **The enrolment key only lets a server ask to join.** Nothing is accepted until an admin approves it, so a leaked key can't feed data in. **Rotate key** under Agents if needed; approved servers keep working.
@@ -1800,6 +1800,22 @@ Admins can put a short message on the screens of agent devices, e.g. *The file s
 
 For a message every user sees when they sign in, Group Policy's *Interactive logon: Message text for users attempting to log on* is the better tool.
 
+### Actions from Rollcall
+
+Admins can ask a Windows agent device to do one of a fixed list of things from its page: useful for a PC whose Chrome has an update waiting because Chrome is never closed, or one that's rarely used. It's **off by default**: turn on **Actions from Rollcall** (`agent_actions`) under **Manage → Settings → Agents** (admins only).
+
+- Open the device and choose **Actions** (beside Check now), or a button by the issue: **Update…** by a browser on the Software tab, **Restart…** by a waiting restart, **Install waiting updates…** under Updates (MECM).
+- What it can do:
+  - **Check for updates**: Configuration Manager's update scan and deployment check where its client is installed, otherwise Windows Update; says how many are waiting.
+  - **Install updates**: what's waiting in Software Center (through the Configuration Manager client, so its deployments decide what), otherwise everything Windows Update offers. It doesn't restart: that's a separate action. Says how many installed, failed or wait for a restart or a maintenance window.
+  - **Restart**: *when nobody's using it* (nobody signed in; a disconnected session counts as in use) or *tell whoever's signed in, then restart* after 1 to 60 minutes, with Windows' own countdown too.
+  - **Update Google Chrome / Microsoft Edge**: runs the browser's own updater. Then *finish the next time it's closed* (nothing interrupts anyone; if it isn't open it's finished straight away), *close and reopen it, telling them first* (closed the way they would close it, the new version put in place, and opened again for each person with their tabs), or *only when it isn't open*. If the browser's updates are turned off by policy it says so rather than going round it: install it from Software Center.
+  - **Update Defender definitions** and **Defender quick scan**.
+- Each action is signed with Rollcall's own key, names the one device it's for and expires (1 hour to 3 days: if it can't be done by then, it isn't). The agent has its own copy of the list and the code for each action, so Rollcall can only choose from it: nothing Rollcall sends is run as a command. An action that doesn't match the list, has the wrong signature or is for another device is refused, and the refusal is reported.
+- With the agent service on it starts within a minute; otherwise at the next report. It runs in its own scheduled task (**Rollcall Agent (actions)**, as SYSTEM), so a long update never holds up reports, and the device reports as soon as each one finishes.
+- The device's **Actions** window lists everything asked of it, who asked, and what happened ("3 of 3 update(s) installed; waiting for a restart", "Updated from 158.0.8127.70 to 158.0.8127.120; reopened for 1 user(s)"). **Withdraw** stops one the device hasn't started. Up to 5 can wait on a device at once, one of each kind. Each request is in Rollcall's log with who made it.
+- Needs Windows agent 1.0.87. Not for Linux agents or routers.
+
 ---
 
 ## Alerts and quiet times
@@ -1945,7 +1961,7 @@ Times are in Home Assistant's time zone (Settings → System → General) and fo
 
 - **No restart.** Changes take effect as soon as you save. A shorter check interval starts straight away; new limits apply from each device's next check or agent report; turning **Use your own certificate on the agent port** on or off switches the agent port over at once.
 - **Checked as you type.** A value out of range is marked and **Save** waits until it's fixed. If Home Assistant turns a change down, nothing is changed and the reason is shown.
-- **Who can make changes** (`admin_only_changes`, `editors`), **Messages to users' screens** and **AI hints** can only be changed by Home Assistant admins, not by editors.
+- **Who can make changes** (`admin_only_changes`, `editors`), **Messages to users' screens**, **Actions from Rollcall** and **AI hints** can only be changed by Home Assistant admins, not by editors.
 - **The Configuration tab still works.** Settings saved there are picked up within about 10 seconds without a restart, even though Home Assistant offers to restart the add-on.
 - Devices aren't listed here; add and edit them on the dashboard.
 

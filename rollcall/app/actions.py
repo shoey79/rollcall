@@ -1,0 +1,154 @@
+"""Actions from Rollcall (1.130): an admin asks a Windows agent device to do one of a fixed list of things, such as
+install its updates, restart, or update Chrome.
+
+Off unless the `agent_actions` option is on, and admins only. Nothing here is a command line: an action is a name
+from the list below, and the agent has its own copy of that list and the code for each one, so Rollcall can only
+ever choose among them. Each goes in Rollcall's reply to the device's next report (or straight away through the
+agent service), signed with Rollcall's own key (updatesign.py) and bound to that one device (the first 16
+characters of its token's SHA-256), with an expiry, so a reply changed on the way can't start anything, and one
+device's action can't be replayed on another. The agent says in each report how far each action got.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import time
+from pathlib import Path
+
+# name: (what the page calls it, the modes it can have). Modes, for things that would close someone's work:
+#   later - do the part that disturbs nobody now; the rest happens the next time it's closed (browsers)
+#   idle  - wait until nobody is using it (nobody signed in; for a browser, until it isn't open), then do it all
+#   warn  - tell whoever is signed in, wait the chosen minutes, then do it all
+#   now   - straight away (things that close nothing)
+ACTIONS = {
+    "updates_scan": ("Check for updates", ("now",)),
+    "updates_install": ("Install updates", ("now",)),
+    "restart": ("Restart", ("idle", "warn")),
+    "chrome_update": ("Update Google Chrome", ("later", "warn", "idle")),
+    "edge_update": ("Update Microsoft Edge", ("later", "warn", "idle")),
+    "defender_update": ("Update Defender definitions", ("now",)),
+    "defender_scan": ("Defender quick scan", ("now",)),
+}
+WARN_MINUTES = (0, 5, 10, 15, 30, 60)
+EXPIRY_HOURS = (1, 4, 24, 72)
+PER_DEVICE = 5           # waiting at once on one device
+KEEP, KEEP_DAYS = 200, 30
+STATES = ("sent", "waiting", "running", "done", "failed", "expired", "cancelled")
+FINAL = ("done", "failed", "expired", "cancelled")
+MIN_AGENT = "1.0.87"     # the first Windows agent that runs them
+
+
+def device_tag(token_hash: str) -> str:
+    """What binds an action to one device: the start of its token's SHA-256 (the agent works out the same)."""
+    return str(token_hash or "")[:16].lower()
+
+
+def signed_text(a: dict, device: str) -> bytes:
+    """What's signed for an agent (it builds the same from the reply, with its own device tag)."""
+    return (f"rollcall-action/1\nid={a['id']}\ndevice={device}\naction={a['action']}\nmode={a['mode']}\n"
+            f"warn={int(a.get('warn') or 0)}\nexpires={int(a['expires'])}\n").encode("utf-8")
+
+
+def _ver(v) -> tuple:
+    out = []
+    for p in str(v or "").split("."):
+        digits = "".join(c for c in p if c.isdigit())
+        out.append(int(digits) if digits else 0)
+    return tuple(out)
+
+
+def agent_can(agent: dict) -> bool:
+    """Only Windows agents (not the router agent) from 1.0.87 on know how."""
+    return (agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh"
+            and _ver(agent.get("agent_version")) >= _ver(MIN_AGENT))
+
+
+class Actions:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.items: list[dict] = []
+        try:
+            d = json.loads(self.path.read_text())
+            self.items = [a for a in d.get("items") or [] if isinstance(a, dict) and a.get("id") and a.get("key")][-KEEP:]
+        except (OSError, ValueError):
+            pass
+
+    def save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"items": self.items[-KEEP:]}, indent=1))
+        os.replace(tmp, self.path)
+
+    def add(self, key: str, action: str, mode: str, warn: int, hours: int, by: str, now: float | None = None) -> dict:
+        now = time.time() if now is None else now
+        if action not in ACTIONS:
+            raise ValueError("Rollcall can't do that")
+        if mode not in ACTIONS[action][1]:
+            raise ValueError("Choose when it should happen")
+        warn = int(warn or 0) if mode == "warn" else 0
+        if warn not in WARN_MINUTES:
+            raise ValueError("Choose how long to warn people for")
+        if hours not in EXPIRY_HOURS:
+            raise ValueError("Choose how long it may wait")
+        self.expire(now)
+        live = [a for a in self.items if a["key"] == key and a["state"] not in FINAL]
+        if any(a["action"] == action for a in live):
+            raise ValueError("That's already on its way to this device")
+        if len(live) >= PER_DEVICE:
+            raise ValueError(f"This device already has {PER_DEVICE} actions waiting")
+        a = {"id": secrets.token_hex(8), "key": str(key), "action": action, "mode": mode, "warn": warn, "by": str(by or "")[:80],
+             "at": now, "expires": now + hours * 3600, "state": "sent", "detail": "", "updated": now}
+        self.items = [x for x in self.items if now - x.get("at", 0) < KEEP_DAYS * 86400 or x["state"] not in FINAL] + [a]
+        self.save()
+        return a
+
+    def cancel(self, aid: str, now: float | None = None) -> dict | None:
+        """Withdraw one the agent hasn't started (once running, an update or restart can't be called back)."""
+        now = time.time() if now is None else now
+        for a in self.items:
+            if a["id"] == aid and a["state"] in ("sent", "waiting"):
+                a.update(state="cancelled", detail="Withdrawn", updated=now)
+                self.save()
+                return a
+        return None
+
+    def expire(self, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        changed = False
+        for a in self.items:
+            if a["state"] in ("sent", "waiting") and a["expires"] <= now:
+                a.update(state="expired", detail=a.get("detail") or "The device didn't get to it in time", updated=now)
+                changed = True
+        if changed:
+            self.save()
+
+    def pending(self, key: str, now: float | None = None) -> list[dict]:
+        """What this device should be told about: not finished, cancelled or expired (cancelled ones go too, so
+        an agent holding one it hasn't started drops it)."""
+        now = time.time() if now is None else now
+        return [a for a in self.items if a["key"] == key and a["state"] in ("sent", "waiting") and a["expires"] > now]
+
+    def cancelled_ids(self, key: str, now: float | None = None) -> list[str]:
+        now = time.time() if now is None else now
+        return [a["id"] for a in self.items if a["key"] == key and a["state"] == "cancelled" and a["expires"] > now]
+
+    def for_device(self, key: str) -> list[dict]:
+        return [a for a in reversed(self.items) if a["key"] == key]
+
+    def record(self, key: str, rows, now: float | None = None) -> list[dict]:
+        """What a device said in its report: [{"id", "state", "detail"}]. Returns the ones that changed."""
+        now = time.time() if now is None else now
+        by_id = {a["id"]: a for a in self.items if a["key"] == key}
+        changed = []
+        for r in rows if isinstance(rows, list) else []:
+            a = by_id.get(str((r or {}).get("id") or "")) if isinstance(r, dict) else None
+            st = str(r.get("state") or "") if a else ""
+            if not a or st not in ("waiting", "running", "done", "failed") or a["state"] in FINAL:
+                continue
+            detail = "".join(c for c in str(r.get("detail") or "") if c.isprintable())[:300]
+            if (st, detail) != (a["state"], a.get("detail")):
+                a.update(state=st, detail=detail, updated=now)
+                changed.append(a)
+        if changed:
+            self.save()
+        return changed

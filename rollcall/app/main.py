@@ -47,6 +47,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 import agents as agentlib
 import updatesign
 import messages as msglib
+import actions as actlib
 import agenttls
 import wingetidx
 import snmp as snmplib
@@ -174,6 +175,7 @@ UI_PREFS_PATH = Path(os.environ.get("PM_UI_PREFS", str(DB_PATH.parent / "ui_pref
 CLAUDE_HINTS_PATH = Path(os.environ.get("PM_CLAUDE_HINTS", str(DB_PATH.parent / "claude_hints.json")))  # hints from Claude: cache and today's count
 DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_health.json")))  # the last database check
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
+ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
 FIRETV_KEY = ftlib.Key(Path(os.environ.get("PM_FIRETV_KEY", str(DB_PATH.parent / "firetv" / "adbkey"))))  # Rollcall's ADB key
 AGENT_TLS = agenttls.AgentTLS(Path(os.environ.get("PM_AGENT_TLS", str(DB_PATH.parent / "agent_tls"))))
 AGENT_SETTINGS = Path(os.environ.get("PM_AGENT_SETTINGS", str(DB_PATH.parent / "agent_settings.json")))
@@ -269,6 +271,7 @@ DEFAULTS = {
     "agent_cpu_warn": 90,
     "agent_cpu_reports": 3,
     "messages": False,
+    "agent_actions": False,
     "agent_failed_logons": 20,
     "agent_laps_overdue_days": 3,
     "agent_krbtgt_days": 180,
@@ -2190,6 +2193,7 @@ class Monitor:
         self.imported = 0  # hosts taken from the Configuration tab this start
         self.agents: AgentStore | None = None  # set by attach_agents()
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
+        self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
         self.started = time.time()  # agents get a full stale period after a restart
         self.agent_settings = {"global_ignore": [], "hosts": {}}
         try:
@@ -4436,6 +4440,26 @@ class Monitor:
                 log.warning("Couldn't sign a message: %s", err)
         return out[:3]
 
+    def actions_for(self, agent: dict) -> dict:
+        """For the reply to a report: the actions waiting for this device, each signed and bound to it, and the ids
+        of any withdrawn (so an agent holding one it hasn't started drops it). Empty with the option off."""
+        if not self.opts.get("agent_actions") or not actlib.agent_can(agent) or not agent.get("host_key"):
+            return {}
+        self.actions.expire()
+        dev = actlib.device_tag(agent.get("token_hash"))
+        out = []
+        for a in self.actions.pending(agent["host_key"]):
+            try:
+                out.append({"id": a["id"], "action": a["action"], "mode": a["mode"], "warn": int(a.get("warn") or 0),
+                            "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev))})
+            except Exception as err:  # noqa: BLE001
+                log.warning("Couldn't sign an action: %s", err)
+        res = {"actions": out} if out else {}
+        gone = self.actions.cancelled_ids(agent["host_key"])
+        if gone:
+            res["actions_cancel"] = gone
+        return res
+
     async def attach_agents(self, store: AgentStore) -> None:
         """Link approved agents to dashboard entries and restore their last reports."""
         self.agents = store
@@ -4655,6 +4679,11 @@ class Monitor:
         acks = report.pop("messages_shown", None) if isinstance(report, dict) else None  # which messages it showed
         if acks is not None and agent.get("host_key"):
             self.messages.record(agent["host_key"], acks, now)
+        done = report.pop("actions_done", None) if isinstance(report, dict) else None  # how far each action got
+        if done is not None and agent.get("host_key"):
+            for a in self.actions.record(agent["host_key"], done, now):
+                log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
+                         a["state"], f": {a['detail']}" if a.get("detail") else "")
         elog = report.pop("event_logs", None) if isinstance(report, dict) else None  # other event logs: kept apart
         raw_sec = report.get("secrets") if isinstance(report, dict) else None
         findings = raw_sec.get("findings") if isinstance(raw_sec, dict) else None  # kept apart: the tidy-up below drops them
@@ -8225,6 +8254,62 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("%s withdrew a message", user["display"] or "an admin")
         return web.json_response({"ok": True})
 
+    def _action_device(key: str):
+        h = monitor.hosts.get(key)
+        a = next((x for x in (monitor.agents.agents.values() if monitor.agents else []) if x.get("host_key") == key), None) if h else None
+        return h, a
+
+    def _action_row(a: dict) -> dict:
+        return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
+                "label": actlib.ACTIONS[a["action"]][0]}
+
+    async def actions_list(req):
+        """One device's actions and what it can be asked to do (the device page's Actions menu)."""
+        key = req.query.get("key") or ""
+        h, a = _action_device(key)
+        if not h:
+            raise web.HTTPNotFound()
+        monitor.actions.expire()
+        can = bool(a and actlib.agent_can(a))
+        return web.json_response({
+            "enabled": bool(monitor.opts.get("agent_actions")), "can": can,
+            "why": "" if can else ("Only Windows agents can be asked to do things" if not a or a.get("os_family") not in (None, "windows") or a.get("agent_kind") == "sh"
+                                   else f"Its agent needs updating to {actlib.MIN_AGENT} or later first"),
+            "live": bool(a and agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live"),
+            "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()],
+            "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
+            "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
+
+    async def actions_send(req):
+        if not monitor.opts.get("agent_actions"):
+            return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
+        body = await _json_body(req)
+        key = str(body.get("key") or "")
+        h, a = _action_device(key)
+        if not h:
+            raise web.HTTPNotFound()
+        if not a or not actlib.agent_can(a):
+            return web.json_response({"error": "This device's agent can't do that yet"}, status=400)
+        user = await access.who(req)
+        try:
+            item = monitor.actions.add(key, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
+                                       int(body.get("hours") or 24), user["display"] or "an admin")
+        except (ValueError, TypeError) as err:
+            return web.json_response({"error": str(err)}, status=400)
+        log.info("%s asked %s to: %s (%s%s)", user["display"] or "an admin", h.name, actlib.ACTIONS[item["action"]][0], item["mode"],
+                 f", {item['warn']} min warning" if item["mode"] == "warn" else "")
+        now = await monitor.messages_now([key])  # the agent service runs it within a minute; otherwise the next report
+        return web.json_response({"ok": True, "id": item["id"], "now": bool(now), "item": _action_row(item)})
+
+    async def actions_cancel(req):
+        user = await access.who(req)
+        a = monitor.actions.cancel(req.match_info["id"])
+        if not a:
+            return web.json_response({"error": "It has already started, or finished"}, status=409)
+        h = monitor.hosts.get(a["key"])
+        log.info("%s withdrew %s on %s", user["display"] or "an admin", actlib.ACTIONS[a["action"]][0], h.name if h else a["key"])
+        return web.json_response({"ok": True})
+
     async def hints_test(req):
         """Settings → AI hints → Test: one tiny question to the chosen provider, to check its key and model."""
         prov, key, model = monitor.ai_settings()
@@ -8334,6 +8419,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             # What changed since this admin last looked: admins only, once each (closing it marks it seen)
             snap["whats_new"] = wn.unseen(user["id"])
         snap["messages_on"] = bool(monitor.opts.get("messages"))
+        snap["actions_on"] = bool(monitor.opts.get("agent_actions"))  # an Actions button on Windows agent devices (admins)
         # This person's dashboard choices (new or classic, light or dark, the tab it opens on), and the new Overview's
         # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
         snap["ui"] = UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic"))
@@ -10477,6 +10563,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/messages", admin_only(messages_send))
     app.router.add_post("/api/messages/included", admin_only(messages_included))
     app.router.add_post("/api/messages/{id}/cancel", admin_only(messages_cancel))
+    app.router.add_get("/api/actions", admin_only(actions_list))  # actions from Rollcall (1.130): admins only
+    app.router.add_post("/api/actions", admin_only(actions_send))
+    app.router.add_post("/api/actions/{id}/cancel", admin_only(actions_cancel))
     app.router.add_post("/api/hosts/{key}/agent/nic", editor_only(agent_nic))
     app.router.add_post("/api/hosts/{key}/agent/secret-scan", editor_only(agent_secret_scan))
     app.router.add_get("/api/software", software_search)
@@ -10634,7 +10723,7 @@ def backup_files() -> dict[str, Path]:
             "agent_tls_ca.pem": AGENT_TLS.ca_path,
             # 1.130 (owner, 11 Dec, moving to a new install): who gets messages and what was sent, the Fire TV pairing
             # key (or each TV asks to allow Rollcall again), backup windows, the last network scan, What's new seen
-            "messages.json": MESSAGES_PATH, "firetv_adbkey": FIRETV_KEY.path, "backup_windows.json": BW_PATH,
+            "messages.json": MESSAGES_PATH, "actions.json": ACTIONS_PATH, "firetv_adbkey": FIRETV_KEY.path, "backup_windows.json": BW_PATH,
             "discovery.json": DISCOVERY_PATH, "whats_new.json": DB_PATH.parent / "whats_new.json", "offline.json": OFFLINE_PATH}
 
 
@@ -11093,6 +11182,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if shown:
             resp["messages"] = shown  # Windows 1.0.54, Linux 1.0.22 on show them; each is signed
             monitor.messages_follow_up(agent)
+        resp.update(monitor.actions_for(agent))  # Windows agent 1.0.87 on: signed, for this device only
         return web.json_response(resp)
 
     async def update(req):

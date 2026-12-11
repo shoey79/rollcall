@@ -22,10 +22,16 @@
         passwords themselves.
 
     It runs every 5 minutes as a SYSTEM scheduled task and sends a small
-    JSON report to the add-on. It never accepts commands from the add-on. Where
+    JSON report to the add-on. It never runs commands from the add-on. Where
     the agent service is turned on in Rollcall, it also installs a small service
     that keeps a connection open to Rollcall; the only thing that service accepts
     is a request to run this task's checks now.
+
+    Actions from Rollcall (only with that option on in Rollcall): an admin can
+    ask it to do one of a fixed list of things written in this script - check
+    for or install updates, restart, update Chrome or Edge, update Defender or
+    run a quick scan. Each must be signed with Rollcall's own key, be for this
+    device and not have expired; anything else is refused.
 
     First run: the server asks to join, and an admin approves it in the
     Rollcall dashboard (Agents). Until then reports are refused.
@@ -71,7 +77,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.86'
+$AgentVersion = '1.0.87'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -4100,6 +4106,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     try { $report.secrets = Measure-Step 'password scan' { Get-SecretReport $State } } catch { Add-CollectorError 'password scan' $_ }
     if ($State.integrity) { $report.agent_integrity = $State.integrity }  # its folder's permissions had been changed (put back)
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
+    if (Test-Path -LiteralPath $ActionsPath) { try { $report.actions_done = @(Get-ActionsDone) } catch { } }  # how far each action from Rollcall got
     try { $report.services = Measure-Step 'services' { Get-ServiceReport $allServices $discovery } } catch { Add-CollectorError 'services' $_ }
     try {
         # Every service this computer has (1.0.69), so Rollcall can offer them to watch: names and how each starts,
@@ -4505,9 +4512,10 @@ function Get-MessageText($M) {
     return [Text.Encoding]::UTF8.GetBytes("rollcall-message/1`nid=$([string]$M.id)`nexpires=$([long]$M.expires)`n$text")
 }
 
-function Send-SessionMessage([string]$Title, [string]$Text) {
+function Send-SessionMessage([string]$Title, [string]$Text, [switch]$ListOnly) {
     # Show a message box in every signed-in session (console and Remote Desktop), as 'msg *' does, without
-    # waiting for anyone to choose OK. Returns how many sessions it went to.
+    # waiting for anyone to choose OK. Returns how many sessions it went to. -ListOnly shows nothing, and puts how
+    # many sessions are in use (active or disconnected) in $script:SessionCount.
     if (-not ('Rollcall.Wts' -as [type])) {
         Add-Type -Namespace Rollcall -Name Wts -MemberDefinition @'
 [DllImport("wtsapi32.dll", SetLastError = true)]
@@ -4522,11 +4530,12 @@ public struct SessionInfo { public int SessionId; public IntPtr WinStationName; 
     }
     $list = [IntPtr]::Zero; $count = 0
     if (-not [Rollcall.Wts]::WTSEnumerateSessions([IntPtr]::Zero, 0, 1, [ref]$list, [ref]$count)) { throw "couldn't list the signed-in sessions" }
-    $sent = 0
+    $sent = 0; $script:SessionCount = 0
     try {
         $size = [Runtime.InteropServices.Marshal]::SizeOf([type][Rollcall.Wts+SessionInfo])
         for ($i = 0; $i -lt $count; $i++) {
             $info = [Runtime.InteropServices.Marshal]::PtrToStructure([IntPtr]($list.ToInt64() + $i * $size), [type][Rollcall.Wts+SessionInfo])
+            if ($ListOnly) { if ($info.SessionId -ne 0 -and ($info.State -eq 0 -or $info.State -eq 4)) { $script:SessionCount++ }; continue }  # 4 = disconnected
             if ($info.SessionId -eq 0 -or $info.State -ne 0) { continue }  # session 0 is services; 0 = WTSActive (someone signed in)
             $resp = 0
             # MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST; no timeout; don't wait
@@ -4558,6 +4567,393 @@ function Show-RollcallMessages($State, $Messages) {
         Write-AgentLog $(if ($err) { "WARN Couldn't show a message from Rollcall: $err" } elseif ($n) { "Showed a message from Rollcall in $n session(s)" } else { "A message from Rollcall is waiting: nobody is signed in" })
     }
     $State.messages_log = @($log | Select-Object -Last 20)
+}
+
+# ---------------------------------------------------------------------------
+# Actions from Rollcall (1.0.87): an admin can ask this device to do one of a fixed list of things (install its
+# updates, restart, update Chrome or Edge, update Defender). Only names from $ActionList are accepted, and the code
+# for each is here, in this script: Rollcall can choose among them, never send a command of its own. Each must be
+# signed with Rollcall's own key (as agent updates are), name this device (the start of its token's SHA-256) and
+# not have expired. Off unless the agent_actions option is on in Rollcall. They run in their own SYSTEM task
+# ("Rollcall Agent (actions)"), so an update that takes an hour never holds up a report; how far each got goes in
+# the next report (actions_done), and the task asks for a report as soon as it has finished one.
+$ActionList = @{
+    updates_scan    = @('now')
+    updates_install = @('now')
+    restart         = @('idle', 'warn')
+    chrome_update   = @('later', 'warn', 'idle')
+    edge_update     = @('later', 'warn', 'idle')
+    defender_update = @('now')
+    defender_scan   = @('now')
+}
+$ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
+$ActionTaskName = "$TaskName (actions)"
+$ActionsPath = Join-Path $DataPath 'actions.json'
+
+function Get-DeviceTag([string]$Token) {
+    # The first 16 characters of the SHA-256 of this agent's token: Rollcall works out the same from what it holds
+    $sha = New-Object Security.Cryptography.SHA256Managed
+    $h = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Token))
+    return (([BitConverter]::ToString($h) -replace '-', '').ToLower()).Substring(0, 16)
+}
+
+function Get-ActionText($A, [string]$Device) {
+    # An action as the exact text Rollcall signed (see actions.py in the add-on)
+    return [Text.Encoding]::UTF8.GetBytes("rollcall-action/1`nid=$([string]$A.id)`ndevice=$Device`naction=$([string]$A.action)`nmode=$([string]$A.mode)`nwarn=$([int]$A.warn)`nexpires=$([long]$A.expires)`n")
+}
+
+function Test-ActionGood($A, [string]$Token) {
+    # Returns '' when the action may run here, otherwise why not
+    if (-not $A -or -not ([string]$A.id -match '^[0-9a-f]{16}$')) { return 'no id' }
+    $name = [string]$A.action
+    if (-not $ActionList.ContainsKey($name)) { return "this agent doesn't know '$(Limit-Text $name 40)'" }
+    if ($ActionList[$name] -notcontains [string]$A.mode) { return 'not a way this action can be done' }
+    if ($ActionWarnMinutes -notcontains [int]$A.warn) { return 'not a warning time this agent allows' }
+    if ([long]$A.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) { return 'it had expired' }
+    if (-not $Token) { return 'this agent has no token' }
+    if (-not (Test-RollcallSignature (Get-ActionText $A (Get-DeviceTag $Token)) ([string]$A.sig))) { return "it didn't have a good signature for this device" }
+    return ''
+}
+
+function Use-ActionsFile([scriptblock]$Change) {
+    # Read actions.json, let $Change alter the list (an ArrayList of hashtables), write it back: one at a time
+    # between the report run and the actions task. Returns the list.
+    $uafMutex = New-Object Threading.Mutex($false, 'Global\RollcallActionsFile')
+    $uafGot = $false
+    try {
+        try { $uafGot = $uafMutex.WaitOne(30000) } catch [Threading.AbandonedMutexException] { $uafGot = $true }
+        $uafList = New-Object Collections.ArrayList
+        if (Test-Path -LiteralPath $ActionsPath) {
+            try {
+                $uafData = (Get-Content -LiteralPath $ActionsPath -Raw) | ConvertFrom-Json  # a variable, so PowerShell 5.1 goes through the array
+                foreach ($uafRow in $uafData) {
+                    if (-not $uafRow -or -not $uafRow.id) { continue }
+                    $uafH = @{}
+                    foreach ($uafP in $uafRow.PSObject.Properties) { $uafH[$uafP.Name] = $uafP.Value }
+                    [void]$uafList.Add($uafH)
+                }
+            } catch { }
+        }
+        if ($Change) {
+            & $Change $uafList
+            while ($uafList.Count -gt 20) { $uafList.RemoveAt(0) }
+            $uafTmp = "$ActionsPath.tmp"
+            Set-Content -LiteralPath $uafTmp -Value (ConvertTo-Json -InputObject @($uafList.ToArray()) -Depth 4) -Encoding UTF8
+            Move-Item -LiteralPath $uafTmp -Destination $ActionsPath -Force
+        }
+        return ,$uafList
+    } finally { if ($uafGot) { $uafMutex.ReleaseMutex() }; $uafMutex.Dispose() }
+}
+
+function Receive-RollcallActions($State, $Actions, $Cancel) {
+    # From the reply to a report: new actions are checked and put in actions.json; withdrawn ones not yet started go
+    $token = [string]$State.token
+    $null = Use-ActionsFile {
+        param($list)
+        foreach ($id in @($Cancel | Where-Object { $_ } | ForEach-Object { [string]$_ })) {
+            foreach ($a in @($list | Where-Object { $_.id -eq $id -and ($_.state -eq 'queued' -or $_.state -eq 'waiting') })) {
+                $a.state = 'failed'; $a.detail = 'Withdrawn in Rollcall'
+                Write-AgentLog "Rollcall withdrew an action: $($a.action)"
+            }
+        }
+        foreach ($a in @($Actions | Where-Object { $_ } | Select-Object -First 5)) {
+            $id = [string]$a.id
+            if (@($list | Where-Object { $_.id -eq $id }).Count) { continue }  # already have it (or done it)
+            $why = Test-ActionGood $a $token
+            if ($why) {
+                Write-AgentLog "WARN An action from Rollcall wasn't accepted: $why"
+                if ($id -match '^[0-9a-f]{16}$') { [void]$list.Add(@{ id = $id; action = Limit-Text ([string]$a.action) 40; state = 'failed'; detail = "Not accepted: $why" }) }
+                continue
+            }
+            [void]$list.Add(@{ id = $id; action = [string]$a.action; mode = [string]$a.mode; warn = [int]$a.warn; expires = [long]$a.expires
+                sig = [string]$a.sig; state = 'queued'; detail = '' })
+            Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
+        }
+    }
+}
+
+function Get-ActionsDone {
+    # For the report: how far each action got
+    $list = Use-ActionsFile $null
+    return @($list | ForEach-Object { [ordered]@{ id = [string]$_.id; state = $(if ($_.state -eq 'queued') { 'waiting' } else { [string]$_.state }); detail = Limit-Text ([string]$_.detail) 300 } })
+}
+
+function Start-ActionTask {
+    # Start the actions task if anything is waiting (it does nothing, and stops, if another copy is running)
+    # (and if one says it's running: if the task isn't, it stopped part way, and the task says so)
+    $todo = @((Use-ActionsFile $null) | Where-Object { $_.state -eq 'queued' -or $_.state -eq 'waiting' -or $_.state -eq 'running' })
+    if (-not $todo.Count) { return }
+    $dest = Join-Path $DataPath $ScriptName
+    if (-not (Test-Path -LiteralPath $dest)) { $dest = $PSCommandPath }
+    $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$dest`" -Action RunActions"
+    if ($IgnoreCertificate) { $cmd += ' -IgnoreCertificate' }
+    $ErrorActionPreference = 'Continue'
+    $null = & schtasks.exe /Query /TN $ActionTaskName 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $null = & schtasks.exe /Create /TN $ActionTaskName /TR $cmd /SC ONCE /SD 01/01/2000 /ST 00:00 /RU SYSTEM /RL HIGHEST /F 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't create the actions task (schtasks exit code $LASTEXITCODE)" }
+        try { Set-TaskTimeLimit @($ActionTaskName) 'PT4H' $true } catch { }
+    }
+    $null = & schtasks.exe /Run /TN $ActionTaskName 2>&1
+}
+
+function Get-InUseSessions {
+    # Signed-in sessions, console or Remote Desktop, active or disconnected (someone's work is open in either)
+    $null = Send-SessionMessage '' '' -ListOnly
+    return [int]$script:SessionCount
+}
+
+function Send-ActionNotice([string]$Text) {
+    try { return [int](Send-SessionMessage $MessageHeading $Text) } catch { return 0 }
+}
+
+function Get-MecmClient {
+    try { return [bool](Get-CimInstance -Namespace 'root\ccm' -ClassName SMS_Client -ErrorAction Stop) } catch { return $false }
+}
+
+function Invoke-ActUpdatesScan($A) {
+    if (Get-MecmClient) {
+        foreach ($id in '{00000000-0000-0000-0000-000000000113}', '{00000000-0000-0000-0000-000000000108}') {
+            $null = Invoke-CimMethod -Namespace 'root\ccm' -ClassName SMS_Client -MethodName TriggerSchedule -Arguments @{ sScheduleID = $id } -ErrorAction Stop
+        }
+        Start-Sleep -Seconds 120
+        $n = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction SilentlyContinue | Where-Object { $_.ComplianceState -eq 0 }).Count
+        return @{ state = 'done'; detail = "Configuration Manager checked: $n update(s) waiting in Software Center" }
+    }
+    $s = New-Object -ComObject Microsoft.Update.Session
+    $r = $s.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+    $titles = @($r.Updates | Select-Object -First 3 | ForEach-Object { Limit-Text ([string]$_.Title) 80 })
+    return @{ state = 'done'; detail = "Windows Update checked: $($r.Updates.Count) update(s) waiting" + $(if ($titles.Count) { ': ' + ($titles -join '; ') } else { '' }) }
+}
+
+function Invoke-ActUpdatesInstall($A) {
+    if (Get-MecmClient) {
+        $u = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction Stop | Where-Object { $_.ComplianceState -eq 0 })
+        if (-not $u.Count) { return @{ state = 'done'; detail = 'Nothing waiting in Software Center' } }
+        $null = Invoke-CimMethod -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdatesManager -MethodName InstallUpdates -Arguments @{ CCMUpdates = [ciminstance[]]$u } -ErrorAction Stop
+        Set-ActionProgress $A "Installing $($u.Count) update(s) through Configuration Manager"
+        $end = (Get-Date).AddHours(3)
+        do {
+            Start-Sleep -Seconds 60
+            $now = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction SilentlyContinue)
+            $busy = @($now | Where-Object { @(2, 3, 4, 5, 6, 7, 11) -contains [int]$_.EvaluationState })
+        } while ($busy.Count -and (Get-Date) -lt $end)
+        $restart = @($now | Where-Object { @(8, 9, 10) -contains [int]$_.EvaluationState }).Count
+        $failed = @($now | Where-Object { [int]$_.EvaluationState -eq 13 }).Count
+        $window = @($now | Where-Object { [int]$_.EvaluationState -eq 14 }).Count
+        $bits = @("$($u.Count) update(s) sent to Configuration Manager")
+        if ($busy.Count) { $bits += "$($busy.Count) still going after 3 hours" }
+        if ($window) { $bits += "$window waiting for a maintenance window" }
+        if ($restart) { $bits += "$restart waiting for a restart" }
+        if ($failed) { $bits += "$failed failed" }
+        return @{ state = $(if ($failed) { 'failed' } else { 'done' }); detail = $bits -join '; ' }
+    }
+    $s = New-Object -ComObject Microsoft.Update.Session
+    $r = $s.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+    if (-not $r.Updates.Count) { return @{ state = 'done'; detail = 'Windows Update has nothing waiting' } }
+    $col = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($x in $r.Updates) { if (-not $x.EulaAccepted) { try { $x.AcceptEula() } catch { } }; [void]$col.Add($x) }
+    Set-ActionProgress $A "Downloading $($col.Count) update(s) from Windows Update"
+    $d = $s.CreateUpdateDownloader(); $d.Updates = $col; $null = $d.Download()
+    Set-ActionProgress $A "Installing $($col.Count) update(s) from Windows Update"
+    $i = $s.CreateUpdateInstaller(); $i.Updates = $col
+    $res = $i.Install()
+    $ok = 0; $bad = 0
+    for ($k = 0; $k -lt $col.Count; $k++) { if ($res.GetUpdateResult($k).ResultCode -eq 2) { $ok++ } else { $bad++ } }
+    $detail = "$ok of $($col.Count) update(s) installed" + $(if ($bad) { "; $bad failed" } else { '' }) + $(if ($res.RebootRequired) { '; waiting for a restart' } else { '' })
+    return @{ state = $(if ($bad -and -not $ok) { 'failed' } else { 'done' }); detail = $detail }
+}
+
+function Invoke-ActRestart($A) {
+    $n = Get-InUseSessions
+    if ($A.mode -eq 'idle') {
+        if ($n) { return @{ state = 'waiting'; detail = "Waiting for nobody to be signed in ($n signed in)" } }
+        $null = & shutdown.exe /r /t 60 /d p:0:0 /c 'Restart asked for by IT (Rollcall)' 2>&1
+        if ($LASTEXITCODE -ne 0) { return @{ state = 'failed'; detail = "shutdown.exe exit code $LASTEXITCODE" } }
+        return @{ state = 'done'; detail = 'Nobody was signed in: restarting' }
+    }
+    $mins = [int]$A.warn
+    $secs = [Math]::Max(60, $mins * 60)
+    $when = (Get-Date).AddSeconds($secs).ToString('HH:mm')
+    $sent = 0
+    if ($n) { $sent = Send-ActionNotice "IT will restart this computer at $when$(if ($mins) { " (in $mins minutes)" } else { '' }).`r`n`r`nPlease save your work and close your programs before then." }
+    $null = & shutdown.exe /r /t $secs /d p:0:0 /c "IT will restart this computer at $when. Please save your work." 2>&1
+    if ($LASTEXITCODE -ne 0) { return @{ state = 'failed'; detail = "shutdown.exe exit code $LASTEXITCODE" } }
+    return @{ state = 'done'; detail = "Restarting at $when" + $(if ($n) { "; told $sent session(s)" } else { '; nobody was signed in' }) }
+}
+
+function Get-BrowserUpdater($B) {
+    # The browser's own updater, as its scheduled task runs it
+    $x86 = ${env:ProgramFiles(x86)}; if (-not $x86) { $x86 = $env:ProgramFiles }
+    if ($B.process -eq 'chrome') {
+        $new = @(Get-ChildItem -Path (Join-Path $x86 'Google\GoogleUpdater') -Filter updater.exe -Recurse -ErrorAction SilentlyContinue | Sort-Object { try { [version]$_.Directory.Name } catch { [version]'0.0' } } -Descending)
+        if ($new.Count) { return @{ exe = $new[0].FullName; args = '--wake --system' } }
+        $old = Join-Path $x86 'Google\Update\GoogleUpdate.exe'
+        if (Test-Path -LiteralPath $old) { return @{ exe = $old; args = '/ua /installsource scheduler' } }
+    } else {
+        $e = Join-Path $x86 'Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe'
+        if (Test-Path -LiteralPath $e) { return @{ exe = $e; args = '/ua /installsource scheduler' } }
+    }
+    return $null
+}
+
+function Get-BrowserOwners([string]$Process) {
+    # Who has the browser open: user names (DOMAIN\user), one each
+    $who = @()
+    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='$Process.exe'" -ErrorAction SilentlyContinue)) {
+        try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; if ($o.User) { $who += "$($o.Domain)\$($o.User)" } } catch { }
+    }
+    return @($who | Select-Object -Unique)
+}
+
+function Invoke-AsSignedInUser([string]$User, [string]$Exe, [string]$Arguments) {
+    # Run something in a signed-in user's own session (to close the browser the way they would, and open it again)
+    $name = 'Rollcall user step ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $p = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive
+    $act = New-ScheduledTaskAction -Execute $Exe -Argument $Arguments
+    $null = Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $act -Principal $p -Force -ErrorAction Stop
+    try { Start-ScheduledTask -TaskName $name -ErrorAction Stop; Start-Sleep -Seconds 5 } finally { Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue }
+}
+
+function Complete-BrowserSwitch($B, [string]$Exe) {
+    # With the browser closed: put the downloaded version in place, as the browser itself would at its next start
+    $cmdline = $null
+    foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node', 'HKLM:\SOFTWARE') {
+        foreach ($vendor in 'Google\Update', 'Microsoft\EdgeUpdate') {
+            $v = Get-BrowserRegValue "$root\$vendor\Clients\$($B.app)" 'cmd'
+            if ($v) { $cmdline = [string]$v; break }
+        }
+        if ($cmdline) { break }
+    }
+    if ($cmdline) { $null = & cmd.exe /c $cmdline 2>&1 }
+    else { $u = Get-BrowserUpdater $B; if ($u) { $null = Start-Process -FilePath $u.exe -ArgumentList $u.args -Wait -PassThru -WindowStyle Hidden } }
+    Start-Sleep -Seconds 10
+    $dir = Split-Path -Parent $Exe
+    return -not (Test-Path -LiteralPath (Join-Path $dir $B.staged))
+}
+
+function Invoke-ActBrowserUpdate($A, [string]$Name) {
+    $b = $BrowserList | Where-Object { $_.name -eq $Name } | Select-Object -First 1
+    $short = ($Name -split ' ')[-1]
+    $exe = Get-BrowserFile $b.exe
+    if (-not $exe) { return @{ state = 'failed'; detail = "$Name isn't installed here" } }
+    $appPol = Get-BrowserRegValue $b.policy ('Update' + $b.app); $defPol = Get-BrowserRegValue $b.policy 'UpdateDefault'
+    $pol = if ($null -ne $appPol) { [int]$appPol } elseif ($null -ne $defPol) { [int]$defPol } else { 1 }
+    if ($pol -eq 0) { return @{ state = 'failed'; detail = "$short's updates are turned off by policy here: install the update from Software Center (or turn them back on)" } }
+    $verOf = { param($p) try { [string](Get-Item -LiteralPath $p).VersionInfo.ProductVersion } catch { '' } }
+    $before = & $verOf $exe
+    $dir = Split-Path -Parent $exe
+    $staged = Join-Path $dir $b.staged
+    $open = { [bool](@(Get-Process -Name $b.process -ErrorAction SilentlyContinue).Count) }
+    if ($A.mode -eq 'idle' -and (& $open)) { return @{ state = 'waiting'; detail = "Waiting for $short to be closed (it's at $before)" } }
+    if (-not (Test-Path -LiteralPath $staged)) {
+        $u = Get-BrowserUpdater $b
+        if (-not $u) { return @{ state = 'failed'; detail = "$short's updater isn't here" } }
+        Set-ActionProgress $A "Asking $short's updater to check (it's at $before)"
+        $proc = Start-Process -FilePath $u.exe -ArgumentList $u.args -PassThru -WindowStyle Hidden
+        $end = (Get-Date).AddMinutes(15)
+        while ((Get-Date) -lt $end) {
+            Start-Sleep -Seconds 15
+            if ((Test-Path -LiteralPath $staged) -or ((& $verOf $exe) -ne $before)) { break }
+            if ($proc.HasExited -and (Get-Date) -gt $end.AddMinutes(-12)) { break }
+        }
+    }
+    $now = & $verOf $exe
+    if (-not (Test-Path -LiteralPath $staged)) {
+        if ($now -ne $before) { return @{ state = 'done'; detail = "Updated from $before to $now" } }
+        return @{ state = 'done'; detail = "Already up to date ($now), as far as its updater knows" }
+    }
+    $next = & $verOf $staged; if (-not $next) { $next = 'a newer version' }
+    if (-not (& $open)) {
+        if (Complete-BrowserSwitch $b $exe) { return @{ state = 'done'; detail = "Updated from $before to $(& $verOf $exe)" } }
+        return @{ state = 'done'; detail = "$next is downloaded; it starts the next time $short is opened" }
+    }
+    if ($A.mode -eq 'later') { return @{ state = 'done'; detail = "$next is downloaded; it starts the next time $short is closed and opened (it's open now)" } }
+    if ($A.mode -eq 'idle') { return @{ state = 'waiting'; detail = "$next is downloaded; waiting for $short to be closed" } }
+    # warn: tell them, wait, close it the way they would, switch over and open it again with their tabs
+    $mins = [int]$A.warn
+    $owners = @(Get-BrowserOwners $b.process)
+    $sent = Send-ActionNotice ("IT will close $Name $(if ($mins) { "in $mins minutes" } else { 'in a minute' }) to finish an update. It will open again with your tabs.`r`n`r`n" +
+        "Please finish anything you're typing in it before then.")
+    Set-ActionProgress $A "$next is downloaded; told $sent session(s), closing $short at $((Get-Date).AddMinutes([Math]::Max(1, $mins)).ToString('HH:mm'))"
+    Start-Sleep -Seconds ([Math]::Max(60, $mins * 60))
+    foreach ($u in $owners) { try { Invoke-AsSignedInUser $u "$env:SystemRoot\System32\taskkill.exe" "/IM $($b.process).exe" } catch { Write-AgentLog "WARN Couldn't close $short for $u : $($_.Exception.Message)" } }
+    $end = (Get-Date).AddSeconds(30)
+    while ((& $open) -and (Get-Date) -lt $end) { Start-Sleep -Seconds 3 }
+    if (& $open) { Get-Process -Name $b.process -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3 }
+    $switched = Complete-BrowserSwitch $b $exe
+    foreach ($u in $owners) { try { Invoke-AsSignedInUser $u $exe '--restore-last-session' } catch { Write-AgentLog "WARN Couldn't open $short again for $u : $($_.Exception.Message)" } }
+    if ($switched) { return @{ state = 'done'; detail = "Updated from $before to $(& $verOf $exe); reopened for $($owners.Count) user(s)" } }
+    return @{ state = 'failed'; detail = "$short was closed but $next didn't go in; it will at its next start" }
+}
+
+function Invoke-ActDefenderUpdate($A) {
+    $before = ''; try { $before = [string](Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion } catch { }
+    Update-MpSignature -ErrorAction Stop
+    $after = ''; try { $after = [string](Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion } catch { }
+    return @{ state = 'done'; detail = $(if ($after -and $after -ne $before) { "Definitions updated from $before to $after" } else { "Definitions are $after (already the newest)" }) }
+}
+
+function Invoke-ActDefenderScan($A) {
+    $start = Get-Date
+    Start-MpScan -ScanType QuickScan -ErrorAction Stop
+    $found = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -ge $start }).Count
+    return @{ state = 'done'; detail = "Quick scan finished in $([int]((Get-Date) - $start).TotalMinutes) min: " + $(if ($found) { "$found detection(s); see Security" } else { 'nothing found' }) }
+}
+
+function Set-ActionProgress($A, [string]$Detail) {
+    $id = [string]$A.id
+    $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = 'running'; $x.detail = $Detail } }
+    Request-Report
+}
+
+function Request-Report {
+    # Ask for a report now, so Rollcall hears how it's going (the report task does nothing if one is running)
+    $ErrorActionPreference = 'Continue'
+    try { $null = & schtasks.exe /Run /TN $TaskName 2>&1 } catch { }
+}
+
+function Invoke-RollcallActions {
+    # The actions task: everything queued (and anything waiting for its moment), one at a time
+    $mx = New-Object Threading.Mutex($false, 'Global\RollcallActionsRun')
+    $got = $false
+    try { $got = $mx.WaitOne(0) } catch [Threading.AbandonedMutexException] { $got = $true }
+    if (-not $got) { return }
+    $state = Read-State
+    try {
+        # Holding the run lock: anything still marked running was left by a run that stopped part way
+        $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.state -eq 'running' })) {
+            $x.state = 'failed'; $x.detail = "Stopped before it finished (the computer restarted, or it ran for over 4 hours). Last: $($x.detail)" } }
+        $tried = @{}
+        while ($true) {
+            $next = @((Use-ActionsFile $null) | Where-Object { ($_.state -eq 'queued' -or $_.state -eq 'waiting') -and -not $tried.ContainsKey([string]$_.id) }) | Select-Object -First 1
+            if (-not $next) { break }
+            $id = [string]$next.id; $tried[$id] = $true
+            $why = Test-ActionGood $next ([string]$state.token)
+            $res = $null
+            if ($why) { $res = @{ state = 'failed'; detail = "Not run: $why" } }
+            else {
+                if ($next.state -eq 'queued') { $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = 'running'; $x.detail = 'Started' } } }
+                Write-AgentLog "Action from Rollcall: $($next.action) ($($next.mode))"
+                try {
+                    $res = @(switch ([string]$next.action) {
+                        'updates_scan' { Invoke-ActUpdatesScan $next }
+                        'updates_install' { Invoke-ActUpdatesInstall $next }
+                        'restart' { Invoke-ActRestart $next }
+                        'chrome_update' { Invoke-ActBrowserUpdate $next 'Google Chrome' }
+                        'edge_update' { Invoke-ActBrowserUpdate $next 'Microsoft Edge' }
+                        'defender_update' { Invoke-ActDefenderUpdate $next }
+                        'defender_scan' { Invoke-ActDefenderScan $next }
+                    }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
+                    if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
+                } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }
+            }
+            $r = $res
+            $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = [string]$r.state; $x.detail = Limit-Text ([string]$r.detail) 300 } }
+            Write-AgentLog "Action $($next.action): $($r.state) - $($r.detail)"
+            if ($r.state -ne 'waiting') { Request-Report }
+        }
+    } finally { $mx.ReleaseMutex(); $mx.Dispose() }
 }
 
 function Invoke-AgentUpdate($State, $Offer) {
@@ -6108,6 +6504,10 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body -and $res.body.messages) {
         try { Show-RollcallMessages $state @($res.body.messages); Save-State $state } catch { Write-AgentLog "WARN Messages: $($_.Exception.Message)" }
     }
+    if ($res.body -and ($res.body.actions -or $res.body.actions_cancel)) {
+        try { Receive-RollcallActions $state @($res.body.actions) @($res.body.actions_cancel) } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" }
+    }
+    if (Test-Path -LiteralPath $ActionsPath) { try { Start-ActionTask } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" } }
     if ($res.body -and $res.body.agent_update) {
         try { Invoke-AgentUpdate $state $res.body.agent_update } catch { Write-AgentLog "WARN Agent update: $($_.Exception.Message)" }
     }
@@ -6251,6 +6651,7 @@ function Uninstall-Agent {
     $ErrorActionPreference = 'Continue'
     $null = & schtasks.exe /Delete /TN "$TaskName (start-up)" /F 2>&1  # may not exist
     $null = & schtasks.exe /Delete /TN $SfcTaskName /F 2>&1  # the system file check's task, if it ever ran
+    $null = & schtasks.exe /Delete /TN $ActionTaskName /F 2>&1  # the actions task, if one was ever asked for
     if (-not $script:LegacyLayout) {  # anything left under the old name (Ping Monitor) goes too
         foreach ($t in @($OldTaskName, "$OldTaskName (start-up)", "$OldTaskName (system file check)")) { $null = & schtasks.exe /Delete /TN $t /F 2>&1 }
         if ($DataPath -eq $NewDataPath -and (Test-Path $OldDataPath)) { Remove-Item -Path $OldDataPath -Recurse -Force -ErrorAction SilentlyContinue }
@@ -6268,6 +6669,7 @@ function Main {
             'install' { $doInstall = $true }
             'uninstall' { $doUninstall = $true }
             'report' { $doReport = $true }
+            'runactions' { Invoke-RollcallActions; return }  # the actions task (started by the agent itself)
             default { throw "Unknown -Action '$Action'. Use Install, Uninstall or Report." }
         }
         if ($SecretTest) {

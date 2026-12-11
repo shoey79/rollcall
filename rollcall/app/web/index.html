@@ -468,6 +468,15 @@ table.small tr.acked td:first-child{box-shadow:inset 3px 0 0 var(--grey)}
 .hint.ok{color:var(--green)}.hint.bad{color:var(--red)}.hint.warn{color:var(--amber)}
 #detActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #detActions small{font-size:12px}
+.actpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;margin:0 0 12px}
+.actpick h4{grid-column:1/-1;margin:6px 0 0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.actpick button{text-align:left;padding:9px 12px;border-radius:9px}
+.actpick button.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.actpick button small{display:block;color:var(--muted);font-weight:400}
+.actmode{display:block;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px;cursor:pointer}
+.actmode:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.actmode b{font-weight:600}.actmode small{display:block;color:var(--muted);margin:2px 0 0 24px}
+.actmode .actsay{margin:8px 0 0 24px;padding:8px 10px;border-radius:8px;background:var(--bg);font-size:13px;white-space:pre-wrap}
 .dlrow{display:flex;flex-wrap:wrap;gap:8px}
 .srvgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
 .srvgrid input{font:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);width:100%;min-width:0}
@@ -1051,6 +1060,13 @@ body.home-on #qf{display:none!important}
   <form method="dialog">
     <div class="dlg-head"><h2>Messages</h2><div class="sub">A short message on the screens of agent devices you include, under the heading <b>Message from the Rollcall Administrator</b>. It's shown at each device's next report, within about 5 minutes.</div></div>
     <div class="dlg-body" id="msgBody"><p class="empty-note">Loading…</p></div>
+    <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
+<dialog id="actDlg" class="wide">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="actTitle">Actions</h2><div class="sub">Ask this device's agent to do one of a fixed list of things. Each is signed for this device only, and listed below with who asked.</div></div>
+    <div class="dlg-body" id="actBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
@@ -2769,7 +2785,7 @@ function stParse(f, raw) {
 }
 const stSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function stChanged() { return ST.meta ? ST.meta.fields.filter(f => !stSame(ST.vals[f.key], ST.orig[f.key])).map(f => f.key) : []; }
-const ST_ADMIN_KEYS = ["messages", "claude_hints", "ai_provider", "claude_api_key", "claude_model", "openai_api_key", "openai_model",
+const ST_ADMIN_KEYS = ["messages", "agent_actions", "claude_hints", "ai_provider", "claude_api_key", "claude_model", "openai_api_key", "openai_model",
   "gemini_api_key", "gemini_model", "claude_hints_per_day"];  // as settingslib.ACCESS_KEYS
 function stLocked(f) { return ((f.section === "access" || ST_ADMIN_KEYS.includes(f.key)) && !ST.meta.can_admin)
   || (f.section === "port" && !!(ST.meta.agent_tls || {}).builtin); }  // not used while Rollcall's own HTTPS is on
@@ -3500,7 +3516,8 @@ function renderDetActions() {
     (h.maint_until
       ? `<button type="button" class="edit-only" data-dresume title="Resume monitoring and alerts now">Resume</button><small class="muted">Paused until ${esc(new Date(h.maint_until * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}</small>`
       : `<button type="button" class="edit-only" data-dpause title="Pause alerts, e.g. for a reboot">Pause</button>`) +
-    `<button type="button" class="edit-only" data-dedit title="Change this device's checks and settings">Edit</button>`;
+    `<button type="button" class="edit-only" data-dedit title="Change this device's checks and settings">Edit</button>` +
+    (actAllowed(h) ? `<button type="button" data-dact title="Ask this device to install updates, restart, update its browsers…">Actions</button>` : "");
 }
 document.getElementById("detActions").addEventListener("click", async e => {
   const h = detKey && data.hosts.find(x => x.key === detKey);
@@ -3508,6 +3525,7 @@ document.getElementById("detActions").addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.hasAttribute("data-dedit")) { editFromDetails = true; return openDialog(h); }
+  if (b.hasAttribute("data-dact")) return actOpen(h);
   if (b.hasAttribute("data-dpause")) await pauseHost(h.key, h.name);
   else if (b.hasAttribute("data-dresume")) { b.disabled = true; await resumeHost(h.key); }
   else if (b.hasAttribute("data-dcheck")) {
@@ -3767,7 +3785,7 @@ function renderDetails(d) {
     ${sh ? "" : `<div><span>Last update installed</span>${r.last_patch_title ? esc(r.last_patch_title) + (r.last_patch_kb && !r.last_patch_title.includes(r.last_patch_kb) ? ` (${esc(r.last_patch_kb)})` : "") : esc(r.last_patch_kb || "—")}${r.last_patch ? (r.last_patch_title || r.last_patch_kb ? "<br>" : " ") + "on " + when(r.last_patch) : ""}${r.last_patch_source ? `<br><small class="muted">from ${esc(r.last_patch_source)}</small>` : ""}</div>`}
     <div><span>${linux ? "Kernel" : "OS build"}</span>${esc(r.os_build || "—")}</div>
     ${r.updates_pending != null ? `<div><span>Updates available</span>${r.updates_pending}${r.security_updates ? ` <b class='old'>(${r.security_updates} security)</b>` : ""}</div>` : ""}
-    <div${sh ? " hidden" : ""}${r.pending_reboot && ((r.reboot_reasons || []).length || (r.reboot_packages || []).length > 1) ? ' style="grid-column:span 2"' : ""}><span>Reboot pending</span>${!r.pending_reboot ? "No" : "<b class='old'>Yes</b>" +
+    <div${sh ? " hidden" : ""}${r.pending_reboot && ((r.reboot_reasons || []).length || (r.reboot_packages || []).length > 1) ? ' style="grid-column:span 2"' : ""}><span>Reboot pending</span>${!r.pending_reboot ? "No" : "<b class='old'>Yes</b> " + (linux ? "" : actBtn(null, "restart", "Restart…")) +
       ((r.reboot_reasons || []).length ? `<br><small class="muted">Asked for by: ${r.reboot_reasons.map(esc).join("; ")}</small>` : "") +
       ((r.reboot_packages || []).length ? (linux ? ` <small class="muted">(${esc(r.reboot_packages.join(", "))})</small>`
         : `<br><small class="muted">Installed since the last restart:</small><ul class="rebootpk">${r.reboot_packages.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`)
@@ -3846,7 +3864,7 @@ function renderDetails(d) {
     const ups = (MC.updates || []).slice().sort((a, b) => (a.state === 13 ? -1 : 0) - (b.state === 13 ? -1 : 0) || (Date.parse(a.deadline) || 9e15) - (Date.parse(b.deadline) || 9e15));
     const invAge = MC.inventory ? Math.floor((nowMs - Date.parse(MC.inventory)) / 86400000) : null;
     html += sect("Updates (MECM)", `<div class="kv">
-      <div><span>Client</span>${esc(MC.version || "—")}${MC.site ? ` <small class="muted">· site ${esc(MC.site)}</small>` : ""}${MC.mp ? `<br><small class="muted">${esc(MC.mp)}</small>` : ""}</div>
+      <div><span>Client</span>${esc(MC.version || "—")}${MC.site ? ` <small class="muted">· site ${esc(MC.site)}</small>` : ""}${MC.mp ? `<br><small class="muted">${esc(MC.mp)}</small>` : ""}${ups.some(u => [0, 1].includes(u.state)) ? `<br>${actBtn(null, "updates_install", "Install waiting updates…")}` : ""}</div>
       <div><span>Last inventory</span>${MC.inventory ? `${esc(day(MC.inventory))}${invAge >= 14 ? ` <b class="old">(${invAge} days ago)</b>` : ""}` : "—"}</div>
       <div style="grid-column:span 2"><span>Maintenance windows</span>${wins.length ? wins.map(w => `${span(w)} <small class="muted">(${esc(WT[w.type] || "type " + w.type)})</small>`).join("<br>") : `<span class="muted">none coming up</span>`}</div>
       ${offHours.length ? `<div style="grid-column:span 2"><span>Outside business hours</span>${offHours.map(span).join("<br>")}<br><small class="muted">From Software Center's business hours: when it may install updates set to go outside them. Not a maintenance window, so it doesn't hold alerts.</small></div>` : ""}</div>`
@@ -4598,7 +4616,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         const bad = /class="old"/.test(self + tl + sv);
         return `<tr class="${rowCls(bad, "browser", b.name)}"><td><b>${esc(b.name)}</b>${b.running ? `<br><small class="muted">open now</small>` : ""}</td>
           <td>${esc(b.version || "?")}${b.staged && b.staged !== b.version ? `<br><small class="newer">${b.staged === "?" ? "An update is" : esc(b.staged)} ready: finishes when ${esc(short)} is next closed and opened</small>` : ""}</td>
-          <td>${self}<br><small class="muted">${pol}</small></td><td>${tl}${sv}</td><td>${bad ? ignBtn("browser", b.name, b.name + "'s updates") : ""}</td></tr>`;
+          <td>${self}<br><small class="muted">${pol}</small></td><td>${tl}${sv}</td><td>${actBtn(null, /Chrome/.test(b.name) ? "chrome_update" : "edge_update", "Update…")}${bad ? ignBtn("browser", b.name, b.name + "'s updates") : ""}</td></tr>`;
       });
       html += sect("Browser updates", (chk && chk.status !== "green" ? `<p class="old" style="margin:0 0 8px">${esc(chk.detail || "")}</p>` : "")
         + tbl(["Browser", "Installed", "Updates by itself?", "Update task", ""], rows)
@@ -7638,6 +7656,116 @@ document.getElementById("msgBody").addEventListener("click", async e => {
       msgLoad();
     }
   }
+});
+// Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
+// Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
+const ACT_GROUPS = [["Windows", ["updates_scan", "updates_install", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]]];
+const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
+let actHost = null, actInfo = null, actPick = null, actLast = "";
+function actAllowed(h) {
+  return !!(h && data && data.can_admin && data.actions_on && h.agent && h.agent.os_family === "windows");
+}
+function actBtn(h, action, label) {
+  h = h || (detKey && data && data.hosts.find(x => x.key === detKey));
+  return actAllowed(h) ? `<button type="button" class="mini" data-act="${action}">${esc(label)}</button> ` : "";
+}
+async function actOpen(h, pick) {
+  actHost = h; actPick = pick || actPick; actLast = "";
+  document.getElementById("actTitle").textContent = `Actions on ${h.name}`;
+  const dlg = document.getElementById("actDlg");
+  if (!dlg.open) dlg.showModal();
+  await actLoad();
+}
+async function actLoad() {
+  try {
+    const r = await fetch(`api/actions?key=${encodeURIComponent(actHost.key)}`, {cache: "no-store"});
+    actInfo = await r.json();
+    if (!r.ok) throw new Error(actInfo.error || r.status);
+  } catch (e) { document.getElementById("actBody").innerHTML = `<p class="empty-note">${esc(e.message || "Couldn't load actions.")}</p>`; return; }
+  actRender();
+}
+function actModes(action) {
+  const h = actHost, who = h.agent && (h.agent.users || []).length ? h.agent.users.join(", ") : "", short = action === "chrome_update" ? "Chrome" : "Edge";
+  const full = action === "chrome_update" ? "Google Chrome" : "Microsoft Edge";
+  const M = {
+    now: ["Straight away", "Nothing anyone has open is closed."],
+    idle: action === "restart" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then restarts. Rollcall keeps checking until it stops waiting."]
+      : [`Only when ${short} isn't open`, `Waits until nobody has ${short} open, then updates it.`],
+    warn: action === "restart" ? [`Tell ${who || "whoever's signed in"}, then restart`, "A message on their screen first, then Windows' own countdown."]
+      : [`Close and reopen ${short}, telling ${who || "whoever has it open"} first`, "Their tabs come back after."],
+    later: [`Download now, finish the next time ${short} is closed`, `Nothing interrupts anyone: ${short} offers to relaunch in its menu. If it isn't open, it's finished straight away.`]};
+  const say = action === "restart" ? m => `IT will restart this computer at (time)${m ? ` (in ${m} minutes)` : ""}.\n\nPlease save your work and close your programs before then.`
+    : m => `IT will close ${full} ${m ? `in ${m} minutes` : "in a minute"} to finish an update. It will open again with your tabs.\n\nPlease finish anything you're typing in it before then.`;
+  return {M, say};
+}
+function actRender() {
+  const box = document.getElementById("actBody"), a = actInfo, h = actHost;
+  if (!a.enabled) {
+    box.innerHTML = `<p class="empty-note">Actions are turned off. An admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>
+      <p class="hint">They're off by default: with them on, anyone who is a Rollcall admin can restart these devices or install updates on them.</p>`;
+    return;
+  }
+  const hist = !a.items.length ? `<p class="empty-note">Nothing asked of ${esc(h.name)} yet.</p>` : tbl(["When", "Action", "By", "What happened", ""], a.items.map(x => {
+    const [lab, cls] = ACT_STATE[x.state] || [x.state, "muted"];
+    return `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td>
+      <td>${esc(x.label)}${x.mode === "warn" ? `<br><small class="muted">warned ${x.warn} min</small>` : x.mode === "idle" ? `<br><small class="muted">when not in use</small>` : x.mode === "later" ? `<br><small class="muted">finish when closed</small>` : ""}</td>
+      <td>${esc(x.by || "")}</td><td><span class="${cls}">${esc(lab)}</span>${x.detail ? `<br><small class="muted">${esc(x.detail)}</small>` : ""}</td>
+      <td>${x.state === "sent" || x.state === "waiting" ? `<button type="button" class="mini danger" data-actcancel="${esc(x.id)}">Withdraw</button>` : ""}</td></tr>`;
+  }));
+  if (!a.can) { box.innerHTML = `<p class="empty-note">${esc(a.why)}.</p>` + sect("History", hist); return; }
+  const byName = Object.fromEntries(a.list.map(x => [x.action, x]));
+  const busy = new Set(a.items.filter(x => ["sent", "waiting", "running"].includes(x.state)).map(x => x.action));
+  if (!actPick || !byName[actPick]) actPick = null;
+  const r = h.agent || {}, sw = (lastDetails && lastDetails.key === h.key && (lastDetails.report || {}).checks) || {};
+  const hintOf = {restart: r.pending_reboot ? "restart waiting" : "", updates_install: "", chrome_update: "", edge_update: ""};
+  for (const b of (sw.browsers || [])) {
+    const k = /Chrome/.test(b.name) ? "chrome_update" : "edge_update";
+    hintOf[k] = b.staged && b.staged !== b.version ? "update downloaded" : b.running ? "open now" : "";
+  }
+  const pick = ACT_GROUPS.map(([g, names]) => `<h4>${g}</h4>` + names.filter(n => byName[n]).map(n =>
+    `<button type="button" data-actpick="${n}" class="${n === actPick ? "on" : ""}"${busy.has(n) ? " disabled" : ""}>${esc(byName[n].label)}<small>${busy.has(n) ? "already on its way" : esc(hintOf[n] || "")}</small></button>`).join("")).join("");
+  let form = `<p class="hint">Choose what ${esc(h.name)} should do.</p>`;
+  if (actPick) {
+    const it = byName[actPick], {M, say} = actModes(actPick);
+    const modes = it.modes.map((m, i) => `<label class="actmode"><input type="radio" name="actMode" value="${m}"${i === 0 ? " checked" : ""}> <b>${esc(M[m][0])}</b><small>${esc(M[m][1])}</small>
+      ${m === "warn" ? `<div style="margin:8px 0 0 24px">Warn them <select id="actWarn">${a.warn.map(w => `<option value="${w}"${w === 10 ? " selected" : ""}>${w ? `${w} minutes` : "a minute"} before</option>`).join("")}</select></div><div class="actsay" id="actSay">${esc(say(10))}</div>` : ""}</label>`).join("");
+    form = `${it.modes.length > 1 || it.modes[0] !== "now" ? modes : ""}
+      <div class="fields"><label class="field">If it can't be done by then, give up after<select id="actHours">${a.hours.map(x => `<option value="${x}"${x === 24 ? " selected" : ""}>${x < 24 ? `${x} hour${x > 1 ? "s" : ""}` : `${x / 24} day${x > 24 ? "s" : ""}`}</option>`).join("")}</select></label></div>
+      <p class="hint">${a.live ? `${esc(h.name)}'s agent service is connected: it starts within a minute.` : `It starts at ${esc(h.name)}'s next report (within 5 minutes).`} Updates can take a while; how far it got shows below.</p>
+      ${actLast ? `<p class="hint okc">${esc(actLast)}</p>` : ""}
+      <div style="display:flex;justify-content:flex-end"><button type="button" class="primary" id="actSend">${esc(it.label)}</button></div>`;
+  }
+  box.innerHTML = sect("What to do", `<div class="actpick">${pick}</div>` + form) + sect("History", hist);
+}
+document.getElementById("actBody").addEventListener("change", e => {
+  if (e.target.id === "actWarn" && actPick) { const say = document.getElementById("actSay"); if (say) say.textContent = actModes(actPick).say(+e.target.value); }
+});
+document.getElementById("actBody").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const post = async (url, body) => {
+    const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { alert(d.error || `That didn't work (${r.status})`); return null; }
+    return d;
+  };
+  if (b.dataset.actpick) { actPick = b.dataset.actpick; actLast = ""; actRender(); }
+  else if (b.dataset.actcancel) { if (confirm("Withdraw this? If the device has already started it, it carries on.") && await post(`api/actions/${encodeURIComponent(b.dataset.actcancel)}/cancel`)) actLoad(); }
+  else if (b.id === "actSend") {
+    const mode = (document.querySelector("#actBody input[name=actMode]:checked") || {}).value || "now", w = document.getElementById("actWarn");
+    const warn = mode === "warn" && w ? +w.value : 0, it = actInfo.list.find(x => x.action === actPick);
+    const how = mode === "warn" ? `, warning whoever is signed in ${warn ? warn + " minutes" : "a minute"} first` : mode === "idle" ? ", when nobody's using it" : mode === "later" ? ", finishing the next time it's closed" : "";
+    if (!confirm(`${it.label} on ${actHost.name}${how}?`)) return;
+    b.disabled = true;
+    const d = await post("api/actions", {key: actHost.key, action: actPick, mode, warn, hours: +document.getElementById("actHours").value});
+    b.disabled = false;
+    if (d) { actLast = d.now ? "Sent: its agent service is starting it now." : "Sent: it starts at the device's next report."; actPick = null; actLoad(); }
+  }
+});
+// Buttons beside issues on a device's page (Update… by a browser, Restart… by a waiting restart)
+document.getElementById("detBody").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const h = detKey && data.hosts.find(x => x.key === detKey);
+  if (h) { e.preventDefault(); actOpen(h, b.dataset.act); }
 });
 // What's new: once per admin after an update (Rollcall remembers who has seen it), and from the menu any time
 let wnShown = false, wnMarks = false;

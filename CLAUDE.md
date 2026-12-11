@@ -51,7 +51,8 @@ Remove each line once it's released.
   "an update is on its way from IT", no button; neither: "IT has been told". IT sees the gap: "Chrome 158.x fixes 6
   CVEs; below it 24 devices; available in Software Center 0 (not published yet)", then devices still to install. Per-app
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
-  Actions from Rollcall too (owner, 11 Dec; mock-ups sent: an Actions menu on the device plus a button by each fixable
+  Actions from Rollcall too (one device at a time BUILT in 1.130.0-test.5; still to do: many devices at once from a
+  vulnerability, tab or search, and a progress page per action) (owner, 11 Dec; mock-ups sent: an Actions menu on the device plus a button by each fixable
   issue; choices "finish next time it's closed" / "close and reopen, warning the user N minutes first" / "only when
   nobody's using it"; many devices at once from a vulnerability, tab or search; a progress page per action): the same fixed actions started by IT from the device page, or for many
   devices at once (e.g. "Update Chrome on these 12"), sent signed to the agent service, which checks it against the
@@ -92,3 +93,7 @@ agents (staged rollout as usual). So:
   and keys optionally sealed with a passphrase (scrypt + Fernet); software/, secrets/, messages, Fire TV key, backup
   windows, discovery in the export; "may still need plain HTTP" skips devices already on HTTPS. Tests:
   tests/test_export_more.py, tests/test_tls_readiness.py. 1.130.0-test.4.
+- Actions from Rollcall, one device (Windows agent 1.0.87): actions.py; option agent_actions (off, admins only);
+  signed per device (sha256(token)[:16]) with expiry; agent's own fixed list, run by task "Rollcall Agent (actions)";
+  Actions button + Update…/Restart…/Install waiting updates… buttons; history with Withdraw. Test: tests/test_actions.py.
+  1.130.0-test.5.

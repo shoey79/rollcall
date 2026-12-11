@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Actions from Rollcall.** Admins can now ask a Windows agent device (agent 1.0.87) to check for or install its updates, restart, update Chrome or Edge, update Defender's definitions or run a quick scan, from the device's new **Actions** button or a button beside the issue. Anything that would close someone's work asks how: later, when nobody's using it, or now with a warning on their screen first, and a browser comes back with its tabs. Each action is signed, for one device only and expires, and the agent only does things on its own list, so Rollcall still can't send it a command. Off by default (Manage → Settings → Agents → Actions from Rollcall), admins only, and every request is listed on the device with who asked and what happened. For the PCs whose Chrome has been "about to update" since October.
+
 - **Moving house, properly.** Found by actually moving Rollcall to a new install:
   - **Plain HTTP came back on** after an import (and HTTPS went off): Rollcall read its HTTPS settings before applying the import, then saved those old settings over the imported ones. It now reads them again afterwards.
   - **Passwords and API keys can come too.** The export leaves them out unless you tick the new option and choose a passphrase; they're then in the export encrypted with it, and import asks for it. A wrong passphrase stops the import before anything changes.
