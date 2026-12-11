@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.130.0 - 2026-12-11
 
 - **Leave a device out of a tab.** A tab's conditions place devices well, but some need leaving out whatever the conditions say. In the tab editor, the devices that match now have a × each: it leaves that one out for good (listed underneath as "Left out by hand", with ↺ to put it back).
 
