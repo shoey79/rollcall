@@ -62,7 +62,9 @@ Remove each line once it's released.
   "an update is on its way from IT", no button; neither: "IT has been told". IT sees the gap: "Chrome 158.x fixes 6
   CVEs; below it 24 devices; available in Software Center 0 (not published yet)", then devices still to install. Per-app
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
-  Actions from Rollcall too (owner, 11 Dec): the same fixed actions started by IT from the device page, or for many
+  Actions from Rollcall too (owner, 11 Dec; mock-ups sent: an Actions menu on the device plus a button by each fixable
+  issue; choices "finish next time it's closed" / "close and reopen, warning the user N minutes first" / "only when
+  nobody's using it"; many devices at once from a vulnerability, tab or search; a progress page per action): the same fixed actions started by IT from the device page, or for many
   devices at once (e.g. "Update Chrome on these 12"), sent signed to the agent service, which checks it against the
   action list as for a user's press. Owner/admin role only; confirm first; listed in the same history with who did it.
   Anything that closes a user's work (closing Chrome, restarting) offers "next time it's closed" or "now, with a
