@@ -36,7 +36,9 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
+- **ON HOLD: don't start unless the owner explicitly asks for self-service by name.** "Do everything on the list"
+  doesn't include it (owner, 11 Dec).
+  Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
   (green/amber/red) opening a list of this computer's user-fixable issues, in plain words, with Resolve buttons; things
   only IT can fix say "IT has been told"; nothing sensitive ever shown (security, passwords found, domain, vulnerability
   detail). A small per-user tray program; actions done by the existing agent service (SYSTEM), which accepts only
