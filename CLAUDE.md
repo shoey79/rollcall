@@ -28,7 +28,9 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Compact reports the wrong "after" size (owner, 11 Dec: "1.6 GB → 1.6 GB" though the database went to under 800 MB).
+  Likely cause: in WAL mode VACUUM's result sits in the -wal file until a checkpoint, and dbhealth.vacuum() measures
+  (db + wal) straight after. Fix: PRAGMA wal_checkpoint(TRUNCATE) after VACUUM, then measure; test with a WAL database.
 
 ## Requested features (not started)
 
