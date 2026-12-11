@@ -95,4 +95,5 @@ agents (staged rollout as usual). So:
 - **At release:** the release commit on pending renames "Unreleased" to "X.Y.0 - date", sets the version to `X.Y.0`
   and clears this list; push pending, wait for CI, then push pending:main (a fast-forward).
 
-(none)
+- Import limit follows free disk space (was a fixed 1 GB unpacked; the owner's export wouldn't import when moving to
+  pending). Test: tests/test_review_fixes.py::test_import_room_follows_the_disk_not_a_fixed_gigabyte. 1.130.0-test.1.

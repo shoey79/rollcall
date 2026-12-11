@@ -8510,9 +8510,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         size = path.stat().st_size if path.exists() else 0
         if offset != size:
             return web.json_response({"error": f"piece out of order (have {size} bytes, got offset {offset})", "size": size}, status=409)
-        if size + len(data) > 1024 ** 3:
+        room = restore_room()
+        if size + len(data) > room:
             path.unlink(missing_ok=True)
-            return web.json_response({"error": "The export is too large"}, status=400)
+            return web.json_response({"error": _too_large(size + len(data), room)}, status=400)
         def append():
             with open(path, "ab") as f:
                 f.write(data)
@@ -8532,10 +8533,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             with open(path, "wb") as f:
                 async for piece in req.content.iter_chunked(1024 * 1024):
                     written += len(piece)
-                    if written > 1024 ** 3:
+                    if written > restore_room():
                         f.close()
                         path.unlink(missing_ok=True)
-                        return web.json_response({"error": "The export is too large"}, status=400)
+                        return web.json_response({"error": _too_large(written, restore_room())}, status=400)
                     await asyncio.to_thread(f.write, piece)
         try:
             manifest = await asyncio.to_thread(stage_restore, path)
@@ -10614,7 +10615,26 @@ def make_backup(version: str | None) -> bytes:
     return buf.getvalue()
 
 
-RESTORE_MAX = 1024 ** 3  # bytes actually unpacked, not what the zip says its files are
+RESTORE_MAX = 64 * 1024 ** 3  # bytes actually unpacked, not what the zip says its files are; also the upload's limit
+RESTORE_SPARE = 512 * 1024 ** 2   # left free on the disk after unpacking
+
+
+def restore_room() -> int:
+    """How much an export may take on disk, uploaded or unpacked: RESTORE_MAX, or what the data folder's disk has free
+    less RESTORE_SPARE if that's less. It was a fixed 1 GB until 1.130 (owner, 11 Dec: an install with more than a
+    year of history exported fine, then wouldn't import: "The export is too large")."""
+    try:
+        free = shutil.disk_usage(DB_PATH.parent if DB_PATH.parent.exists() else Path("/")).free
+    except OSError:
+        return RESTORE_MAX
+    return max(0, min(RESTORE_MAX, free - RESTORE_SPARE))
+
+
+def _too_large(need: int, room: int) -> str:
+    gb = lambda n: f"{n / 1024 ** 3:.1f} GB"  # noqa: E731
+    if room < RESTORE_MAX:
+        return f"The export is too large for the space left on Home Assistant's disk ({gb(need)} needed, {gb(room)} free to use)"
+    return f"The export is too large (over {gb(RESTORE_MAX)})"
 
 
 def stage_restore(src) -> dict:
@@ -10636,8 +10656,10 @@ def stage_restore(src) -> dict:
         for n in names:
             if n not in allowed and not REPORT_NAME.match(n) and not (n.startswith("icons/") and ICON_FILE.match(n[6:])):
                 raise ValueError(f"Unexpected file in the export: {n}")
-        if sum(i.file_size for i in z.infolist()) > 1024 ** 3:
-            raise ValueError("The export is too large")
+        room = restore_room()
+        declared = sum(i.file_size for i in z.infolist())
+        if declared > room:
+            raise ValueError(_too_large(declared, room))
         for n in names:
             if n.endswith(".json"):
                 try:
@@ -10655,10 +10677,10 @@ def stage_restore(src) -> dict:
             with z.open(n) as fin, open(target, "wb") as fout:
                 while piece := fin.read(1024 * 1024):
                     total += len(piece)
-                    if total > RESTORE_MAX:
+                    if total > room:
                         fout.close()
                         shutil.rmtree(RESTORE_DIR, ignore_errors=True)
-                        raise ValueError("The export is too large")
+                        raise ValueError(_too_large(total, room))
                     fout.write(piece)
     if (RESTORE_DIR / "history.db").exists():
         try:

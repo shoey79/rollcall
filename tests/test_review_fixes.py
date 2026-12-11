@@ -217,3 +217,30 @@ def test_f11_limit_counts_bytes_really_unpacked(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="too large"):
         main.stage_restore(buf.getvalue())
     assert not (tmp_path / "restore").exists()
+
+
+
+def test_import_room_follows_the_disk_not_a_fixed_gigabyte(tmp_path, monkeypatch):
+    # Owner, 11 Dec: an export with over 1 GB of history (once unpacked) exported fine and then wouldn't import. The
+    # limit is now what the disk can hold (less a margin), up to RESTORE_MAX.
+    import io
+    import zipfile
+    import shutil as sh
+    import main
+    monkeypatch.setattr(main, "RESTORE_DIR", tmp_path / "restore")
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "history.db")
+    free = {"n": 5 * 1024 ** 3}
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": free["n"], "total": 0, "used": 0})())
+    assert main.restore_room() == 5 * 1024 ** 3 - main.RESTORE_SPARE           # 1.5 GB of history would now fit
+    big = 1536 * 1024 ** 2
+    assert big < main.restore_room()
+    monkeypatch.setattr(main, "RESTORE_SPARE", 0)
+    free["n"] = 4000                                                            # a nearly full disk: says so
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps({"format": main.BACKUP_FORMAT}))
+        z.writestr("hosts.json", json.dumps({"hosts": [{"pad": "x" * 5000}]}))
+    with pytest.raises(ValueError, match="space left on Home Assistant's disk"):
+        main.stage_restore(buf.getvalue())
+    free["n"] = 50 * 1024 ** 3
+    assert main.stage_restore(buf.getvalue())["format"] == main.BACKUP_FORMAT  # and with room, it imports

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Big exports import again.** Import refused anything over 1 GB once unpacked, which more than a year of history (uptime, graphs, event logs, syslog) easily is, so an install could export itself and then not import the result: "The export is too large". The limit is now what Home Assistant's disk has room for, with half a gigabyte to spare, and when it really won't fit it says how much is needed and how much is free.
+
 ## 1.129.0 - 2026-12-10
 
 - **The uptime box does more than a week.** **24h**, **7d** and **30d** buttons in the Overview's uptime box: the last 24 hours hour by hour, or 7 or 30 days day by day, with "Lowest" naming the worst hour or day. Each person's choice is remembered. 30 days appears once History keeps that long; a week's history can't be stretched to a month, however nicely it's asked.
