@@ -473,6 +473,7 @@ table.small tr.acked td:first-child{box-shadow:inset 3px 0 0 var(--grey)}
 .cprow .sev{font-size:11px;font-weight:700;padding:2px 7px;border-radius:9px;white-space:nowrap}
 .cprow .sev.r{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}.cprow .sev.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
 .cpbtns{white-space:nowrap}
+.svc[data-details]{cursor:pointer}.svc[data-jump]:hover{filter:brightness(1.15)}
 .secfold > summary{cursor:pointer;color:var(--accent);font-size:13px;margin:8px 0}
 .actpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;margin:0 0 12px}
 .actpick h4{grid-column:1/-1;margin:6px 0 0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
@@ -1565,14 +1566,16 @@ function degradedNote(h) {
   if (lines.length > 3) shown.push(`+${lines.length - 3} more`);
   return `<div class="note">${shown.join("<br>")}</div>`;
 }
-function chip(s) {
+function chip(s, h) {
   const tip = s.agent
     ? [s.label, s.detail].filter(Boolean).join(": ")
     : [s.label + " (" + s.target + ")", SVC_LABEL[s.status] || s.status,
        s.detail, s.latency_ms != null ? s.latency_ms + " ms" : null,
        s.uptime_24h != null ? s.uptime_24h + "% over 24h" : null].filter(Boolean).join(" · ");
   const val = (s.kind === "ha" || s.kind === "reading") && s.detail && s.status !== "unknown" && s.detail !== "not read yet" ? " " + s.detail.split(" (")[0] : "";
-  return `<span class="svc ${s.status}" title="${esc(tip)}"><i></i>${esc(s.label)}${esc(val.length > 18 ? val.slice(0, 17) + "…" : val)}</span>`;
+  // An agent check's chip opens the device at that check (owner, 11 Dec)
+  const go = s.agent && h ? ` data-details="${esc(h.key)}" data-jump="${esc(checkKey(s))}" role="button" tabindex="0"` : "";
+  return `<span class="svc ${s.status}"${go} title="${esc(tip + (go ? " (click for details)" : ""))}"><i></i>${esc(s.label)}${esc(val.length > 18 ? val.slice(0, 17) + "…" : val)}</span>`;
 }
 const CHIP_MAX = 6;  // check chips shown under a device's name before the rest fold into "+N more"
 function svcChips(h) {
@@ -1589,7 +1592,7 @@ function svcChips(h) {
     // Only agent checks that need attention get their own chip; the rest fold into one.
     const issues = ag.filter(s => s.status !== "green");
     const ok = ag.length - issues.length;
-    out += issues.map(chip).join("");
+    out += issues.map(s => chip(s, h)).join("");
     const osName = h.agent.os_family === "linux" ? "Linux" : "Windows";
     const label = !ag.length ? `${osName}: waiting for first report`
       : issues.length ? `${osName}: ${ok} of ${ag.length} OK` : `${osName} ✓ all ${ok} OK`;
@@ -3448,7 +3451,7 @@ document.addEventListener("keydown", e => {
 
 document.getElementById("rows").addEventListener("click", async e => {
   const db = e.target.closest("[data-details]");
-  if (db) return openDetails(db.dataset.details);
+  if (db) return openDetails(db.dataset.details, db.dataset.jump && JUMP[db.dataset.jump] ? JUMP[db.dataset.jump] : undefined);
   const sn = e.target.closest("[data-snmp]");
   if (sn) return openSnmp(sn.dataset.snmp);
   const lg = e.target.closest("[data-logs]");
