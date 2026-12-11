@@ -40,7 +40,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
@@ -4350,8 +4350,10 @@ class Monitor:
         for a in (self.agents.agents.values() if self.agents else []):
             name = a.get("hostname") or "?"
             last = float(a.get("last_report") or 0)
+            # Not one whose last report already came over HTTPS: it's only switched off (owner, 11 Dec: servers that
+            # are off in the day were listed as maybe still needing plain HTTP)
             if off_at and not AGENT_TLS.plain_http and last < off_at and last > off_at - self.TLS_ACTIVE_DAYS * 86400 \
-                    and now > off_at + self.TLS_LOST_AFTER:
+                    and now > off_at + self.TLS_LOST_AFTER and a.get("via") not in ("https", "own_cert"):
                 out["lost"].append(name)
             if now - last > self.TLS_ACTIVE_DAYS * 86400:
                 out["quiet"].append(name)
@@ -8513,8 +8515,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("Looked up %s: %s (%s s)", name, ", ".join(r["addresses"]) or r["error"], r["seconds"])
         return web.json_response({"name": name, **r, "resolver": emaillib.resolver_settings()})
 
-    async def export_data(_req):
-        data = await asyncio.to_thread(make_backup, os.environ.get("PM_VERSION"))
+    async def export_data(req):
+        passphrase = ""
+        if req.method == "POST":   # with the Configuration tab's passwords and keys, sealed with this
+            passphrase = str((await _json_body(req)).get("passphrase") or "")
+            if len(passphrase) < 10:
+                return web.json_response({"error": "Choose a passphrase of at least 10 characters"}, status=400)
+        data = await asyncio.to_thread(make_backup, os.environ.get("PM_VERSION"), passphrase)
         name = time.strftime("rollcall-export-%Y%m%d-%H%M.zip")
         log.info("Exported data (%d KB)", len(data) // 1024)
         return web.Response(body=data, content_type="application/zip",
@@ -8580,11 +8587,31 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             path.unlink(missing_ok=True)
         log.info("Import staged (%s hosts, %s agents, exported from version %s); restarting to apply it",
                  manifest.get("hosts"), manifest.get("agents"), manifest.get("addon_version"))
+        # Passwords and keys, if the export has them sealed: opened with the passphrase before anything changes
+        sealed, secrets_note = {}, None
+        if (RESTORE_DIR / "secrets.json").exists():
+            passphrase = unquote(req.headers.get("X-Rollcall-Passphrase", ""))
+            if passphrase:
+                try:
+                    sealed = await asyncio.to_thread(open_secrets, (RESTORE_DIR / "secrets.json").read_bytes(), passphrase)
+                except ValueError as err:
+                    shutil.rmtree(RESTORE_DIR, ignore_errors=True)   # nothing's been changed: try again with the right one
+                    return web.json_response({"error": str(err)}, status=400)
+            else:
+                secrets_note = "not restored (the export has them, locked: enter its passphrase to bring them over)"
         options_note = None
+        to_apply = {}
         if req.query.get("options") == "1" and (RESTORE_DIR / "options.json").exists():
-            options_note = await monitor.ha.restore_options(json.loads((RESTORE_DIR / "options.json").read_text()))
+            to_apply.update(json.loads((RESTORE_DIR / "options.json").read_text()))
+        to_apply.update(sealed)
+        applied = await monitor.ha.restore_options(to_apply) if to_apply else None
+        if req.query.get("options") == "1" and (RESTORE_DIR / "options.json").exists():
+            options_note = applied
+        if sealed:
+            secrets_note = f"{len(sealed)} restored" if applied == "applied" else f"not restored ({applied})"
         restarting = await monitor.ha.restart_self()
-        return web.json_response({"ok": True, "manifest": manifest, "restarting": restarting, "options": options_note})
+        return web.json_response({"ok": True, "manifest": manifest, "restarting": restarting, "options": options_note,
+                                  "secrets": secrets_note})
 
     async def offline_status(req):
         wm = {}
@@ -10421,6 +10448,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/settings", editor_only(settings_get))
     app.router.add_post("/api/settings", editor_only(settings_post))
     app.router.add_get("/api/export", admin_only(export_data))  # holds the update-signing and HTTPS private keys
+    app.router.add_post("/api/export", admin_only(export_data))  # the same, with passwords and keys sealed by a passphrase
     app.router.add_post("/api/starlink/dishes", editor_only(starlink_dishes))
     app.router.add_post("/api/import", admin_only(import_data))  # replaces everything, keys included
     app.router.add_post("/api/import/chunk", admin_only(import_chunk))
@@ -10603,11 +10631,52 @@ def backup_files() -> dict[str, Path]:
             "update_key.pem": UPDATE_KEY_PATH,
             # built-in HTTPS: the same key, so agents keep trusting it after a restore
             "agent_tls_key.pem": AGENT_TLS.key_path, "agent_tls_cert.pem": AGENT_TLS.cert_path, "agent_tls.json": AGENT_TLS.state_path,
-            "agent_tls_ca.pem": AGENT_TLS.ca_path}
+            "agent_tls_ca.pem": AGENT_TLS.ca_path,
+            # 1.130 (owner, 11 Dec, moving to a new install): who gets messages and what was sent, the Fire TV pairing
+            # key (or each TV asks to allow Rollcall again), backup windows, the last network scan, What's new seen
+            "messages.json": MESSAGES_PATH, "firetv_adbkey": FIRETV_KEY.path, "backup_windows.json": BW_PATH,
+            "discovery.json": DISCOVERY_PATH, "whats_new.json": DB_PATH.parent / "whats_new.json", "offline.json": OFFLINE_PATH}
 
 
-def make_backup(version: str | None) -> bytes:
-    """A zip of the host list, tabs, agent enrolments and settings, last reports and check history."""
+# Folders of one file per agent, exported whole: installed software (with its Recent changes) and where the password
+# scan found passwords (never the passwords). Agents send both again only when they change.
+BACKUP_DIRS = {"software": SOFTWARE_DIR, "secrets": SECRETS_DIR}
+BACKUP_DIR_FILE = re.compile(r"^[A-Za-z0-9_-]{1,64}\.json\Z")
+# Passwords and API keys in the Configuration tab: left out of an export unless asked for, then encrypted with a
+# passphrase (owner, 11 Dec: the Wordfence key was missing after moving)
+SECRET_OPTIONS = ("smtp_password", "m365_client_secret", "claude_api_key", "openai_api_key", "gemini_api_key", "wordfence_api_key")
+
+
+def _secrets_key(passphrase: str, salt: bytes) -> bytes:
+    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+    return base64.urlsafe_b64encode(Scrypt(salt=salt, length=32, n=2 ** 15, r=8, p=1).derive(passphrase.encode("utf-8")))
+
+
+def seal_secrets(values: dict, passphrase: str) -> bytes:
+    """The Configuration tab's passwords and keys, encrypted with the person's passphrase (scrypt, then Fernet:
+    AES-128-CBC with an HMAC, so a wrong passphrase or a changed file is caught)."""
+    from cryptography.fernet import Fernet
+    salt = secrets.token_bytes(16)
+    token = Fernet(_secrets_key(passphrase, salt)).encrypt(json.dumps(values).encode())
+    return json.dumps({"format": "rollcall-secrets/1", "salt": base64.b64encode(salt).decode(), "data": token.decode()}).encode()
+
+
+def open_secrets(blob: bytes, passphrase: str) -> dict:
+    from cryptography.fernet import Fernet, InvalidToken
+    try:
+        d = json.loads(blob)
+        assert d.get("format") == "rollcall-secrets/1"
+        out = json.loads(Fernet(_secrets_key(passphrase, base64.b64decode(d["salt"]))).decrypt(d["data"].encode()))
+    except InvalidToken:
+        raise ValueError("That passphrase doesn't open the passwords and keys in this export")
+    except Exception:  # noqa: BLE001
+        raise ValueError("The passwords and keys in this export are damaged")
+    return {k: str(v) for k, v in out.items() if k in SECRET_OPTIONS and isinstance(v, str)}
+
+
+def make_backup(version: str | None, passphrase: str = "") -> bytes:
+    """A zip of the host list, tabs, agent enrolments and settings, last reports and check history; with a
+    passphrase, the Configuration tab's passwords and keys too, encrypted with it (secrets.json)."""
     buf = io.BytesIO()
     counts = {}
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -10620,6 +10689,10 @@ def make_backup(version: str | None) -> bytes:
         for f in sorted(ICONS_DIR.iterdir()) if ICONS_DIR.exists() else []:
             if ICON_FILE.match(f.name):
                 z.write(f, "icons/" + f.name)
+        for folder, d in BACKUP_DIRS.items():
+            for f in sorted(d.glob("*.json")) if d.exists() else []:
+                if BACKUP_DIR_FILE.match(f.name):
+                    z.write(f, f"{folder}/{f.name}")
         with tempfile.TemporaryDirectory() as tmp:
             # sqlite's backup API gives a consistent copy while the monitor keeps writing.
             snap = Path(tmp) / "history.db"
@@ -10634,9 +10707,11 @@ def make_backup(version: str | None) -> bytes:
         try:
             raw = json.loads(OPTIONS_PATH.read_text())
             raw.pop("hosts", None)
-            for k in ("smtp_password", "m365_client_secret", "claude_api_key", "openai_api_key", "gemini_api_key", "wordfence_api_key"):  # passwords and keys stay on this install
-                raw.pop(k, None)
+            kept = {k: raw.pop(k) for k in SECRET_OPTIONS if k in raw}   # passwords and keys: only sealed, never plain
             z.writestr("options.json", json.dumps(raw, indent=2))
+            if passphrase and any(kept.values()):
+                z.writestr("secrets.json", seal_secrets({k: v for k, v in kept.items() if v}, passphrase))
+                counts["secrets"] = sum(1 for v in kept.values() if v)
         except (OSError, ValueError):
             pass
         try:
@@ -10686,16 +10761,18 @@ def stage_restore(src) -> dict:
             raise ValueError("That isn't an export file from this add-on (no manifest)")
         if manifest.get("format") != BACKUP_FORMAT:
             raise ValueError("That isn't an export file from this add-on")
-        allowed = set(backup_files()) | {"manifest.json", "history.db", "options.json"}
+        allowed = set(backup_files()) | {"manifest.json", "history.db", "options.json", "secrets.json"}
         for n in names:
-            if n not in allowed and not REPORT_NAME.match(n) and not (n.startswith("icons/") and ICON_FILE.match(n[6:])):
+            folder, _, leaf = n.partition("/")
+            if n not in allowed and not REPORT_NAME.match(n) and not (n.startswith("icons/") and ICON_FILE.match(n[6:])) \
+                    and not (folder in BACKUP_DIRS and BACKUP_DIR_FILE.match(leaf)):
                 raise ValueError(f"Unexpected file in the export: {n}")
         room = restore_room()
         declared = sum(i.file_size for i in z.infolist())
         if declared > room:
             raise ValueError(_too_large(declared, room))
         for n in names:
-            if n.endswith(".json"):
+            if n.endswith(".json") and n != "secrets.json":   # (that one's checked when it's opened)
                 try:
                     json.loads(z.read(n))
                 except ValueError:
@@ -10741,15 +10818,23 @@ def apply_pending_restore() -> None:
     keep.mkdir(parents=True, exist_ok=True)
     targets = {**backup_files(), "history.db": DB_PATH}
     for name, path in targets.items():
+        staged = RESTORE_DIR / name
+        if not staged.exists() and name not in ("history.db", "hosts.json", "agents.json", "agent_settings.json", "maintenance.json", "views.json"):
+            continue   # an older export without it: keep this install's own (a Fire TV key, say)
         if path.exists():
             shutil.move(str(path), keep / name)
         for extra in ("-wal", "-shm", "-journal"):   # kept with the old copy: a WAL can hold its last results
             side = Path(str(path) + extra)
             if side.exists():
                 shutil.move(str(side), keep / (name + extra))
-        staged = RESTORE_DIR / name
         if staged.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(staged), path)
+    for folder, d in BACKUP_DIRS.items():
+        if (RESTORE_DIR / folder).exists():
+            if d.exists():
+                shutil.move(str(d), keep / folder)
+            shutil.move(str(RESTORE_DIR / folder), d)
     if AGENT_REPORTS.exists():
         shutil.move(str(AGENT_REPORTS), keep / "agent_reports")
     if (RESTORE_DIR / "agent_reports").exists():
@@ -10759,6 +10844,7 @@ def apply_pending_restore() -> None:
             shutil.move(str(ICONS_DIR), keep / "icons")
         shutil.move(str(RESTORE_DIR / "icons"), ICONS_DIR)
     shutil.rmtree(RESTORE_DIR, ignore_errors=True)
+    AGENT_TLS.reload()   # read before the import was applied: its HTTPS settings would otherwise be the old ones
     print(f"Imported an export; the previous data is kept in {keep}", flush=True)
 
 

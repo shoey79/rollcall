@@ -88,3 +88,7 @@ agents (staged rollout as usual). So:
   1.130.0-test.2.
 - Browser updates check (Windows agent 1.0.86): policy, tasks, services, staged update; Software tab box, Overview tile,
   Vulnerabilities says why. Test: tests/test_browser_updates.py. 1.130.0-test.3.
+- Export/import fixes from the owner's move: HTTPS settings re-read after an import (plain HTTP came back on); passwords
+  and keys optionally sealed with a passphrase (scrypt + Fernet); software/, secrets/, messages, Fire TV key, backup
+  windows, discovery in the export; "may still need plain HTTP" skips devices already on HTTPS. Tests:
+  tests/test_export_more.py, tests/test_tls_readiness.py. 1.130.0-test.4.

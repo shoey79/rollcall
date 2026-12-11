@@ -49,6 +49,17 @@ class AgentTLS:
         self._key = None
         self._pin = None
 
+    def reload(self) -> None:
+        """After an import replaced the folder's files (main.py reads this at start-up, before applying one, and
+        until 1.130 kept the old settings, turning plain HTTP back on: owner, 11 Dec)."""
+        self.state = {"https": False, "plain_http": True}
+        try:
+            self.state.update(json.loads(self.state_path.read_text()))
+        except (OSError, ValueError):
+            pass
+        self._key = None
+        self._pin = None
+
     # -- settings ----------------------------------------------------------------
     @property
     def on(self) -> bool:

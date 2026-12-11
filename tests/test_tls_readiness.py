@@ -56,3 +56,14 @@ def test_agents_lost_after_plain_http_goes_off(monkeypatch):
     assert ready(monkeypatch, [still, lost], off_at + 600, plain=False, off_at=off_at)["lost"] == []
     # and not while plain HTTP is on
     assert ready(monkeypatch, [still, lost], now, plain=True, off_at=off_at)["lost"] == []
+
+
+def test_a_device_already_on_https_that_is_only_switched_off_isnt_listed(monkeypatch):
+    # Owner, 11 Dec: servers that are off in the day were listed as maybe still needing plain HTTP, though their last
+    # report had come over HTTPS
+    now = time.time()
+    off_at = now - 3600
+    night = {"hostname": "SRV03", "last_report": off_at - 6 * 3600, "via": "https"}     # off since this morning
+    lost = {"hostname": "SRV01", "last_report": off_at - 300, "via": "http"}
+    r = ready(monkeypatch, [night, lost], now, plain=False, off_at=off_at)
+    assert r["lost"] == ["SRV01"]

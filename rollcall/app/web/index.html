@@ -1128,9 +1128,15 @@ body.home-on #qf{display:none!important}
       <div class="bk">
         <h3>Export</h3>
         <p>Downloads one file with your devices and their checks, tabs, pauses, agent approvals, ignores and disk thresholds,
-          each agent's last report, uptime history, and the Configuration-tab settings.</p>
+          each agent's last report and installed software, uptime history, messages, and the Configuration-tab settings.</p>
         <p class="warn">Keep the file safe: it contains the agent enrolment key and could be used to restore your monitoring elsewhere.</p>
-        <button type="button" class="primary" id="bkExport">Download export</button> <span class="hint" id="bkExportNote"></span>
+        <label class="row-inline" style="font-size:13px"><input type="checkbox" id="bkSecrets"> Include the Configuration tab's passwords and API keys (email, Microsoft 365, AI, Wordfence), locked with a passphrase</label>
+        <div id="bkSecretsBox" hidden style="margin:6px 0 4px 24px">
+          <input type="password" id="bkPass1" placeholder="Passphrase (at least 10 characters)" autocomplete="new-password" style="max-width:260px">
+          <input type="password" id="bkPass2" placeholder="Same again" autocomplete="new-password" style="max-width:200px">
+          <p class="hint" style="margin:4px 0 0">You'll need it to import them. Without it the export still works, just without them. It isn't kept anywhere.</p>
+        </div>
+        <p style="margin-top:8px"><button type="button" class="primary" id="bkExport">Download export</button> <span class="hint" id="bkExportNote"></span></p>
       </div>
       <div class="bk">
         <h3>Import</h3>
@@ -1139,6 +1145,7 @@ body.home-on #qf{display:none!important}
         <p>Agents carry on reporting without being reinstalled, as long as they can reach this install on the same address and port.</p>
         <div class="row-inline"><input type="file" id="bkFile" accept=".zip,application/zip"></div>
         <label class="row-inline" style="margin-top:8px;font-size:13px"><input type="checkbox" id="bkOptions" checked> Also restore the Configuration-tab settings (notifications, thresholds, agent options)</label>
+        <div class="row-inline" style="margin-top:6px"><input type="password" id="bkPass" placeholder="Passphrase, if it includes passwords and keys" autocomplete="off" style="max-width:320px"></div>
         <p style="margin-top:10px"><button type="button" class="danger" id="bkImport" disabled>Import and restart</button></p>
         <p class="hint" id="bkStatus"></p>
       </div>
@@ -3258,11 +3265,17 @@ document.getElementById("backupBtn").addEventListener("click", () => {
   document.getElementById("bkFile").value = ""; document.getElementById("bkImport").disabled = true;
   bkDlg.showModal();
 });
+document.getElementById("bkSecrets").addEventListener("change", e => { document.getElementById("bkSecretsBox").hidden = !e.target.checked; });
 document.getElementById("bkExport").addEventListener("click", async e => {
   const b = e.target, note = document.getElementById("bkExportNote");
+  const withSecrets = document.getElementById("bkSecrets").checked;
+  const p1 = document.getElementById("bkPass1").value, p2 = document.getElementById("bkPass2").value;
+  if (withSecrets && p1.length < 10) { note.textContent = "Choose a passphrase of at least 10 characters."; return; }
+  if (withSecrets && p1 !== p2) { note.textContent = "The two passphrases don't match."; return; }
   b.disabled = true; note.textContent = "Preparing…";
   try {
-    const r = await fetch("api/export", {cache: "no-store"});
+    const r = withSecrets ? await fetch("api/export", {method: "POST", cache: "no-store", headers: {"Content-Type": "application/json"}, body: JSON.stringify({passphrase: p1})})
+      : await fetch("api/export", {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
     const blob = await r.blob();
     const name = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "rollcall-export.zip";
@@ -3288,12 +3301,14 @@ document.getElementById("bkImport").addEventListener("click", async e => {
       if (!c.ok) { const d = await c.json().catch(() => ({})); throw new Error(d.error || `upload failed (${c.status})`); }
     }
     st.textContent = "Checking the export…";
-    const r = await fetch(`api/import?upload=${id}&options=` + (document.getElementById("bkOptions").checked ? 1 : 0), {method: "POST"});
+    const pass = document.getElementById("bkPass").value;
+    const r = await fetch(`api/import?upload=${id}&options=` + (document.getElementById("bkOptions").checked ? 1 : 0),
+      {method: "POST", headers: pass ? {"X-Rollcall-Passphrase": encodeURIComponent(pass)} : {}});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { st.textContent = d.error || `Import failed (${r.status})`; e.target.disabled = false; return; }
     const m = d.manifest || {};
     st.textContent = `Accepted: ${m.hosts ?? "?"} devices, ${m.agents ?? "?"} agents` + (m.addon_version ? `, exported from version ${m.addon_version}` : "") +
-      (d.options ? `. Settings ${d.options}` : "") + (d.restarting ? ". Restarting the add-on; this page reloads when it's back…" : ". Now restart the add-on to finish.");
+      (d.options ? `. Settings ${d.options}` : "") + (d.secrets ? `. Passwords and keys: ${d.secrets}` : "") + (d.restarting ? ". Restarting the add-on; this page reloads when it's back…" : ". Now restart the add-on to finish.");
     if (d.restarting) {
       await new Promise(res => setTimeout(res, 5000));
       for (let i = 0; i < 60; i++) {

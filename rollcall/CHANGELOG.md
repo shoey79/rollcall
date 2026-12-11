@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Moving house, properly.** Found by actually moving Rollcall to a new install:
+  - **Plain HTTP came back on** after an import (and HTTPS went off): Rollcall read its HTTPS settings before applying the import, then saved those old settings over the imported ones. It now reads them again afterwards.
+  - **Passwords and API keys can come too.** The export leaves them out unless you tick the new option and choose a passphrase; they're then in the export encrypted with it, and import asks for it. A wrong passphrase stops the import before anything changes.
+  - **More of the install is in the export:** installed-software history (Recent changes), password-scan findings, messages and who gets them, the Fire TV pairing key (no more allowing Rollcall on each TV again), backup windows and the last network scan.
+  - **"May still need plain HTTP"** no longer lists devices whose last report already came over HTTPS and are just switched off (a server that's only on at night, say).
+
 - **Browsers that can't update themselves, found.** A new Windows check (agent 1.0.86) reads Chrome's and Edge's update policy and their updaters' scheduled tasks, and says in plain words why one isn't updating: "Chrome only updates when someone opens its About page (policy: manual updates only)", "Edge's update task is disabled", "Chrome's update task hasn't run since 3 Nov". Updates turned off with Configuration Manager there to do it instead is fine, and an update that's downloaded and only waiting for the browser to be closed and opened is mentioned, not alerted. The Software tab gets a **Browser updates** box, the Overview a tile, and a Chrome vulnerability that won't go away now says why. (Thanks to a PC that only updated Chrome when someone looked.)
 
 - **Messages arrive in a minute, not five.** Sending a message asks each device's agent service to run there and then, so it shows within a minute, and again a minute later so "Shown" comes back without waiting for the next report. Devices without the service carry on showing it at their next report. The form says which is which once it's sent.
