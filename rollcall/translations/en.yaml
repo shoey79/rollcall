@@ -183,7 +183,7 @@ configuration:
     name: Messages to users' screens
     description: Lets admins send a short message to the screens of agent devices they include (Manage → Messages). Off by default.
   threatfox_api_key:
-    name: abuse.ch Auth-Key (ThreatFox, compromise check)
+    name: abuse.ch Auth-Key (ThreatFox)
     description: "Optional. The compromise check matches devices' connections and firewall logs with abuse.ch's Feodo Tracker list of botnet controllers (free, no key). With a free abuse.ch Auth-Key, ThreatFox's addresses from the last week are added. Stored with the add-on's settings and never shown again."
   compromise_check:
     name: Compromise check
