@@ -50,6 +50,7 @@ import messages as msglib
 import actions as actlib
 import agenttls
 import wingetidx
+import browserver
 import snmp as snmplib
 import syslogrx as sysloglib
 import eventlogs
@@ -162,6 +163,7 @@ AGENT_SCRIPT = Path(__file__).parent / "agent" / "RollcallAgent.ps1"
 LINUX_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.py"
 SH_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.sh"  # OpenWrt / BusyBox: no Python needed
 BSD_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent-freebsd.sh"  # pfSense / OPNsense / FreeBSD
+BROWSER_FEED_PATH = Path(os.environ.get("PM_BROWSER_FEED", str(DB_PATH.parent / "browser_versions.json")))  # newest Chrome/Edge
 WINGET_PATH = Path(os.environ.get("PM_WINGET", str(DB_PATH.parent / "winget-source2.msix")))  # the winget catalogue, refreshed daily
 VULN_DIR = Path(os.environ.get("PM_VULNS", str(DB_PATH.parent / "vulns")))  # vulnerability data, refreshed daily
 DASHBOARD_BODY_MAX = 4 * 1024 * 1024   # largest request body the dashboard reads whole
@@ -5744,9 +5746,10 @@ class Monitor:
     BROWSER_IDS = {"Google Chrome": "Google.Chrome", "Microsoft Edge": "Microsoft.Edge"}
 
     def browser_latest(self) -> dict:
-        """Chrome's and Edge's latest versions from the winget catalogue, for the Browser updates box (owner,
-        11 Dec): {name: version}, empty without a catalogue."""
-        out = {}
+        """Chrome's and Edge's newest versions for the Browser updates box: {name: {"version", "from"}}. From Google's
+        and Microsoft's release feeds when online, else the winget catalogue (whose Edge can lag by months: owner,
+        11 Dec), and never older than the newest installed on any device here."""
+        wg = {}
         if self.winget:
             for name, pid in self.BROWSER_IDS.items():
                 try:
@@ -5754,8 +5757,44 @@ class Monitor:
                 except Exception:  # noqa: BLE001
                     v = None
                 if v:
-                    out[name] = v
-        return out
+                    wg[name] = v
+        seen: dict = {}
+        for h in list(self.hosts.values()):
+            for b in ((h.agent_report or {}).get("checks") or {}).get("browsers") or []:
+                if isinstance(b, dict) and b.get("name") in self.BROWSER_IDS:
+                    seen[b["name"]] = browserver.newest(seen.get(b["name"]), b.get("version"), b.get("staged"))
+        feed = {k: v.get("version") for k, v in (self.__dict__.get("browser_feed") or {}).items() if isinstance(v, dict)}
+        return browserver.latest(feed, wg, {k: v for k, v in seen.items() if v})
+
+    async def browser_feed_loop(self) -> None:
+        """Every 6 hours when online: the newest stable Chrome and Edge for Windows from Google and Microsoft."""
+        try:
+            self.browser_feed = json.loads(BROWSER_FEED_PATH.read_text())
+        except (OSError, ValueError):
+            self.browser_feed = {}
+        await asyncio.sleep(30)
+        while True:
+            if not self.offline():
+                got = dict(self.browser_feed)
+                for name, url, parse in (("Google Chrome", browserver.CHROME_URL, browserver.chrome_from),
+                                         ("Microsoft Edge", browserver.EDGE_URL, browserver.edge_from)):
+                    try:
+                        async with ClientSession(timeout=ClientTimeout(total=60)) as session:
+                            async with session.get(url) as r:
+                                if r.status != 200:
+                                    raise RuntimeError(f"HTTP {r.status}")
+                                v = parse(await r.json(content_type=None))
+                        if v:
+                            got[name] = {"version": v, "at": int(time.time())}
+                    except Exception as err:  # noqa: BLE001
+                        log.info("Browser versions: couldn't read %s's release feed (%s)", name, err)
+                if got != self.browser_feed:
+                    self.browser_feed = got
+                    try:
+                        BROWSER_FEED_PATH.write_text(json.dumps(got))
+                    except OSError:
+                        pass
+            await asyncio.sleep(6 * 3600)
 
     def software_newer(self, agent_id: str | None) -> dict:
         """{index into the agent's list: {"version", "id"?}} for programs with a newer version available:
@@ -11584,6 +11623,7 @@ async def main() -> None:
         log.info("Schedules use the %s time zone", TZ)
         await monitor.attach_agents(AgentStore(AGENTS_PATH, AGENT_REPORTS))
         monitor._winget_task = asyncio.create_task(monitor.winget_loop())
+        monitor._browser_task = asyncio.create_task(monitor.browser_feed_loop())
         monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
         monitor._a1_task = asyncio.create_task(monitor.a1_loop())

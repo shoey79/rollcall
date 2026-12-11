@@ -4602,9 +4602,9 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       // The newest version from the winget catalogue (owner, 11 Dec), beside what's installed
       const LATEST = d.browser_latest || {};
       const latestCell = b => {
-        const v = LATEST[b.name];
-        if (!v) return `<span class="muted" title="From the winget catalogue, once it has downloaded (or been imported offline)">—</span>`;
-        if (!b.version || !verLt(b.version, v)) return `${esc(v)}<br><small class="okc">up to date</small>`;
+        const L = LATEST[b.name], v = L && L.version;
+        if (!v) return `<span class="muted" title="From Google's and Microsoft's release feeds (or the winget catalogue offline), once read">—</span>`;
+        if (!b.version || !verLt(b.version, v)) return `${esc(b.version && verLt(v, b.version) ? b.version : v)}<br><small class="okc">up to date</small>`;
         const staged = b.staged && b.staged !== "?" && !verLt(b.staged, v);
         return `<b class="newer">${esc(v)}</b><br><small class="${staged ? "muted" : "old"}">${staged ? "downloaded" : "behind"}</small>`;
       };
@@ -4629,7 +4629,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       });
       html += sect("Browser updates", (chk && chk.status !== "green" ? `<p class="old" style="margin:0 0 8px">${esc(chk.detail || "")}</p>` : "")
         + tbl(["Browser", "Installed", "Latest", "Updates by itself?", "Update task", ""], rows)
-        + `<p class="hint">Read from Google's and Microsoft's update policy (Group Policy or Intune) and their updaters' scheduled tasks. To fix a policy: in the GPO or Intune profile that sets <b>Update policy override</b>, choose <b>Always allow updates</b> or <b>Automatic silent updates only</b>, or remove it. A missing or disabled task: reinstall the browser, or turn the task back on in Task Scheduler.
+        + `<p class="hint"><b>Latest</b> is the newest stable release from Google's and Microsoft's own release feeds (the winget catalogue when offline), and never older than the newest on your devices. Read from Google's and Microsoft's update policy (Group Policy or Intune) and their updaters' scheduled tasks. To fix a policy: in the GPO or Intune profile that sets <b>Update policy override</b>, choose <b>Always allow updates</b> or <b>Automatic silent updates only</b>, or remove it. A missing or disabled task: reinstall the browser, or turn the task back on in Task Scheduler.
           If Configuration Manager updates the browsers here, set the policy to <b>Updates disabled</b>: Rollcall sees the client and is fine with that.</p>`);
     }
     if (!sw || !sw.apps) html += sect("Installed software", `<p class="empty-note">${r.agent_version ? `Not reported yet. It needs ${linux ? "Linux agent 1.0.14" : "Windows agent 1.0.33"} or later, and arrives with the next report after the agent updates.` : ""}</p>`);

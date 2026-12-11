@@ -116,7 +116,11 @@ agents (staged rollout as usual). So:
   signed per device (sha256(token)[:16]) with expiry; agent's own fixed list, run by task "Rollcall Agent (actions)";
   Actions button + Update…/Restart…/Install waiting updates… buttons; history with Withdraw. Test: tests/test_actions.py.
   1.130.0-test.5.
-- Browser updates box: Latest column from the winget catalogue (Index.latest by id; Monitor.browser_latest; details
-  "browser_latest"). Test: test_browser_updates.py::test_the_latest_version_comes_from_the_winget_catalogue. 1.130.0-test.6.
+- Browser updates box: Latest column (browserver.py): Google's version history / Microsoft's edgeupdates feeds every 6 h
+  (browser_feed_loop, browser_versions.json), winget offline, raised to the newest on any device. Test:
+  test_browser_updates.py::test_the_latest_version_comes_from_the_release_feeds. 1.130.0-test.6, feeds 1.130.0-test.8.
+- Browser update action asks the updater via COM (Update3WebMachine: check, install), as About does; falls back to
+  waking the updater (Windows agent 1.0.88). Test: test_actions.py::test_the_browser_updater_answers_when_asked_directly
+  (Windows CI). 1.130.0-test.8.
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.

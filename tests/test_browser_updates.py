@@ -187,16 +187,33 @@ def _catalogue(rows):
     return con.serialize()
 
 
-def test_the_latest_version_comes_from_the_winget_catalogue():
-    """Owner, 11 Dec: the Browser updates box shows the version to update to, beside what's installed."""
+def test_the_latest_version_comes_from_the_release_feeds():
+    """Owner, 11 Dec: the Browser updates box shows the version to update to. The winget catalogue's Edge was three
+    versions older than the one installed, so the release feeds come first, and nothing older than a device has."""
+    import browserver
     import wingetidx
-    idx = wingetidx.Index(_catalogue([("Google.Chrome", "Google Chrome", "159.0.8140.0"), ("Microsoft.Edge", "Microsoft Edge", "159.0.4390.12"),
-                                      ("Google.Chrome.Canary", "Google Chrome Canary", "161.0.1.0")]))
-    assert idx.latest("google.chrome") == "159.0.8140.0" and idx.latest("Microsoft.Edge") == "159.0.4390.12"
-    assert idx.latest("Mozilla.Firefox") is None
+    chrome = {"versions": [{"name": "x", "version": "159.0.8140.12"}, {"version": "159.0.8140.9"}, {"version": "bad"}]}
+    edge = [{"Product": "Beta", "Releases": [{"Platform": "Windows", "Architecture": "x64", "ProductVersion": "160.0.1.1"}]},
+            {"Product": "Stable", "Releases": [{"Platform": "MacOS", "Architecture": "universal", "ProductVersion": "159.0.4402.99"},
+                                               {"Platform": "Windows", "Architecture": "x64", "ProductVersion": "159.0.4402.60"},
+                                               {"Platform": "Windows", "Architecture": "arm64", "ProductVersion": "159.0.4402.61"}]}]
+    assert browserver.chrome_from(chrome) == "159.0.8140.12" and browserver.edge_from(edge) == "159.0.4402.60"
+    assert browserver.chrome_from({}) is None and browserver.edge_from("nonsense") is None
+
+    idx = wingetidx.Index(_catalogue([("Google.Chrome", "Google Chrome", "158.0.8127.100"), ("Microsoft.Edge", "Microsoft Edge", "156.0.4314.58")]))
+    assert idx.latest("google.chrome") == "158.0.8127.100" and idx.latest("Mozilla.Firefox") is None
     main = pytest.importorskip("main")
     m = main.Monitor.__new__(main.Monitor)
-    m.winget = idx
-    assert m.browser_latest() == {"Google Chrome": "159.0.8140.0", "Microsoft Edge": "159.0.4390.12"}
-    m.winget = None
+    m.winget, m.hosts = idx, {}
+    pc = type("H", (), {})()
+    pc.agent_report = {"checks": {"browsers": [{"name": "Microsoft Edge", "version": "159.0.4402.55", "staged": ""},
+                                               {"name": "Google Chrome", "version": "158.0.8127.90", "staged": "158.0.8127.108"}]}}
+    m.hosts = {"pc01": pc}
+    # Offline: winget, but Edge raised to what a device already runs
+    assert m.browser_latest() == {"Google Chrome": {"version": "158.0.8127.108", "from": "devices"},
+                                  "Microsoft Edge": {"version": "159.0.4402.55", "from": "devices"}}
+    m.browser_feed = {"Google Chrome": {"version": "159.0.8140.12"}, "Microsoft Edge": {"version": "159.0.4402.60"}}
+    assert m.browser_latest() == {"Google Chrome": {"version": "159.0.8140.12", "from": "feed"},
+                                  "Microsoft Edge": {"version": "159.0.4402.60", "from": "feed"}}
+    m.winget, m.browser_feed, m.hosts = None, {}, {}
     assert m.browser_latest() == {}

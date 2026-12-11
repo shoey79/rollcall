@@ -248,3 +248,27 @@ def _pwsh_cmd(agent):
 
 def _env(agent):
     return {**os.environ, "PATH": f"{agent.bin}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
+@pytest.mark.skipif(not WINDOWS or not PWSH, reason="Windows only: asks the real Edge updater, as Edge's About page does")
+def test_the_browser_updater_answers_when_asked_directly():
+    """Owner, 11 Dec: "Already up to date" with a newer Chrome out. Running the updater only wakes it (and it skips
+    a check it did recently); the agent now asks it through its COM interface, as the About page does. On GitHub's
+    Windows machines: Edge's updater answers a check (update available, none, or an error code), without installing."""
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
+$ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
+$f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-BrowserOnDemand' }, $true) | Select-Object -First 1
+. ([scriptblock]::Create($f.Extent.Text))
+try { $null = New-Object -ComObject 'MicrosoftEdgeUpdate.Update3WebMachine' } catch { 'no-com'; return }
+$r = Invoke-BrowserOnDemand @{ process = 'msedge'; app = '{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}' } -CheckOnly
+"state $($r.value) $($r.version)"
+""".replace("__AGENT__", str(AGENT_PS).replace("'", "''"))
+    p = subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, text=True, timeout=400,
+                       env={k: v for k, v in os.environ.items() if k != "PSModulePath"})
+    if "no-com" in p.stdout:
+        pytest.skip("Edge's updater isn't registered on this machine")
+    assert p.returncode == 0, p.stderr[-2000:]
+    line = next(x for x in p.stdout.splitlines() if x.startswith("state "))
+    assert int(line.split()[1]) in (4, 16, 17), line

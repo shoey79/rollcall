@@ -77,7 +77,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.87'
+$AgentVersion = '1.0.88'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -4797,6 +4797,45 @@ function Get-BrowserUpdater($B) {
     return $null
 }
 
+function Invoke-BrowserOnDemand($B, [switch]$CheckOnly) {
+    # What Chrome's and Edge's About page does (1.0.88): ask the updater itself, through its own COM interface, to
+    # check now and install what it finds. Running the updater's program only wakes it, and it skips the check if
+    # it checked recently (owner, 11 Dec: "Already up to date" with a newer Chrome out). Returns @{ state; version;
+    # error }: state is none (no update), installed, error, or check (with -CheckOnly: what it found).
+    $progId = if ($B.process -eq 'chrome') { 'GoogleUpdate.Update3WebMachine' } else { 'MicrosoftEdgeUpdate.Update3WebMachine' }
+    $server = New-Object -ComObject $progId
+    $bundle = $server.createAppBundleWeb()
+    $bundle.initialize()
+    $null = $bundle.createInstalledApp($B.app)
+    $app = $bundle.appWeb(0)
+    $wait = {
+        param([int[]]$Until, [int]$Seconds)
+        $end = (Get-Date).AddSeconds($Seconds)
+        do {
+            Start-Sleep -Milliseconds 1500
+            $st = $app.currentState
+            $v = [int]$st.stateValue
+        } while ($Until -notcontains $v -and (Get-Date) -lt $end)
+        return $st
+    }
+    $bundle.checkForUpdate()
+    $st = & $wait @(4, 16, 17) 180   # update available, no update, error
+    $v = [int]$st.stateValue
+    $avail = ''; try { $avail = [string]$st.availableVersion } catch { }
+    if ($CheckOnly) { return @{ state = 'check'; value = $v; version = $avail } }
+    if ($v -eq 16) { return @{ state = 'none' } }
+    if ($v -ne 4) {
+        $code = ''; try { $code = '0x{0:X8}' -f [uint32]$st.errorCode } catch { }
+        return @{ state = 'error'; error = $(if ($v -eq 17) { "its updater said no ($code)" } else { "its updater didn't answer in 3 minutes" }) }
+    }
+    $bundle.install()
+    $st = & $wait @(14, 16, 17) 1200  # install complete, no update, error
+    $v = [int]$st.stateValue
+    if ($v -eq 14) { return @{ state = 'installed'; version = $avail } }
+    $code = ''; try { $code = '0x{0:X8}' -f [uint32]$st.errorCode } catch { }
+    return @{ state = 'error'; error = $(if ($v -eq 17) { "the update failed ($code)" } else { "the update didn't finish in 20 minutes" }) }
+}
+
 function Get-BrowserOwners([string]$Process) {
     # Who has the browser open: user names (DOMAIN\user), one each
     $who = @()
@@ -4846,10 +4885,15 @@ function Invoke-ActBrowserUpdate($A, [string]$Name) {
     $staged = Join-Path $dir $b.staged
     $open = { [bool](@(Get-Process -Name $b.process -ErrorAction SilentlyContinue).Count) }
     if ($A.mode -eq 'idle' -and (& $open)) { return @{ state = 'waiting'; detail = "Waiting for $short to be closed (it's at $before)" } }
+    $asked = $null
     if (-not (Test-Path -LiteralPath $staged)) {
+        Set-ActionProgress $A "Asking $short's updater to check now (it's at $before)"
+        try { $asked = Invoke-BrowserOnDemand $b } catch { Write-AgentLog "WARN $short's updater couldn't be asked directly ($($_.Exception.Message)); waking it instead" }
+        if ($asked -and $asked.state -eq 'error') { return @{ state = 'failed'; detail = "$short is at $before; $($asked.error)" } }
+    }
+    if (-not $asked -and -not (Test-Path -LiteralPath $staged)) {
         $u = Get-BrowserUpdater $b
         if (-not $u) { return @{ state = 'failed'; detail = "$short's updater isn't here" } }
-        Set-ActionProgress $A "Asking $short's updater to check (it's at $before)"
         $proc = Start-Process -FilePath $u.exe -ArgumentList $u.args -PassThru -WindowStyle Hidden
         $end = (Get-Date).AddMinutes(15)
         while ((Get-Date) -lt $end) {
@@ -4861,7 +4905,8 @@ function Invoke-ActBrowserUpdate($A, [string]$Name) {
     $now = & $verOf $exe
     if (-not (Test-Path -LiteralPath $staged)) {
         if ($now -ne $before) { return @{ state = 'done'; detail = "Updated from $before to $now" } }
-        return @{ state = 'done'; detail = "Already up to date ($now), as far as its updater knows" }
+        if ($asked -and $asked.state -eq 'none') { return @{ state = 'done'; detail = "Already up to date ($now): its updater checked just now" } }
+        return @{ state = 'done'; detail = "Its updater found nothing newer than $now" }
     }
     $next = & $verOf $staged; if (-not $next) { $next = 'a newer version' }
     if (-not (& $open)) {
