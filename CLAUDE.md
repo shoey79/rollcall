@@ -34,6 +34,18 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
+- Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
+  (green/amber/red) opening a list of this computer's user-fixable issues, in plain words, with Resolve buttons; things
+  only IT can fix say "IT has been told"; nothing sensitive ever shown (security, passwords found, domain, vulnerability
+  detail). A small per-user tray program; actions done by the existing agent service (SYSTEM), which accepts only
+  "action X for issue Y" from a fixed list in the agent, checked against a signed per-device list from Rollcall. Off by
+  default; on per tab/device with chosen actions; workstations only (never RDS/shared servers); every press reported and
+  listed on the device ("jsmith started Windows updates"); rate-limited. Stages:
+  1. Status only: icon and list, no buttons.
+  2. Safe actions: updates via MECM client cycles (Windows Update where no MECM), restart when one is waiting,
+     Chrome/Edge updaters (then close and reopen), Defender definitions / quick scan.
+  3. Software: open Software Center at the app, winget for known apps, admin-approved download links only.
+  (Optional later: Rollcall messages shown in the icon's window.)
 - Messages delivered straight away: on Send, ask each target device's agent service to run now (the existing "run"
   request, as Check now does), so the message shows and "shown in N sessions" comes back in about a minute instead of
   up to 10. The service still accepts nothing else; devices without it carry on at their next report. (Owner, 10 Dec:
