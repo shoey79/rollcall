@@ -473,6 +473,7 @@ table.small tr.acked td:first-child{box-shadow:inset 3px 0 0 var(--grey)}
 .cprow .sev{font-size:11px;font-weight:700;padding:2px 7px;border-radius:9px;white-space:nowrap}
 .cprow .sev.r{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}.cprow .sev.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
 .cpbtns{white-space:nowrap}
+.secfold > summary{cursor:pointer;color:var(--accent);font-size:13px;margin:8px 0}
 .actpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;margin:0 0 12px}
 .actpick h4{grid-column:1/-1;margin:6px 0 0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .actpick button{text-align:left;padding:9px 12px;border-radius:9px}
@@ -4404,11 +4405,17 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         <button type="button" class="mini primary edit-only" data-ack="secrets" title="Accept everything found so far. Anything found later turns this device amber again.">Ignore all</button></div>`;
       if (ackAt) inner += `<div class="ackbar ok"><span>Ignored all found up to ${when(new Date(ackAt * 1000).toISOString())}${ack.by ? " by " + esc(ack.by) : ""}${nAcc ? ` (${nAcc} still there)` : ""}. Anything found later turns it amber again.</span>
         <button type="button" class="mini edit-only" data-unack="secrets">Undo</button></div>`;
-      if (rows.length) inner += tbl(["File", "Line", "What was found", "Length", "Found", ""], rows.map(f =>
+      // Ignored ones folded away (owner, 11 Dec: a long list already looked at): open with "Show the N ignored"
+      const quiet = f => accepted(f) || !!findIgnore("secret", ikey(f));
+      const secRow = f =>
         `<tr class="${accepted(f) ? "dim" : rowCls(true, "secret", ikey(f))}"><td class="secpath">${esc(f.path)}${ackAt && !accepted(f) && !findIgnore("secret", ikey(f)) ? ` <span class="newer">New</span>` : ""}</td><td class="num">${f.line ?? "—"}</td>
           <td>${esc((sx.rules || {})[f.rule] || f.rule)}${f.key ? `<br><small class="muted">Setting: <code>${esc(f.key)}</code></small>` : ""}</td>
           <td>${f.len != null ? `${f.len} character${f.len === 1 ? "" : "s"}` : ""}</td><td>${f.first ? ago(f.first, Date.now() / 1000) : ""}</td>
-          <td>${accepted(f) && !findIgnore("secret", ikey(f)) ? `<span class="ignored" title="Ignored with Ignore all">Ignored (all)</span>` : ignBtn("secret", ikey(f), f.path)}${!findIgnore("secret", ikey(f)) && secretFolder(f.path) ? ` <button type="button" class="mini edit-only" data-ign-kind="secret" data-ign-value="${esc(secretFolder(f.path))}" title="Stop alerting about anything found in ${esc(secretFolder(f.path).slice(0, -1))} and the folders below it, including files that turn up later (daily logs, say)">Ignore folder</button>` : ""}</td></tr>`));
+          <td>${accepted(f) && !findIgnore("secret", ikey(f)) ? `<span class="ignored" title="Ignored with Ignore all">Ignored (all)</span>` : ignBtn("secret", ikey(f), f.path)}${!findIgnore("secret", ikey(f)) && secretFolder(f.path) ? ` <button type="button" class="mini edit-only" data-ign-kind="secret" data-ign-value="${esc(secretFolder(f.path))}" title="Stop alerting about anything found in ${esc(secretFolder(f.path).slice(0, -1))} and the folders below it, including files that turn up later (daily logs, say)">Ignore folder</button>` : ""}</td></tr>`;
+      const HEAD = ["File", "Line", "What was found", "Length", "Found", ""];
+      const open = rows.filter(f => !quiet(f)), folded = rows.filter(quiet);
+      if (open.length) inner += tbl(HEAD, open.map(secRow));
+      if (folded.length) inner += `<details class="secfold"><summary>Show the ${folded.length} ignored</summary>${tbl(HEAD, folded.map(secRow))}</details>`;
     }
     if (data && data.can_edit) inner += `<details class="secsetup"${!sx.on ? " open" : ""}><summary><b>Scan settings for this device</b></summary><div class="secset">
       <label><span>Scan this device</span><select class="secmode">

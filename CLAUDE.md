@@ -134,5 +134,6 @@ agents (staged rollout as usual). So:
   Store per agent in /data/compromise: baseline, new, states; Expected here / everywhere (agent_settings ioc_everywhere);
   wdigest/access red always; burst of 3 in an hour red; option compromise_check on). Security tab section, q:compromise
   tile. Tests: tests/test_compromise.py (agent part on Windows CI). 1.130.0-test.10.
+- Passwords left in files: ignored findings (one by one or Ignore all) folded under "Show the N ignored". 1.130.0-test.13.
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.
