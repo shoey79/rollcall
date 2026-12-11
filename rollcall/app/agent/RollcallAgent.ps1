@@ -17,7 +17,9 @@
       - role checks: IIS app pools and sites, AD replication and SYSVOL,
         DHCP scope usage, Hyper-V VM state, shared printer status,
         RDS sessions, Microsoft Defender status and detections
-      - compromise check: new or changed web pages on IIS sites (Exchange's
+      - compromise check: PowerShell script blocks matching a short list of
+        known tricks (only the rule's name, time and count leave the device);
+        new or changed web pages on IIS sites (Exchange's
         too), and pages that match a web shell rule (only the file's name,
         size, time and the rule leave the server); services, scheduled tasks, Run keys, startup folders,
         WMI subscriptions, debugger entries, the sign-in screen's accessibility
@@ -83,7 +85,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.90'
+$AgentVersion = '1.0.91'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -218,6 +220,7 @@ function Read-State {
             if ($raw.ioc_sent) { $state.ioc_sent = [string]$raw.ioc_sent }
             if ($raw.ioc_at) { try { $state.ioc_at = [int64]$raw.ioc_at } catch { } }
             if ($raw.web_at) { try { $state.web_at = [int64]$raw.web_at } catch { } }
+            if ($raw.ps_at) { try { $state.ps_at = [int64]$raw.ps_at } catch { } }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
             if ($raw.wp_cache) { $state.wp_cache = [string]$raw.wp_cache; try { $state.wp_at = [int64]$raw.wp_at } catch { } }
             if ($raw.hw_sent) { $state.hw_sent = [string]$raw.hw_sent }
@@ -1993,6 +1996,47 @@ function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240) {
     try { Set-Content -LiteralPath $pendPath -Value (ConvertTo-Json -InputObject @($events) -Depth 4 -Compress) -Encoding UTF8 } catch { }
     return [ordered]@{ roots = @($rootList | ForEach-Object { Limit-Text $_.path 200 }); files = $files; unchecked = $unchecked; first = $first
         events = @($events) }
+}
+
+# Suspicious PowerShell (1.0.91, compromise check stage 3): PowerShell writes script blocks to its Operational log
+# (event 4104): all of them where script block logging is on, and ones it finds suspicious anyway. They're matched
+# here against a short list of known tricks, and only which rule, when and how often leave the device, never the
+# script itself (4104 is never forwarded as an event either). The agent's own scripts are skipped.
+$PsRules = [ordered]@{
+    cred_dump    = '(?i)\b(mimikatz|sekurlsa::|lsadump::|kerberos::golden|Invoke-Mimikatz|Out-Minidump)\b|comsvcs(\.dll)?[\s\S]{0,60}MiniDump'
+    amsi_bypass  = '(?i)\b(AmsiUtils|amsiInitFailed|AmsiScanBuffer)\b'
+    shellcode    = '(?i)VirtualAlloc[\s\S]{0,600}(CreateThread|WriteProcessMemory|CreateRemoteThread)'
+    download_run = '(?i)\b(IEX|Invoke-Expression)\b[\s\S]{0,200}\b(DownloadString|DownloadData|Invoke-WebRequest|Net\.WebClient)\b|\b(DownloadString|DownloadData)\s*\([^)]{0,300}\)\s*\|\s*(IEX|Invoke-Expression)\b'
+    reflective   = '(?i)(Reflection\.Assembly\]\s*::\s*Load|Assembly\]::Load)\s*\(\s*\[(System\.)?Convert\]\s*::\s*FromBase64String'
+    defender_off = '(?i)Set-MpPreference[^\r\n]{0,200}-Disable(RealtimeMonitoring|IOAVProtection|BehaviorMonitoring|ScriptScanning)\s+(\$true|1)\b'
+    ad_recon     = '(?i)\b(Invoke-Kerberoast|Get-GPPPassword|Invoke-BloodHound|SharpHound|Invoke-ShareFinder|Get-DomainSPNTicket)\b'
+}
+
+function Get-PsRuleHits($State) {
+    $since = [int64]$State.ps_at
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($since -le 0 -or $since -gt $now) { $since = $now - 86400 }  # the first look goes back a day
+    $start = ([DateTime]'1970-01-01').AddSeconds($since).ToLocalTime()
+    $events = @()
+    try { $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PowerShell/Operational'; Id = 4104; StartTime = $start } -MaxEvents 2000 -ErrorAction Stop) } catch { }
+    $State.ps_next = $now  # becomes ps_at once the report gets through, so nothing is lost while Rollcall can't be reached
+    $mine = @($DataPath, $PSCommandPath) | Where-Object { $_ }
+    $hits = @{}
+    foreach ($e in $events) {
+        $text = ''; $path = ''
+        try { $text = [string]$e.Properties[2].Value; $path = [string]$e.Properties[4].Value } catch { }
+        if (-not $text) { continue }
+        if ($path -and @($mine | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        foreach ($k in $PsRules.Keys) {
+            if ($text -notmatch $PsRules[$k]) { continue }
+            $id = "$k|$path"
+            if (-not $hits.ContainsKey($id)) { $hits[$id] = [ordered]@{ r = $k; p = Limit-Text $path 200; n = 0; t = $null } }
+            $hits[$id].n++
+            $t = ConvertTo-UtcString $e.TimeCreated
+            if (-not $hits[$id].t -or $t -gt $hits[$id].t) { $hits[$id].t = $t }
+        }
+    }
+    return @($hits.Values | Select-Object -First 50)
 }
 
 function Get-TaskReport {
@@ -4390,6 +4434,10 @@ function Get-Report($State, [string[]]$ExtraWatch) {
             $State.ioc_at = $nowS
         } catch { Add-CollectorError 'compromise check' $_ }
     }
+    if ($State.ioc_on) {
+        # Suspicious PowerShell since the last run: rule names, times and counts only
+        try { $ph = @(Measure-Step 'powershell rules' { Get-PsRuleHits $State }); if ($ph.Count) { $report.psrules = $ph } } catch { Add-CollectorError 'powershell rules' $_ }
+    }
     if ($State.ioc_on -and ($nowS - [int64]$State.web_at -ge 21600 -or $nowS -lt [int64]$State.web_at)) {
         # Web files: every 6 hours; what's new or changed since the last look (Get-WebFilesReport)
         try {
@@ -6735,6 +6783,7 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body -and $res.body.watch_services) { $state.watch = @($res.body.watch_services) } else { $state.watch = @() }
     if ($report.Contains('apps')) { $state.apps_sent = $report.apps_hash }
     if ($report.Contains('ioc')) { $state.ioc_sent = $report.ioc_hash }
+    if ($state.ps_next) { $state.ps_at = $state.ps_next; $state.ps_next = $null }
     if ($report.Contains('webfiles')) { Remove-Item -LiteralPath (Join-Path $DataPath 'web-pending.json') -Force -ErrorAction SilentlyContinue }
     $iocConf = if ($res.body) { $res.body.compromise } else { $null }
     $state.ioc_on = [bool]($iocConf -and $iocConf.on)

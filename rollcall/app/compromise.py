@@ -22,7 +22,15 @@ from pathlib import Path
 OK, WARN, CRIT = "ok", "warn", "crit"
 KINDS = {"service": "Service", "task": "Scheduled task", "run": "Run key", "startup": "Startup folder", "wmi": "WMI subscription",
          "ifeo": "Program debugger", "defexcl": "Defender exclusion", "user": "Hidden account", "access": "Accessibility tool",
-         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page"}
+         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page", "ps": "PowerShell"}
+# Suspicious PowerShell (Windows agent 1.0.91): what each rule means, and whether it's red whenever found
+PS_WORDS = {"cred_dump": ("Credential dumping in PowerShell", "Mimikatz-style commands, or dumping LSASS's memory: how passwords and hashes are stolen", True),
+            "amsi_bypass": ("Antivirus scanning switched off in PowerShell", "an AMSI bypass, which stops Defender seeing what a script does", True),
+            "shellcode": ("Code injected from PowerShell", "memory allocated and run as code (VirtualAlloc with CreateThread or WriteProcessMemory)", True),
+            "download_run": ("PowerShell downloading and running code", "something downloaded and run straight away (IEX with DownloadString or similar)", False),
+            "reflective": ("PowerShell loading a hidden program", "a program loaded from Base64 text, never written to disk", False),
+            "defender_off": ("Defender switched off from PowerShell", "Set-MpPreference turning off real-time, behaviour or script scanning", False),
+            "ad_recon": ("Active Directory attack tools in PowerShell", "Kerberoasting, BloodHound/SharpHound or Group Policy password hunting", False)}
 # What each web shell rule (Windows agent 1.0.90, matched on the server itself) means
 RULE_WORDS = {"aspx_eval": "it hands what it's sent to eval, so it runs whatever it's sent",
               "aspx_assembly": "it loads a program sent to it in Base64",
@@ -165,6 +173,10 @@ def describe(e: dict) -> tuple[str, str]:
         if rules:
             return ("PHP in an uploads folder" if rules == [RULE_WORDS["php_in_uploads"]] else "Web page that looks like a web shell"), f"{where}: {'; '.join(rules)}."
         return ("New web page" if x == "new" else "Changed web page"), f"{where}. Not part of an update to the site."
+    if k == "ps":
+        t, words, _red = PS_WORDS.get(n, (f"PowerShell rule {n}", n, False))
+        where = f" in {x}" if x else " (typed, or run without a script file)"
+        return t, f"{words}{where}; {e.get('count', 1)} time(s), last {str(e.get('t') or '')[:16].replace('T', ' ')}. From PowerShell's own log (event 4104): only the rule, time and count were sent, never the script."
     if k == "state":
         return STATES.get(n, (f"Firewall turned off ({n.split(':', 1)[-1]} profile)",))[0], "It was on in this device's normal." if n != "rdp" else "It was off in this device's normal."
     return KINDS.get(k, k), n
@@ -241,7 +253,7 @@ class Store:
             elif safe:
                 new.pop(key, None)
         for k, e in new.items():
-            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web") and k not in cur
+            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps") and k not in cur
         for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access") and k not in always(ioc)]:
             new.pop(k)  # put right: nothing to look at any more
         d.update(hash=ioc_hash, at=now, counts={kind: sum(1 for e in cur.values() if e["kind"] == kind) for kind in KINDS})
@@ -280,6 +292,30 @@ class Store:
             new[key] = e
             fresh.append(e)
         self.save(agent_id)
+        return fresh
+
+    def powershell(self, agent_id: str, hits, everywhere=(), now: float | None = None) -> list:
+        """PowerShell rule hits from the agent: one finding per rule and script, counted while it's listed."""
+        now = time.time() if now is None else now
+        d = self.get(agent_id)
+        known, new, fresh = d.setdefault("known", {}), d.setdefault("new", {}), []
+        for h in hits if isinstance(hits, list) else []:
+            if not isinstance(h, dict) or h.get("r") not in PS_WORDS:
+                continue
+            path = _s(h.get("p"), 200)
+            key = f"ps|{h['r']}|{path}".lower()
+            e = {"kind": "ps", "name": h["r"], "cmd": "", "extra": path}
+            if key in known or pattern_hit(everywhere, e):
+                continue
+            n = h.get("n") if isinstance(h.get("n"), int) and not isinstance(h.get("n"), bool) else 1
+            if key in new:
+                new[key]["count"] = new[key].get("count", 0) + n
+                new[key]["t"] = max(str(new[key].get("t") or ""), _s(h.get("t"), 25))
+                continue
+            new[key] = {**e, "count": n, "t": _s(h.get("t"), 25), "first": now, **({"red": True} if PS_WORDS[h["r"]][2] else {})}
+            fresh.append(new[key])
+        if fresh or hits:
+            self.save(agent_id)
         return fresh
 
     def expect(self, agent_id: str, keys, now: float | None = None) -> int:

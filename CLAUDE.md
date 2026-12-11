@@ -75,7 +75,8 @@ Remove each line once it's released.
      Exchange CUs and WordPress/plugin updates become the new normal; a few content rules (e.g. Request -> eval,
      base64_decode + assert) matched on the server; only name/size/time/rule sent, never contents. Requests to a
      flagged page from IIS/Exchange logs.
-  3. PowerShell script-block log (4104) matched on the device against a short rule list (encoded commands,
+  3. BUILT (1.130.0-test.13, Windows agent 1.0.91: Get-PsRuleHits, $PsRules, ps_at/ps_next; Store.powershell).
+     PowerShell script-block log (4104) matched on the device against a short rule list (encoded commands,
      download-and-run, credential dumping); only rule + time sent (4104 is never forwarded: $ElogNever).
   4. Known-bad lists (abuse.ch, free key): addresses matched with Sophos firewall syslog, devices' open connections;
      hashes with autostart programs. Daily download or offline import (Manage -> Offline data).

@@ -242,3 +242,50 @@ def test_the_agent_finds_new_pages_and_web_shells(tmp_path):
     out = json.loads(run().stdout.strip().splitlines()[-1])
     ev = out["events"] if isinstance(out["events"], list) else [out["events"]]
     assert [(e["ev"], e.get("n")) for e in ev] == [("bulk", 25)]                        # an update: one line
+
+
+def test_suspicious_powershell(tmp_path):
+    s = C.Store(tmp_path)
+    s.update("a1", listing(), "h1", now=1000)
+    hits = [{"r": "download_run", "p": r"C:\Temp\x.ps1", "n": 2, "t": "2026-12-11T10:00:00Z"},
+            {"r": "cred_dump", "p": "", "n": 1, "t": "2026-12-11T10:01:00Z"}, {"r": "rm -rf", "p": "", "n": 1}]
+    fresh = s.powershell("a1", hits, now=2000)
+    assert [e["name"] for e in fresh] == ["download_run", "cred_dump"]
+    f = {x["name"]: x for x in C.findings(s.get("a1"))}
+    assert f["cred_dump"]["level"] == C.CRIT and f["cred_dump"]["title"] == "Credential dumping in PowerShell"
+    assert "typed, or run without a script file" in f["cred_dump"]["detail"] and "never the script" in f["cred_dump"]["detail"]
+    assert f["download_run"]["level"] == C.WARN and r"in C:\Temp\x.ps1; 2 time(s)" in f["download_run"]["detail"]
+    s.powershell("a1", hits[:1], now=2100)                                              # seen again: counted, not new
+    assert "4 time(s)" in {x["name"]: x for x in C.findings(s.get("a1"))}["download_run"]["detail"]
+    s.expect("a1", [f["download_run"]["key"]])
+    assert s.powershell("a1", hits[:1], now=2200) == [] and len(C.findings(s.get("a1"))) == 1
+
+
+@pytest.mark.skipif(not WINDOWS or not PWSH, reason="Windows only: writes to PowerShell's own log")
+def test_the_agent_spots_a_suspicious_script_block():
+    """On GitHub's Windows machines: a harmless script block containing an AMSI-bypass marker (PowerShell logs
+    those as suspicious whether or not script block logging is on) is found, by rule name only."""
+    marker = "AmsiUtils"
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$null = [scriptblock]::Create('$x = "' + 'Amsi' + 'Utils' + ' rollcall-ci-test"; $x.Length').Invoke()
+Start-Sleep -Seconds 3
+$src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
+$ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
+foreach ($n in 'Get-PsRuleHits', 'Limit-Text', 'ConvertTo-UtcString') {
+  $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
+  . ([scriptblock]::Create($f.Extent.Text))
+}
+$s = $ast.FindAll({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and "$($args[0].Left)" -eq '$PsRules' }, $false) | Select-Object -First 1
+. ([scriptblock]::Create($s.Extent.Text))
+$DataPath = 'C:\nowhere'
+$st = @{ ps_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 600 }
+ConvertTo-Json -InputObject @(Get-PsRuleHits $st) -Depth 4 -Compress
+""".replace("__AGENT__", str(AGENT_PS).replace("'", "''"))
+    p = subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, text=True, timeout=300,
+                       env={k: v for k, v in os.environ.items() if k != "PSModulePath"})
+    assert p.returncode == 0, p.stderr[-2000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1] or "[]")
+    out = out if isinstance(out, list) else [out]
+    assert any(h["r"] == "amsi_bypass" for h in out), p.stdout[-1000:]
+    assert marker not in json.dumps([{k: v for k, v in h.items() if k != "p"} for h in out])   # the script itself isn't sent

@@ -4693,12 +4693,6 @@ class Monitor:
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
         ioc_raw = report.pop("ioc", None) if isinstance(report, dict) else None  # compromise check (Windows agent 1.0.89)
         ioc_hash = str(report.pop("ioc_hash", "") or "")[:64] if isinstance(report, dict) else ""
-        webfiles = report.pop("webfiles", None) if isinstance(report, dict) else None  # web shells (Windows agent 1.0.90)
-        if webfiles is not None and self.opts.get("compromise_check", True) and agent.get("id"):
-            fresh = self.ioc.web(agent["id"], webfiles, now)
-            if fresh:
-                log.warning("%s: compromise check: %d web page(s): %s", agent.get("hostname"), len(fresh),
-                            "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
         if self.opts.get("compromise_check", True) and agent.get("id"):
             ioc = ioclib.normalize(ioc_raw)
             if ioc is not None:
@@ -4711,6 +4705,17 @@ class Monitor:
                                 "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
             elif ioc_hash and self.ioc.get(agent["id"]).get("hash") != ioc_hash:
                 self.want_ioc.add(agent["id"])
+        psr = report.pop("psrules", None) if isinstance(report, dict) else None  # suspicious PowerShell (Windows agent 1.0.91)
+        if psr is not None and self.opts.get("compromise_check", True) and agent.get("id") and self.ioc.get(agent["id"]).get("baseline_at"):
+            fresh = self.ioc.powershell(agent["id"], psr, self.ioc_everywhere(), now)
+            if fresh:
+                log.warning("%s: compromise check: %s", agent.get("hostname"), "; ".join(ioclib.describe(e)[0] for e in fresh[:3]))
+        webfiles = report.pop("webfiles", None) if isinstance(report, dict) else None  # web shells (Windows agent 1.0.90)
+        if webfiles is not None and self.opts.get("compromise_check", True) and agent.get("id"):
+            fresh = self.ioc.web(agent["id"], webfiles, now)
+            if fresh:
+                log.warning("%s: compromise check: %d web page(s): %s", agent.get("hostname"), len(fresh),
+                            "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
         elog = report.pop("event_logs", None) if isinstance(report, dict) else None  # other event logs: kept apart
         raw_sec = report.get("secrets") if isinstance(report, dict) else None
         findings = raw_sec.get("findings") if isinstance(raw_sec, dict) else None  # kept apart: the tidy-up below drops them
