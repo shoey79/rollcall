@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Leave a device out of a tab.** A tab's conditions place devices well, but some need leaving out whatever the conditions say. In the tab editor, the devices that match now have a × each: it leaves that one out for good (listed underneath as "Left out by hand", with ↺ to put it back).
+
 - **The agent no longer looks like the thing it's looking for.** Windows agent 1.0.91 was blocked by Defender as "malicious content": its list of attack tools to watch for named them, and that's exactly what antivirus looks for in a script. The rules for web shells and suspicious PowerShell now live in Rollcall and reach agents (1.0.92) signed and Base64-encoded, read into memory only when used, so the agent script names none of them. Devices stuck on 1.0.90 move on by themselves.
 
 - **Chips that go somewhere.** An agent check's chip under a device's name (Exchange updates, Browser updates, Compromise check and the rest) now opens the device straight at that check, not just its first tab.

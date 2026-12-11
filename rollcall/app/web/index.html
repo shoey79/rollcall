@@ -473,6 +473,10 @@ table.small tr.acked td:first-child{box-shadow:inset 3px 0 0 var(--grey)}
 .cprow .sev{font-size:11px;font-weight:700;padding:2px 7px;border-radius:9px;white-space:nowrap}
 .cprow .sev.r{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}.cprow .sev.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
 .cpbtns{white-space:nowrap}
+.tchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
+.tchip{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:12px;padding:1px 4px 1px 9px;font-size:12px}
+.tchip button{border:0;background:none;color:var(--muted);cursor:pointer;padding:0 4px;font-size:13px;line-height:1}
+.tchip button:hover{color:var(--red)}.tchip.gone{opacity:.7}.tchip.gone > span{text-decoration:line-through}
 .svc[data-details]{cursor:pointer}.svc[data-jump]:hover{filter:brightness(1.15)}
 .secfold > summary{cursor:pointer;color:var(--accent);font-size:13px;margin:8px 0}
 .actpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;margin:0 0 12px}
@@ -2558,6 +2562,7 @@ const QUICK = {
 };
 function tabMatch(h, t) {
   if (t && t.quick) return t.quick(h);
+  if (t && (t.exclude || []).includes(h.key)) return false;  // left out by hand, whatever the conditions say
   if (!t || !(t.rules || []).length) return true;
   return t.match === "any" ? t.rules.some(r => ruleMatch(h, r)) : t.rules.every(r => ruleMatch(h, r));
 }
@@ -2690,12 +2695,24 @@ function drawRules(rules) {
     `<p class="empty-note">No conditions: this tab would show every device. Add one, or start from a template above.</p>`;
   preview();
 }
+// Devices left out of the tab being edited, whatever its conditions say (owner, 11 Dec)
+let tabExclude = new Set();
 function preview() {
   const t = {match: document.getElementById("tMatch").value, rules: readRules().filter(r => r.value)};
-  const list = data.hosts.filter(h => tabMatch(h, t)).sort((a, b) => collator.compare(a.name, b.name));
+  const all = data.hosts.filter(h => tabMatch(h, t)).sort((a, b) => collator.compare(a.name, b.name));
+  const list = all.filter(h => !tabExclude.has(h.key));
+  const out = data.hosts.filter(h => tabExclude.has(h.key)).sort((a, b) => collator.compare(a.name, b.name));
+  const chip = (h, gone) => `<span class="tchip${gone ? " gone" : ""}"><span>${esc(h.name)}</span><button type="button" data-texcl="${esc(h.key)}" title="${gone ? "Put it back in this tab" : "Leave it out of this tab, whatever the conditions say"}" aria-label="${gone ? "Put back" : "Leave out"} ${esc(h.name)}">${gone ? "↺" : "×"}</button></span>`;
   document.getElementById("tPreview").innerHTML = `<b>${list.length} of ${data.hosts.length}</b> devices match` +
-    (list.length ? ": " + list.slice(0, 25).map(h => esc(h.name)).join(", ") + (list.length > 25 ? ` and ${list.length - 25} more` : "") : ".");
+    (list.length ? ` <small class="muted">(× leaves one out)</small><div class="tchips">${list.slice(0, 60).map(h => chip(h, false)).join("")}${list.length > 60 ? ` <small class="muted">and ${list.length - 60} more</small>` : ""}</div>` : ".") +
+    (out.length ? `<div class="tchips"><small class="muted">Left out by hand:</small> ${out.map(h => chip(h, true)).join("")}</div>` : "");
 }
+document.getElementById("tPreview").addEventListener("click", e => {
+  const b = e.target.closest("[data-texcl]"); if (!b) return;
+  const k = b.dataset.texcl;
+  if (tabExclude.has(k)) tabExclude.delete(k); else tabExclude.add(k);
+  preview();
+});
 function openTab(v) {
   fillGroupList();
   editingTab = v || null;
@@ -2705,6 +2722,7 @@ function openTab(v) {
   document.getElementById("tErr").textContent = "";
   document.getElementById("tEditOnly").style.visibility = v ? "visible" : "hidden";
   document.getElementById("tTemplates").innerHTML = TEMPLATES.map((t, i) => `<button type="button" class="mini" data-tpl="${i}">${esc(t.label)}</button>`).join("");
+  tabExclude = new Set((v && v.exclude) || []);
   drawRules(v ? v.rules.map(r => ({...r})) : [{field: "name", op: "begins", value: ""}]);
   document.getElementById("tOverview").checked = !v || v.overview !== false;
   document.getElementById("tStart").checked = !!(v && UIP.start === v.id);
@@ -2755,7 +2773,8 @@ document.getElementById("tabForm").addEventListener("submit", async e => {
   if (!name) { err.textContent = "Give the tab a name."; return; }
   if (rules.some(r => !r.value)) { err.textContent = "Fill in a value for every condition, or remove the empty ones."; return; }
   const id = editingTab ? editingTab.id : Math.random().toString(36).slice(2, 10);
-  const tab = {id, name, match: document.getElementById("tMatch").value, rules, ...(document.getElementById("tOverview").checked ? {} : {overview: false})};
+  const tab = {id, name, match: document.getElementById("tMatch").value, rules, ...(document.getElementById("tOverview").checked ? {} : {overview: false}),
+    ...(tabExclude.size ? {exclude: [...tabExclude].filter(k => data.hosts.some(h => h.key === k))} : {})};
   const list = editingTab ? views.map(v => v.id === id ? tab : v) : views.concat([tab]);
   if (await saveViews(list, id)) {
     tabDlg.close();

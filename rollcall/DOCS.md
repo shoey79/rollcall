@@ -103,7 +103,7 @@ Rollcall opens on the **Overview**:
 Tabs split a long list. Each is a saved filter, so it updates by itself as devices are added or change. The number on a tab is how many devices it shows. The coloured badge is how many of those need attention (red if any are down).
 
 - **Built in:** **All**, **Needs attention** (down, degraded or missed a check), and **Windows**, **Linux** and **No agent**, which appear once you have a mix.
-- **Your own (admins):** choose **+ New tab**, name it and add conditions. It shows devices that match *all* or *any* of them, and lists what matches as you type. **Start from** offers ready-made starting points: name, IP range, Windows, Linux, domain controllers, web servers, low uptime, physical machines, virtual machines and Hyper-V VMs.
+- **Your own (admins):** choose **+ New tab**, name it and add conditions. It shows devices that match *all* or *any* of them, and lists what matches as you type. **×** on a device in that list leaves it out of the tab whatever the conditions say (it's listed underneath as *Left out by hand*, with ↺ to put it back). **Start from** offers ready-made starting points: name, IP range, Windows, Linux, domain controllers, web servers, low uptime, physical machines, virtual machines and Hyper-V VMs.
 
 | Condition | Options | Example |
 |---|---|---|

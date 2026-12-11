@@ -10983,7 +10983,13 @@ def clean_views(raw) -> list[dict]:
                 except re.error:
                     raise ValueError(f"'{name}': '{value}' isn't a valid pattern")
             clean.append({"field": field, "op": op, "value": value})
+        # Devices left out by hand, whatever the conditions say (owner, 11 Dec): their keys
+        excl = v.get("exclude") or []
+        if not isinstance(excl, list) or len(excl) > 500:
+            raise ValueError(f"'{name}': up to 500 devices left out")
+        excl = sorted({str(k)[:100] for k in excl if str(k).strip()})
         out.append({"id": vid, "name": name, "match": "any" if v.get("match") == "any" else "all", "rules": clean,
+                    **({"exclude": excl} if excl else {}),
                     **({"overview": False} if v.get("overview") is False else {})})  # its health bar on the new Overview
     return out
 

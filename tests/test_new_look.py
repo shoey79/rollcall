@@ -256,3 +256,16 @@ def test_both_styles_in_a_browser(tmp_path):
             b.close()
     finally:
         addon.stop()
+
+
+def test_a_tab_can_leave_devices_out_by_hand():
+    """Owner, 11 Dec: a tab's conditions place devices well, but some need leaving out explicitly."""
+    main = pytest.importorskip("main")
+    got = main.clean_views([{"id": "abc", "name": "Site 1", "match": "any", "rules": [{"field": "name", "op": "begins", "value": "SRV"}],
+                             "exclude": ["srv07", "srv07", " ", "pc01"]},
+                            {"id": "def", "name": "All PCs", "rules": [], "exclude": []}])
+    assert got[0]["exclude"] == ["pc01", "srv07"] and "exclude" not in got[1]
+    with pytest.raises(ValueError):
+        main.clean_views([{"name": "Big", "rules": [], "exclude": [f"k{i}" for i in range(501)]}])
+    page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
+    assert 'if (t && (t.exclude || []).includes(h.key)) return false;' in page
