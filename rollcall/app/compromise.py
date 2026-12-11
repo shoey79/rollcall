@@ -93,11 +93,27 @@ def access_bad(a: dict) -> str | None:
     return None
 
 
+_OWN_DIR = re.compile(r"\\programdata\\(rollcall|pingmonitor)\\", re.I)
+_OWN_STEP = re.compile(r"^\\?rollcall user step [0-9a-f]{8}$", re.I)
+_OWN_STEP_CMD = re.compile(r"(\\taskkill\.exe|\\chrome\.exe|\\msedge\.exe)\b", re.I)
+
+
+def own(e: dict) -> bool:
+    """Rollcall's own agent: its scheduled tasks and service run from its folder (which only SYSTEM and
+    administrators can change), and the few-second tasks it uses to close and reopen a browser (owner, 11 Dec: the
+    check listed the agent's own tasks when it changed them)."""
+    if e["kind"] in ("service", "task") and _OWN_DIR.search(e.get("cmd") or ""):
+        return True
+    return e["kind"] == "task" and bool(_OWN_STEP.match(e["name"])) and bool(_OWN_STEP_CMD.search(e.get("cmd") or ""))
+
+
 def entries(ioc: dict) -> dict:
     """key -> what it is, for everything compared. Keys hold what matters (a service's name and what it runs), so a
     service pointed at a new program is new too."""
     out = {}
     for i in ioc["items"]:
+        if own({"kind": i["k"], "name": i["n"], "cmd": i["c"]}):
+            continue
         key = f"{i['k']}|{i['n']}|{i['c']}".lower() if i["k"] != "startup" else f"startup|{i['n']}".lower()
         out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": i["s"]} if "s" in i else {})}
     for e in (ioc.get("defender") or {}).get("exclusions") or []:
@@ -254,6 +270,8 @@ class Store:
                 new.setdefault(key, {"kind": "state", "name": k, "cmd": "", "extra": "", "first": now})
             elif safe:
                 new.pop(key, None)
+        for k in [k for k, e in new.items() if e["kind"] in ("service", "task") and own(e)]:
+            new.pop(k)  # listed before Rollcall knew its own
         for k, e in new.items():
             e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip") and k not in cur
         for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access") and k not in always(ioc)]:

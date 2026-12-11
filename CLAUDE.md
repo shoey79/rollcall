@@ -141,6 +141,7 @@ agents (staged rollout as usual). So:
 - Passwords left in files: ignored findings (one by one or Ignore all) folded under "Show the N ignored". 1.130.0-test.13.
 - Compromise check stages 2-4: web shells (agent 1.0.90), suspicious PowerShell 4104 rules and public connections
   (agent 1.0.91), known-bad addresses (abuse.ch) vs connections and firewall syslog. Tests: tests/test_compromise.py.
-  1.130.0-test.12 (web), 1.130.0-test.13 (the rest).
+  1.130.0-test.12 (web), 1.130.0-test.13 (the rest). Rollcall's own tasks/service (cmd in ProgramData\Rollcall, or
+  "Rollcall user step" running taskkill/browser) skipped and cleared: compromise.own(). 1.130.0-test.14.
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.

@@ -331,3 +331,20 @@ def test_known_bad_addresses(tmp_path, monkeypatch):
     assert "QakBot botnet controller, from Feodo Tracker): in FW01's log (allowed)" in f[0]["detail"] and "2 time(s)" in f[0]["detail"]
     m.bad_seen(pc, "203.0.113.45", "connected to it from this device", "2026-12-11T10:00:00Z")
     assert len(C.findings(m.ioc.get("a12"))) == 2
+
+
+def test_rollcalls_own_tasks_dont_count(tmp_path):
+    """Owner, 11 Dec: the check listed the agent's own scheduled tasks when the agent changed them."""
+    s = C.Store(tmp_path)
+    s.update("a1", listing(), "h1", now=1000)
+    mine = [{"k": "task", "n": r"\Rollcall Agent (actions)", "c": r'powershell.exe -NoProfile -File "C:\ProgramData\Rollcall\RollcallAgent.ps1" -Action RunActions', "x": "SYSTEM", "s": ""},
+            {"k": "task", "n": r"\Rollcall Agent", "c": r'powershell.exe -File "C:\ProgramData\Rollcall\RollcallAgent.ps1" -Extra', "x": "SYSTEM"},
+            {"k": "service", "n": "RollcallService", "c": r"C:\ProgramData\Rollcall\RollcallService.exe", "x": "Auto as LocalSystem", "s": ""},
+            {"k": "task", "n": r"\Rollcall user step 1a2b3c4d", "c": r"C:\Windows\System32\taskkill.exe /IM chrome.exe", "x": r"CONTOSO\jsmith"}]
+    fake = [{"k": "task", "n": r"\Rollcall Agent (update)", "c": r"C:\Users\Public\x.exe", "x": "SYSTEM"},              # the name alone isn't enough
+            {"k": "task", "n": r"\Rollcall user step 1a2b3c4d", "c": r"C:\Users\Public\x.exe", "x": "SYSTEM"}]
+    d = s.update("a1", listing(items=listing()["items"] + mine + fake), "h2", now=2000)
+    assert sorted(x["detail"].split(" runs ")[1][:22] for x in C.findings(d)) == [r"C:\Users\Public\x.exe ", r"C:\Users\Public\x.exe "]
+    d["new"]["task|\\rollcall agent|x"] = {"kind": "task", "name": r"\Rollcall Agent", "cmd": r"C:\ProgramData\Rollcall\RollcallAgent.ps1", "extra": "", "first": 1500}
+    d = s.update("a1", listing(items=listing()["items"] + mine + fake), "h3", now=3000)   # one listed before: cleared
+    assert len(C.findings(d)) == 2
