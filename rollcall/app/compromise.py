@@ -22,7 +22,15 @@ from pathlib import Path
 OK, WARN, CRIT = "ok", "warn", "crit"
 KINDS = {"service": "Service", "task": "Scheduled task", "run": "Run key", "startup": "Startup folder", "wmi": "WMI subscription",
          "ifeo": "Program debugger", "defexcl": "Defender exclusion", "user": "Hidden account", "access": "Accessibility tool",
-         "wdigest": "Passwords in memory", "state": "Protection switched off"}
+         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page"}
+# What each web shell rule (Windows agent 1.0.90, matched on the server itself) means
+RULE_WORDS = {"aspx_eval": "it hands what it's sent to eval, so it runs whatever it's sent",
+              "aspx_assembly": "it loads a program sent to it in Base64",
+              "aspx_process": "it starts cmd or PowerShell with what it's sent",
+              "php_eval": "it runs what it's sent, or hidden code, through eval or assert",
+              "php_exec": "it runs commands it's sent",
+              "php_preg_e": "it uses preg_replace's /e to run code",
+              "php_in_uploads": "it's PHP in WordPress's uploads folder, where WordPress never puts code"}
 BURST, BURST_N = 3600, 3
 SHELLS = {"cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe", "taskmgr.exe", "regedit.exe", "mmc.exe", "conhost.exe"}
 # What makes a command line stand out (shown as the reason, never on its own a finding)
@@ -151,6 +159,12 @@ def describe(e: dict) -> tuple[str, str]:
         return "Accessibility tool replaced", f"{n} at the sign-in screen: {x}. Replacing it gives anyone at the sign-in screen a SYSTEM command prompt."
     if k == "wdigest":
         return "Windows set to keep passwords readable in memory", "WDigest UseLogonCredential = 1: lets anyone with admin rights read signed-in users' passwords. Almost never set on purpose since Windows 8.1."
+    if k == "web":
+        rules = [RULE_WORDS.get(r, r) for r in e.get("rules") or []]
+        where = f"{n}" + (f" ({e['site']})" if e.get("site") else "") + (f", {e['z']:,} bytes, written {e['t'][:16].replace('T', ' ')}" if e.get("z") is not None and e.get("t") else "")
+        if rules:
+            return ("PHP in an uploads folder" if rules == [RULE_WORDS["php_in_uploads"]] else "Web page that looks like a web shell"), f"{where}: {'; '.join(rules)}."
+        return ("New web page" if x == "new" else "Changed web page"), f"{where}. Not part of an update to the site."
     if k == "state":
         return STATES.get(n, (f"Firewall turned off ({n.split(':', 1)[-1]} profile)",))[0], "It was on in this device's normal." if n != "rdp" else "It was off in this device's normal."
     return KINDS.get(k, k), n
@@ -227,12 +241,46 @@ class Store:
             elif safe:
                 new.pop(key, None)
         for k, e in new.items():
-            e["gone"] = e["kind"] not in ("state", "wdigest", "access") and k not in cur
+            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web") and k not in cur
         for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access") and k not in always(ioc)]:
             new.pop(k)  # put right: nothing to look at any more
         d.update(hash=ioc_hash, at=now, counts={kind: sum(1 for e in cur.values() if e["kind"] == kind) for kind in KINDS})
         self.save(agent_id)
         return d
+
+    def web(self, agent_id: str, wf: dict, now: float | None = None) -> list:
+        """Web files from the agent: new or changed pages, and pages matching a web shell rule. Returns the new
+        findings. Many changes at once in one folder (an update) are kept as a note, not a finding."""
+        now = time.time() if now is None else now
+        d = self.get(agent_id)
+        if not isinstance(wf, dict):
+            return []
+        d["web"] = {"at": now, "files": int(wf.get("files") or 0) if isinstance(wf.get("files"), int) else 0,
+                    "roots": [_s(r, 200) for r in wf.get("roots") or [] if isinstance(r, str)][:100],
+                    "unchecked": int(wf.get("unchecked") or 0) if isinstance(wf.get("unchecked"), int) else 0}
+        known, new, fresh = d.setdefault("known", {}), d.setdefault("new", {}), []
+        for ev in wf.get("events") or []:
+            if not isinstance(ev, dict) or not ev.get("p"):
+                continue
+            p, what = _s(ev["p"], 260), _s(ev.get("ev"), 10)
+            if what == "bulk":
+                ups = d.setdefault("web_updates", [])
+                ups.append({"p": p, "n": int(ev.get("n") or 0) if isinstance(ev.get("n"), int) else 0, "site": _s(ev.get("site"), 80), "at": now})
+                d["web_updates"] = ups[-20:]
+                continue
+            if what not in ("new", "changed", "match"):
+                continue
+            rules = [_s(r, 30) for r in ev.get("r") or [] if isinstance(r, str)][:8]
+            z = ev.get("z") if isinstance(ev.get("z"), int) and not isinstance(ev.get("z"), bool) else None
+            key = f"web|{p}|{z}|{_s(ev.get('t'), 25)}".lower()
+            if key in known or key in new:
+                continue
+            e = {"kind": "web", "name": p, "cmd": "", "extra": "new" if what == "match" and not rules else what, "rules": rules, "z": z,
+                 "t": _s(ev.get("t"), 25), "site": _s(ev.get("site"), 80), "first": now, **({"red": True} if rules else {})}
+            new[key] = e
+            fresh.append(e)
+        self.save(agent_id)
+        return fresh
 
     def expect(self, agent_id: str, keys, now: float | None = None) -> int:
         """Mark findings Expected on this device: they become part of its normal."""

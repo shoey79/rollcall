@@ -69,7 +69,9 @@ Remove each line once it's released.
      entries, accessibility tools replaced (sethc/utilman), Defender exclusions (local vs GPO) and real-time/tamper
      protection off, firewall off, RDP newly on, WDigest UseLogonCredential=1 (red at once), new local admins,
      hidden/$-named accounts, dormant accounts signing in. Unsigned programs noted.
-  2. Web shells: new/changed .aspx/.ashx/.asmx/.php/.jsp under IIS sites, Exchange OWA/ECP, WordPress uploads;
+  2. BUILT (1.130.0-test.12, Windows agent 1.0.90: Get-WebFilesReport, own index web-index.json, rules on server,
+     >20 changes in a root = "bulk" update note, unsent events kept in web-pending.json; Store.web). NOT YET: requests
+     to a flagged page from IIS/Exchange logs. Web shells: new/changed .aspx/.ashx/.asmx/.php/.jsp under IIS sites, Exchange OWA/ECP, WordPress uploads;
      Exchange CUs and WordPress/plugin updates become the new normal; a few content rules (e.g. Request -> eval,
      base64_decode + assert) matched on the server; only name/size/time/rule sent, never contents. Requests to a
      flagged page from IIS/Exchange logs.

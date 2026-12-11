@@ -162,3 +162,83 @@ def test_the_agent_lists_what_it_finds(tmp_path):
         assert (tmp_path / "ioc-signers.json").exists()
         d = C.Store(tmp_path / "s").update("ci", ioc, "x")
         assert C.findings(d) == [], C.findings(d)                             # a clean machine's first list: nothing to say
+
+
+def test_web_shells_and_updates(tmp_path):
+    s = C.Store(tmp_path)
+    s.update("ex", listing(), "h1", now=1000)
+    shell = {"p": r"C:\Program Files\Microsoft\Exchange Server\V15\FrontEnd\HttpProxy\owa\auth\errorEE.aspx", "z": 2048, "t": "2026-12-11T03:12:00Z",
+             "ev": "new", "site": "Default Web Site", "r": ["aspx_eval"]}
+    page = {"p": r"C:\inetpub\Shop\checkout.aspx", "z": 900, "t": "2026-12-11T09:00:00Z", "ev": "changed", "site": "Shop"}
+    upload = {"p": r"C:\inetpub\Shop\wp-content\uploads\2026\12\cache.php", "z": 300, "t": "2026-12-10T22:40:00Z", "ev": "new", "site": "Shop", "r": ["php_in_uploads", "php_eval"]}
+    bulk = {"p": r"C:\Program Files\Microsoft\Exchange Server\V15\ClientAccess\ecp", "ev": "bulk", "n": 412, "site": "Exchange Back End"}
+    fresh = s.web("ex", {"roots": [r"C:\inetpub\wwwroot"], "files": 8412, "unchecked": 0, "events": [shell, page, upload, bulk]}, now=2000)
+    assert len(fresh) == 3
+    f = {x["name"]: x for x in C.findings(s.get("ex"))}
+    assert f[shell["p"]]["title"] == "Web page that looks like a web shell" and f[shell["p"]]["level"] == C.CRIT
+    assert "runs whatever it's sent" in f[shell["p"]]["detail"] and "2,048 bytes" in f[shell["p"]]["detail"]
+    assert f[upload["p"]]["level"] == C.CRIT and "uploads folder" in f[upload["p"]]["detail"]
+    assert f[page["p"]]["title"] == "Changed web page"
+    assert s.get("ex")["web_updates"][0]["n"] == 412 and s.get("ex")["web"]["files"] == 8412
+    assert s.web("ex", {"files": 8412, "events": [shell]}, now=3000) == []              # sent again: once only
+    s.expect("ex", [f[page["p"]]["key"]])
+    assert len(C.findings(s.get("ex"))) == 2
+    s.update("ex", listing(), "h2", now=4000)                                            # an ordinary list later: still there
+    assert len(C.findings(s.get("ex"))) == 2 and not any(x["gone"] for x in C.findings(s.get("ex")))
+
+
+PS_WEB = r"""
+$ErrorActionPreference = 'Stop'
+$src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
+$ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
+foreach ($n in 'Test-WebFile', 'Get-WebFilesReport', 'Limit-Text', 'ConvertTo-UtcString') {
+  $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
+  . ([scriptblock]::Create($f.Extent.Text))
+}
+foreach ($v in 'WebExt', 'WebRules') {
+  $s = $ast.FindAll({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and "$($args[0].Left)" -eq "`$$v" }, $false) | Select-Object -First 1
+  . ([scriptblock]::Create($s.Extent.Text))
+}
+$DataPath = '__DATA__'
+$r = Get-WebFilesReport @('__SITE__')
+ConvertTo-Json -InputObject $r -Depth 5 -Compress
+"""
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_the_agent_finds_new_pages_and_web_shells(tmp_path):
+    """The agent's own scan of a site folder: the first look is the normal, except pages that match a rule; after
+    that new and changed pages, and many at once as one update line. File contents never leave it."""
+    site, data = tmp_path / "site", tmp_path / "data"
+    (site / "wp-content" / "uploads").mkdir(parents=True)
+    data.mkdir()
+    (site / "default.aspx").write_text("<%@ Page Language=\"C#\" %><html>Hello</html>")
+    (site / "readme.txt").write_text("not a page")
+    (site / "old.aspx").write_text('<%@ Page Language="Jscript"%><%eval(Request.Item["x"],"unsafe");%>')   # already there
+    run = lambda: subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                                  PS_WEB.replace("__AGENT__", str(AGENT_PS).replace("'", "''")).replace("__DATA__", str(data).replace("'", "''"))
+                                  .replace("__SITE__", str(site).replace("'", "''"))], capture_output=True, text=True, timeout=300,
+                                 env={k: v for k, v in os.environ.items() if not (WINDOWS and k == "PSModulePath")})
+    p = run()
+    assert p.returncode == 0, p.stderr[-2000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out["first"] is True and out["files"] == 2
+    ev = out["events"] if isinstance(out["events"], list) else [out["events"]]
+    assert [(Path(e["p"]).name, e["ev"], e.get("r")) for e in ev] == [("old.aspx", "new", ["aspx_eval"])]   # a shell is never "normal"
+    (data / "web-pending.json").unlink()                                              # as after a report got through
+    sep = "\\" if WINDOWS else "/"
+    (site / "wp-content" / "uploads" / "cache.php").write_text("<?php @eval($_POST['p']); ?>")
+    (site / "default.aspx").write_text("<%@ Page Language=\"C#\" %><html>Hello again</html>")
+    p = run()
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    ev = sorted(out["events"] if isinstance(out["events"], list) else [out["events"]], key=lambda e: e["p"])
+    got = [(Path(e["p"]).name, e["ev"], sorted(e.get("r") or [])) for e in ev]
+    assert ("default.aspx", "changed", []) in got
+    assert ("cache.php", "new", ["php_eval"] + (["php_in_uploads"] if WINDOWS else [])) in got, got
+    assert "eval" not in json.dumps(out).replace("php_eval", "").replace("aspx_eval", "")   # no file contents sent
+    (data / "web-pending.json").unlink()
+    for i in range(25):
+        (site / f"p{i}.aspx").write_text("x")
+    out = json.loads(run().stdout.strip().splitlines()[-1])
+    ev = out["events"] if isinstance(out["events"], list) else [out["events"]]
+    assert [(e["ev"], e.get("n")) for e in ev] == [("bulk", 25)]                        # an update: one line

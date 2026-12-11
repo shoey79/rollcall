@@ -4693,6 +4693,12 @@ class Monitor:
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
         ioc_raw = report.pop("ioc", None) if isinstance(report, dict) else None  # compromise check (Windows agent 1.0.89)
         ioc_hash = str(report.pop("ioc_hash", "") or "")[:64] if isinstance(report, dict) else ""
+        webfiles = report.pop("webfiles", None) if isinstance(report, dict) else None  # web shells (Windows agent 1.0.90)
+        if webfiles is not None and self.opts.get("compromise_check", True) and agent.get("id"):
+            fresh = self.ioc.web(agent["id"], webfiles, now)
+            if fresh:
+                log.warning("%s: compromise check: %d web page(s): %s", agent.get("hostname"), len(fresh),
+                            "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
         if self.opts.get("compromise_check", True) and agent.get("id"):
             ioc = ioclib.normalize(ioc_raw)
             if ioc is not None:
@@ -5985,7 +5991,7 @@ class Monitor:
             return {"on": bool(self.opts.get("compromise_check", True)), "learning": True}
         return {"on": bool(self.opts.get("compromise_check", True)), "baseline_at": d["baseline_at"], "at": d.get("at"),
                 "counts": d.get("counts") or {}, "findings": ioclib.findings(d, self.ioc_everywhere()), "everywhere": self.ioc_everywhere(),
-                "states": d.get("states") or {}}
+                "states": d.get("states") or {}, "web": d.get("web"), "web_updates": (d.get("web_updates") or [])[-10:]}
 
     def exchange_installed(self, h: Host) -> tuple[str, str] | None:
         """(build, "Exchange SE" / "Exchange 2019" / …) from the device's installed programs (owner, 11 Dec)."""

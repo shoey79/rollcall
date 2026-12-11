@@ -17,7 +17,9 @@
       - role checks: IIS app pools and sites, AD replication and SYSVOL,
         DHCP scope usage, Hyper-V VM state, shared printer status,
         RDS sessions, Microsoft Defender status and detections
-      - compromise check: services, scheduled tasks, Run keys, startup folders,
+      - compromise check: new or changed web pages on IIS sites (Exchange's
+        too), and pages that match a web shell rule (only the file's name,
+        size, time and the rule leave the server); services, scheduled tasks, Run keys, startup folders,
         WMI subscriptions, debugger entries, the sign-in screen's accessibility
         tools, Defender exclusions and protection, firewall, Remote Desktop and
         WDigest settings, so Rollcall can spot what's new. Read only.
@@ -81,7 +83,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.89'
+$AgentVersion = '1.0.90'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -215,6 +217,7 @@ function Read-State {
             if ($raw.ioc_on) { $state.ioc_on = $true }
             if ($raw.ioc_sent) { $state.ioc_sent = [string]$raw.ioc_sent }
             if ($raw.ioc_at) { try { $state.ioc_at = [int64]$raw.ioc_at } catch { } }
+            if ($raw.web_at) { try { $state.web_at = [int64]$raw.web_at } catch { } }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
             if ($raw.wp_cache) { $state.wp_cache = [string]$raw.wp_cache; try { $state.wp_at = [int64]$raw.wp_at } catch { } }
             if ($raw.hw_sent) { $state.hw_sent = [string]$raw.hw_sent }
@@ -1885,6 +1888,111 @@ function Get-IocReport {
     $out.hidden_users = $users.ToArray()
     try { Set-Content -LiteralPath $sigPath -Value (ConvertTo-Json -InputObject $cache -Compress) -Encoding UTF8 } catch { }
     return $out
+}
+
+# Web files (1.0.90, compromise check stage 2): web shells. Every 6 hours the agent walks each IIS site's and virtual
+# directory's folder (Exchange's OWA and ECP among them) for script pages, and keeps its own list of them. It sends
+# what's new or changed since its last look, and any page that matches a web shell rule, read here on the server:
+# only the file's name, size, time and the rule's name leave it, never what's in it. Many changes at once in one
+# folder (an Exchange CU, a WordPress or plugin update) are sent as one line, not one per file, unless a page in
+# them matches a rule or is PHP in an uploads folder.
+$WebExt = '\.(aspx|ashx|asmx|asp|php|phtml|jsp|jspx|cshtml)$'
+$WebRules = [ordered]@{
+    aspx_eval     = '(?i)eval\s*\(\s*Request\b|Request(\.Item|\.Form|\.QueryString)?\s*\[[^\]]{1,40}\]\s*,\s*"unsafe"'
+    aspx_assembly = '(?i)Assembly\s*\.\s*Load\s*\(\s*(Convert\s*\.\s*FromBase64String|[a-z_]+\s*\(\s*Convert)'
+    aspx_process  = '(?i)(ProcessStartInfo|Process\s*\.\s*Start)[\s\S]{0,300}(cmd(\.exe)?|powershell)[\s\S]{0,300}Request\b'
+    php_eval      = '(?i)\b(eval|assert)\s*\(\s*(@?\$_(POST|GET|REQUEST|COOKIE|SERVER)|base64_decode|gzinflate|gzuncompress|str_rot13)'
+    php_exec      = '(?i)\b(system|shell_exec|passthru|exec|popen|proc_open)\s*\(\s*@?\$_(POST|GET|REQUEST|COOKIE)'
+    php_preg_e    = '(?i)preg_replace\s*\(\s*[''"][^''"]{1,80}/e[''"]'
+}
+
+function Get-WebRoots {
+    # Each IIS site's and virtual directory's local folder, without folders inside another one already listed
+    $xml = Invoke-AppCmd @('list', 'vdir', '/xml')
+    if (-not $xml) { return @() }
+    $roots = @()
+    foreach ($v in @(([xml]$xml).appcmd.VDIR | Where-Object { $_ })) {
+        $p = [Environment]::ExpandEnvironmentVariables([string]$v.physicalPath).TrimEnd('\')
+        if (-not $p -or $p.StartsWith('\\') -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
+        $roots += [pscustomobject]@{ path = $p; site = ((([string]$v.'VDIR.NAME') -split '/')[0]) }
+    }
+    $roots = @($roots | Sort-Object { $_.path.Length })
+    $keep = @()
+    foreach ($r in $roots) {
+        if (@($keep | Where-Object { $r.path.StartsWith($_.path + '\', [StringComparison]::OrdinalIgnoreCase) -or $r.path -eq $_.path }).Count) { continue }
+        $keep += $r
+    }
+    return $keep
+}
+
+function Test-WebFile([string]$Path) {
+    # The rules a page matches (names only). PHP in an uploads folder counts whatever it holds.
+    $hit = @()
+    if ($Path -match '(?i)\\wp-content\\uploads\\.*\.(php|phtml)$') { $hit += 'php_in_uploads' }
+    try {
+        $f = Get-Item -LiteralPath $Path -ErrorAction Stop
+        if ($f.Length -le 1MB) {
+            $text = [IO.File]::ReadAllText($Path)
+            foreach ($k in $WebRules.Keys) { if ($text -match $WebRules[$k]) { $hit += $k } }
+        }
+    } catch { }
+    return $hit
+}
+
+function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240) {
+    $idxPath = Join-Path $DataPath 'web-index.json'
+    $old = @{}
+    $first = -not (Test-Path -LiteralPath $idxPath)
+    if (-not $first) { try { $raw = Get-Content -LiteralPath $idxPath -Raw | ConvertFrom-Json; foreach ($p in $raw.PSObject.Properties) { $old[$p.Name] = [string]$p.Value } } catch { $first = $true } }
+    $rootList = if ($Roots) { @($Roots | ForEach-Object { [pscustomobject]@{ path = $_; site = '' } }) } else { @(Get-WebRoots) }
+    $new = @{}
+    $events = New-Object System.Collections.Generic.List[object]
+    $byRoot = @{}
+    $end = (Get-Date).AddSeconds($Budget)
+    $files = 0; $unchecked = 0
+    foreach ($r in $rootList) {
+        $list = @()
+        try { $list = @(Get-ChildItem -LiteralPath $r.path -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $WebExt } | Select-Object -First 60000) } catch { }
+        foreach ($f in $list) {
+            $files++
+            $sig = "$($f.Length)|$([int64](($f.LastWriteTimeUtc - [DateTime]'1970-01-01').TotalSeconds))"
+            $prev = $old[$f.FullName]
+            $rules = '?'
+            if ($prev -and $prev.StartsWith("$sig|")) { $rules = $prev.Substring($sig.Length + 1) }
+            if ($rules -eq '?') {
+                if ((Get-Date) -lt $end) { $rules = (@(Test-WebFile $f.FullName) -join ',') } else { $unchecked++ }
+            }
+            $new[$f.FullName] = "$sig|$rules"
+            $what = if (-not $prev) { 'new' } elseif (-not $prev.StartsWith("$sig|")) { 'changed' } else { '' }
+            $matched = $rules -and $rules -ne '?'
+            $wasMatched = $prev -and ($prev -split '\|', 3)[2] -and ($prev -split '\|', 3)[2] -ne '?'
+            if ($matched -and (-not $wasMatched -or $what)) { $what = $(if ($what) { $what } else { 'match' }) }
+            elseif ($first -or -not $what) { continue }
+            $e = [ordered]@{ p = Limit-Text $f.FullName 260; z = [int64]$f.Length; t = ConvertTo-UtcString $f.LastWriteTimeUtc; ev = $what; site = Limit-Text ([string]$r.site) 80 }
+            if ($matched) { $e.r = @($rules -split ',' | Where-Object { $_ }) }
+            if (-not $byRoot.ContainsKey($r.path)) { $byRoot[$r.path] = New-Object System.Collections.Generic.List[object] }
+            $byRoot[$r.path].Add($e)
+        }
+    }
+    foreach ($k in $byRoot.Keys) {
+        $l = $byRoot[$k]
+        $loud = @($l | Where-Object { $_.r })
+        if ($l.Count -gt 20) {
+            # An update: one line for the folder, and only the pages that match a rule one by one
+            $events.Add([ordered]@{ p = Limit-Text $k 260; ev = 'bulk'; n = $l.Count; site = $l[0].site })
+            foreach ($e in $loud) { $events.Add($e) }
+        } else { foreach ($e in $l) { $events.Add($e) } }
+    }
+    try { Set-Content -LiteralPath $idxPath -Value (ConvertTo-Json -InputObject $new -Compress) -Encoding UTF8 } catch { }
+    # Kept until a report gets through, so a page found while Rollcall can't be reached isn't lost
+    $pendPath = Join-Path $DataPath 'web-pending.json'
+    $all = New-Object System.Collections.Generic.List[object]
+    if (Test-Path -LiteralPath $pendPath) { try { foreach ($e in @((Get-Content -LiteralPath $pendPath -Raw | ConvertFrom-Json))) { if ($e -and $e.ev) { $all.Add($e) } } } catch { } }
+    foreach ($e in $events) { $all.Add($e) }
+    $events = @($all.ToArray() | Select-Object -Last 200)
+    try { Set-Content -LiteralPath $pendPath -Value (ConvertTo-Json -InputObject @($events) -Depth 4 -Compress) -Encoding UTF8 } catch { }
+    return [ordered]@{ roots = @($rootList | ForEach-Object { Limit-Text $_.path 200 }); files = $files; unchecked = $unchecked; first = $first
+        events = @($events) }
 }
 
 function Get-TaskReport {
@@ -4282,6 +4390,14 @@ function Get-Report($State, [string[]]$ExtraWatch) {
             $State.ioc_at = $nowS
         } catch { Add-CollectorError 'compromise check' $_ }
     }
+    if ($State.ioc_on -and ($nowS - [int64]$State.web_at -ge 21600 -or $nowS -lt [int64]$State.web_at)) {
+        # Web files: every 6 hours; what's new or changed since the last look (Get-WebFilesReport)
+        try {
+            $wf = Measure-Step 'web files' { Get-WebFilesReport }
+            if (@($wf.roots).Count) { $report.webfiles = $wf }
+            $State.web_at = $nowS
+        } catch { Add-CollectorError 'web files' $_ }
+    }
     if ($State.integrity) { $report.agent_integrity = $State.integrity }  # its folder's permissions had been changed (put back)
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
     if (Test-Path -LiteralPath $ActionsPath) { try { $report.actions_done = @(Get-ActionsDone) } catch { } }  # how far each action from Rollcall got
@@ -6619,6 +6735,7 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body -and $res.body.watch_services) { $state.watch = @($res.body.watch_services) } else { $state.watch = @() }
     if ($report.Contains('apps')) { $state.apps_sent = $report.apps_hash }
     if ($report.Contains('ioc')) { $state.ioc_sent = $report.ioc_hash }
+    if ($report.Contains('webfiles')) { Remove-Item -LiteralPath (Join-Path $DataPath 'web-pending.json') -Force -ErrorAction SilentlyContinue }
     $iocConf = if ($res.body) { $res.body.compromise } else { $null }
     $state.ioc_on = [bool]($iocConf -and $iocConf.on)
     if (-not $state.ioc_on) { $state.ioc_sent = $null }
