@@ -90,6 +90,7 @@ options:
   messages: false
   agent_actions: false
   compromise_check: true
+  threatfox_api_key: ""
   agent_failed_logons: 20
   agent_laps_overdue_days: 3
   agent_krbtgt_days: 180
@@ -229,6 +230,7 @@ schema:
   messages: bool
   agent_actions: bool
   compromise_check: bool
+  threatfox_api_key: password?
   agent_failed_logons: int(1,100000)
   agent_laps_overdue_days: int(1,60)
   agent_krbtgt_days: int(1,3650)

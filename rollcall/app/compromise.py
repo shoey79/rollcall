@@ -22,7 +22,7 @@ from pathlib import Path
 OK, WARN, CRIT = "ok", "warn", "crit"
 KINDS = {"service": "Service", "task": "Scheduled task", "run": "Run key", "startup": "Startup folder", "wmi": "WMI subscription",
          "ifeo": "Program debugger", "defexcl": "Defender exclusion", "user": "Hidden account", "access": "Accessibility tool",
-         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page", "ps": "PowerShell"}
+         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page", "ps": "PowerShell", "badip": "Known-bad address"}
 # Suspicious PowerShell (Windows agent 1.0.91): what each rule means, and whether it's red whenever found
 PS_WORDS = {"cred_dump": ("Credential dumping in PowerShell", "Mimikatz-style commands, or dumping LSASS's memory: how passwords and hashes are stolen", True),
             "amsi_bypass": ("Antivirus scanning switched off in PowerShell", "an AMSI bypass, which stops Defender seeing what a script does", True),
@@ -173,6 +173,8 @@ def describe(e: dict) -> tuple[str, str]:
         if rules:
             return ("PHP in an uploads folder" if rules == [RULE_WORDS["php_in_uploads"]] else "Web page that looks like a web shell"), f"{where}: {'; '.join(rules)}."
         return ("New web page" if x == "new" else "Changed web page"), f"{where}. Not part of an update to the site."
+    if k == "badip":
+        return "Talking to a known-bad address", f"{n} ({e.get('what') or 'on a list of bad addresses'}, from {e.get('src') or 'abuse.ch'}): {x}; last {str(e.get('t') or '')[:16].replace('T', ' ')}, {e.get('count', 1)} time(s)."
     if k == "ps":
         t, words, _red = PS_WORDS.get(n, (f"PowerShell rule {n}", n, False))
         where = f" in {x}" if x else " (typed, or run without a script file)"
@@ -253,7 +255,7 @@ class Store:
             elif safe:
                 new.pop(key, None)
         for k, e in new.items():
-            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps") and k not in cur
+            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip") and k not in cur
         for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access") and k not in always(ioc)]:
             new.pop(k)  # put right: nothing to look at any more
         d.update(hash=ioc_hash, at=now, counts={kind: sum(1 for e in cur.values() if e["kind"] == kind) for kind in KINDS})
@@ -317,6 +319,23 @@ class Store:
         if fresh or hits:
             self.save(agent_id)
         return fresh
+
+    def badip(self, agent_id: str, ip: str, info: dict, how: str, when: str, now: float | None = None) -> dict | None:
+        """A device connected to (or seen by the firewall talking to) an address on a known-bad list. Red."""
+        now = time.time() if now is None else now
+        d = self.get(agent_id)
+        key = f"badip|{ip}"
+        if key in (d.get("known") or {}):
+            return None
+        new = d.setdefault("new", {})
+        if key in new:
+            new[key].update(count=new[key].get("count", 1) + 1, t=when or new[key].get("t"), extra=how)
+            self.save(agent_id)
+            return None
+        new[key] = {"kind": "badip", "name": ip, "cmd": "", "extra": how, "what": _s(info.get("what"), 80), "src": _s(info.get("src"), 30),
+                    "t": when, "count": 1, "first": now, "red": True}
+        self.save(agent_id)
+        return new[key]
 
     def expect(self, agent_id: str, keys, now: float | None = None) -> int:
         """Mark findings Expected on this device: they become part of its normal."""

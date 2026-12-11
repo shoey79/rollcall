@@ -49,6 +49,7 @@ import updatesign
 import messages as msglib
 import actions as actlib
 import compromise as ioclib
+import badlist as badlib
 import agenttls
 import wingetidx
 import browserver
@@ -172,6 +173,7 @@ BW_PATH = DB_PATH.parent / "backup_windows.json"   # when each server was being 
 BACKUP_HOLD = 20 * 60  # a device that stops answering while it's being backed up: amber, not down, for up to this long
 OFFLINE_PATH = DB_PATH.parent / "offline.json"  # the last offline data bundle imported: when it was made and imported
 SOFTWARE_DIR = Path(os.environ.get("PM_SOFTWARE", str(DB_PATH.parent / "software")))  # each agent's installed software
+BADLIST_PATH = Path(os.environ.get("PM_BADLIST", str(DB_PATH.parent / "known_bad.json")))  # abuse.ch addresses
 IOC_DIR = Path(os.environ.get("PM_IOC", str(DB_PATH.parent / "compromise")))  # each agent's normal, for the compromise check
 SECRETS_DIR = Path(os.environ.get("PM_SECRETS", str(DB_PATH.parent / "secrets")))  # where each agent found passwords (never the passwords)
 VIEWS_PATH = Path(os.environ.get("PM_VIEWS", str(DB_PATH.parent / "views.json")))
@@ -277,6 +279,7 @@ DEFAULTS = {
     "messages": False,
     "agent_actions": False,
     "compromise_check": True,
+    "threatfox_api_key": "",
     "agent_failed_logons": 20,
     "agent_laps_overdue_days": 3,
     "agent_krbtgt_days": 180,
@@ -2604,6 +2607,8 @@ class Monitor:
                 return
         self.logs.add(h.key, ts, m)
         self.fw.add(h.key, ts, m["msg"])
+        if self.__dict__.get("badlist") and self.opts.get("compromise_check", True):
+            self._bad_in_syslog(h, ts, m.get("msg") or "")
 
     # -- Search logs: saved searches and hide rules (kept with the agent settings, so they're exported) --
     def log_rules(self) -> list:
@@ -4705,6 +4710,12 @@ class Monitor:
                                 "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
             elif ioc_hash and self.ioc.get(agent["id"]).get("hash") != ioc_hash:
                 self.want_ioc.add(agent["id"])
+        conns = report.pop("conns", None) if isinstance(report, dict) else None  # public addresses it's connected to (1.0.91)
+        if isinstance(conns, list) and self.opts.get("compromise_check", True) and self.__dict__.get("badlist"):
+            h0 = self.hosts.get(agent.get("host_key") or "")
+            for ip in [str(c) for c in conns[:500] if isinstance(c, str)]:
+                if h0 and ip in self.badlist:
+                    self.bad_seen(h0, ip, "connected to it from this device", datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         psr = report.pop("psrules", None) if isinstance(report, dict) else None  # suspicious PowerShell (Windows agent 1.0.91)
         if psr is not None and self.opts.get("compromise_check", True) and agent.get("id") and self.ioc.get(agent["id"]).get("baseline_at"):
             fresh = self.ioc.powershell(agent["id"], psr, self.ioc_everywhere(), now)
@@ -5799,6 +5810,71 @@ class Monitor:
             if v["from"] == "feed" and fd.get(k, {}).get("rolling"):
                 v["rolling"] = fd[k]["rolling"]  # newer, but only going out to some users so far
         return out
+
+    async def badlist_loop(self) -> None:
+        """Every 6 hours when online, with the compromise check on: known-bad addresses from abuse.ch (Feodo Tracker,
+        free; ThreatFox too with a key). Saved, so a restart or a spell offline keeps the last lists."""
+        try:
+            saved = json.loads(BADLIST_PATH.read_text())
+            self.badlist, self.badlist_info = saved.get("ips") or {}, saved.get("info") or {}
+        except (OSError, ValueError):
+            self.badlist, self.badlist_info = {}, {}
+        await asyncio.sleep(40)
+        while True:
+            if self.opts.get("compromise_check", True) and not self.offline():
+                got, info = {}, {}
+                try:
+                    async with ClientSession(timeout=ClientTimeout(total=120)) as session:
+                        async with session.get(badlib.FEODO_URL) as r:
+                            if r.status != 200:
+                                raise RuntimeError(f"HTTP {r.status}")
+                            f = badlib.from_feodo(await r.json(content_type=None))
+                        got.update(f)
+                        info["feodo"] = {"n": len(f), "at": int(time.time())}
+                        key = str(self.opts.get("threatfox_api_key") or "").strip()
+                        if key:
+                            async with session.post(badlib.THREATFOX_URL, json={"query": "get_iocs", "days": 7}, headers={"Auth-Key": key}) as r:
+                                if r.status != 200:
+                                    raise RuntimeError(f"ThreatFox: HTTP {r.status}")
+                                t = badlib.from_threatfox(await r.json(content_type=None))
+                            for ip, v in t.items():
+                                got.setdefault(ip, v)
+                            info["threatfox"] = {"n": len(t), "at": int(time.time())}
+                    self.badlist, self.badlist_info = got, info
+                    BADLIST_PATH.write_text(json.dumps({"ips": got, "info": info}))
+                    log.info("Compromise check: %d known-bad addresses (%s)", len(got), ", ".join(f"{k} {v['n']}" for k, v in info.items()))
+                except Exception as err:  # noqa: BLE001
+                    log.warning("Compromise check: couldn't download the known-bad addresses (%s); keeping the last list", err)
+                    self.badlist_info = {**self.badlist_info, "error": str(err)[:200]}
+            await asyncio.sleep(6 * 3600)
+
+    def bad_seen(self, h: Host, ip: str, how: str, when: str) -> None:
+        """One device talking to a known-bad address: a red finding on it (devices with an agent), or the log."""
+        info = (self.__dict__.get("badlist") or {}).get(ip)
+        if not info:
+            return
+        if h.agent_id and self.ioc.get(h.agent_id).get("baseline_at"):
+            e = self.ioc.badip(h.agent_id, ip, info, how, when)
+            if e:
+                log.warning("%s: talking to %s, a known-bad address (%s, %s): %s", h.name, ip, info.get("what"), info.get("src"), how)
+                self.publish_soon(h)
+        else:
+            log.warning("%s: talking to %s, a known-bad address (%s, %s): %s (no agent here, so it's only in the log)", h.name, ip, info.get("what"), info.get("src"), how)
+
+    def _bad_in_syslog(self, fw: Host, ts: float, msg: str) -> None:
+        """A firewall's log line naming a known-bad address: the device on your side of it, by its address."""
+        hits = badlib.in_line(msg, self.__dict__.get("badlist") or {})
+        if not hits:
+            return
+        verdict = "allowed" if re.search(r"(?i)log_subtype=\"?allowed|\baccept|\ballow", msg) else "blocked" if re.search(r"(?i)denied|drop|block|reject", msg) else "seen"
+        when = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for local in badlib.inside(msg):
+            dev = next((o for o in self.hosts.values() if local in (o.ip, o.host)), None)
+            if dev:
+                for ip in hits:
+                    self.bad_seen(dev, ip, f"in {fw.name}'s log ({verdict})", when)
+                return
+        log.warning("%s's log names %s, a known-bad address, for a device Rollcall doesn't know: %s", fw.name, ", ".join(hits), msg[:200])
 
     async def browser_feed_loop(self) -> None:
         """Every 6 hours when online: the newest stable Chrome and Edge for Windows from Google and Microsoft."""
@@ -10952,7 +11028,7 @@ BACKUP_DIRS = {"software": SOFTWARE_DIR, "secrets": SECRETS_DIR, "compromise": I
 BACKUP_DIR_FILE = re.compile(r"^[A-Za-z0-9_-]{1,64}\.json\Z")
 # Passwords and API keys in the Configuration tab: left out of an export unless asked for, then encrypted with a
 # passphrase (owner, 11 Dec: the Wordfence key was missing after moving)
-SECRET_OPTIONS = ("smtp_password", "m365_client_secret", "claude_api_key", "openai_api_key", "gemini_api_key", "wordfence_api_key")
+SECRET_OPTIONS = ("threatfox_api_key", "smtp_password", "m365_client_secret", "claude_api_key", "openai_api_key", "gemini_api_key", "wordfence_api_key")
 
 
 def _secrets_key(passphrase: str, salt: bytes) -> bytes:
@@ -11787,6 +11863,7 @@ async def main() -> None:
         await monitor.attach_agents(AgentStore(AGENTS_PATH, AGENT_REPORTS))
         monitor._winget_task = asyncio.create_task(monitor.winget_loop())
         monitor._browser_task = asyncio.create_task(monitor.browser_feed_loop())
+        monitor._bad_task = asyncio.create_task(monitor.badlist_loop())
         monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
         monitor._a1_task = asyncio.create_task(monitor.a1_loop())

@@ -289,3 +289,36 @@ ConvertTo-Json -InputObject @(Get-PsRuleHits $st) -Depth 4 -Compress
     out = out if isinstance(out, list) else [out]
     assert any(h["r"] == "amsi_bypass" for h in out), p.stdout[-1000:]
     assert marker not in json.dumps([{k: v for k, v in h.items() if k != "p"} for h in out])   # the script itself isn't sent
+
+
+def test_known_bad_addresses(tmp_path, monkeypatch):
+    import badlist as B
+    feodo = [{"ip_address": "198.51.100.23", "port": 443, "malware": "QakBot"}, {"ip_address": "10.0.1.5", "malware": "x"}]
+    tfox = {"data": [{"ioc": "203.0.113.45:8080", "ioc_type": "ip:port", "malware_printable": "Cobalt Strike", "threat_type": "botnet_cc"},
+                     {"ioc": "evil.example", "ioc_type": "domain"}]}
+    bad = {**B.from_feodo(feodo), **B.from_threatfox(tfox)}
+    assert bad == {"198.51.100.23": {"what": "QakBot botnet controller", "src": "Feodo Tracker"},
+                   "203.0.113.45": {"what": "Cobalt Strike (botnet cc)", "src": "ThreatFox"}}
+    line = 'device="SFW" log_type="Firewall" log_subtype="Allowed" src_ip="10.0.1.12" dst_ip="198.51.100.23" dst_port="443"'
+    assert B.in_line(line, bad) == ["198.51.100.23"] and B.inside(line) == ["10.0.1.12"]
+    assert B.in_line("1198.51.100.234 connected", bad) == []
+
+    main = pytest.importorskip("main")
+    from test_ip_change_and_acks import monitor
+    from types import SimpleNamespace
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "pc12", "name": "PC12", "host": "10.0.1.12", "checks": []},
+                                            {"id": "fw", "name": "FW01", "host": "10.0.1.1", "checks": []}])
+    m.ioc = C.Store(tmp_path / "ioc")
+    pc = m.hosts["pc12"]
+    pc.agent_id = "a12"
+    m.agents = SimpleNamespace(agents={"a12": {"id": "a12", "host_key": "pc12", "os_family": "windows"}})
+    m.ioc.update("a12", listing(), "h1", now=1000)
+    m.badlist = bad
+    m.publish_soon = lambda h: None
+    m._bad_in_syslog(m.hosts["fw"], 2000, line)
+    m._bad_in_syslog(m.hosts["fw"], 2100, line)
+    f = C.findings(m.ioc.get("a12"))
+    assert len(f) == 1 and f[0]["level"] == C.CRIT and f[0]["title"] == "Talking to a known-bad address"
+    assert "QakBot botnet controller, from Feodo Tracker): in FW01's log (allowed)" in f[0]["detail"] and "2 time(s)" in f[0]["detail"]
+    m.bad_seen(pc, "203.0.113.45", "connected to it from this device", "2026-12-11T10:00:00Z")
+    assert len(C.findings(m.ioc.get("a12"))) == 2

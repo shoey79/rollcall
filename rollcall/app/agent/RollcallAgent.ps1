@@ -17,7 +17,8 @@
       - role checks: IIS app pools and sites, AD replication and SYSVOL,
         DHCP scope usage, Hyper-V VM state, shared printer status,
         RDS sessions, Microsoft Defender status and detections
-      - compromise check: PowerShell script blocks matching a short list of
+      - compromise check: the public addresses it's connected to (to match
+        with known-bad lists); PowerShell script blocks matching a short list of
         known tricks (only the rule's name, time and count leave the device);
         new or changed web pages on IIS sites (Exchange's
         too), and pages that match a web shell rule (only the file's name,
@@ -4437,6 +4438,12 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     if ($State.ioc_on) {
         # Suspicious PowerShell since the last run: rule names, times and counts only
         try { $ph = @(Measure-Step 'powershell rules' { Get-PsRuleHits $State }); if ($ph.Count) { $report.psrules = $ph } } catch { Add-CollectorError 'powershell rules' $_ }
+        # Public addresses this device is connected to now, for Rollcall to match with known-bad lists (addresses only)
+        try {
+            $cn = @(Get-NetTCPConnection -State Established -ErrorAction Stop | ForEach-Object { [string]$_.RemoteAddress } |
+                Where-Object { $_ -match '^\d{1,3}(\.\d{1,3}){3}$' -and $_ -notmatch '^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.)' } | Sort-Object -Unique | Select-Object -First 300)
+            if ($cn.Count) { $report.conns = $cn }
+        } catch { }
     }
     if ($State.ioc_on -and ($nowS - [int64]$State.web_at -ge 21600 -or $nowS -lt [int64]$State.web_at)) {
         # Web files: every 6 hours; what's new or changed since the last look (Get-WebFilesReport)

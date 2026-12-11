@@ -78,7 +78,10 @@ Remove each line once it's released.
   3. BUILT (1.130.0-test.13, Windows agent 1.0.91: Get-PsRuleHits, $PsRules, ps_at/ps_next; Store.powershell).
      PowerShell script-block log (4104) matched on the device against a short rule list (encoded commands,
      download-and-run, credential dumping); only rule + time sent (4104 is never forwarded: $ElogNever).
-  4. Known-bad lists (abuse.ch, free key): addresses matched with Sophos firewall syslog, devices' open connections;
+  4. BUILT (1.130.0-test.13: badlist.py, badlist_loop, conns from agent 1.0.91, _bad_in_syslog in _file_syslog,
+     Store.badip red; threatfox_api_key option). NOT YET: hashes of autostart programs; offline import of the lists;
+     "Seen together" on the Overview; requests to flagged web pages from IIS logs.
+     Known-bad lists (abuse.ch, free key): addresses matched with Sophos firewall syslog, devices' open connections;
      hashes with autostart programs. Daily download or offline import (Manage -> Offline data).
   Overview: "Possible compromise" box and tiles, plus "Seen together" (same address / times across devices).
   Honest limits in the docs: tripwires and a second opinion, not an EDR; SYSTEM-level attacker can tamper with the agent.
@@ -136,5 +139,8 @@ agents (staged rollout as usual). So:
   wdigest/access red always; burst of 3 in an hour red; option compromise_check on). Security tab section, q:compromise
   tile. Tests: tests/test_compromise.py (agent part on Windows CI). 1.130.0-test.10.
 - Passwords left in files: ignored findings (one by one or Ignore all) folded under "Show the N ignored". 1.130.0-test.13.
+- Compromise check stages 2-4: web shells (agent 1.0.90), suspicious PowerShell 4104 rules and public connections
+  (agent 1.0.91), known-bad addresses (abuse.ch) vs connections and firewall syslog. Tests: tests/test_compromise.py.
+  1.130.0-test.12 (web), 1.130.0-test.13 (the rest).
 - Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
   newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.
