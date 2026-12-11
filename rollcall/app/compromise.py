@@ -107,13 +107,27 @@ def own(e: dict) -> bool:
     return e["kind"] == "task" and bool(_OWN_STEP.match(e["name"])) and bool(_OWN_STEP_CMD.search(e.get("cmd") or ""))
 
 
+_PER_USER = re.compile(r"^(.+)_[0-9a-f]{4,8}$", re.I)
+
+
+def per_user_base(name: str, services: set) -> str | None:
+    """Windows' per-user services (AarSvc_216594, CDPUserSvc_1a2b3c): one copy of a template service for each person
+    who signs in, with a new suffix each time. Their template (AarSvc) is in the same list (owner, 11 Dec: every
+    sign-in listed a dozen "new services")."""
+    m = _PER_USER.match(name or "")
+    return m.group(1) if m and m.group(1).lower() in services else None
+
+
 def entries(ioc: dict) -> dict:
     """key -> what it is, for everything compared. Keys hold what matters (a service's name and what it runs), so a
     service pointed at a new program is new too."""
     out = {}
+    services = {i["n"].lower() for i in ioc["items"] if i["k"] == "service"}
     for i in ioc["items"]:
         if own({"kind": i["k"], "name": i["n"], "cmd": i["c"]}):
             continue
+        if i["k"] == "service" and per_user_base(i["n"], services):
+            continue  # its template is compared instead
         key = f"{i['k']}|{i['n']}|{i['c']}".lower() if i["k"] != "startup" else f"startup|{i['n']}".lower()
         out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": i["s"]} if "s" in i else {})}
     for e in (ioc.get("defender") or {}).get("exclusions") or []:
@@ -164,6 +178,7 @@ def describe(e: dict) -> tuple[str, str]:
     tail = (" Stands out: " + ", ".join(why) + ".") if why else ""
     changed = " (changed: it ran something else before)" if e.get("changed") else ""
     if k == "service":
+        x = re.sub(r"\s+as\s*$", "", x)  # no account given (per-user and some driver services)
         return f"New service{changed}", f"{n}: {c} ({x}).{tail}"
     if k == "task":
         return f"New scheduled task{changed}", f"{n} runs {c}" + (f" as {x}" if x else "") + f".{tail}"
@@ -270,8 +285,9 @@ class Store:
                 new.setdefault(key, {"kind": "state", "name": k, "cmd": "", "extra": "", "first": now})
             elif safe:
                 new.pop(key, None)
-        for k in [k for k, e in new.items() if e["kind"] in ("service", "task") and own(e)]:
-            new.pop(k)  # listed before Rollcall knew its own
+        svc_names = {i["n"].lower() for i in ioc["items"] if i["k"] == "service"}
+        for k in [k for k, e in new.items() if e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], svc_names)))]:
+            new.pop(k)  # listed before Rollcall knew its own, or a per-user copy of a service
         for k, e in new.items():
             e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip") and k not in cur
         for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access") and k not in always(ioc)]:

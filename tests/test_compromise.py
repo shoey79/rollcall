@@ -348,3 +348,22 @@ def test_rollcalls_own_tasks_dont_count(tmp_path):
     d["new"]["task|\\rollcall agent|x"] = {"kind": "task", "name": r"\Rollcall Agent", "cmd": r"C:\ProgramData\Rollcall\RollcallAgent.ps1", "extra": "", "first": 1500}
     d = s.update("a1", listing(items=listing()["items"] + mine + fake), "h3", now=3000)   # one listed before: cleared
     assert len(C.findings(d)) == 2
+
+
+def test_per_user_services_follow_their_template(tmp_path):
+    """Owner, 11 Dec: AarSvc_216594, CDPUserSvc_216594 and a dozen more listed as new at each sign-in: Windows makes
+    a copy of each per-user service for whoever signs in, with a new suffix each time."""
+    tmpl = [{"k": "service", "n": n, "c": r"C:\WINDOWS\system32\svchost.exe -k " + g, "x": "Manual as ", "s": MS}
+            for n, g in (("AarSvc", "AarSvcGroup -p"), ("CDPUserSvc", "UnistackSvcGroup"))]
+    s = C.Store(tmp_path)
+    s.update("a1", listing(items=listing()["items"] + tmpl + [dict(t, n=t["n"] + "_3f2a1") for t in tmpl]), "h1", now=1000)
+    d = s.update("a1", listing(items=listing()["items"] + tmpl + [dict(t, n=t["n"] + "_216594") for t in tmpl]), "h2", now=2000)
+    assert C.findings(d) == []
+    lone = {"k": "service", "n": "Updater_1a2b", "c": r"C:\Users\Public\u.exe", "x": "Auto as LocalSystem"}   # no template: still new
+    d = s.update("a1", listing(items=listing()["items"] + tmpl + [lone]), "h3", now=3000)
+    assert [x["name"] for x in C.findings(d)] == ["Updater_1a2b"]
+    assert C.describe({"kind": "service", "name": "X", "cmd": "x.exe", "extra": "Manual as "})[1] == "X: x.exe (Manual)."
+    # Ones listed before this: cleared at the next list
+    d["new"]["service|aarsvc_9999|x"] = {"kind": "service", "name": "AarSvc_9999", "cmd": "x", "extra": "", "first": 2500}
+    d = s.update("a1", listing(items=listing()["items"] + tmpl + [lone]), "h4", now=4000)
+    assert [x["name"] for x in C.findings(d)] == ["Updater_1a2b"]
