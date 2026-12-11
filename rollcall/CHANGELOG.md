@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Browsers that can't update themselves, found.** A new Windows check (agent 1.0.86) reads Chrome's and Edge's update policy and their updaters' scheduled tasks, and says in plain words why one isn't updating: "Chrome only updates when someone opens its About page (policy: manual updates only)", "Edge's update task is disabled", "Chrome's update task hasn't run since 3 Nov". Updates turned off with Configuration Manager there to do it instead is fine, and an update that's downloaded and only waiting for the browser to be closed and opened is mentioned, not alerted. The Software tab gets a **Browser updates** box, the Overview a tile, and a Chrome vulnerability that won't go away now says why. (Thanks to a PC that only updated Chrome when someone looked.)
+
 - **Messages arrive in a minute, not five.** Sending a message asks each device's agent service to run there and then, so it shows within a minute, and again a minute later so "Shown" comes back without waiting for the next report. Devices without the service carry on showing it at their next report. The form says which is which once it's sent.
 
 - **No hover text on phones.** Rollcall's own hover text treated a tap as hovering, so on a phone "Menu" sat over the side menu after opening it, with no way to move away. Touch screens now go without, and any tap hides it everywhere else.

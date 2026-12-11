@@ -71,7 +71,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.85'
+$AgentVersion = '1.0.86'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1623,6 +1623,94 @@ function Get-CertificateReport {
         }
     }
     return [ordered]@{ certs = $list.ToArray() }  # @() of an empty List fails inside a hashtable literal
+}
+
+# ---------------------------------------------------------------------------
+# Browser updates (1.0.86): whether Chrome and Edge can update themselves here. Their updaters run from scheduled
+# tasks (and services), and Group Policy or Intune can turn updates off or leave them to the user ("manual": only
+# when someone opens About). Owner, 11 Dec: a PC whose Chrome only updated when About was opened. Read only; nothing
+# is changed. The add-on decides what's worth saying, knowing whether Configuration Manager is here to do it instead.
+$BrowserList = @(
+    @{ name = 'Google Chrome'; app = '{8A69D345-D564-463C-AFF1-A69D9E530F96}'; policy = 'HKLM:\SOFTWARE\Policies\Google\Update'
+       exe = @('Google\Chrome\Application\chrome.exe'); staged = 'new_chrome.exe'; process = 'chrome'
+       tasks = @('GoogleUpdaterTaskSystem*', 'GoogleUpdateTaskMachine*'); services = @('GoogleUpdater*', 'gupdate', 'gupdatem') }
+    @{ name = 'Microsoft Edge'; app = '{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}'; policy = 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate'
+       exe = @('Microsoft\Edge\Application\msedge.exe'); staged = 'new_msedge.exe'; process = 'msedge'
+       tasks = @('MicrosoftEdgeUpdateTaskMachine*'); services = @('edgeupdate', 'edgeupdatem') }
+)
+
+function Get-BrowserRegValue([string]$Path, [string]$Name) {
+    try { $v = (Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop).$Name; return $v } catch { return $null }
+}
+
+function Get-BrowserFile([string[]]$Relative) {
+    # The browser's program, from either Program Files
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ } | Select-Object -Unique) {
+        foreach ($r in $Relative) {
+            $p = Join-Path $root $r
+            if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+        }
+    }
+    return $null
+}
+
+function Get-BrowserUpdates {
+    $out = New-Object System.Collections.Generic.List[object]
+    $allTasks = $null
+    foreach ($b in $BrowserList) {
+        $exe = Get-BrowserFile $b.exe
+        if (-not $exe) { continue }
+        $ver = ''
+        try { $ver = [string](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch { }
+        $dir = Split-Path -Parent $exe
+        # Downloaded but not in use yet: Chrome and Edge put it beside themselves and switch at their next start
+        $staged = ''
+        if (Test-Path -LiteralPath (Join-Path $dir $b.staged)) {
+            try { $staged = [string](Get-Item -LiteralPath (Join-Path $dir $b.staged)).VersionInfo.ProductVersion } catch { }
+            if (-not $staged) { $staged = '?' }   # there, but without a version we can read
+        }
+        $appPol = Get-BrowserRegValue $b.policy ('Update' + $b.app)
+        $defPol = Get-BrowserRegValue $b.policy 'UpdateDefault'
+        $policy = $null; $from = ''
+        if ($null -ne $appPol) { $policy = [int]$appPol; $from = 'app' } elseif ($null -ne $defPol) { $policy = [int]$defPol; $from = 'default' }
+        $periodRaw = Get-BrowserRegValue $b.policy 'AutoUpdateCheckPeriodMinutes'
+        $period = $null; if ($null -ne $periodRaw) { $period = [int]$periodRaw }
+        if ($null -eq $allTasks) {
+            $allTasks = @()
+            try { $allTasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -notlike '\Microsoft\Windows\*' }) } catch { }
+        }
+        $tasks = New-Object System.Collections.Generic.List[object]
+        foreach ($t in $allTasks) {
+            $hit = $false
+            foreach ($pat in $b.tasks) { if ([string]$t.TaskName -like $pat) { $hit = $true } }
+            if (-not $hit -or $tasks.Count -ge 6) { continue }
+            $info = $null
+            try { $info = Get-ScheduledTaskInfo -InputObject $t -ErrorAction Stop } catch { }
+            $tasks.Add([ordered]@{
+                name     = Limit-Text ([string]$t.TaskName) 120
+                state    = [string]$t.State
+                last_run = if ($info -and $info.LastRunTime -and ([DateTime]$info.LastRunTime).Year -gt 2000) { ConvertTo-UtcString $info.LastRunTime } else { $null }
+                result   = if ($info -and $null -ne $info.LastTaskResult) { [int64][uint32]$info.LastTaskResult } else { $null }
+            })
+        }
+        $svcs = New-Object System.Collections.Generic.List[object]
+        foreach ($pat in $b.services) {
+            foreach ($sv in @(Get-Service -Name $pat -ErrorAction SilentlyContinue)) {
+                if ($svcs.Count -ge 6) { break }
+                $start = ''
+                try { $start = [string]$sv.StartType } catch { }
+                $svcs.Add([ordered]@{ name = Limit-Text ([string]$sv.Name) 80; start = $start })
+            }
+        }
+        $running = $false
+        try { $running = [bool](@(Get-Process -Name $b.process -ErrorAction SilentlyContinue).Count) } catch { }
+        $out.Add([ordered]@{
+            name = $b.name; version = $ver; staged = $staged; running = $running
+            policy = $policy; policy_from = $from; check_minutes = $period
+            tasks = $tasks.ToArray(); services = $svcs.ToArray()
+        })
+    }
+    return $out.ToArray()
 }
 
 function Get-TaskReport {
@@ -4107,6 +4195,10 @@ function Get-Report($State, [string[]]$ExtraWatch) {
         $tasks = Measure-Step 'scheduled tasks' { Get-TaskReport }
         if ($tasks -and $tasks.total) { $report.checks.tasks = $tasks }
     } catch { Add-CollectorError 'scheduled tasks' $_ }
+    try {
+        $br = @(Measure-Step 'browser updates' { Get-BrowserUpdates })
+        if ($br.Count) { $report.checks.browsers = $br }
+    } catch { Add-CollectorError 'browser updates' $_ }
     try {
         $certs = Measure-Step 'certificates' { Get-CertificateReport }
         if ($certs -and $certs.certs.Count) { $report.checks.certs = $certs }

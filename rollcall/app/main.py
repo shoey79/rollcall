@@ -5971,6 +5971,9 @@ class Monitor:
             return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "ids": [], "excluded": True,
                     "detail": f"{held} known vulnerabilit{'y' if held == 1 else 'ies'}, not alerted: " + "; ".join(why)}
         level, detail = vulnlib.summarise(alerting, float(self.opts.get("vuln_min_score", 9)))
+        stuck = [n for n in agentlib.browsers_stuck(r, time.time()) if any(f.get("what") == n for f in alerting)]
+        if stuck:   # why it's been sitting there (owner, 11 Dec)
+            detail = f"{detail[:200]}. {' and '.join(stuck)} can't update {'itself' if len(stuck) == 1 else 'themselves'} here: see Browser updates"
         if held:
             detail = f"{detail[:250]} ({held} more not alerted: {'; '.join(why)})"[:300]
         return {"key": "vulns", "label": "Vulnerabilities", "detail": detail, "ids": sorted({x["cve"] for x in alerting}),
@@ -6993,7 +6996,7 @@ class Monitor:
                  "laps": "LAPS", "bitlocker": "BitLocker", "cert": "Certificate", "task": "Scheduled task", "sqldb": "SQL database",
                  "sqljob": "SQL job", "gpo": "Group Policy", "sysvol": "SYSVOL", "dfsr": "DFS Replication", "time": "Time", "wan": "WAN",
                  "exchange": "Exchange", "domain": "Domain", "aduser": "AD account", "secret": "Password found in",
-                 "machinekey": "ASP.NET machine key in"}
+                 "machinekey": "ASP.NET machine key in", "browser": "Browser updates for"}
 
         def said(item):  # "service:Spooler" -> "Service Spooler"
             kind, _, val = str(item).partition(":")

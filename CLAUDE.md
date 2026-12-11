@@ -32,15 +32,6 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- Browser updaters (owner, 11 Dec; mock-ups sent): a Windows agent check that Chrome's and Edge's own updates can run.
-  Reads the update policy (HKLM\SOFTWARE\Policies\Google\Update and \Microsoft\EdgeUpdate: UpdateDefault and the
-  per-app Update{GUID}: 0 off, 2 manual only, 3 automatic silent only) and the updater's scheduled tasks
-  (GoogleUpdaterTaskSystem*, or GoogleUpdateTaskMachineUA/Core on older installs; MicrosoftEdgeUpdateTaskMachine*):
-  present, enabled, last run and result. Also notes an update downloaded but waiting for the browser to restart. Amber
-  with a plain reason ("Chrome only updates when someone opens About (policy: manual updates)", "Chrome's update task
-  hasn't run since 3 Nov", "Chrome's update task is disabled"); updates off by policy with MECM handling them is fine,
-  and says so. Shown with the version on the Programs tab; explains long-standing Chrome vulnerability alerts. Motivation:
-  a customer PC that only updated Chrome when About was opened. Stands alone (doesn't wait for self-service).
 - Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
   (green/amber/red) opening a list of this computer's user-fixable issues, in plain words, with Resolve buttons; things
   only IT can fix say "IT has been told"; nothing sensitive ever shown (security, passwords found, domain, vulnerability
@@ -95,3 +86,5 @@ agents (staged rollout as usual). So:
 - Messages straight away: on Send, forced run via the agent service; a follow-up run ~1 min after a reply carries a
   message (once per 10 min per agent) so "shown" comes back. Test: test_agent_service.py::test_a_message_goes_out_straight_away.
   1.130.0-test.2.
+- Browser updates check (Windows agent 1.0.86): policy, tasks, services, staged update; Software tab box, Overview tile,
+  Vulnerabilities says why. Test: tests/test_browser_updates.py. 1.130.0-test.3.

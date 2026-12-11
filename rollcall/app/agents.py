@@ -650,6 +650,19 @@ def normalize_report(r) -> dict:
                           "internal": i.get("internal") is True or str(i.get("instance") or "").upper().startswith("MICROSOFT##"),
                           "denied": [str(x)[:20] for x in _as_list(i.get("denied"))][:6], "errors": [str(x)[:220] for x in _as_list(i.get("errors"))][:6]})
         c["sql"] = {"instances": insts}
+    if "browsers" in c:   # Windows agent 1.0.86: can Chrome and Edge update themselves
+        def _int(v):
+            return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        c["browsers"] = [{"name": str(b.get("name") or "")[:40], "version": str(b.get("version") or "")[:40],
+                          "staged": str(b.get("staged") or "")[:40], "running": b.get("running") is True,
+                          "policy": _int(b.get("policy")), "policy_from": str(b.get("policy_from") or "")[:10],
+                          "check_minutes": _int(b.get("check_minutes")),
+                          "tasks": [{"name": str(t.get("name") or "")[:120], "state": str(t.get("state") or "")[:20],
+                                     "last_run": str(t.get("last_run") or "")[:25], "result": _int(t.get("result"))}
+                                    for t in _as_list(b.get("tasks")) if isinstance(t, dict) and t.get("name")][:6],
+                          "services": [{"name": str(v.get("name") or "")[:80], "start": str(v.get("start") or "")[:20]}
+                                       for v in _as_list(b.get("services")) if isinstance(v, dict) and v.get("name")][:6]}
+                         for b in _as_list(c["browsers"]) if isinstance(b, dict) and b.get("name")][:4]
     if "tasks" in c:
         tk = _as_dict(c["tasks"])
         c["tasks"] = {"total": tk.get("total") if isinstance(tk.get("total"), int) else None, "tasks": [
@@ -1347,7 +1360,7 @@ def _days_since(iso: str | None, now: float) -> float | None:
 
 
 DAY = 86400
-IGNORE_KINDS = ("service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey")
+IGNORE_KINDS = ("service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser")
 
 
 def disk_key(name) -> str:
@@ -1997,6 +2010,74 @@ def machine_key_list_due(report: dict) -> bool:
     return bool(ver) and str(mk.get("list") or "") != ver
 
 
+BROWSER_STALE = 7 * DAY   # an updater task that hasn't run for this long (the computer up for over a day) is stuck
+BROWSER_POLICY = {0: "updates turned off", 1: "always allow updates", 2: "manual updates only", 3: "automatic silent updates only"}
+
+
+def _short_day(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%d %b").lstrip("0")
+
+
+def browser_problems(b: dict, now: float, mecm: bool, booted: float | None) -> list[str]:
+    """Why this browser can't update itself, in plain words; empty when it can (or Configuration Manager does it).
+    Group Policy / Intune: UpdateDefault, or the browser's own Update{app} (which wins): 0 off, 1 always, 2 manual
+    (only when someone opens About), 3 automatic silent only. AutoUpdateCheckPeriodMinutes 0 turns checking off."""
+    short = b["name"].split()[-1]   # Chrome, Edge
+    pol = b.get("policy")
+    if pol == 0:
+        return [] if mecm else [f"{short}'s updates are turned off by policy, and there's no Configuration Manager client here to update it instead"]
+    if pol == 2:
+        return [f"{short} only updates when someone opens its About page (policy: manual updates only)"]
+    if b.get("check_minutes") == 0:
+        return [f"{short}'s automatic update checks are turned off by policy (AutoUpdateCheckPeriodMinutes 0)"]
+    out = []
+    tasks = b.get("tasks") or []
+    on = [t for t in tasks if t.get("state", "").lower() != "disabled"]
+    if not tasks:
+        out.append(f"{short}'s update task is missing, so nothing starts its updater")
+    elif not on:
+        out.append(f"{short}'s update task is disabled, so {short} doesn't update")
+    else:
+        last = max((_ts(t["last_run"]) or 0 for t in on if t.get("last_run")), default=0)
+        settled = booted is not None and now - booted > DAY   # just switched on after a while off: give it a chance
+        if settled and not last:
+            out.append(f"{short}'s update task has never run")
+        elif settled and now - last > BROWSER_STALE:
+            out.append(f"{short}'s update task hasn't run since {_short_day(last)}")
+    svcs = b.get("services") or []
+    if svcs and all(v.get("start", "").lower() == "disabled" for v in svcs):
+        out.append(f"{short}'s update service is disabled")
+    return out
+
+
+def browser_check(rows: list, now: float, mecm: bool, booted: float | None, ign: "Ignore | None" = None) -> dict | None:
+    """Browser updates: amber when Chrome or Edge can't update itself, saying why; an update that's downloaded and
+    only waiting for the browser to be closed and opened again is said, not alerted."""
+    if not rows:
+        return None
+    bad, notes = [], []
+    for b in rows:
+        if ign and ign.has("browser", b["name"]):
+            continue
+        bad += browser_problems(b, now, mecm, booted)
+        if b.get("staged") and b["staged"] != b.get("version"):
+            what = f"{b['name']} {b['staged']} is" if b["staged"] != "?" else f"An update to {b['name']} is"
+            notes.append(f"{what} ready: it finishes when {b['name'].split()[-1]} is next closed and opened")
+        elif b.get("policy") == 0 and mecm:
+            notes.append(f"{b['name']} is updated through Software Center (its own updates are off by policy)")
+    if bad:
+        return _check("browsers", "Browser updates", WARN, "; ".join(bad + notes))
+    names = " and ".join(b["name"].split()[-1] for b in rows)
+    return _check("browsers", "Browser updates", OK, "; ".join(notes) or f"{names} update{'s' if len(rows) == 1 else ''} {'itself' if len(rows) == 1 else 'themselves'}")
+
+
+def browsers_stuck(report: dict, now: float) -> list[str]:
+    """Browsers that can't update themselves on this device (for the Vulnerabilities check to say why)."""
+    rc = report.get("checks") or {}
+    booted = boot_time(report, now)
+    return [b["name"] for b in rc.get("browsers") or [] if browser_problems(b, now, bool(rc.get("mecm")), booted)]
+
+
 def machine_key_state(mk: dict, now: float, days: int = 180, ign: "Ignore | None" = None) -> tuple[str, str]:
     """ASP.NET machine keys on an IIS server. Red for a key on Microsoft's list of publicly disclosed keys (the agent
     compares, so the key never leaves the server); amber for a fixed key unchanged for longer than `days` (0: never).
@@ -2637,6 +2718,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     tc = tls_check(rc.get("tls"), "show" if settings.get("weak_tls_ok") and mode != "off" else mode)
     if tc:
         checks.append(tc)
+    bc = browser_check(rc.get("browsers"), now or time.time(), bool(rc.get("mecm")), boot_time(report, now or time.time()), ign)
+    if bc:
+        checks.append(bc)
     mc = mecm_check(rc.get("mecm"), now)
     if mc and not ign.has("update", "MECM"):
         checks.append(mc)

@@ -904,6 +904,7 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 | **Resources** | Memory at `agent_memory_warn` (90%) used or more; the CPU at `agent_cpu_warn` (90%) or more in the last `agent_cpu_reports` (3) reports; on a router, the 15-minute load above its number of CPU cores | Memory at `agent_memory_crit` (95%) used or more (two reports in a row) |
 | **Services** | Another automatic-start service isn't running | A service for one of the server's roles has stopped (two reports in a row). Automatic (Delayed Start) services, which Windows starts a couple of minutes after it starts, don't count as stopped until it's been up 5 minutes; Details marks them *delayed start* |
 | **Updates** | Reboot pending, or no update installed for `agent_patch_days` (60; `0` turns this off). The details say what asked for the restart (Windows Update, component servicing, Configuration Manager, files waiting to be replaced) and what was installed since the last one | |
+| **Browser updates** (agent 1.0.86) | Chrome or Edge can't update itself: its update policy is "manual updates only" or turns updates (or update checks) off with no Configuration Manager client here, or its update task is missing, disabled or hasn't run for a week (see below) | |
 | **Vulnerabilities** | A known vulnerability scoring `vuln_min_score` (9) or more: in Windows, fixed by a later Windows update; in one of the programs Rollcall checks; or in a WordPress site's core, plugins or themes (see [Known vulnerabilities](#known-vulnerabilities)) | One that's known to be exploited |
 | **WordPress** | WordPress, plugin or theme updates waiting, or a plugin closed on wordpress.org (see [WordPress sites](#wordpress-sites)) | |
 | **IIS** | | An app pool or site stopped (two reports) |
@@ -930,6 +931,13 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 | **Certificates** | A certificate in the device's own stores within `cert_warn_days` (30) of expiry | Within `cert_crit_days` (7) of expiry, or expired (two reports) |
 | **Network** (adapters you tick) | A ticked adapter disabled, or its link slower than when it was ticked (e.g. 1 Gb/s down to 100 Mb/s) | A ticked adapter disconnected or gone (two reports) |
 | **Events** | Alert-worthy events in the last 24 h | |
+
+**Browser updates:** at the top of the **Software** tab, Chrome and Edge, each with its version, whether it updates itself, the policy that decides it and its update task. Chrome and Edge update themselves from scheduled tasks (and services), and Group Policy or Intune can change that with **Update policy override** (`UpdateDefault`, or the browser's own `Update{…}`, which wins):
+- **Manual updates only** (2): it only updates when someone opens its About page. **Amber.** Choose **Always allow updates** or **Automatic silent updates only**, or remove the setting.
+- **Updates disabled** (0): **fine** where the Configuration Manager client is installed (Rollcall takes it that Software Center updates it), **amber** where it isn't. `AutoUpdateCheckPeriodMinutes` = 0 is **amber** too.
+- **The update task missing or disabled, or not run for a week** while the computer's been on for over a day: **amber**. Reinstalling the browser puts the task back.
+- **An update downloaded, waiting for the browser to restart** (it's used from the next time the browser opens): said, not alerted.
+- When a browser that can't update itself is behind **Vulnerabilities**, that check says so. **Ignore** on a browser's row stops it alerting. The Overview has a **Browser updates** tile.
 
 **Installed software:** the **Software** tab in Details lists every installed program with its version, publisher, install date and size, plus a filter box. **Recent changes** shows what was installed, removed, updated or downgraded in the last 30 days (the add-on keeps 180 days).
 - On Windows the list matches **Apps & features**: the machine's Uninstall entries (64- and 32-bit) and those of signed-in users. Windows updates and hidden system components are left out. It doesn't use `Win32_Product`, which is slow and can make MSI packages repair themselves.
