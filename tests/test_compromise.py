@@ -268,8 +268,17 @@ def test_the_agent_spots_a_suspicious_script_block():
     marker = "AmsiUtils"
     script = r"""
 $ErrorActionPreference = 'Stop'
-$null = [scriptblock]::Create('$x = "' + 'Amsi' + 'Utils' + ' rollcall-ci-test"; $x.Length').Invoke()
-Start-Sleep -Seconds 3
+# Script block logging on for this test (GitHub's machines run as an administrator), then a new PowerShell writes the block
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging'
+$had = Test-Path $k
+if (-not $had) { $null = New-Item -Path $k -Force }
+Set-ItemProperty -Path $k -Name EnableScriptBlockLogging -Value 1 -Type DWord
+try {
+  & powershell.exe -NoProfile -NonInteractive -Command ('$x = "' + 'Amsi' + 'Utils' + ' rollcall-ci-test"; $x.Length') | Out-Null
+} finally { if ($had) { Remove-ItemProperty -Path $k -Name EnableScriptBlockLogging -ErrorAction SilentlyContinue } else { Remove-Item -Path $k -Force -ErrorAction SilentlyContinue } }
+Start-Sleep -Seconds 5
+$n = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PowerShell/Operational'; Id = 4104; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue).Count
+[Console]::Error.WriteLine("4104 events in the last 10 minutes: $n")
 $src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
 $ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($n in 'Get-PsRuleHits', 'Limit-Text', 'ConvertTo-UtcString') {
@@ -287,7 +296,7 @@ ConvertTo-Json -InputObject @(Get-PsRuleHits $st) -Depth 4 -Compress
     assert p.returncode == 0, p.stderr[-2000:]
     out = json.loads(p.stdout.strip().splitlines()[-1] or "[]")
     out = out if isinstance(out, list) else [out]
-    assert any(h["r"] == "amsi_bypass" for h in out), p.stdout[-1000:]
+    assert any(h["r"] == "amsi_bypass" for h in out), (p.stdout[-1000:], p.stderr[-500:])
     assert marker not in json.dumps([{k: v for k, v in h.items() if k != "p"} for h in out])   # the script itself isn't sent
 
 
