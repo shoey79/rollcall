@@ -46,6 +46,19 @@ Remove each line once it's released.
      Chrome/Edge updaters (then close and reopen), Defender definitions / quick scan.
   3. Software: open Software Center at the app, winget for known apps, admin-approved download links only.
   (Optional later: Rollcall messages shown in the icon's window.)
+  How each app is updated (owner, 11 Dec): the agent reads the app's own update policy (e.g. Google Update turned off by
+  GPO/Intune) and asks the ConfigMgr client (root\ccm\ClientSDK: CCM_SoftwareUpdate for third-party catalogue updates,
+  CCM_Application for app deployments) what's available. Self-updater off and published in Software Center: "Install
+  from Software Center" (that deployment, maintenance windows respected) or open Software Center at it; not published:
+  "an update is on its way from IT", no button; neither: "IT has been told". IT sees the gap: "Chrome 158.x fixes 6
+  CVEs; below it 24 devices; available in Software Center 0 (not published yet)", then devices still to install. Per-app
+  override on the Self-service tab: detect / updates itself / Software Center only / never by users.
+  Actions from Rollcall too (owner, 11 Dec): the same fixed actions started by IT from the device page, or for many
+  devices at once (e.g. "Update Chrome on these 12"), sent signed to the agent service, which checks it against the
+  action list as for a user's press. Owner/admin role only; confirm first; listed in the same history with who did it.
+  Anything that closes a user's work (closing Chrome, restarting) offers "next time it's closed" or "now, with a
+  message to the user first". Motivation: customer PCs where Chrome sits with an update waiting because Chrome is
+  never closed (the new version is staged and only applies at its next start) or the machine is rarely used.
 - Messages delivered straight away: on Send, ask each target device's agent service to run now (the existing "run"
   request, as Check now does), so the message shows and "shown in N sessions" comes back in about a minute instead of
   up to 10. The service still accepts nothing else; devices without it carry on at their next report. (Owner, 10 Dec:
