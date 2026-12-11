@@ -78,8 +78,21 @@ Remove each line once it's released.
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
-releasing; remove each line once it's released. Built changes waiting for release are kept on the `pending` branch
-(force-pushed as it changes; main stays the released version). At release, rebase it onto main, put the CHANGELOG
-rename and version bump in the release commit, push the code, wait for CI, then the bump.
+releasing; remove each line once it's released. Built changes waiting for release are kept on the `pending` branch;
+main stays the released version.
+
+**The owner runs `pending` himself** (since 11 Dec): his Home Assistant installs the add-on from
+`https://github.com/shoey79/rollcall#pending`, so every push to pending reaches his Rollcall and, through it, his
+agents (staged rollout as usual). So:
+- **Never force-push or rewrite `pending`.** Home Assistant's copy of the repository may stop updating. Everything
+  reaches main through pending, so main only ever fast-forwards to it: no rebase needed.
+- **Only push code to pending once the full local suite and GitHub CI (`gh workflow run tests.yml --ref pending`, on
+  a work branch first if needed) have passed.** Notes-only commits (CLAUDE.md) are fine any time.
+- **Test builds get their own version** so Home Assistant offers them: `config.yaml` version
+  `<next release>-test.N` (e.g. `1.130.0-test.1`, then `-test.2`), bumped with each push that changes the add-on or an
+  agent. Home Assistant (AwesomeVersion, semver) orders 1.129.0 < 1.130.0-test.1 < -test.2 < -test.10 < 1.130.0.
+  Agent versions go up as normal with each change. Tell the owner the test number when one goes out.
+- **At release:** the release commit on pending renames "Unreleased" to "X.Y.0 - date", sets the version to `X.Y.0`
+  and clears this list; push pending, wait for CI, then push pending:main (a fast-forward).
 
 (none)
