@@ -136,6 +136,18 @@ def test_in_a_browser(tmp_path):
             html = pg.evaluate("eolFold([{score: 9.8, exploited: true}, {score: 7.5}])")
             assert "2 vulnerabilities" in html and "1 known exploited" in html and "highest score 9.8" in html and "<details" in html
             assert not errors, errors
+            # On a phone (owner, 10 Dec): tapping the menu button shows no hover text over the menu
+            ph = b.new_context(viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True,
+                               extra_http_headers=UI).new_page()
+            ph.on("pageerror", lambda e: errors.append(str(e)))
+            ph.goto(addon.ui + "/")
+            ph.wait_for_selector("#sideBtn")
+            ph.tap("#sideBtn")
+            ph.wait_for_timeout(700)
+            assert ph.evaluate("document.body.classList.contains('side-open')")
+            assert ph.evaluate("document.querySelector('#rtip:not([hidden])') === null")
+            assert ph.evaluate("document.getElementById('sideBtn').getAttribute('title')") == "Menu"   # left as it was
+            assert not errors, errors
             b.close()
     finally:
         addon.stop()

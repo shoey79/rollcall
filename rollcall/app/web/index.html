@@ -7499,6 +7499,7 @@ document.getElementById("msgBtn").addEventListener("click", () => {
   msgIncEdit = null;
   document.getElementById("msgDlg").showModal(); msgLoad();
 });
+let msgLast = "";  // what happened to the last message sent, shown under the form
 async function msgLoad() {
   try {
     const r = await fetch("api/messages", {cache: "no-store"});
@@ -7534,7 +7535,8 @@ function msgRender() {
         <label class="field">Send to<select id="msgTo">${targets.map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join("")}</select></label>
         <label class="field">Stops being shown after<select id="msgHours">${m.hours.map(h => `<option value="${h}"${h === 4 ? " selected" : ""}>${hrs(h)}</option>`).join("")}</select></label>
       </div>
-      <p class="hint">Plain text only. Each signed-in user sees it once, in a box they close with OK; a device with nobody signed in shows it when it next can, until it stops being shown.</p>
+      <p class="hint">Plain text only. Each signed-in user sees it once, in a box they close with OK; a device with nobody signed in shows it when it next can, until it stops being shown. Devices running the agent service show it within a minute; the rest at their next report (up to 5 minutes).</p>
+      ${msgLast ? `<p class="hint okc">${esc(msgLast)}</p>` : ""}
       <div style="display:flex;justify-content:flex-end"><button type="button" class="primary" id="msgSend">Send…</button></div>
     </div>`;
   const status = x => x.shown ? `<span class="okc">Shown</span> <small class="muted">${x.sessions} session${x.sessions === 1 ? "" : "s"}, ${ago(x.shown, now)}</small>`
@@ -7591,7 +7593,10 @@ document.getElementById("msgBody").addEventListener("click", async e => {
     b.disabled = true;
     const d = await post("api/messages", {text, keys: t.keys, hours: +document.getElementById("msgHours").value, label: t.id === "all" ? "every included device" : t.label});
     b.disabled = false;
-    if (d) msgLoad();
+    if (d) {
+      msgLast = d.now ? `Sent. ${d.now === d.to ? (d.to === 1 ? "It" : `All ${d.to}`) : `${d.now} of ${d.to}`} ${d.now === 1 && d.to === 1 ? "is" : "are"} showing it now (agent service)${d.now < d.to ? "; the rest at their next report" : ""}.` : "Sent: devices show it at their next report (up to 5 minutes).";
+      msgLoad();
+    }
   }
 });
 // What's new: once per admin after an update (Rollcall remembers who has seen it), and from the menu any time
@@ -9085,7 +9090,13 @@ function rtipHide() {
   if (rtipFor && rtipFor.dataset.rtip != null) { rtipFor.setAttribute("title", rtipFor.dataset.rtip); delete rtipFor.dataset.rtip; }
   rtipFor = null;
 }
+// Not on touch screens (owner, 10 Dec: on a phone "Menu" sat over the side menu): a tap counts as hovering, and
+// there's no moving away to hide it. A phone keeps the browser's own long-press titles.
+const rtipNoHover = matchMedia("(hover: none)");
+let rtipTouch = 0;
+document.addEventListener("pointerdown", e => { if (e.pointerType !== "mouse") rtipTouch = Date.now(); if (!rtip.hidden || rtipFor) rtipHide(); }, true);
 function rtipOn(e) {
+  if (rtipNoHover.matches || Date.now() - rtipTouch < 1500) return;
   const el = e.target.closest && e.target.closest("[title]");
   if (!el || el === rtipFor || el.tagName === "IFRAME" || el.closest("svg title")) return;
   rtipHide();

@@ -471,3 +471,40 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         subprocess.run(["sc.exe", "delete", "RollcallAgent"], capture_output=True)
         subprocess.run(["schtasks.exe", "/Delete", "/TN", task, "/F"], capture_output=True)
         addon.stop()
+
+
+
+def test_a_message_goes_out_straight_away(tmp_path):
+    # Owner, 10 Dec: on Send, a device running the agent service is asked to run now, so the message shows within a
+    # minute, and again a minute later so "shown" comes back then too (2 s here), not at the next report
+    import aiohttp
+    addon, tok, base, auth, reply, UI, call = _setup(tmp_path, {"PM_MSG_ACK_AFTER": "2"})
+    try:
+        hkey = _host(addon)["key"]
+        assert call(addon.ui + "/api/settings", {"values": {"messages": True}}, UI)[0] == 200
+        assert call(addon.ui + "/api/messages/included", {"keys": [hkey]}, UI)[0] == 200
+
+        async def scenario():
+            async with aiohttp.ClientSession() as s:
+                ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                await ws.send_json({"type": "hello", "service": "1.0.0", "agent": "1.0.72"})
+                assert await asyncio.to_thread(_wait, lambda: (_host(addon)["agent"].get("live") or {}).get("state") == "live")
+                # Check now first: the next run would otherwise be held back for a minute
+                await asyncio.to_thread(call, addon.ui + f"/api/check/{hkey}", {}, UI)
+                assert await ws.receive_json(timeout=5) == {"type": "run"}
+                st, raw = await asyncio.to_thread(call, addon.ui + "/api/messages", {"text": "Printers are down until 2 pm.", "keys": [hkey], "hours": 4}, UI)
+                out = json.loads(raw)
+                assert st == 200 and out["to"] == 1 and out["now"] == 1, raw
+                assert await ws.receive_json(timeout=5) == {"type": "run"}          # asked to run now, despite the minute
+                # The run's report gets the message, and a minute (2 s) later the service is asked to run again
+                st, raw = await asyncio.to_thread(call, addon.agent_url + "/agent/report", {**base, "agent_version": "1.0.72", "checks": {}}, auth)
+                assert [m["text"] for m in json.loads(raw).get("messages") or []] == ["Printers are down until 2 pm."]
+                assert await ws.receive_json(timeout=10) == {"type": "run"}
+                # That run's report says it was shown: recorded, and the message isn't sent again
+                st, raw = await asyncio.to_thread(call, addon.agent_url + "/agent/report", {**base, "agent_version": "1.0.72", "checks": {},
+                                                  "messages_shown": [{"id": out["id"], "sessions": 2}]}, auth)
+                assert not json.loads(raw).get("messages")
+                await ws.close()
+        asyncio.run(scenario())
+    finally:
+        addon.stop()

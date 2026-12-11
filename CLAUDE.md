@@ -28,9 +28,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Phone: the hover text (#rtip, 1.126) shows "Menu" over the side menu when Rollcall opens and stays there: a tap
-  counts as a hover. Don't show Rollcall's own hover text on touch screens (`(hover: none)`), and hide it on any tap,
-  scroll or menu opening. (Owner, 10 Dec, screenshot from a phone.)
+(none)
 
 ## Requested features (not started)
 
@@ -70,10 +68,6 @@ Remove each line once it's released.
   Anything that closes a user's work (closing Chrome, restarting) offers "next time it's closed" or "now, with a
   message to the user first". Motivation: customer PCs where Chrome sits with an update waiting because Chrome is
   never closed (the new version is staged and only applies at its next start) or the machine is rarely used.
-- Messages delivered straight away: on Send, ask each target device's agent service to run now (the existing "run"
-  request, as Check now does), so the message shows and "shown in N sessions" comes back in about a minute instead of
-  up to 10. The service still accepts nothing else; devices without it carry on at their next report. (Owner, 10 Dec:
-  no read receipts via the service.)
 
 ## Built, waiting for release
 
@@ -97,3 +91,7 @@ agents (staged rollout as usual). So:
 
 - Import limit follows free disk space (was a fixed 1 GB unpacked; the owner's export wouldn't import when moving to
   pending). Test: tests/test_review_fixes.py::test_import_room_follows_the_disk_not_a_fixed_gigabyte. 1.130.0-test.1.
+- Phone: no hover text on touch screens; any tap hides it (was queued). Test: test_new_look_fixes.py browser test.
+- Messages straight away: on Send, forced run via the agent service; a follow-up run ~1 min after a reply carries a
+  message (once per 10 min per agent) so "shown" comes back. Test: test_agent_service.py::test_a_message_goes_out_straight_away.
+  1.130.0-test.2.

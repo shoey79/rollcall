@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Messages arrive in a minute, not five.** Sending a message asks each device's agent service to run there and then, so it shows within a minute, and again a minute later so "Shown" comes back without waiting for the next report. Devices without the service carry on showing it at their next report. The form says which is which once it's sent.
+
+- **No hover text on phones.** Rollcall's own hover text treated a tap as hovering, so on a phone "Menu" sat over the side menu after opening it, with no way to move away. Touch screens now go without, and any tap hides it everywhere else.
+
 - **Big exports import again.** Import refused anything over 1 GB once unpacked, which more than a year of history (uptime, graphs, event logs, syslog) easily is, so an install could export itself and then not import the result: "The export is too large". The limit is now what Home Assistant's disk has room for, with half a gigabyte to spare, and when it really won't fit it says how much is needed and how much is free.
 
 ## 1.129.0 - 2026-12-10

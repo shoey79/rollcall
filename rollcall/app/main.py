@@ -4392,6 +4392,35 @@ class Monitor:
         return out
 
     # -- Messages to users' screens (messages.py) ---------------------------------
+    MSG_ACK_AFTER = float(os.environ.get("PM_MSG_ACK_AFTER") or agentlive.RUN_GAP + 5)   # then "shown" comes back
+
+    async def messages_now(self, keys: list[str]) -> int:
+        """A message just sent: ask each device's agent service to run now, so it's shown within a minute rather
+        than at the next report (owner, 10 Dec). Returns how many were asked."""
+        n = 0
+        for key in keys:
+            h = self.hosts.get(key)
+            if h and await self.live_run(h, force=True):
+                n += 1
+        return n
+
+    def messages_follow_up(self, agent: dict) -> None:
+        """A message went out in this reply: a device with its agent service runs again a minute later, so its
+        "shown" comes back then rather than with the next report, up to 5 minutes on."""
+        h = self.hosts.get(agent.get("host_key") or "")
+        if not h or agentlive.state(self.live.get(agent.get("id") or ""), time.time())[0] != "live":
+            return
+        # Once in 10 minutes at most: a message waiting for someone to sign in goes out with every report
+        follow = self.__dict__.setdefault("_msg_follow", {})
+        if time.time() - follow.get(agent.get("id"), 0) < 600:
+            return
+        follow[agent.get("id")] = time.time()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.call_later(self.MSG_ACK_AFTER, lambda: asyncio.ensure_future(self.live_run(h, force=True)))
+
     def messages_for(self, agent: dict) -> list[dict]:
         """What this agent's device should show now, signed, for the reply to its report (empty unless the
         messages option is on and an admin has included the device)."""
@@ -5062,15 +5091,16 @@ class Monitor:
         asked = self.live_run_asked.pop(agent["id"], 0)
         return {"ok": True, "run": bool(asked and now - asked < 300)}
 
-    async def live_run(self, h: Host) -> str | None:
-        """Check now: ask the device's agent service to run the checks (at most once a minute). "asked" when sent
-        over its WebSocket, "queued" when it'll get it with its next post, None without a connection."""
+    async def live_run(self, h: Host, force: bool = False) -> str | None:
+        """Check now: ask the device's agent service to run the checks (at most once a minute, unless `force`: a
+        message just sent, which a run a moment ago didn't have). "asked" when sent over its WebSocket, "queued"
+        when it'll get it with its next post, None without a connection."""
         aid = h.agent_id
         rec = self.live.get(aid or "")
         if not aid or agentlive.state(rec, time.time())[0] != "live":
             return None
         now = time.time()
-        if now - float(rec.get("run_at") or 0) < agentlive.RUN_GAP:
+        if not force and now - float(rec.get("run_at") or 0) < agentlive.RUN_GAP:
             return "asked"
         ws = self.live_ws.get(aid)
         if ws is not None and not ws.closed:
@@ -8168,7 +8198,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": str(err)}, status=400)
         log.info("%s sent a message to %d device(s)%s: %s", user["display"] or "an admin", len(m["to"]),
                  f" ({m['label']})" if m["label"] else "", m["text"][:120].replace("\n", " / "))
-        return web.json_response({"ok": True, "id": m["id"], "to": len(m["to"])})
+        now = await monitor.messages_now(list(m["to"]))
+        return web.json_response({"ok": True, "id": m["id"], "to": len(m["to"]), "now": now})
 
     async def messages_included(req):
         body = await _json_body(req)
@@ -10972,6 +11003,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         shown = monitor.messages_for(agent)
         if shown:
             resp["messages"] = shown  # Windows 1.0.54, Linux 1.0.22 on show them; each is signed
+            monitor.messages_follow_up(agent)
         return web.json_response(resp)
 
     async def update(req):
