@@ -191,3 +191,21 @@ def test_a_new_agent_isnt_linked_by_an_address_two_devices_share(tmp_path, monke
                                             {"id": "pc", "name": "Office PC", "host": "192.168.1.20", "checks": []}])
     assert m._find_host_for({"id": "a1", "hostname": "WS99", "ips": ["192.168.1.100"]}) is None
     assert m._find_host_for({"id": "a2", "hostname": "WS98", "ips": ["192.168.1.20"]}).key == "pc"
+
+
+def test_events_can_be_acknowledged_however_busy_the_log(tmp_path, monkeypatch):
+    """Owner, 11 Dec: an Events tile amber with "2 alert-worthy event(s)" and no Acknowledge. The page only gets the
+    100 newest entries, and a busy log had pushed the alert-worthy ones out of them; it now gets the count itself."""
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "srv", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
+    h = m.hosts["srv"]
+    m.agents = SimpleNamespace(agents={"a1": {"id": "a1", "os_family": "windows", "host_key": "srv"}})
+    h.agent_id = "a1"
+    now = time.time()
+    m._history_add(h, "events", [{"id": 1135, "source": "Microsoft-Windows-FailoverClustering", "alert": True}] * 2, now - 3600)
+    m._history_add(h, "events", [{"id": 7036, "source": "Service Control Manager", "alert": False}] * 150, now - 60)
+    d = m.details(h, True)
+    assert not any(e.get("alert") for e in d["history"]["events"])          # not among the newest 100
+    assert d["settings"]["unacked"] == {"events": 2, "security": 0}
+    asyncio.run(m.acknowledge(h, "events", "admin"))
+    assert m.details(h, True)["settings"]["unacked"]["events"] == 0
+    assert m.details(h, False)["settings"]["unacked"] == {"events": 0}      # security counts only for those who see it

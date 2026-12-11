@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Events you can actually acknowledge.** On a busy server the device page's Events tile could say "2 alert-worthy event(s) in 24h" and offer only Ignore: the page looked for them among the 100 newest log entries, and a chatty log had already pushed them out. Rollcall now counts them itself, so **Acknowledge** is there whenever something is keeping the tile amber (Security too).
+
 - **Actions from Rollcall.** Admins can now ask a Windows agent device (agent 1.0.87) to check for or install its updates, restart, update Chrome or Edge, update Defender's definitions or run a quick scan, from the device's new **Actions** button or a button beside the issue. Anything that would close someone's work asks how: later, when nobody's using it, or now with a warning on their screen first, and a browser comes back with its tabs. Each action is signed, for one device only and expires, and the agent only does things on its own list, so Rollcall still can't send it a command. Off by default (Manage → Settings → Agents → Actions from Rollcall), admins only, and every request is listed on the device with who asked and what happened. For the PCs whose Chrome has been "about to update" since October.
 
 - **Moving house, properly.** Found by actually moving Rollcall to a new install:

@@ -7839,6 +7839,10 @@ class Monitor:
         hs = self.agent_settings["hosts"].get(h.key) or {}
         settings = {"ignore": hs.get("ignore") or [], "global_ignore": self.agent_settings.get("global_ignore") or [],
                     "ack": hs.get("ack") or {},
+                    # What keeps Events and Security amber, counted here rather than from the 100 newest entries the
+                    # page gets (owner, 11 Dec: a busy event log had pushed the alert-worthy one out of those, so
+                    # the Events tile had no Acknowledge)
+                    "unacked": {k: len(self._recent(h, k, time.time())) for k in ("events", "security") if include_security or k == "events"},
                     "sec_filters": (hs.get("sec_filters") or []) if include_security else [],
                     "global_sec_filters": (self.agent_settings.get("global_sec_filters") or []) if include_security else [],
                     "config_ignore": list(self.opts.get("agent_ignore") or []), "disks": hs.get("disks") or {},

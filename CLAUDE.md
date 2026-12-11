@@ -118,3 +118,5 @@ agents (staged rollout as usual). So:
   1.130.0-test.5.
 - Browser updates box: Latest column from the winget catalogue (Index.latest by id; Monitor.browser_latest; details
   "browser_latest"). Test: test_browser_updates.py::test_the_latest_version_comes_from_the_winget_catalogue. 1.130.0-test.6.
+- Events/Security Acknowledge on the device page: settings.unacked counted by the server (_recent), not from the 100
+  newest history entries. Test: test_ip_change_and_acks.py::test_events_can_be_acknowledged_however_busy_the_log. 1.130.0-test.7.

@@ -3735,7 +3735,7 @@ function renderDetails(d) {
   const ackAt = kind => ((st.ack || {})[kind] || {}).at || 0;
   // Security covers its events and failed-logon bursts: one Acknowledge clears both.
   const ackItems = kind => kind === "security" ? [...(hist.security || []), ...(hist.failed_logons || [])] : (hist[kind] || []);
-  const newAlerts = kind => ackItems(kind).filter(x => x.alert && (x.received || 0) > ackAt(kind)).length;
+  const newAlerts = kind => (st.unacked || {})[kind] != null ? st.unacked[kind] : ackItems(kind).filter(x => x.alert && (x.received || 0) > ackAt(kind)).length;
   const alertCls = (x, kind) => x.alert ? ((x.received || 0) > ackAt(kind) ? "hl" : "acked") : "";
   // Privileged group additions in the last 24 h not yet acknowledged
   const domainNew = () => { const at = ((st.ack || {}).domain || {}).at || 0, now = Date.now() / 1000;
