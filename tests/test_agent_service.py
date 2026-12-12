@@ -292,7 +292,7 @@ def test_the_service_code_under_mono(tmp_path):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert _wait(lambda: ((_host(addon)["agent"].get("live") or {}).get("status") or {}).get("service"), 40), \
             (tmp_path / "svc" / "service.log").read_text() if (tmp_path / "svc" / "service.log").exists() else "no log"
-        assert _host(addon)["agent"]["live"]["status"].get("service") == "1.5.0"
+        assert _host(addon)["agent"]["live"]["status"].get("service") == "1.6.0"
         assert _host(addon)["agent"]["live"]["status"].get("watching") == 0    # no event logs under Mono
         assert json.loads(call(addon.ui + f"/api/check/{hkey}", {}, UI)[1]).get("agent") == "asked"
         log = tmp_path / "svc" / "service.log"
@@ -365,11 +365,11 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         addon.api(f"/api/hosts/{hkey}/agent/service", {"mode": "on"}, "POST")
         run()
         log = agent.log()
-        assert "Built the agent service 1.5.0" in log and "Installed the agent service" in log, log[-3000:]
+        assert "Built the agent service 1.6.0" in log and "Installed the agent service" in log, log[-3000:]
         assert svc_state() == "running", (svc_state(), log[-2000:])
         assert _wait(lambda: ((next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"].get("live") or {}).get("status") or {}).get("service"), 60), service_log()
         live = next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"]["live"]
-        assert live["via"] == "ws" and live["status"].get("service") == "1.5.0" and "up_s" in live["status"] and "mem" in live["status"], live
+        assert live["via"] == "ws" and live["status"].get("service") == "1.6.0" and "up_s" in live["status"] and "mem" in live["status"], live
         assert "service.json" in [p.name for p in agent.data.iterdir()]
 
         # Check now: the service starts the agent's task, and a new report arrives
@@ -380,7 +380,7 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         # The report says how the service is doing
         det = addon.api(f"/api/hosts/{hkey}/details")
         svc = det["report"]["service"]
-        assert {k: svc.get(k) for k in ("on", "running", "version", "error")} == {"on": True, "running": True, "version": "1.5.0", "error": ""}, svc
+        assert {k: svc.get(k) for k in ("on", "running", "version", "error")} == {"on": True, "running": True, "version": "1.6.0", "error": ""}, svc
         # 1.0.82: the restart count rides along (0 on a fresh install), and no Defender block is reported
         assert svc.get("restarts_24h") == 0 and not svc.get("asr"), svc
         # ...and Windows has been told to restart the service if it ever stops on its own
