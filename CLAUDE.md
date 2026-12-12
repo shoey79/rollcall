@@ -33,7 +33,8 @@ Remove each line once it's released.
   under fields or sections; keep a short line visible where it's needed to make sense, move the rest into the "i".
 - Ignores and exceptions (Manage menu, exBtn; code near "---- Ignores and exceptions") (owner, 12 Dec): every column
   heading sorts (click again to reverse; default stays longest-standing first); plus a device picker to show only
-  chosen devices (tick a few, or a tab) without typing a search.
+  chosen devices (tick a few, or a tab) without typing a search; and a Remove button on each row to un-ignore it or
+  delete the exception (edit rights only, confirm first, recorded with who and when; ticking several to remove at once).
 
 ## Requested features (not started)
 
