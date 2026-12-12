@@ -55,6 +55,12 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
+- Choose the device list's columns (owner, 12 Dec): an "Edit columns" control on the list (the table with Status, Name,
+  IP address, Uptime (24h), Latency, Last check, Since): add, remove and reorder columns, kept per person (UI_PREFS, like
+  the new/classic look) and optionally per tab. New columns to offer, e.g. agent version (his example: without going into
+  Agents), agent service version, OS, last agent report, group, make/model, signed-in user, CPU/memory now, disk free,
+  pending updates/restart, compromise check, uptime since boot. Sortable like the rest; hidden on phones as now.
+
 - Load the vulnerability lists lazily at start (owner, 12 Dec): not done yet, on purpose. 1.131.0-test.8 measures it
   (start-up logs seconds and MB read; rcio on the Rollcall card). Only if that shows it's heavy.
 
