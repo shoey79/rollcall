@@ -56,29 +56,51 @@ def parse(data: bytes) -> dict:
 
 
 class Receiver(asyncio.DatagramProtocol):
-    """Calls on_message(ip, parsed) for each datagram, at most `rate` a second per sender."""
+    """Calls on_message(ip, parsed) for each message, at most `rate` a second per sender.
+
+    Since 1.132 (security review F-06) the limit counts messages, not datagrams (one datagram can carry several lines,
+    and each was let through for one), a datagram carries at most MAX_LINES, and when there are too many senders to
+    keep track of, the ones not heard from lately are let go rather than every sender's count being forgotten."""
+
+    MAX_LINES = 20
+    MAX_SENDERS = 2000
 
     def __init__(self, on_message, rate: int = 100):
         self.on_message, self.rate = on_message, rate
         self.buckets: dict[str, list[float]] = {}
         self.dropped = 0
 
+    def _take(self, ip: str, n: int, now: float) -> int:
+        """How many of n messages from ip may go through now."""
+        b = self.buckets.get(ip)
+        if b is None:
+            if len(self.buckets) >= self.MAX_SENDERS:
+                # Senders whose allowance has filled up again have nothing to remember; if that's not enough, the
+                # longest quiet go
+                for k in [k for k, v in self.buckets.items() if v[0] + (now - v[1]) * self.rate >= self.rate * 2.0]:
+                    del self.buckets[k]
+                if len(self.buckets) >= self.MAX_SENDERS:
+                    for k, _ in sorted(self.buckets.items(), key=lambda kv: kv[1][1])[:len(self.buckets) // 10 + 1]:
+                        del self.buckets[k]
+            b = self.buckets[ip] = [float(self.rate), now]
+        b[0] = min(self.rate * 2.0, b[0] + (now - b[1]) * self.rate)
+        b[1] = now
+        ok = min(n, int(b[0]))
+        b[0] -= ok
+        return ok
+
     def datagram_received(self, data, addr):
         ip = addr[0]
         if ip.startswith("::ffff:"):
             ip = ip[7:]
-        now = time.monotonic()
-        b = self.buckets.setdefault(ip, [float(self.rate), now])
-        b[0] = min(self.rate * 2.0, b[0] + (now - b[1]) * self.rate)
-        b[1] = now
-        if b[0] < 1:
-            self.dropped += 1
-            return
-        b[0] -= 1
-        if len(self.buckets) > 2000:
-            self.buckets.clear()
+        lines = [x for x in data.split(b"\n") if x.strip()] if data.count(b"\n") > 1 else [data]
+        if len(lines) > self.MAX_LINES:
+            self.dropped += len(lines) - self.MAX_LINES
+            lines = lines[:self.MAX_LINES]
+        ok = self._take(ip, len(lines), time.monotonic())
+        self.dropped += len(lines) - ok
         try:
-            for line in data.split(b"\n") if data.count(b"\n") > 1 else [data]:
+            for line in lines[:ok]:
                 if line.strip():
                     self.on_message(ip, parse(line))
         except Exception as err:  # noqa: BLE001 - one bad packet mustn't stop the receiver

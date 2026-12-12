@@ -48,8 +48,8 @@ def test_the_lists_match():
     src = (APP / "agent" / "rollcall-agent.py").read_text()
     for name in A.OS_ACTIONS["linux"]:
         assert f'"{name}"' in src.split("LINUX_ACTIONS = ")[1].split("\n")[0], name
-    assert A.why_not({"os_family": "linux", "agent_version": "1.0.34"}, "chrome_update") == "not on Linux"
-    assert A.why_not({"os_family": "linux", "agent_version": "1.0.33"}, "restart") == "its agent needs 1.0.34 or later"
+    assert A.why_not({"os_family": "linux", "agent_version": "1.0.35"}, "chrome_update") == "not on Linux"
+    assert A.why_not({"os_family": "linux", "agent_version": "1.0.34"}, "restart") == "its agent needs 1.0.35 or later"
     assert A.why_not({"os_family": "windows", "agent_version": "1.0.94"}, "updates_security") == "not on Windows"
     assert A.why_not({"os_family": "linux", "agent_kind": "sh", "agent_version": "9"}) == "not Windows or Linux"
 
@@ -134,3 +134,30 @@ def test_security_only(tmp_path, monkeypatch):
     ag.run_actions()
     r = {x["id"]: x for x in ag.load_actions()}[a["id"]]
     assert r["state"] == "failed" and "unattended-upgrades" in r["detail"]
+
+
+def test_runner_gets_its_own_systemd_unit(tmp_path, monkeypatch):
+    """1.0.35: the report runs as a oneshot service, and systemd stops whatever is left in its group when it ends (a new
+    session too), so the runner went with it and actions stayed waiting. Under systemd it now has a unit of its own."""
+    mod = agent("unused", tmp_path)
+    mod.save_actions([{"id": "a" * 16, "action": "updates_install", "mode": "now", "state": "queued"}])
+    calls, spawned = [], []
+    monkeypatch.setattr(mod, "PREFIX", "")
+    monkeypatch.setattr(mod.os.path, "isdir", lambda p: p == "/run/systemd/system" or os.path.isdir(p))
+    monkeypatch.setattr(mod.shutil, "which", lambda n: "/usr/bin/" + n)
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    monkeypatch.setattr(mod, "run", lambda cmd, timeout=30: (calls.append(cmd), (0, "", ""))[1])
+    mod.start_action_runner()
+    assert calls and calls[0][:3] == ["systemd-run", "--unit", "rollcall-agent-actions"] and calls[0][-1] == "--run-actions"
+    assert not spawned
+    calls.clear()                                                   # one still running: left to finish everything queued
+    monkeypatch.setattr(mod, "run", lambda cmd, timeout=30: (calls.append(cmd), (1, "", "Unit rollcall-agent-actions.service already exists."))[1])
+    mod.start_action_runner()
+    assert calls and not spawned
+    monkeypatch.setattr(mod, "run", lambda cmd, timeout=30: (1, "", "Failed to connect to bus"))   # systemd there but not usable
+    mod.start_action_runner()
+    assert spawned and spawned[0][0][-1] == "--run-actions"
+    spawned.clear()                                                 # no systemd: a detached process, as before
+    monkeypatch.setattr(mod.os.path, "isdir", lambda p: False if p == "/run/systemd/system" else os.path.isdir(p))
+    mod.start_action_runner()
+    assert spawned

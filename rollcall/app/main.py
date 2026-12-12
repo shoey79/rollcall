@@ -4454,7 +4454,7 @@ class Monitor:
 
     def tls_reply(self, agent: dict) -> dict:
         """For the reply to a report: the HTTPS port and key, signed with the update key agents already trust, so
-        it can't be changed on the way; the router agent (which can't check either) gets the certificate itself."""
+        it can't be changed on the way (the router agent, which can't check signatures, needs the authority built in)."""
         port = getattr(self, "tls_public_port", AGENT_HTTPS_PORT)
         if not self.tls_builtin() or not port:
             return {}  # off, or its port isn't mapped (Configuration → Network): agents stay as they are
@@ -4464,8 +4464,8 @@ class Monitor:
         except Exception as err:  # noqa: BLE001
             log.warning("Couldn't sign the agent HTTPS details: %s", err)
             return {}
-        if agent.get("agent_kind") == "sh":
-            out["tls_cert"] = AGENT_TLS.cert_pem()
+        # The router agent got the certificate itself here until 1.132, and trusted the first it was sent; someone on
+        # the way could send their own (security review F-04). It now moves to HTTPS only with the authority built in
         return out
 
     # -- Messages to users' screens (messages.py) ---------------------------------
@@ -5305,13 +5305,26 @@ class Monitor:
             return None
         return ws
 
+    def signed_probe(self, rh: Host, msg: dict) -> dict:
+        """A check asked of rh's agent service, signed for that one device with a short expiry (1.132, security review
+        R2): services from Windows 1.7.0 / Linux agent 1.0.35 do only what's signed; older ones read the plain fields."""
+        agent = (getattr(self, "agents", None) and self.agents.agents.get(rh.agent_id or "")) or {}
+        body = {**msg, "device": actlib.device_tag(agent.get("token_hash")),
+                "expires": int(time.time() + float(msg.get("timeout_ms") or 0) / 1000 + 60)}
+        p = json.dumps(body, separators=(",", ":"), sort_keys=True)
+        try:
+            return {**msg, "p": p, "sig": SIGNER.sign(b"rollcall-probe/1\n" + p.encode("utf-8"))}
+        except Exception as err:  # noqa: BLE001
+            log.warning("Couldn't sign a check for %s's relay: %s", rh.name, err)
+            return msg
+
     async def probe_via(self, rh: Host, ws, msg: dict, timeout: float) -> dict | None:
         self._probe_n += 1
         pid = self._probe_n
         fut = asyncio.get_running_loop().create_future()
         self.probe_wait[pid] = (rh.agent_id or "", fut)
         try:
-            await ws.send_json({**msg, "type": "probe", "id": pid, "timeout_ms": int(timeout * 1000)})
+            await ws.send_json(self.signed_probe(rh, {**msg, "type": "probe", "id": pid, "timeout_ms": int(timeout * 1000)}))
             return await asyncio.wait_for(fut, timeout + 10)
         except (asyncio.TimeoutError, ConnectionError, RuntimeError):
             return None
@@ -8784,8 +8797,15 @@ class Access:
             return True  # running outside Home Assistant (development)
         if not uid:
             return False  # not via HA ingress
-        if name.lower() in self.editors or display.lower() in self.editors:
+        # The username only (1.132, security review F-03): a display name can be the same as an editor's
+        if name and name.lower() in self.editors:
             return True
+        if display and display.lower() in self.editors and display.lower() != name.lower():
+            warned = self.__dict__.setdefault("_display_warned", set())
+            if display.lower() not in warned and len(warned) < 50:
+                warned.add(display.lower())
+                log.warning("'%s' in editors matches a display name, not a username: since 1.132 only usernames count. If "
+                            "they should edit, put their Home Assistant username in editors", display)
         await self._refresh()
         # Someone just made an admin shouldn't wait 5 minutes; recheck (at most every 30s).
         if self.admins is not None and uid not in self.admins and time.time() - self.loaded_at > 30:
@@ -9645,7 +9665,27 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                  manifest.get("hosts"), manifest.get("agents"), manifest.get("addon_version"))
         # Passwords and keys, if the export has them sealed: opened with the passphrase before anything changes
         sealed, secrets_note = {}, None
-        if (RESTORE_DIR / "secrets.json").exists():
+        if (RESTORE_DIR / "sealed.json").exists():   # 1.132 on: keys, device passwords and the Configuration tab's
+            passphrase = unquote(req.headers.get("X-Rollcall-Passphrase", ""))
+            if passphrase:
+                try:
+                    opened = await asyncio.to_thread(open_blob, (RESTORE_DIR / "sealed.json").read_bytes(), passphrase)
+                except ValueError as err:
+                    shutil.rmtree(RESTORE_DIR, ignore_errors=True)
+                    return web.json_response({"error": str(err)}, status=400)
+                for name, data in opened["files"].items():
+                    privfile.write(RESTORE_DIR / name, data)
+                if opened["hosts"] and (RESTORE_DIR / "hosts.json").exists():
+                    entries = json.loads((RESTORE_DIR / "hosts.json").read_text())
+                    privfile.write(RESTORE_DIR / "hosts.json", json.dumps(merge_host_secrets(entries, opened["hosts"]), indent=2))
+                sealed = opened["options"]
+                if not sealed:
+                    secrets_note = "keys and device passwords restored"
+            else:
+                secrets_note = ("not restored (the export has them, locked: enter its passphrase to bring them over). "
+                                "This install's own keys and device passwords are kept")
+            (RESTORE_DIR / "sealed.json").unlink(missing_ok=True)
+        elif (RESTORE_DIR / "secrets.json").exists():
             passphrase = unquote(req.headers.get("X-Rollcall-Passphrase", ""))
             if passphrase:
                 try:
@@ -10636,6 +10676,34 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                                           "again (it's only ever sent to the server it was entered for)."}),
                                          content_type="application/json")
 
+    def check_moved_secrets(entry: dict, h: Host) -> None:
+        """The iLO password and SNMP community or v3 passwords were entered for this device's address. A new address
+        (written differently at all) needs them typed again rather than having them sent there (1.132, security review
+        R3: an editor could point a device at a machine of theirs and have Rollcall send them)."""
+        if str(entry.get("host") or "").strip().lower() == str(h.host or "").strip().lower():
+            return
+        need = []
+        if h.ilo_pass and not entry.get("ilo_pass"):
+            if entry.get("ilo_user", h.ilo_user):
+                need.append("the iLO password")
+            else:
+                h.ilo_pass = ""          # not in use: not kept for the new address either
+        snmp_on = "snmp" in json.dumps(entry.get("checks", h.checks))
+        if h.snmp_community and not entry.get("snmp_community") and entry.get("snmp_version", h.snmp_version) != "3":
+            if snmp_on:
+                need.append("the SNMP community")
+            else:
+                h.snmp_community = None
+        if entry.get("snmp_version") == "3":
+            v = entry.get("snmp_v3") or {}
+            for proto, pw in (("auth", "auth_pass"), ("priv", "priv_pass")):
+                if v.get(proto) and not v.get(pw) and (h.snmp_v3 or {}).get(pw):
+                    need.append("the SNMP v3 %s password" % ("authentication" if proto == "auth" else "privacy"))
+        if need:
+            raise web.HTTPBadRequest(text=json.dumps({"error": "The address has changed, so enter " + " and ".join(need) + " again "
+                                                      "(they're only ever sent to the address they were entered for)."}),
+                                     content_type="application/json")
+
     def check_parent(entry: dict, h: Host | None) -> None:
         try:
             monitor.check_parent(h.key if h else None, entry.get("parent") or "")
@@ -10678,6 +10746,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not h:
             raise web.HTTPNotFound()
         entry = await read_entry(req)
+        check_moved_secrets(entry, h)
         check_v3(entry, h)
         check_parent(entry, h)
         await check_media_keys(entry, h)
@@ -11238,6 +11307,23 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         src = str(r.get("src") or "")
         if src not in logsearch.SOURCES:
             return web.json_response({"error": "Unknown source"}, status=400)
+        # The entry as Rollcall has it, not as the browser sent it (1.132, security review R9): found again by its
+        # time, device and source, so only a real log entry, with its real source and log, can be sent
+        try:
+            ts = float(r.get("ts"))
+        except (TypeError, ValueError):
+            return web.json_response({"error": "That isn't a log entry"}, status=400)
+        hk = str(r.get("host") or "")
+        names = {hk: monitor.hosts[hk].name} if hk in monitor.hosts else {}
+        admin = await access.is_admin(req)
+        found = await asyncio.to_thread(lambda: logsearch.search(monitor.store.conn(), names, "", ts - 1, ts + 1, {src}, None, admin,
+                                                                 2000, time.time(), None, True, None))
+        same = [x for x in found.get("rows") or [] if x.get("host") == hk and abs(float(x.get("ts") or 0) - ts) < 0.001
+                and int(x.get("id") or 0) == int(r.get("id") or 0) and str(x.get("message") or "") == str(r.get("message") or "")]
+        if not names or not same:
+            return web.json_response({"error": "That entry isn't in the logs (any more)"}, status=400)
+        r = same[0]
+        src = str(r.get("src") or src)
         if src == "security" or str(r.get("log") or "").lower() in ("security", "failed logons"):
             return web.json_response({"error": "Security events are never sent to an AI"}, status=400)
         h = monitor.hosts.get(str(r.get("host") or ""))
@@ -11483,6 +11569,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         resp = await handler(req)
         if req.path.startswith("/api/") and "Cache-Control" not in resp.headers:
             resp.headers["Cache-Control"] = "no-store"
+        # Browser hardening that can't break the panel (1.132, security review N-04). Framing and a Content Security
+        # Policy are left alone: Home Assistant shows the dashboard in a frame, and the page has inline script
+        if not resp.prepared:
+            resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+            resp.headers.setdefault("Referrer-Policy", "same-origin")
         return resp
 
     # Request bodies read whole (settings, devices, a piece of an upload, a picture) are at most 4 MB. An export being
@@ -11787,15 +11878,101 @@ def open_secrets(blob: bytes, passphrase: str) -> dict:
     return {k: str(v) for k, v in out.items() if k in SECRET_OPTIONS and isinstance(v, str)}
 
 
+# Private keys and device passwords (1.132, security review R1/F-02): never in an export in the clear. With a
+# passphrase they go in sealed.json with the Configuration tab's ones; without one they're left out, and an import
+# keeps the install's own (the same keys, if it's the same install; agents need downloading again on a new one).
+KEY_FILES = ("update_key.pem", "agent_tls_key.pem", "firetv_adbkey")
+HOST_SECRETS = ("ilo_pass", "snmp_community", "opnsense_key", "opnsense_secret", "vmware_pass", "jellyfin_key", "plex_token",
+                "starlink_cookie")
+V3_SECRETS = ("auth_pass", "priv_pass")
+SEALED_FORMAT = "rollcall-sealed/1"
+
+
+def split_host_secrets(entries: list) -> tuple[list, dict]:
+    """hosts.json without its passwords, and the passwords by device id."""
+    clean, out = [], {}
+    for e in entries if isinstance(entries, list) else []:
+        if not isinstance(e, dict):
+            continue
+        e = dict(e)
+        got = {k: e.pop(k) for k in HOST_SECRETS if e.get(k)}
+        v3 = e.get("snmp_v3")
+        if isinstance(v3, dict) and any(v3.get(k) for k in V3_SECRETS):
+            e["snmp_v3"] = {k: v for k, v in v3.items() if k not in V3_SECRETS}
+            got["snmp_v3"] = {k: v3[k] for k in V3_SECRETS if v3.get(k)}
+        for k in HOST_SECRETS:
+            e.pop(k, None)
+        if got and e.get("id"):
+            out[str(e["id"])] = got
+        clean.append(e)
+    return clean, out
+
+
+def merge_host_secrets(entries: list, found: dict, only_missing: bool = False) -> list:
+    """Put device passwords back into hosts.json entries (by device id)."""
+    for e in entries if isinstance(entries, list) else []:
+        got = found.get(str(e.get("id"))) if isinstance(e, dict) else None
+        if not isinstance(got, dict):
+            continue
+        for k, v in got.items():
+            if k == "snmp_v3" and isinstance(v, dict):
+                v3 = e.get("snmp_v3")
+                if not isinstance(v3, dict):
+                    v3 = e["snmp_v3"] = {}
+                for kk, vv in v.items():
+                    if kk in V3_SECRETS and isinstance(vv, str) and not (only_missing and v3.get(kk)):
+                        v3[kk] = vv
+            elif k in HOST_SECRETS and isinstance(v, str) and not (only_missing and e.get(k)):
+                e[k] = v
+    return entries
+
+
+def seal_blob(content: dict, passphrase: str) -> bytes:
+    from cryptography.fernet import Fernet
+    salt = secrets.token_bytes(16)
+    token = Fernet(_secrets_key(passphrase, salt)).encrypt(json.dumps(content).encode())
+    return json.dumps({"format": SEALED_FORMAT, "salt": base64.b64encode(salt).decode(), "data": token.decode()}).encode()
+
+
+def open_blob(blob: bytes, passphrase: str) -> dict:
+    """sealed.json opened: {"options": {...}, "files": {name: bytes}, "hosts": {id: {...}}}, only the names it may hold."""
+    from cryptography.fernet import Fernet, InvalidToken
+    try:
+        d = json.loads(blob)
+        assert d.get("format") == SEALED_FORMAT
+        out = json.loads(Fernet(_secrets_key(passphrase, base64.b64decode(d["salt"]))).decrypt(d["data"].encode()))
+        files = {n: base64.b64decode(v) for n, v in (out.get("files") or {}).items() if n in KEY_FILES and isinstance(v, str)}
+    except InvalidToken:
+        raise ValueError("That passphrase doesn't open the keys and passwords in this export")
+    except Exception:  # noqa: BLE001
+        raise ValueError("The keys and passwords in this export are damaged")
+    return {"options": {k: str(v) for k, v in (out.get("options") or {}).items() if k in SECRET_OPTIONS and isinstance(v, str)},
+            "files": files, "hosts": out.get("hosts") if isinstance(out.get("hosts"), dict) else {}}
+
+
 def make_backup(version: str | None, passphrase: str = "") -> bytes:
-    """A zip of the host list, tabs, agent enrolments and settings, last reports and check history; with a
-    passphrase, the Configuration tab's passwords and keys too, encrypted with it (secrets.json)."""
+    """A zip of the host list, tabs, agent enrolments and settings, last reports and check history. Private keys and
+    passwords (the agent signing key, the HTTPS key, the Fire TV key, device passwords, the Configuration tab's
+    passwords and keys) only with a passphrase, then encrypted with it (sealed.json); without one, left out."""
     buf = io.BytesIO()
     counts = {}
+    sealed = {"options": {}, "files": {}, "hosts": {}}
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name, path in backup_files().items():
-            if path.exists():
-                z.write(path, name)
+            if not path.exists():
+                continue
+            if name in KEY_FILES:
+                if passphrase:
+                    sealed["files"][name] = base64.b64encode(path.read_bytes()).decode()
+                continue
+            if name == "hosts.json":
+                try:
+                    clean, sealed["hosts"] = split_host_secrets(json.loads(path.read_text()))
+                except ValueError:
+                    clean = []
+                z.writestr(name, json.dumps(clean, indent=2))
+                continue
+            z.write(path, name)
         for f in sorted(AGENT_REPORTS.glob("*.json")) if AGENT_REPORTS.exists() else []:
             if re.match(r"^[0-9a-f]{6,32}\.json$", f.name):
                 z.write(f, "agent_reports/" + f.name)
@@ -11822,11 +11999,15 @@ def make_backup(version: str | None, passphrase: str = "") -> bytes:
             raw.pop("hosts", None)
             kept = {k: raw.pop(k) for k in SECRET_OPTIONS if k in raw}   # passwords and keys: only sealed, never plain
             z.writestr("options.json", json.dumps(raw, indent=2))
-            if passphrase and any(kept.values()):
-                z.writestr("secrets.json", seal_secrets({k: v for k, v in kept.items() if v}, passphrase))
-                counts["secrets"] = sum(1 for v in kept.values() if v)
+            sealed["options"] = {k: v for k, v in kept.items() if v}
         except (OSError, ValueError):
             pass
+        if passphrase:
+            z.writestr("sealed.json", seal_blob(sealed, passphrase))
+            counts["secrets"] = len(sealed["options"])
+            counts["sealed"] = {"keys": sorted(sealed["files"]), "device_passwords": len(sealed["hosts"])}
+        else:
+            counts["left_out"] = "private keys and passwords (exported without a passphrase)"
         try:
             counts["hosts"] = len(json.loads(HOSTS_PATH.read_text()))
             counts["agents"] = len(json.loads(AGENTS_PATH.read_text()).get("agents") or {})
@@ -11874,7 +12055,8 @@ def stage_restore(src) -> dict:
             raise ValueError("That isn't an export file from this add-on (no manifest)")
         if manifest.get("format") != BACKUP_FORMAT:
             raise ValueError("That isn't an export file from this add-on")
-        allowed = set(backup_files()) | {"manifest.json", "history.db", "options.json", "secrets.json"}
+        # (exports before 1.132 carry the key files themselves: still accepted)
+        allowed = set(backup_files()) | {"manifest.json", "history.db", "options.json", "secrets.json", "sealed.json"}
         for n in names:
             folder, _, leaf = n.partition("/")
             if n not in allowed and not REPORT_NAME.match(n) and not (n.startswith("icons/") and ICON_FILE.match(n[6:])) \
@@ -11885,7 +12067,7 @@ def stage_restore(src) -> dict:
         if declared > room:
             raise ValueError(_too_large(declared, room))
         for n in names:
-            if n.endswith(".json") and n != "secrets.json":   # (that one's checked when it's opened)
+            if n.endswith(".json") and n not in ("secrets.json", "sealed.json"):   # (those are checked when they're opened)
                 try:
                     json.loads(z.read(n))
                 except ValueError:
@@ -11930,6 +12112,17 @@ def apply_pending_restore() -> None:
     keep = DB_PATH.parent / time.strftime("before_import_%Y%m%d_%H%M%S")
     keep.mkdir(parents=True, exist_ok=True)
     targets = {**backup_files(), "history.db": DB_PATH}
+    staged_hosts = RESTORE_DIR / "hosts.json"
+    if staged_hosts.exists() and HOSTS_PATH.exists():
+        # Device passwords the export didn't bring (no passphrase, or before it had them): this install's own, for
+        # the same device (1.132; exports leave them out unless sealed)
+        try:
+            _, mine = split_host_secrets(json.loads(HOSTS_PATH.read_text()))
+            if mine:
+                entries = merge_host_secrets(json.loads(staged_hosts.read_text()), mine, only_missing=True)
+                privfile.write(staged_hosts, json.dumps(entries, indent=2))
+        except (OSError, ValueError) as err:
+            log.warning("Import: couldn't keep this install's device passwords: %s", err)
     for name, path in targets.items():
         staged = RESTORE_DIR / name
         if not staged.exists() and name not in ("history.db", "hosts.json", "agents.json", "agent_settings.json", "maintenance.json", "views.json"):
@@ -12207,6 +12400,14 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             resp["config_sig2"] = SIGNER.sign(updatesign.config_text(servers or [], route) + f"serial={serial}\n".encode())
             if resp.get("tls"):
                 resp["tls_sig2"] = SIGNER.sign(agenttls.tls_text(int(resp["tls"]["port"]), resp["tls"]["pin"]) + f"serial={serial}\n".encode())
+            if isinstance(resp.get("service"), dict) and isinstance(resp["service"].get("relay"), dict):
+                # Whether it's a relay and which ports it may use, signed (1.132, security review R2): agents from
+                # Windows 1.0.95 / Linux 1.0.35 turn relaying off without it
+                resp["relay_sig"] = SIGNER.sign(agentlive.relay_text(resp["service"]["relay"]) + f"serial={serial}\n".encode())
+            if not resp.get("tls") and not monitor.tls_builtin():
+                # HTTPS is off, said and signed (1.132, security review R4): agents no longer take a reply without
+                # its HTTPS details to mean that, since someone on the way could remove them
+                resp["tls_off_sig"] = SIGNER.sign(agenttls.TLS_OFF_TEXT + f"serial={serial}\n".encode())
         except Exception as err:  # noqa: BLE001
             log.warning("Couldn't sign the agent addresses with a serial: %s", err)
         try:
@@ -12262,6 +12463,34 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     async def ping_view(_req):
         return web.json_response({"ok": True, "service": "ping-monitor-agent-api"})
 
+    tls_state_seen: dict[str, list[float]] = {}
+
+    async def tls_state(req):
+        """Whether Rollcall's HTTPS is on, and its port and key, signed with the agent's own random number (1.132,
+        security review F-01). An agent that has reported over HTTPS doesn't fall back to plain HTTP when HTTPS fails;
+        it asks this over plain HTTP (sending no token) and goes back to plain HTTP only if the answer, signed for its
+        number, says HTTPS is off, or moves to the port and key it gives. An old answer can't be replayed; nothing
+        secret is in it."""
+        nonce = req.query.get("nonce", "")
+        if not re.match(r"^[0-9a-f]{32}$", nonce):
+            return web.json_response({"error": "bad request"}, status=400)
+        ip, now = req.remote or "", time.time()
+        seen = [t for t in tls_state_seen.get(ip, []) if now - t < 60]
+        if len(seen) >= 20:
+            return web.json_response({"error": "too many"}, status=429)
+        tls_state_seen[ip] = seen + [now]
+        if len(tls_state_seen) > 2000:
+            for k in [k for k, v in tls_state_seen.items() if not v or now - v[-1] >= 60]:
+                tls_state_seen.pop(k, None)
+        port = int(getattr(monitor, "tls_public_port", AGENT_HTTPS_PORT) or 0)
+        on = monitor.tls_builtin() and port > 0
+        pin = AGENT_TLS.pin() if on else ""
+        try:
+            sig = await asyncio.to_thread(SIGNER.sign, agenttls.tls_state_text(nonce, on, port, pin))
+        except Exception:  # noqa: BLE001
+            return web.json_response({"error": "can't sign"}, status=503)
+        return web.json_response({"https": "on", "port": port, "pin": pin, "sig": sig} if on else {"https": "off", "sig": sig})
+
     async def live(req):
         """The agent service's connection (agentlive.py): a WebSocket kept open, or, where something in between won't
         carry one, a post of its status every minute. Approved agents only, by their token, as for reports."""
@@ -12299,6 +12528,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     app.router.add_post("/agent/enrol", enrol)
     app.router.add_post("/agent/report", report)
     app.router.add_get("/agent/ping", ping_view)
+    app.router.add_get("/agent/tls-state", tls_state)
     app.router.add_get("/agent/update", update)
     app.router.add_get("/agent/live", live)
     app.router.add_post("/agent/live", live)

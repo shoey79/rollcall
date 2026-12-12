@@ -12,8 +12,12 @@ those events is written, it starts the agent's run straight away, so the alert c
 at the next 5-minute run. The agent still reads and judges the events, as it always has.
 
 From that, Rollcall knows within about a minute when a computer has gone (even one that doesn't answer ping), and a
-restart it was told about is "Restarting", not down, for up to RESTART_HOLD. The connection works both ways, but
-only for one thing Rollcall can ask: "run your checks now" (Check now). Nothing else is ever sent to it.
+restart it was told about is "Restarting", not down, for up to RESTART_HOLD. The connection works both ways. Rollcall
+can ask it to run its checks now (Check now). Where an admin has made the computer a relay for devices on its network
+(1.115 on) or allowed Tools there (1.131), Rollcall also sends it checks to do: ping, trace, a TCP or web check, SNMP
+and TLS to ports Rollcall has said it may use, and Wake-on-LAN. Since 1.132 (security review R2) being a relay and
+each check are signed with Rollcall's own key, a check for that one computer with an expiry, and agents from Windows
+1.0.95 (service 1.7.0) / Linux 1.0.35 do nothing that isn't.
 
 This file is the pure part: what a connection's messages mean, and what that says about the computer.
 """
@@ -273,3 +277,11 @@ def view(rec: dict | None, now: float) -> dict | None:
     if st == "restarting":
         out["hold_until"] = float(rec["bye"]["at"]) + RESTART_HOLD
     return out
+
+
+def relay_text(relay: dict) -> bytes:
+    """What's signed when Rollcall tells an agent it's a relay (1.132, security review R2; agents build the same)."""
+    r = relay if isinstance(relay, dict) else {}
+    return ("rollcall-relay/1\non=%d\nsyslog=%d\nudp=%s\ntcp=%s\n" % (
+        1 if r.get("on") else 0, 1 if r.get("syslog") else 0,
+        ",".join(str(int(x)) for x in r.get("udp_ports") or []), ",".join(str(int(x)) for x in r.get("tcp_ports") or []))).encode()

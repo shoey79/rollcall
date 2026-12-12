@@ -14,7 +14,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.0.5"
+AGENT_VERSION="1.0.6"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -248,8 +248,10 @@ post() {
 
 # Rollcall's own HTTPS. The certificate authority built into this script is the one trusted. A reply only says which
 # port: someone on the network could change that, but without Rollcall's key they can't answer on it. A copy of
-# the script without it built in (downloaded with HTTPS off) trusts the first one Rollcall sends, once, and never
-# replaces it. Nothing in a reply turns HTTPS off: if Rollcall stops answering on its port, plain HTTP is next.
+# the script without it built in (downloaded with HTTPS off) stays on plain HTTP: before 1.0.6 it trusted the first
+# certificate a reply sent, which someone on the way could swap for their own (security review F-04); one it saved
+# then is kept. This agent can't check Rollcall's signatures, so nothing in a reply turns HTTPS off, and if Rollcall
+# stops answering on its port plain HTTP is next: turning plain HTTP off in Rollcall is what closes that.
 tls_builtin() {
     case "$TLS_CA" in *"BEGIN CERTIFICATE"*) ;; *) return 1 ;; esac
     mkdir -p "$DIR"
@@ -261,10 +263,8 @@ tls_reply() {
     port=$(jsonfilter -i "$TMP.reply" -e '@.tls.port' 2>/dev/null)
     case "$port" in ''|*[!0-9]*) return 0 ;; esac
     if [ ! -s "$PEM" ]; then
-        jsonfilter -i "$TMP.reply" -e '@.tls_cert' 2>/dev/null > "$TMP.pem"
-        grep -q 'BEGIN CERTIFICATE' "$TMP.pem" || return 0
-        cp "$TMP.pem" "$PEM"; chmod 600 "$PEM"
-        log "Rollcall's HTTPS is on: reports go to port $port from the next run, trusting only the certificate it sent now (download the agent again to have it built in)"
+        [ -s "$DIR/tls_told" ] || { log "Rollcall's HTTPS is on, but this copy of the agent hasn't got its certificate built in: it stays on plain HTTP. Download the agent again from Rollcall (Agents) to move it to HTTPS"; echo 1 > "$DIR/tls_told"; }
+        return 0
     fi
     [ "$(cat "$TLSPORT" 2>/dev/null)" = "$port" ] || echo "$port" > "$TLSPORT"
 }

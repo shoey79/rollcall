@@ -131,7 +131,7 @@ def test_report(openwrt):
     assert p.returncode == 0, p.stderr
     r = json.loads(p.stdout)
     assert "agent_token" not in r                                     # --report never shows the token
-    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == "1.0.5" and r["tls_capable"] is False
+    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == "1.0.6" and r["tls_capable"] is False
     assert r["hostname"] == "Lab-Router" and r["os"].startswith("OpenWrt 23.05.5 r24106") and r["os_id"] == "openwrt"
     assert r["hw_model"] == "Test Router Model X" and r["roles"] == ["Router (OpenWrt)"] and r["errors"] == []
     assert isinstance(r["cpu_pct"], float) and r["mem_total_mb"] > 0 and len(r["load"]) == 3 and r["uptime_s"] > 0
@@ -332,8 +332,9 @@ def _addon(tmp_path):
 
 
 def test_router_moves_to_rollcalls_own_https(openwrt):
-    """Against the real add-on with HTTPS on: the first report hands over the certificate, kept on flash only when it
-    changes; the next one goes over HTTPS trusting only that certificate (curl here; uclient-fetch on OpenWrt)."""
+    """Against the real add-on with HTTPS on: a copy without the authority built in stays on plain HTTP (1.132, security
+    review F-04: it used to trust the first certificate a reply sent). With it built in, the next report goes over
+    HTTPS trusting only that (curl here; uclient-fetch on OpenWrt)."""
     env, tmp = openwrt
     curl = shutil.which("curl")
     if not curl:
@@ -346,8 +347,14 @@ def test_router_moves_to_rollcalls_own_https(openwrt):
                           .replace('ENROL_KEY="__PM_ENROL_KEY__"', f'ENROL_KEY="{addon.enrol_key("windows", addon.agent_url)}"', 1))
         run(env, script=script)                       # asks to join
         addon.approve_all()
-        run(env, script=script)                       # reports over HTTP; gets the certificate
+        run(env, script=script)                       # reports over HTTP; no certificate comes with the reply
         pem = tmp / "rollcall" / "rollcall.pem"
+        assert not pem.exists() and "hasn't got its certificate built in" in (tmp / "agent.log").read_text()
+        run(env, script=script)
+        assert addon.agent()["sent_to"] == addon.agent_url  # still plain HTTP
+        ca = (tmp / "addon" / "agent_tls" / "ca.pem").read_text().strip()
+        script.write_text(script.read_text().replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1))   # downloaded again
+        run(env, script=script)
         assert pem.exists() and (tmp / "rollcall" / "tls_port").read_text().strip() == str(addon.https_port), (tmp / "agent.log").read_text()
         stamp = pem.stat().st_mtime_ns
         run(env, script=script)
@@ -413,6 +420,37 @@ def test_router_trusts_only_the_built_in_authority(openwrt):
         srv.shutdown()
 
 
+def test_router_without_the_authority_never_takes_one_from_a_reply(openwrt):
+    """Security review F-04 (1.132): a copy without Rollcall's authority built in used to keep the first certificate a
+    reply sent, over plain HTTP, where someone on the way could send their own. It now takes none: plain HTTP it stays."""
+    env, tmp = openwrt
+    if not shutil.which("curl"):
+        pytest.skip("needs curl")
+    (tmp / "shims" / "curl").symlink_to(shutil.which("curl"))
+
+    class Evil(Rollcall):
+        def do_POST(self):  # noqa: N802
+            self.body()
+            data = json.dumps({"ok": True, "tls": {"port": 4443}, "tls_cert": "-----BEGIN CERTIFICATE-----\nEVIL\n-----END CERTIFICATE-----\n"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Evil)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        script = tmp / "agent.sh"
+        script.write_text(AGENT.read_text().replace('SERVER="__PM_SERVER__"', f'SERVER="http://127.0.0.1:{srv.server_port}"', 1)
+                          .replace('ENROL_KEY="__PM_ENROL_KEY__"', 'ENROL_KEY="made-up-key"', 1))
+        run(env, script=script)
+        run(env, script=script)
+        assert not (tmp / "rollcall" / "rollcall.pem").exists(), (tmp / "agent.log").read_text()
+        assert (tmp / "agent.log").read_text().count("hasn't got its certificate built in") == 1   # said once, not every run
+    finally:
+        srv.shutdown()
+
+
 @needs_openwrt
 def test_real_openwrt_moves_to_https_when_it_can(tmp_path):
     """In the real OpenWrt image, against the real add-on: with uclient-fetch's TLS library present it moves to HTTPS
@@ -421,8 +459,10 @@ def test_real_openwrt_moves_to_https_when_it_can(tmp_path):
     addon = _addon(tmp_path).start()
     try:
         url = f"http://host.docker.internal:{addon.agent_port}"
+        ca = (tmp_path / "addon" / "agent_tls" / "ca.pem").read_text().strip()   # built in, as a download with HTTPS on has (1.132)
         script = AGENT.read_text().replace('SERVER="__PM_SERVER__"', f'SERVER="{url}"', 1) \
-            .replace('ENROL_KEY="__PM_ENROL_KEY__"', f'ENROL_KEY="{addon.enrol_key("windows", url)}"', 1)
+            .replace('ENROL_KEY="__PM_ENROL_KEY__"', f'ENROL_KEY="{addon.enrol_key("windows", url)}"', 1) \
+            .replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1)
         (tmp_path / "a.sh").write_text(script)
         shell = ("cp /w/a.sh /tmp/a.sh; sh /tmp/a.sh; touch /w/go; i=0; while [ ! -f /w/approved ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done; "
                  "for n in 1 2 3 4; do sh /tmp/a.sh; sleep 2; done; ls /lib/libustream* /usr/lib/libustream* 2>/dev/null | head -1; echo '<<LOG>>'; cat /tmp/rollcall-agent.log")

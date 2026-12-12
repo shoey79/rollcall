@@ -88,4 +88,9 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- 1.132.0-test.1: Linux actions fixed (systemd stopped the runner; Linux agent 1.0.35 runs them in their own unit),
+  and the fixes from the two security reviews of 1.131 (owner, 12 Dec): sealed exports, no HTTP fallback after HTTPS
+  (signed HTTPS state, /agent/tls-state), router agent no first-certificate trust, signed relay settings and probes
+  (service 1.7.0), editors by username, iLO/SNMP secrets asked again on address change, no PATH/registry commands as
+  SYSTEM, action ids kept until expiry, VMware DOCTYPE, Ask AI from the stored row, syslog limiter, two headers.
+  Not done, on purpose: a separate CA key (its own release), viewer data policy (owner's call), signed offline bundles.

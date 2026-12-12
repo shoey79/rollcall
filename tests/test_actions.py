@@ -84,7 +84,7 @@ def test_signed_text_names_the_device():
                  + b"\naction=restart\nmode=warn\nwarn=10\nexpires=1700000000\n")
     assert A.agent_can({"os_family": "windows", "agent_version": "1.0.87"})
     assert not A.agent_can({"os_family": "windows", "agent_version": "1.0.86"})
-    assert A.agent_can({"os_family": "linux", "agent_version": "9.0.0"}) and not A.agent_can({"os_family": "linux", "agent_version": "1.0.33"})  # Linux from 1.0.34 (12 Dec)
+    assert A.agent_can({"os_family": "linux", "agent_version": "9.0.0"}) and not A.agent_can({"os_family": "linux", "agent_version": "1.0.34"})  # Linux from 1.0.35 (1.0.34 had the systemd problem)
     assert not A.agent_can({"os_family": "windows", "agent_kind": "sh", "agent_version": "9.0.0"})
 
 
@@ -103,7 +103,7 @@ PS = r"""
 $ErrorActionPreference = 'Stop'
 $src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
 $ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
-foreach ($n in 'Test-RollcallSignature', 'Get-DeviceTag', 'Get-ActionText', 'Test-ActionGood', 'Use-ActionsFile', 'Receive-RollcallActions',
+foreach ($n in 'Test-RollcallSignature', 'Get-DeviceTag', 'Get-ActionText', 'Test-ActionGood', 'Use-ActionsFile', 'Receive-RollcallActions', 'Get-SeenActions',
                'Get-ActionsDone', 'Invoke-RollcallActions', 'Set-ActionProgress', 'Limit-Text') {
   $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
   . ([scriptblock]::Create($f.Extent.Text))
@@ -113,7 +113,7 @@ foreach ($v in 'ActionList', 'ActionWarnMinutes') {
   . ([scriptblock]::Create($s.Extent.Text))
 }
 $UpdateKey = '__KEY__'
-$ActionsPath = '__FILE__'
+$ActionsPath = '__FILE__'; $DataPath = Split-Path -Parent $ActionsPath
 $script:log = @(); $script:ran = @(); $script:reports = 0
 function Write-AgentLog($m) { $script:log += $m }
 function Request-Report { $script:reports++ }

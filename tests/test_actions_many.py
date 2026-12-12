@@ -58,7 +58,7 @@ def test_many_devices_through_the_add_on(tmp_path):
             call(addon.agent_url + "/agent/report", {"hostname": name, "os_family": fam, "agent_version": ver, "checks": {}}, {"Authorization": "Bearer " + tok})
         dev = addon.api("/api/actions/devices")
         by = {d["name"]: d for d in dev["devices"]}
-        assert by["PC01"]["why"] == "" and "1.0.87" in by["PC03"]["why"] and "1.0.34" in by["WEB01"]["why"], by
+        assert by["PC01"]["why"] == "" and "1.0.87" in by["PC03"]["why"] and "1.0.35" in by["WEB01"]["why"], by
         keys = [d["key"] for d in dev["devices"]]
         st, raw = call(addon.ui + "/api/actions/many", {"keys": keys, "action": "defender_update", "mode": "now"}, UI, "POST")
         assert st == 400 and b"turned off" in raw                                     # off unless turned on

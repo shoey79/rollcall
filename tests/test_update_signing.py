@@ -166,3 +166,18 @@ def test_editing_fails_closed_without_home_assistants_user_list(monkeypatch):
     assert can({"editors": ["helper"]}, "helper")[0] is True       # names in editors still can
     assert can({"editors": ["helper"]}, "someone")[0] is False
     assert can({"admin_only_changes": False}, "someone")[0] is True   # the owner's own choice to let everyone
+
+
+def test_editors_are_matched_on_the_username_only(monkeypatch):
+    """Security review F-03 (1.132): someone whose display name is an editor's username isn't an editor."""
+    import main
+    monkeypatch.setattr(main, "SUPERVISOR_TOKEN", "x")
+
+    class HA:
+        async def list_users(self):
+            return [{"id": "u-admin", "is_admin": True}]
+
+    acc = main.Access({"editors": ["helper"]}, HA())
+    assert asyncio.run(acc._can_edit("u-1", "helper", "Some Name")) is True
+    assert asyncio.run(acc._can_edit("u-2", "someone", "helper")) is False     # was True: matched the display name
+    assert asyncio.run(acc._can_edit("u-2", "someone", "Helper")) is False

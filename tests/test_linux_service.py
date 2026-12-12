@@ -23,11 +23,13 @@ from test_agent_service import _host, _wait  # noqa: E402
 from test_relay import FakeSnmp  # noqa: E402
 
 
-def _agent(tmp_path, server, key):
+def _agent(tmp_path, server, key, update_key=None):
     prefix = tmp_path / "root"
     path = prefix / "usr/local/lib/rollcall/rollcall-agent.py"
     path.parent.mkdir(parents=True)
     text = LINUX.read_text().replace('SERVER = "__PM_SERVER__"', f'SERVER = "{server}"', 1)
+    if update_key:   # Rollcall's key, as a download has it: relaying needs Rollcall's signature (1.132)
+        text = text.replace('UPDATE_KEY = "__PM_UPDATE_KEY__"', f'UPDATE_KEY = "{update_key}"', 1)
     path.write_text(text.replace('ENROL_KEY = "__PM_ENROL_KEY__"', f'ENROL_KEY = "{key}"', 1))
     return prefix, path
 
@@ -52,7 +54,8 @@ def test_the_linux_service_end_to_end(tmp_path):
     s.bind(("127.0.0.1", 0))
     sport = s.getsockname()[1]
     s.close()
-    prefix, path = _agent(tmp_path, addon.agent_url, addon.enrol_key("linux", addon.agent_url))
+    from test_agent_service import signing_key
+    prefix, path = _agent(tmp_path, addon.agent_url, addon.enrol_key("linux", addon.agent_url), signing_key(addon))
     live = None
     # A TLS service on REMOTE01's network that still accepts TLS 1.0 (1.121: its certificate, read through the relay)
     import ssl
@@ -101,7 +104,7 @@ def test_the_linux_service_end_to_end(tmp_path):
         _run(prefix, path)
         assert unit.exists() and "--live" in unit.read_text() and "Restart=always" in unit.read_text()
         conf = json.loads((prefix / "var/lib/rollcall/live.json").read_text())
-        assert conf["relay"]["on"] and conf["relay"]["syslog"] and conf["relay"]["udp_ports"] == [dev.port], conf
+        assert conf["relay"]["on"] and conf["relay"]["syslog"] and conf["relay"]["udp_ports"] == [dev.port], (conf, _log(prefix)[-1500:])
         assert conf["relay"]["tcp_ports"] == [tport], conf
         assert conf["watch"]["logons"] == 20 and conf["task"] == "rollcall-agent.service", conf
         assert "Installed the agent service" in _log(prefix)
@@ -226,3 +229,33 @@ def test_unit_written_and_removed_by_what_rollcall_says(tmp_path):
     assert json.loads((tmp_path / "var/lib/rollcall/live.json").read_text())["watch"]["services"] == ["nginx"]
     mod.sync_live(state, {"on": False}, {})
     assert not unit.exists() and "service" not in state
+
+
+def test_a_relay_does_only_signed_checks_for_itself(tmp_path):
+    """Security review R2 (1.132): each check asked of a relay is signed by Rollcall for that one computer, with an
+    expiry. Unsigned, signed for another computer, changed, or expired: not done."""
+    pytest.importorskip("cryptography")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rollcall" / "app"))
+    import updatesign
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives import serialization
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    (tmp_path / "k.pem").write_bytes(pem)
+    signer = updatesign.SigningKey(tmp_path / "k.pem")
+    mod = _load(tmp_path)
+    mod.UPDATE_KEY = signer.public()
+    lv = mod.Live()
+    lv.state = {"token": "t" * 64}
+    me = mod.device_tag("t" * 64)
+
+    def probe(device=me, expires=None, tamper=False):
+        p = json.dumps({"kind": "tcp", "host": "192.168.1.20", "port": 22, "id": 7, "device": device,
+                        "expires": int(expires if expires is not None else time.time() + 60)})
+        sig = signer.sign(b"rollcall-probe/1\n" + p.encode())
+        return {"type": "probe", "id": 7, "p": p.replace("22", "23") if tamper else p, "sig": sig}
+    assert lv.signed_probe(probe())[0]["port"] == 22
+    assert lv.signed_probe({"type": "probe", "id": 7, "kind": "tcp", "host": "192.168.1.20", "port": 22})[1] == "it wasn't signed by Rollcall"
+    assert lv.signed_probe(probe(tamper=True))[1] == "its signature isn't Rollcall's"
+    assert lv.signed_probe(probe(device="0" * 16))[1] == "it was for another computer"
+    assert lv.signed_probe(probe(expires=time.time() - 5))[1] == "it had expired"

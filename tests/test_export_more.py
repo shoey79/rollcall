@@ -57,16 +57,25 @@ def test_a_new_install_gets_everything(tmp_path):
         with urllib.request.urlopen(urllib.request.Request(a.ui + "/api/export", headers=UI), timeout=60) as r:
             plain = r.read()
         z = zipfile.ZipFile(io.BytesIO(plain))
-        assert "secrets.json" not in z.namelist() and b"wf-made-up-key" not in z.read("options.json")
-        for n in ("software/abc123.json", "secrets/abc123.json", "messages.json", "firetv_adbkey", "agent_tls.json"):
+        assert "secrets.json" not in z.namelist() and "sealed.json" not in z.namelist() and b"wf-made-up-key" not in z.read("options.json")
+        for n in ("software/abc123.json", "secrets/abc123.json", "messages.json", "agent_tls.json"):
             assert n in z.namelist(), n
+        for n in ("firetv_adbkey", "update_key.pem", "agent_tls_key.pem"):   # private keys: never in the clear (1.132, review R1)
+            assert n not in z.namelist(), n
+        assert json.loads(z.read("manifest.json"))["left_out"]
         # A short passphrase is refused; a good one seals them
         assert call(a.ui + "/api/export", {"passphrase": "short"}, UI)[0] == 400
         req = urllib.request.Request(a.ui + "/api/export", data=json.dumps({"passphrase": "correct horse battery"}).encode(),
                                      headers={**UI, "Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=60) as r:
             sealed = r.read()
-        assert "secrets.json" in zipfile.ZipFile(io.BytesIO(sealed)).namelist() and b"wf-made-up-key" not in sealed
+        zs = zipfile.ZipFile(io.BytesIO(sealed))
+        assert "sealed.json" in zs.namelist() and "secrets.json" not in zs.namelist()
+        for n in ("firetv_adbkey", "update_key.pem", "agent_tls_key.pem"):
+            assert n not in zs.namelist(), n
+        everything = b"".join(zs.read(n) for n in zs.namelist())
+        assert b"wf-made-up-key" not in everything and b"made-up key file" not in everything and b"PRIVATE KEY" not in everything
+        assert "update_key.pem" in json.loads(zs.read("manifest.json"))["sealed"]["keys"]
     finally:
         a.stop()
     # The new install: a wrong passphrase changes nothing; the right one stages it all
@@ -122,3 +131,28 @@ def imp(addon, up, passphrase, UI):
             return r.status, r.read().decode()
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()
+
+
+def test_device_passwords_are_split_out_and_put_back():
+    """hosts.json in an export has no device passwords (1.132, review R1); sealed, they go back by device id. An import
+    without them keeps the install's own for the same device."""
+    entries = [{"id": "srv01", "name": "SRV01", "host": "192.168.1.20", "ilo_user": "admin", "ilo_pass": "made-up-pw",
+                "snmp_community": "made-up-comm", "snmp_version": "3",
+                "snmp_v3": {"user": "monitor", "auth": "SHA", "auth_pass": "made-up-a", "priv": "AES", "priv_pass": "made-up-p"}},
+               {"id": "pc01", "name": "PC01", "host": "192.168.1.10"}]
+    clean, found = main.split_host_secrets(entries)
+    text = json.dumps(clean)
+    assert "made-up" not in text and '"ilo_user": "admin"' in text and '"user": "monitor"' in text
+    assert set(found) == {"srv01"} and found["srv01"]["snmp_v3"] == {"auth_pass": "made-up-a", "priv_pass": "made-up-p"}
+    back = main.merge_host_secrets(json.loads(text), found)
+    assert back == entries
+    other = [dict(clean[0], ilo_pass="newer-pw"), clean[1]]               # only_missing: what the export has wins
+    got = main.merge_host_secrets(other, found, only_missing=True)
+    assert got[0]["ilo_pass"] == "newer-pw" and got[0]["snmp_community"] == "made-up-comm"
+    blob = main.seal_blob({"options": {"smtp_password": "made-up-smtp"}, "files": {"update_key.pem": "UFJJVkFURQ==", "x.pem": "eA=="},
+                           "hosts": found}, "correct horse battery")
+    assert b"made-up" not in blob
+    opened = main.open_blob(blob, "correct horse battery")
+    assert opened["files"] == {"update_key.pem": b"PRIVATE"} and opened["options"] == {"smtp_password": "made-up-smtp"}
+    with pytest.raises(ValueError, match="doesn't open"):
+        main.open_blob(blob, "wrong passphrase!")

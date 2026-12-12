@@ -36,6 +36,18 @@ def tls_text(port: int, pin: str) -> bytes:
     return f"rollcall-agent-tls/1\nport={int(port)}\npin={pin}\n".encode()
 
 
+# Rollcall's HTTPS turned off, signed (1.132): agents go back to plain HTTP only on this, with the reply's serial after it
+TLS_OFF_TEXT = b"rollcall-agent-tls/1\noff\n"
+
+
+def tls_state_text(nonce: str, on: bool, port: int = 0, pin: str = "") -> bytes:
+    """What's signed in answer to an agent asking whether HTTPS is on, and on which port with which key (with its own
+    random number, so an old answer can't be replayed)."""
+    if not on:
+        return f"rollcall-agent-tls-state/1\nnonce={nonce}\nhttps=off\n".encode()
+    return f"rollcall-agent-tls-state/1\nnonce={nonce}\nhttps=on\nport={int(port)}\npin={pin}\n".encode()
+
+
 class AgentTLS:
     def __init__(self, folder: Path):
         self.dir = Path(folder)

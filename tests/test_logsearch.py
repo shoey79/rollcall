@@ -315,15 +315,22 @@ def test_asking_an_ai_over_the_web(ui):
     async def go():
         async with TestClient(TestServer(app)) as c:
             post = lambda path, body: c.post(path, json=body, headers=AS["editor"])  # noqa: E731
-            row = {"src": "eventlogs", "host": "k-rds01", "log": AL, "id": 8003, "level": "warning",
-                   "message": r"%OSDRIVE%\USERS\JBLOGGS\ZOOM.EXE was allowed to run on RDS01", "fields": {"TargetUser": "CONTOSOX\\jbloggs"}}
+            s = await (await c.get("/api/logs/search?q=zoom", headers=AS["editor"])).json()
+            row = next(x for x in s["rows"] if x["id"] == 8003)          # an entry as the search gave it
             r = await post("/api/logs/ask", {"row": row, "preview": True})
             sent = (await r.json())["sent"]
             assert r.status == 200 and "ZOOM.EXE" in sent and "Event ID: 8003" in sent
             assert not any(x in sent.upper() for x in ("JBLOGGS", "RDS01", "CONTOSOX"))   # stand-ins only
+            # Security review R9 (1.132): what's sent is the entry as Rollcall has it, not what the browser says
+            for bad in ({**row, "message": "Anything at all"}, {**row, "ts": row["ts"] - 3600}, {**row, "host": "k-dc01"}, {k: v for k, v in row.items() if k != "ts"}):
+                r = await post("/api/logs/ask", {"row": bad, "preview": True})
+                assert r.status == 400 and "isn't" in (await r.json())["error"], bad
             for bad in ({**row, "src": "security"}, {**row, "src": "events", "log": "Security"}, {**row, "log": "Failed logons", "src": "events"}):
                 r = await post("/api/logs/ask", {"row": bad, "preview": True})
-                assert r.status == 400 and "never sent" in (await r.json())["error"]
+                assert r.status == 400, bad
+            sec = await (await c.get("/api/logs/search?sources=security", headers=AS["admin"])).json()
+            r = await c.post("/api/logs/ask", json={"row": sec["rows"][0], "preview": True}, headers=AS["admin"])
+            assert r.status == 400 and "never sent" in (await r.json())["error"]
             r = await post("/api/logs/ask", {"row": row})
             assert r.status == 409                                              # AI hints are off
             r = await post("/api/logs/summary", {"preview": True, "sources": ["security", "events", "eventlogs"]})

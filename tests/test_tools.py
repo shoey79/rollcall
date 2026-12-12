@@ -160,16 +160,16 @@ def test_the_linux_agent_wakes_and_traces(monkeypatch):
 
 
 def test_the_windows_service_wakes_and_traces(tmp_path):
-    """The agent service's own code (1.6.0), driven over its live connection: wol sends the magic packet to UDP 9,
+    """The agent service's own code (1.6.0 on), driven over its live connection: wol sends the magic packet to UDP 9,
     trace answers with hops; an older kind it doesn't know is said plainly."""
     if not (subprocess.run(["which", "mcs"], capture_output=True).returncode == 0):
         pytest.skip("no mono compiler here")
-    from test_agent_service import _host, _setup, service_source
+    from test_agent_service import _host, _setup, service_source, signing_key
     (tmp_path / "svc").mkdir()
     (tmp_path / "RollcallService.cs").write_text(service_source())
     exe = tmp_path / "svc" / "RollcallService.exe"
     b = subprocess.run(["mcs", "-langversion:5", "-target:exe", "-r:System.ServiceProcess.dll", "-r:System.Web.Extensions.dll",
-                        "-r:System.Core.dll", "-r:Microsoft.CSharp.dll", "-out:" + str(exe), str(tmp_path / "RollcallService.cs"),
+                        "-r:System.Core.dll", "-r:System.Numerics.dll", "-r:Microsoft.CSharp.dll", "-out:" + str(exe), str(tmp_path / "RollcallService.cs"),
                         str(ROOT / "tests" / "stubs" / "EventingStub.cs")], capture_output=True, text=True)
     assert b.returncode == 0, b.stdout + b.stderr
     addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
@@ -191,7 +191,7 @@ def test_the_windows_service_wakes_and_traces(tmp_path):
         assert relay["on"] and relay["udp_ports"] == [161] and 443 in relay["tcp_ports"], relay   # Tools allowed: a relay for them
         (tmp_path / "svc" / "service.json").write_text(json.dumps({
             "token": tok, "servers": [addon.agent_url], "pin": "", "pin_port": 0, "ignore_cert": False, "task": "Rollcall Agent",
-            "agent": "1.0.93", "relay": relay}))
+            "agent": "1.0.93", "relay": relay, "key": signing_key(addon)}))
         proc = subprocess.Popen(["mono", str(exe), "--console", str(tmp_path / "svc")], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         end = time.time() + 40

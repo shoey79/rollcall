@@ -156,11 +156,24 @@ def scenario(agent, tmp: Path):
         assert imp.connections >= 1, "the agent didn't try its HTTPS address first"
         assert imp.received == b"", f"the agent sent the impostor {len(imp.received)} bytes: {imp.received[:200]!r}"
         assert "doesn't have Rollcall's key" in agent.log(), agent.log()[-3000:]
-        assert addon.agent()["last_report"] > before and addon.agent()["sent_to"] == addon.agent_url   # over HTTP instead
-        agent.run()                                                           # Rollcall's signed reply: the new port
+        # Security review F-01 (1.132): having reported over HTTPS, it doesn't fall back to plain HTTP with its token.
+        # It asks Rollcall over plain HTTP (no token) for its HTTPS, signed for a number it made up, and moves there
+        assert "now on port %d" % addon.https_port in agent.log(), agent.log()[-3000:]
+        assert addon.agent()["last_report"] > before and addon.agent()["sent_to"] == f"https://127.0.0.1:{addon.https_port}", agent.log()[-3000:]
+        assert imp.received == b""
         agent.run()
         assert addon.agent()["sent_to"] == f"https://127.0.0.1:{addon.https_port}", agent.log()[-3000:]
-        assert imp.received == b""
+
+        # 5. Rollcall's HTTPS turned off: the agent goes back to plain HTTP only because Rollcall says so, signed
+        imp.stop()
+        imp = None
+        addon.api("/api/agents/tls", {"https": False}, "POST")
+        before = addon.agent()["last_report"]
+        agent.run()
+        assert "its HTTPS is off" in agent.log(), agent.log()[-3000:]
+        assert addon.agent()["last_report"] > before and addon.agent()["sent_to"] == addon.agent_url, agent.log()[-3000:]
+        agent.run()
+        assert addon.agent()["sent_to"] == addon.agent_url
     finally:
         if imp:
             imp.stop()

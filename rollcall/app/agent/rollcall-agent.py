@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.34"
+AGENT_VERSION = "1.0.35"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -2049,7 +2049,7 @@ def check_own_permissions(state):
 # --------------------------------------------------------------------------
 # Talking to the add-on
 # --------------------------------------------------------------------------
-ACTIVE = {"server": None, "preferred": None, "pushed": [], "route": None, "side": None, "pin": None, "tls_port": 0}
+ACTIVE = {"server": None, "preferred": None, "pushed": [], "route": None, "side": None, "pin": None, "tls_port": 0, "strict": False}
 
 
 def route_side(route, ips):
@@ -2080,8 +2080,10 @@ def clean_route(rt):
 
 
 def server_list(server):
-    """The add-on's addresses, each plain HTTP one with its Rollcall HTTPS twin first when that's on (the HTTP one
-    stays as the fallback until Rollcall turns plain HTTP off)."""
+    """The add-on's addresses, each plain HTTP one with its Rollcall HTTPS twin first when that's on. The HTTP one is the
+    fallback only until this agent has reported over that HTTPS once (1.0.35, security review F-01): after that a
+    failed or wrong HTTPS answer isn't a reason to send its token in the clear. It goes back to plain HTTP only when
+    Rollcall says, signed, that its HTTPS is off."""
     plain = server_list_plain(server)
     if not ACTIVE["pin"]:
         return plain
@@ -2090,6 +2092,8 @@ def server_list(server):
         if u.startswith("http://"):
             host = urllib.parse.urlsplit(u).hostname or ""
             out.append("https://%s:%d" % ("[%s]" % host if ":" in host else host, ACTIVE["tls_port"]))
+            if ACTIVE.get("strict"):
+                continue
         out.append(u)
     return list(dict.fromkeys(out))
 
@@ -2172,7 +2176,53 @@ def reachable(url, timeout=3):
         return False
 
 
+def https_state(server):
+    """None of Rollcall's HTTPS addresses answered as Rollcall, and this agent no longer falls back to plain HTTP: ask
+    Rollcall over plain HTTP whether its HTTPS is off, or on another port or key (1.0.35). No token goes with it; the
+    answer counts only signed with Rollcall's key for a number this agent has just made up, so an old one can't be
+    sent again. Returns ("off",), ("on", port, pin), or None."""
+    for u in [x for x in server_list_plain(server) if x.startswith("http://")]:
+        nonce = os.urandom(16).hex()
+        try:
+            with urllib.request.urlopen(u + "/agent/tls-state?nonce=" + nonce, timeout=15) as resp:
+                got = json.loads(resp.read(4096).decode() or "{}")
+        except (urllib.error.URLError, OSError, ValueError):
+            continue
+        st = str(got.get("https") or "")
+        if st == "off":
+            text = ("rollcall-agent-tls-state/1\nnonce=%s\nhttps=off\n" % nonce).encode()
+        else:
+            try:
+                port, pin = int(got.get("port") or 0), str(got.get("pin") or "")
+            except (TypeError, ValueError):
+                port, pin = 0, ""
+            text = ("rollcall-agent-tls-state/1\nnonce=%s\nhttps=on\nport=%d\npin=%s\n" % (nonce, port, pin)).encode()
+        if st in ("on", "off") and rollcall_signed(text, got.get("sig")):
+            return ("off",) if st == "off" else (("on", port, pin) if port > 0 and re.match(r"^[A-Za-z0-9+/]{43}=$", pin) else None)
+        log("WARN %s answered whether HTTPS is on without Rollcall's signature; ignored" % u)
+    return None
+
+
 def send(path, body, token=None, server=None, ignore_cert=False):
+    try:
+        return _send(path, body, token, server, ignore_cert)
+    except SystemExit:
+        if not ACTIVE.get("strict"):
+            raise
+        got = https_state(server)
+        if got and got[0] == "off":
+            log("Rollcall says, signed, that its HTTPS is off: reports go over the address this agent has")
+            ACTIVE.update(pin=None, tls_port=0, strict=False, went_off=True)
+        elif got and (got[1], got[2]) != (ACTIVE["tls_port"], ACTIVE["pin"]):
+            log("Rollcall says, signed, that its HTTPS is now on port %d%s" % (got[1], " with a new key" if got[2] != ACTIVE["pin"] else ""))
+            ACTIVE.update(tls_port=got[1], pin=got[2], moved=(got[1], got[2]))
+        else:
+            raise SystemExit("Couldn't reach Rollcall over its HTTPS (%s). This agent doesn't fall back to plain HTTP once it "
+                             "has used HTTPS: check Rollcall's HTTPS port" % ", ".join(server_list(server)))
+        return _send(path, body, token, server, ignore_cert)
+
+
+def _send(path, body, token=None, server=None, ignore_cert=False):
     servers = server_list(server)
     last = None
     for srv in servers:
@@ -2185,8 +2235,8 @@ def send(path, body, token=None, server=None, ignore_cert=False):
             return result
         except (urllib.error.URLError, OSError) as err:
             last = str(getattr(err, "reason", err))
-            if len(servers) > 1:
-                log("WARN %s didn't answer (%s); trying the next address" % (srv, last))
+            if len(servers) > 1 or ACTIVE.get("strict"):
+                log("WARN %s didn't answer (%s)%s" % (srv, last, "; trying the next address" if len(servers) > 1 else ""))
     raise SystemExit("Couldn't reach Rollcall at any of its addresses (%s): %s" % (", ".join(servers), last))
 
 
@@ -2355,6 +2405,21 @@ def save_actions(rows):
     save_json(ACTIONS_PATH, rows[-20:])
 
 
+ACTIONS_SEEN = os.path.join(DATA_DIR, "actions-seen.json")
+
+
+def seen_actions(add=None):
+    """Every action id taken, kept until it expires (1.0.35, security review R6): the list above keeps only the last
+    20, so one captured on the way could have been sent again once 20 more had come."""
+    now = time.time()
+    seen = {k: v for k, v in (load_json(ACTIONS_SEEN, {}) if os.path.exists(ACTIONS_SEEN) else {}).items()
+            if isinstance(v, (int, float)) and v > now}
+    if add:
+        seen.update(add)
+        save_json(ACTIONS_SEEN, dict(sorted(seen.items(), key=lambda kv: kv[1])[-2000:]))
+    return seen
+
+
 def receive_actions(state, actions, cancel):
     """From the reply to a report: new actions checked and queued; withdrawn ones not yet started dropped."""
     rows = load_actions()
@@ -2363,9 +2428,10 @@ def receive_actions(state, actions, cancel):
             if r["id"] == cid and r.get("state") in ("queued", "waiting"):
                 r.update(state="failed", detail="Withdrawn in Rollcall")
                 log("Rollcall withdrew an action: %s" % r.get("action"))
+    seen = seen_actions()
     for a in (actions if isinstance(actions, list) else [])[:5]:
         aid = str((a or {}).get("id") or "") if isinstance(a, dict) else ""
-        if any(r["id"] == aid for r in rows):
+        if any(r["id"] == aid for r in rows) or aid in seen:
             continue
         why = action_bad(a, state.get("token"))
         if why:
@@ -2374,6 +2440,7 @@ def receive_actions(state, actions, cancel):
                 rows.append({"id": aid, "action": limit(str(a.get("action")), 40), "state": "failed", "detail": "Not accepted: " + why})
             continue
         rows.append(dict({k: a[k] for k in ("id", "action", "mode", "warn", "expires", "sig")}, state="queued", detail=""))
+        seen_actions({aid: int(a["expires"])})
         log("Rollcall asked for: %s (%s)" % (a["action"], a["mode"]))
     save_actions(rows)
 
@@ -2383,12 +2450,26 @@ def actions_done():
             for r in load_actions()]
 
 
+ACTION_UNIT = UNIT + "-actions"
+
+
 def start_action_runner():
-    """Run what's queued in its own process, which carries on when this run ends (and does nothing if one's running)."""
+    """Run what's queued in its own process, which carries on when this run ends (and does nothing if one's running).
+
+    Under systemd it gets a unit of its own (1.0.35). The report runs as a oneshot service, and when that ends systemd
+    stops everything left in its group, a new session included: before, the runner was stopped within a second of
+    starting, so an action stayed waiting (or apt was stopped part way). Without systemd, a detached process."""
     if not any(r.get("state") in ("queued", "waiting") for r in load_actions()):
         return
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "--run-actions"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    cmd = [sys.executable, os.path.abspath(__file__), "--run-actions"]
+    if not PREFIX and os.path.isdir("/run/systemd/system") and shutil.which("systemd-run"):
+        rc, _, err = run(["systemd-run", "--unit", ACTION_UNIT, "--collect", "--quiet", "--no-block",
+                          "--description", "Rollcall agent: actions asked for in Rollcall", "-p", "TimeoutStartSec=0"] + cmd)
+        if rc == 0 or "already" in (err or "").lower():
+            return   # started, or one's still running (it does everything queued)
+        log("WARN Couldn't start the actions in a unit of their own (%s); starting them directly" % limit((err or "").strip(), 200))
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, close_fds=True)
 
 
 def package_manager():
@@ -2584,6 +2665,7 @@ def agent_run(conf, report_only=False):
         ACTIVE["pin"], ACTIVE["tls_port"] = tls["pin"], int(tls["port"])
     elif not tls.get("off") and not TLS_PIN.startswith("__PM_") and TLS_PORT > 0:
         ACTIVE["pin"], ACTIVE["tls_port"] = TLS_PIN, TLS_PORT
+    ACTIVE["strict"] = bool(ACTIVE["pin"] and tls.get("ok") == ACTIVE["pin"])
     if ACTIVE["route"]:
         ACTIVE["side"] = route_side(ACTIVE["route"], report.get("ips"))
         if ACTIVE["side"] != state.get("route_side"):
@@ -2614,6 +2696,16 @@ def agent_run(conf, report_only=False):
         return
     if status != 200:
         raise SystemExit("Report rejected (HTTP %s)" % status)
+    if ACTIVE.pop("went_off", None):
+        state["tls"] = {"off": True}
+    moved = ACTIVE.pop("moved", None)
+    if moved:
+        state["tls"] = {"port": moved[0], "pin": moved[1]}
+    if ACTIVE["pin"] and ACTIVE["server"] and pinned(ACTIVE["server"] + "/agent/report"):
+        if (state.get("tls") or {}).get("ok") != ACTIVE["pin"] and state.get("tls", {}).get("pin") == ACTIVE["pin"]:
+            log("Reported over Rollcall's HTTPS: from now on this agent uses only that (plain HTTP only if Rollcall turns HTTPS off)")
+        if (state.get("tls") or {}).get("pin") == ACTIVE["pin"]:
+            state["tls"]["ok"] = ACTIVE["pin"]
     state["watch"] = (body or {}).get("watch_services") or []
     if "apps" in report:
         state["apps_sent"] = report["apps_hash"]
@@ -2675,12 +2767,17 @@ def agent_run(conf, report_only=False):
             old = state.get("tls") or {}
             if old.get("pin") != tk or int(old.get("port") or 0) != tp or old.get("off"):
                 log("Rollcall's HTTPS is on: reports go to port %d from the next run, to Rollcall's own key only" % tp)
-            state["tls"] = {"port": tp, "pin": tk}
+            state["tls"] = dict({"port": tp, "pin": tk}, **({"ok": tk} if old.get("ok") == tk else {}))
         else:
             log("WARN Rollcall's HTTPS details didn't have a good signature; ignored")
     elif signed and (state.get("tls") or {}).get("pin") and not state["tls"].get("off"):
-        log("Rollcall's HTTPS was turned off; reports go over the address this agent has")
-        state["tls"] = {"off": True}
+        # Only when Rollcall says so, signed (1.0.35, security review R4): before, a reply without its HTTPS details
+        # was taken to mean HTTPS was off, and someone on the way could remove them
+        if with_serial and rollcall_signed(b"rollcall-agent-tls/1\noff\n" + tail, (body or {}).get("tls_off_sig")):
+            log("Rollcall's HTTPS was turned off; reports go over the address this agent has")
+            state["tls"] = {"off": True}
+        else:
+            log("WARN Rollcall's reply had no HTTPS details and nothing signed saying it was turned off; kept using HTTPS")
     elif signed and not state.get("tls") and not TLS_PIN.startswith("__PM_"):
         state["tls"] = {"off": True}
     pushed = [str(x) for x in (body or {}).get("servers") or [] if re.match(r"^https?://[^\s,;]+$", str(x))][:4] if signed else []
@@ -2697,9 +2794,16 @@ def agent_run(conf, report_only=False):
     log("Report sent to %s: %d role(s), %d error(s); run took %.1f s%s" % (ACTIVE["server"],
         len(report["roles"]), len(report["errors"]), report["run_ms"] / 1000,
         "; slowest: %s %.1f s" % (slow[0], slow[1] / 1000) if slow else ""))
-    if (body or {}).get("service") is not None or state.get("service") or os.path.exists(LIVE_CONF):
+    sc = (body or {}).get("service")
+    if isinstance(sc, dict) and isinstance(sc.get("relay"), dict) and sc["relay"].get("on"):
+        # A relay only with Rollcall's signature (1.0.35, security review R2): a reply changed on the way can't make
+        # this computer check addresses and ports for someone else, or open the firewall
+        if not (with_serial and rollcall_signed(relay_text(sc["relay"]) + tail, (body or {}).get("relay_sig"))):
+            log("WARN Rollcall's reply made this computer a relay without a good signature; not relaying")
+            sc = dict(sc, relay={"on": False})
+    if sc is not None or state.get("service") or os.path.exists(LIVE_CONF):
         try:   # the agent service (1.0.29): on or off, as Rollcall says
-            sync_live(state, (body or {}).get("service"), conf)
+            sync_live(state, sc, conf)
             save_json(STATE_PATH, state)
         except Exception as err:  # noqa: BLE001
             log("WARN Agent service: %s" % err)
@@ -2751,8 +2855,9 @@ def agent_run(conf, report_only=False):
 # stopped. It follows the journal for what Rollcall alerts on (failed logins past the threshold, watched services
 # changing state, any service failing, critical kernel messages) and starts this agent's run straight away when one
 # comes. Where Rollcall has made this computer a relay, it checks devices on its network for Rollcall (ping, a TCP
-# port, a web page's status, SNMP's packets to their SNMP port) and passes their syslog on. The only thing it
-# accepts from Rollcall besides those checks is "run the checks now". The checks themselves stay in the timer's run.
+# port, a web page's status, SNMP's packets to their SNMP port) and passes their syslog on. Besides those checks it
+# accepts only "run the checks now". Being a relay, and each check, must be signed with Rollcall's own key for this
+# computer (1.0.35, security review R2). The checks themselves stay in the timer's run.
 # --------------------------------------------------------------------------
 LIVE_UNIT = UNIT + "-live"
 LIVE_CONF = os.path.join(DATA_DIR, "live.json")
@@ -2784,6 +2889,7 @@ def use_state(state):
         ACTIVE["pin"], ACTIVE["tls_port"] = tls["pin"], int(tls["port"])
     elif not tls.get("off") and not TLS_PIN.startswith("__PM_") and TLS_PORT > 0:
         ACTIVE["pin"], ACTIVE["tls_port"] = TLS_PIN, TLS_PORT
+    ACTIVE["strict"] = bool(ACTIVE["pin"] and tls.get("ok") == ACTIVE["pin"])
 
 
 def relay_firewall(on, state):
@@ -2805,6 +2911,14 @@ def relay_firewall(on, state):
         log("%s UDP 514 for the relay's syslog in the firewall" % ("Opened" if on else "Closed"))
     else:
         log("WARN Couldn't %s UDP 514 in the firewall: %s" % ("open" if on else "close", limit(err, 200)))
+
+
+def relay_text(relay):
+    """What Rollcall signs when it makes this computer a relay (agentlive.relay_text in the add-on)."""
+    r = relay if isinstance(relay, dict) else {}
+    ints = lambda k: ",".join(str(int(x)) for x in r.get(k) or [])  # noqa: E731
+    return ("rollcall-relay/1\non=%d\nsyslog=%d\nudp=%s\ntcp=%s\n" % (1 if r.get("on") else 0, 1 if r.get("syslog") else 0,
+                                                                  ints("udp_ports"), ints("tcp_ports"))).encode()
 
 
 def sync_live(state, sc, conf):
@@ -3424,7 +3538,35 @@ class Live:
         if m.get("type") == "run":
             self.request_run("Rollcall asked for the checks now", False)
         elif m.get("type") == "probe" and (self.conf.get("relay") or {}).get("on"):
-            self.pool.submit(self.probe, m)
+            pm, why = self.signed_probe(m)
+            if pm is None:
+                log("WARN A check asked of this relay wasn't done: %s" % why)
+                self.send({"type": "probe_result", "id": m.get("id"), "ok": False, "detail": why})
+            else:
+                self.pool.submit(self.probe, pm)
+
+    def signed_probe(self, m):
+        """A check asked of this relay, signed by Rollcall for this computer with an expiry (1.0.35, security review
+        R2): before, someone who could change the connection on the way could ask it to check any address and port."""
+        p, sig = m.get("p"), m.get("sig")
+        if not isinstance(p, str) or not isinstance(sig, str):
+            return None, "it wasn't signed by Rollcall"
+        if not rollcall_signed(b"rollcall-probe/1\n" + p.encode("utf-8"), sig):
+            return None, "its signature isn't Rollcall's"
+        try:
+            pm = json.loads(p)
+        except ValueError:
+            return None, "not a check"
+        if not isinstance(pm, dict):
+            return None, "not a check"
+        if pm.get("device") != device_tag(self.state.get("token")):
+            return None, "it was for another computer"
+        try:
+            if int(pm.get("expires") or 0) < time.time():
+                return None, "it had expired"
+        except (TypeError, ValueError):
+            return None, "not a check"
+        return pm, ""
 
     def session(self, srv):
         url = srv.rstrip("/") + "/agent/live"

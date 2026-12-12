@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.94'
+$AgentVersion = '1.0.95'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -3338,11 +3338,29 @@ function Get-AmdRaidHealth($State) {
     return [ordered]@{ volumes = $volumes; warnings = $warnings }
 }
 
+function Test-ProgramFilesPath([string]$Path) {
+    # Under Program Files (either), with no '..': folders only administrators can write to, by default
+    if (-not $Path -or $Path -match '\.\.') { return $false }
+    try { $full = [IO.Path]::GetFullPath($Path) } catch { return $false }
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432)) {
+        if ($root -and $full.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Test-SignedBy([string]$Path, [string]$Publisher) {
+    # A valid Authenticode signature, from a certificate naming $Publisher
+    try {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate -and $sig.SignerCertificate.Subject -match [regex]::Escape($Publisher))
+    } catch { return $false }
+}
+
 function Find-OmReport {
-    $c = Get-Command omreport.exe -ErrorAction Ignore
-    if ($c) { return $c.Source }
+    # Only where Dell installs it (1.0.95, security review R5): before, the first omreport.exe on the PATH, which runs
+    # as SYSTEM every few minutes, and a folder on the PATH may be one other users can write to
     foreach ($p in @("$env:ProgramFiles\Dell\SysMgt\oma\bin\omreport.exe", "${env:ProgramFiles(x86)}\Dell\SysMgt\oma\bin\omreport.exe")) {
-        if ($p -and (Test-Path $p)) { return $p }
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
     }
     return $null
 }
@@ -3561,10 +3579,16 @@ function Get-VeeamPolicyComputers($State, [string[]]$Policies) {
 }
 
 function Find-Pwsh {
-    # PowerShell 7, for modules that need it
-    foreach ($c in @((Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
-                     "$env:ProgramFiles\PowerShell\7\pwsh.exe", "$env:ProgramFiles\PowerShell\7-preview\pwsh.exe")) {
+    # PowerShell 7, for modules that need it: where its installer puts it, or where it says it did (signed by
+    # Microsoft then), never the PATH (1.0.95, security review R5)
+    foreach ($c in @("$env:ProgramFiles\PowerShell\7\pwsh.exe", "$env:ProgramFiles\PowerShell\7-preview\pwsh.exe")) {
         if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+    }
+    foreach ($k in @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\PowerShellCore\InstalledVersions' -ErrorAction SilentlyContinue)) {
+        $dir = (Get-ItemProperty -LiteralPath $k.PSPath -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
+        if (-not $dir) { continue }
+        $c = Join-Path $dir 'pwsh.exe'
+        if ((Test-Path -LiteralPath $c) -and ((Test-ProgramFilesPath $c) -or (Test-SignedBy $c 'Microsoft'))) { return $c }
     }
     return $null
 }
@@ -3910,10 +3934,10 @@ function ConvertFrom-DpSessions([string[]]$Lines) {
 function Get-BackupProducts {
     return @(
         @{ name = 'NetBackup'; key = 'nbu'
-           find = { foreach ($c in @("$env:ProgramFiles\Veritas\NetBackup\bin\admincmd\bpdbjobs.exe", (Get-Command bpdbjobs.exe -ErrorAction Ignore | Select-Object -First 1 -ExpandProperty Source))) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }
+           find = { foreach ($c in @("$env:ProgramFiles\Veritas\NetBackup\bin\admincmd\bpdbjobs.exe", "${env:ProgramFiles(x86)}\Veritas\NetBackup\bin\admincmd\bpdbjobs.exe")) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }   # not the PATH (1.0.95, review R5)
            read = { param($exe) ConvertFrom-NbuJobs @(& $exe -report -all_columns 2>$null) } },
         @{ name = 'Data Protector'; key = 'dp'
-           find = { foreach ($c in @("$env:ProgramFiles\OmniBack\bin\omnirpt.exe", (Get-Command omnirpt.exe -ErrorAction Ignore | Select-Object -First 1 -ExpandProperty Source))) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }
+           find = { foreach ($c in @("$env:ProgramFiles\OmniBack\bin\omnirpt.exe", "${env:ProgramFiles(x86)}\OmniBack\bin\omnirpt.exe")) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } } }
            read = { param($exe) ConvertFrom-DpSessions @(& $exe -report list_sessions -timeframe 168 168 -tab 2>$null) } }
     )
 }
@@ -4746,12 +4770,16 @@ function Get-RouteSide($Route) {
 
 function Get-ServerList {
     # With Rollcall's own HTTPS on, each plain HTTP address gets its HTTPS twin (same address, the HTTPS port)
-    # tried first; the HTTP one stays as the fallback until Rollcall turns plain HTTP off.
+    # tried first. The HTTP one is the fallback only until this agent has reported over that HTTPS once (1.0.95,
+    # security review F-01); after that it goes back to plain HTTP only when Rollcall says, signed, that HTTPS is off.
     $plain = @(Get-ServerListPlain)
     if (-not $script:TlsPinNow) { return $plain }
     $out = New-Object Collections.ArrayList
     foreach ($u in $plain) {
-        if ($u -like 'http://*') { try { $h = ([uri]$u).Host; [void]$out.Add("https://${h}:$($script:TlsPortNow)") } catch { } }
+        if ($u -like 'http://*') {
+            try { $h = ([uri]$u).Host; [void]$out.Add("https://${h}:$($script:TlsPortNow)") } catch { }
+            if ($script:TlsStrict) { continue }
+        }
         [void]$out.Add($u)
     }
     return @($out | Select-Object -Unique)
@@ -4881,7 +4909,48 @@ function Test-Reachable([string]$Url, [int]$Ms = 3000) {
     } catch { return $false }
 }
 
+function Get-HttpsState {
+    # None of Rollcall's HTTPS addresses answered as Rollcall, and this agent no longer falls back to plain HTTP: ask
+    # Rollcall over plain HTTP whether its HTTPS is off, or on another port or key (1.0.95). No token goes with it; the
+    # answer counts only signed with Rollcall's key for a number this agent has just made up, so an old one can't be
+    # sent again. Returns @{ off = $true }, @{ port; pin }, or $null.
+    foreach ($u in @(Get-ServerListPlain | Where-Object { $_ -like 'http://*' })) {
+        $bytes = New-Object byte[] 16; (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($bytes)
+        $nonce = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+        try { $got = Invoke-RestMethod -Uri "$u/agent/tls-state?nonce=$nonce" -TimeoutSec 15 -UseBasicParsing -ErrorAction Stop } catch { continue }
+        $st = [string]$got.https; $port = 0; $pin = ''
+        if ($st -eq 'off') { $text = "rollcall-agent-tls-state/1`nnonce=$nonce`nhttps=off`n" }
+        else { try { $port = [int]$got.port } catch { $port = 0 }; $pin = [string]$got.pin; $text = "rollcall-agent-tls-state/1`nnonce=$nonce`nhttps=on`nport=$port`npin=$pin`n" }
+        if (($st -eq 'on' -or $st -eq 'off') -and (Test-RollcallSignature ([Text.Encoding]::UTF8.GetBytes($text)) ([string]$got.sig))) {
+            if ($st -eq 'off') { return @{ off = $true } }
+            if ($port -gt 0 -and $pin -match '^[A-Za-z0-9+/]{43}=$') { return @{ off = $false; port = $port; pin = $pin } }
+            return $null
+        }
+        Write-AgentLog "WARN $u answered whether HTTPS is on without Rollcall's signature; ignored"
+    }
+    return $null
+}
+
 function Send-Json([string]$Path, $Body, [string]$Token) {
+    try { return Send-JsonOnce $Path $Body $Token }
+    catch {
+        if (-not $script:TlsStrict) { throw }
+        $first = $_.Exception.Message
+        $got = Get-HttpsState
+        if ($got -and $got.off) {
+            Write-AgentLog "Rollcall says, signed, that its HTTPS is off: reports go over the address this agent has"
+            $script:TlsPinNow = $null; $script:TlsPortNow = 0; $script:TlsStrict = $false; $script:TlsWentOff = $true
+        } elseif ($got -and ($got.port -ne $script:TlsPortNow -or $got.pin -ne $script:TlsPinNow)) {
+            Write-AgentLog ("Rollcall says, signed, that its HTTPS is now on port $($got.port)" + $(if ($got.pin -ne $script:TlsPinNow) { ' with a new key' } else { '' }))
+            $script:TlsPinNow = $got.pin; $script:TlsPortNow = $got.port; $script:TlsMoved = $got
+        } else {
+            throw "Couldn't reach Rollcall over its HTTPS ($first). This agent doesn't fall back to plain HTTP once it has used HTTPS: check Rollcall's HTTPS port"
+        }
+        return Send-JsonOnce $Path $Body $Token
+    }
+}
+
+function Send-JsonOnce([string]$Path, $Body, [string]$Token) {
     $servers = @(Get-ServerList)
     $lastErr = $null
     foreach ($srv in $servers) {
@@ -4892,7 +4961,7 @@ function Send-Json([string]$Path, $Body, [string]$Token) {
             return $r
         } catch {
             $lastErr = $_.Exception.Message
-            if ($servers.Count -gt 1) { Write-AgentLog "WARN $srv didn't answer ($lastErr); trying the next address" }
+            if ($servers.Count -gt 1 -or $script:TlsStrict) { Write-AgentLog ("WARN $srv didn't answer ($lastErr)" + $(if ($servers.Count -gt 1) { '; trying the next address' } else { '' })) }
         }
     }
     throw "Couldn't reach Rollcall at any of its addresses ($($servers -join ', ')): $lastErr"
@@ -5127,9 +5196,27 @@ function Use-ActionsFile([scriptblock]$Change) {
     } finally { if ($uafGot) { $uafMutex.ReleaseMutex() }; $uafMutex.Dispose() }
 }
 
+function Get-SeenActions([hashtable]$Add) {
+    # Every action id taken, kept until it expires (1.0.95, security review R6): actions.json keeps only the last 20,
+    # so one captured on the way could have been sent again once 20 more had come
+    $path = Join-Path $DataPath 'actions-seen.json'
+    $now = [long]((Get-Date).ToUniversalTime() - [datetime]'1970-01-01').TotalSeconds
+    $seen = @{}
+    if (Test-Path -LiteralPath $path) {
+        try { $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json; foreach ($p in $raw.PSObject.Properties) { if ([long]$p.Value -gt $now) { $seen[$p.Name] = [long]$p.Value } } } catch { }
+    }
+    if ($Add) {
+        foreach ($k in $Add.Keys) { $seen[$k] = [long]$Add[$k] }
+        $keep = [ordered]@{}; foreach ($e in @($seen.GetEnumerator() | Sort-Object Value | Select-Object -Last 2000)) { $keep[$e.Key] = $e.Value }
+        [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $keep -Compress), (New-Object Text.UTF8Encoding $false))
+    }
+    return $seen
+}
+
 function Receive-RollcallActions($State, $Actions, $Cancel) {
     # From the reply to a report: new actions are checked and put in actions.json; withdrawn ones not yet started go
     $token = [string]$State.token
+    $seen = Get-SeenActions $null
     $null = Use-ActionsFile {
         param($list)
         foreach ($id in @($Cancel | Where-Object { $_ } | ForEach-Object { [string]$_ })) {
@@ -5140,7 +5227,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
         }
         foreach ($a in @($Actions | Where-Object { $_ } | Select-Object -First 5)) {
             $id = [string]$a.id
-            if (@($list | Where-Object { $_.id -eq $id }).Count) { continue }  # already have it (or done it)
+            if (@($list | Where-Object { $_.id -eq $id }).Count -or $seen.ContainsKey($id)) { continue }  # already have it (or done it)
             $why = Test-ActionGood $a $token
             if ($why) {
                 Write-AgentLog "WARN An action from Rollcall wasn't accepted: $why"
@@ -5149,6 +5236,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
             }
             [void]$list.Add(@{ id = $id; action = [string]$a.action; mode = [string]$a.mode; warn = [int]$a.warn; expires = [long]$a.expires
                 sig = [string]$a.sig; state = 'queued'; detail = '' })
+            $null = Get-SeenActions @{ $id = [long]$a.expires }
             Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
         }
     }
@@ -5346,7 +5434,16 @@ function Complete-BrowserSwitch($B, [string]$Exe) {
         }
         if ($cmdline) { break }
     }
-    if ($cmdline) { $null = & cmd.exe /c $cmdline 2>&1 }
+    # Not through cmd.exe (1.0.95, security review F-05): the command's program must be the browser maker's own, signed,
+    # in Program Files; it's run with its arguments as they are, and nothing else on the line runs
+    $run = $null
+    if ($cmdline -and $cmdline -match '^\s*"([^"]+\.exe)"\s*(.*)$') {
+        $exe = $Matches[1]; $rest = $Matches[2]
+        $publisher = 'Google'; if ($B.process -ne 'chrome') { $publisher = 'Microsoft' }
+        if ((Test-ProgramFilesPath $exe) -and (Test-SignedBy $exe $publisher)) { $run = @{ exe = $exe; args = $rest } }
+        else { Write-AgentLog "WARN The browser's switch-over command isn't its maker's own signed program in Program Files; not run" }
+    }
+    if ($run) { $null = Start-Process -FilePath $run.exe -ArgumentList $run.args -Wait -PassThru -WindowStyle Hidden }
     else { $u = Get-BrowserUpdater $B; if ($u) { $null = Start-Process -FilePath $u.exe -ArgumentList $u.args -Wait -PassThru -WindowStyle Hidden } }
     Start-Sleep -Seconds 10
     $dir = Split-Path -Parent $Exe
@@ -5599,7 +5696,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.6.0'
+$ServiceVersion = '1.7.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -5658,13 +5755,14 @@ namespace Rollcall
         public bool IgnoreCert;
         public string Task = "";
         public string Agent = "";
+        public string SignKey = "";   // Rollcall's public key (1.7.0): each check asked of this relay must be signed with it
         public DateTime Stamp;
         public string Key() { return Token + "|" + string.Join(",", Servers.ToArray()) + "|" + Pin + "|" + PinPort + "|" + IgnoreCert; }
     }
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.6.0";
+        public const string Version = "1.7.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -5882,8 +5980,84 @@ namespace Rollcall
             {
                 LiveConfig c = cfg;
                 if (c == null || !c.Relay) return;   // only a computer Rollcall has made a relay does checks for it
-                ThreadPool.QueueUserWorkItem(delegate { Probe(m); });
+                // Signed by Rollcall for this computer, with an expiry (1.7.0, security review R2): before, anyone who
+                // could change the connection on the way could ask a relay to check any address and port
+                string why;
+                Dictionary<string, object> pm = SignedProbe(c, m, out why);
+                if (pm == null)
+                {
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["type"] = "probe_result"; r["id"] = m.ContainsKey("id") ? m["id"] : 0; r["ok"] = false; r["detail"] = why;
+                    Problem("A check asked of this relay wasn't done: " + why);
+                    Reply(r);
+                    return;
+                }
+                ThreadPool.QueueUserWorkItem(delegate { Probe(pm); });
             }
+        }
+
+        Dictionary<string, object> SignedProbe(LiveConfig c, Dictionary<string, object> m, out string why)
+        {
+            why = "it wasn't signed by Rollcall";
+            object p, sg;
+            if (!m.TryGetValue("p", out p) || !(p is string) || !m.TryGetValue("sig", out sg) || !(sg is string)) return null;
+            if (!Signed(c.SignKey, Encoding.UTF8.GetBytes("rollcall-probe/1\n" + (string)p), (string)sg)) { why = "its signature isn't Rollcall's"; return null; }
+            Dictionary<string, object> pm;
+            try { pm = json.Deserialize<Dictionary<string, object>>((string)p); } catch { pm = null; }
+            if (pm == null) { why = "not a check"; return null; }
+            string tag;
+            using (SHA256 h = SHA256.Create())
+                tag = BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(c.Token))).Replace("-", "").ToLowerInvariant().Substring(0, 16);
+            if (Text(pm, "device") != tag) { why = "it was for another computer"; return null; }
+            object e;
+            long expires = 0;
+            if (pm.TryGetValue("expires", out e) && (e is int || e is long)) expires = Convert.ToInt64(e);
+            if (expires < (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds) { why = "it had expired"; return null; }
+            return pm;
+        }
+
+        // RSASSA-PKCS1-v1_5 with SHA-256 (as the agent's Test-RollcallSignature): the whole expected block is built and
+        // compared byte for byte, so nothing in the signature is parsed
+        static bool Signed(string keyB64, byte[] data, string sigB64)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(keyB64) || keyB64.StartsWith("__PM_") || string.IsNullOrEmpty(sigB64)) return false;
+                byte[] nb = Convert.FromBase64String(keyB64), sb = Convert.FromBase64String(sigB64);
+                int k = nb.Length;
+                if (k < 256 || sb.Length != k) return false;
+                System.Numerics.BigInteger n = Big(nb), s = Big(sb);
+                if (s >= n) return false;
+                byte[] le = System.Numerics.BigInteger.ModPow(s, 65537, n).ToByteArray();
+                byte[] got = new byte[k];
+                for (int i = 0; i < le.Length; i++)
+                {
+                    if (i < k) got[k - 1 - i] = le[i];
+                    else if (le[i] != 0) return false;
+                }
+                byte[] hash;
+                using (SHA256 h = SHA256.Create()) hash = h.ComputeHash(data);
+                byte[] t = new byte[] { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20 };
+                byte[] want = new byte[k];
+                want[0] = 0; want[1] = 1;
+                int ps = k - 3 - t.Length - hash.Length;
+                if (ps < 8) return false;
+                for (int i = 0; i < ps; i++) want[2 + i] = 0xff;
+                want[2 + ps] = 0;
+                Buffer.BlockCopy(t, 0, want, 3 + ps, t.Length);
+                Buffer.BlockCopy(hash, 0, want, 3 + ps + t.Length, hash.Length);
+                int diff = 0;
+                for (int i = 0; i < k; i++) diff |= got[i] ^ want[i];
+                return diff == 0;
+            }
+            catch { return false; }
+        }
+
+        static System.Numerics.BigInteger Big(byte[] b)
+        {
+            byte[] le = new byte[b.Length + 1];
+            for (int i = 0; i < b.Length; i++) le[i] = b[b.Length - 1 - i];
+            return new System.Numerics.BigInteger(le);
         }
 
         // ---- starting the agent's run -----------------------------------------------------------------------------
@@ -6502,6 +6676,7 @@ namespace Rollcall
                 c.Pin = Text(m, "pin");
                 c.Task = Text(m, "task");
                 c.Agent = Text(m, "agent");
+                c.SignKey = Text(m, "key");
                 object v;
                 if (m.TryGetValue("pin_port", out v) && v is int) c.PinPort = (int)v;
                 if (m.TryGetValue("ignore_cert", out v) && v is bool) c.IgnoreCert = (bool)v;
@@ -6662,12 +6837,21 @@ function Build-AgentService([string]$Source, [string]$Exe) {
     $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
     $cp = New-Object System.CodeDom.Compiler.CompilerParameters
     $cp.GenerateExecutable = $true; $cp.GenerateInMemory = $false; $cp.OutputAssembly = $tmp; $cp.CompilerOptions = '/optimize'
-    foreach ($r in 'System.dll', 'System.Core.dll', 'System.ServiceProcess.dll', 'System.Web.Extensions.dll', 'Microsoft.CSharp.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
+    foreach ($r in 'System.dll', 'System.Core.dll', 'System.Numerics.dll', 'System.ServiceProcess.dll', 'System.Web.Extensions.dll', 'Microsoft.CSharp.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
     $res = $provider.CompileAssemblyFromSource($cp, $Source)
     $errs = @($res.Errors | Where-Object { -not $_.IsWarning })
     if ($errs.Count) { throw ("couldn't build the agent service: " + (($errs | Select-Object -First 3 | ForEach-Object { "line $($_.Line): $($_.ErrorText)" }) -join '; ')) }
     if (-not (Test-Path $tmp)) { throw "couldn't build the agent service: nothing was written (antivirus?)" }
     Move-Item -Path $tmp -Destination $Exe -Force
+}
+
+function Get-RelayText($Relay) {
+    # What Rollcall signs when it makes this computer a relay (agentlive.relay_text in the add-on)
+    $on = 0; if ($Relay.on) { $on = 1 }
+    $sl = 0; if ($Relay.syslog) { $sl = 1 }
+    $udp = (@($Relay.udp_ports) | Where-Object { $null -ne $_ } | ForEach-Object { [string][int]$_ }) -join ','
+    $tcp = (@($Relay.tcp_ports) | Where-Object { $null -ne $_ } | ForEach-Object { [string][int]$_ }) -join ','
+    return "rollcall-relay/1`non=$on`nsyslog=$sl`nudp=$udp`ntcp=$tcp`n"
 }
 
 function Write-ServiceConfig($State, $Watch, $Relay) {
@@ -6677,7 +6861,7 @@ function Write-ServiceConfig($State, $Watch, $Relay) {
     $path = Join-Path $DataPath 'service.json'
     $servers = @(@($script:ActiveServer) + @(Get-ServerList) | Where-Object { $_ } | Select-Object -Unique)
     $text = [ordered]@{ token = [string]$State.token; servers = $servers; pin = [string]$script:TlsPinNow; pin_port = [int]$script:TlsPortNow
-        ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion; watch = $Watch
+        ignore_cert = [bool]$IgnoreCertificate; task = $TaskName; agent = $AgentVersion; watch = $Watch; key = [string]$UpdateKey
         relay = [ordered]@{ on = [bool]($Relay -and $Relay.on); syslog = [bool]($Relay -and $Relay.syslog); udp_ports = @($(if ($Relay) { @($Relay.udp_ports) | Where-Object { $_ } }) | ForEach-Object { [int]$_ }); tcp_ports = @($(if ($Relay) { @($Relay.tcp_ports) | Where-Object { $_ } }) | ForEach-Object { [int]$_ }) } } | ConvertTo-Json -Compress -Depth 6
     $had = $null; if (Test-Path $path) { try { $had = [IO.File]::ReadAllText($path) } catch { } }
     if ($had -ne $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
@@ -6943,6 +7127,7 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     $script:TlsPinNow = $null; $script:TlsPortNow = 0
     if ($state.tls -and -not $state.tls.off -and $state.tls.pin -and $state.tls.port -gt 0) { $script:TlsPinNow = [string]$state.tls.pin; $script:TlsPortNow = [int]$state.tls.port }
     elseif (-not ($state.tls -and $state.tls.off) -and $TlsPin -notlike '__PM_*' -and $TlsPort -gt 0) { $script:TlsPinNow = $TlsPin; $script:TlsPortNow = $TlsPort }
+    $script:TlsStrict = [bool]($script:TlsPinNow -and $state.tls -and [string]$state.tls.ok -eq $script:TlsPinNow)
     $script:Route = $null
     if ($state.route -and $state.route.inside -match '^https?://[^\s,;]+$' -and $state.route.outside -match '^https?://[^\s,;]+$' -and @($state.route.networks).Count) {
         $script:Route = $state.route
@@ -6982,6 +7167,12 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     }
     if ($res.status -eq 202) { Write-AgentLog 'Waiting for approval in the Rollcall dashboard'; return }
     if ($res.status -ne 200) { throw "Report rejected (HTTP $($res.status))" }
+    if ($script:TlsWentOff) { $state.tls = @{ port = 0; pin = ''; off = $true }; $script:TlsWentOff = $false }
+    if ($script:TlsMoved) { $state.tls = @{ port = [int]$script:TlsMoved.port; pin = [string]$script:TlsMoved.pin; off = $false; ok = '' }; $script:TlsMoved = $null }
+    if ($script:TlsPinNow -and $script:ActiveServer -and (Test-PinnedUrl $script:ActiveServer) -and $state.tls -and [string]$state.tls.pin -eq $script:TlsPinNow -and [string]$state.tls.ok -ne $script:TlsPinNow) {
+        Write-AgentLog "Reported over Rollcall's HTTPS: from now on this agent uses only that (plain HTTP only if Rollcall turns HTTPS off)"
+        $state.tls = @{ port = [int]$state.tls.port; pin = [string]$state.tls.pin; off = $false; ok = [string]$state.tls.pin }
+    }
 
     if ($res.body -and $res.body.watch_services) { $state.watch = @($res.body.watch_services) } else { $state.watch = @() }
     if ($report.Contains('apps')) { $state.apps_sent = $report.apps_hash }
@@ -7064,11 +7255,15 @@ function Invoke-AgentRun([switch]$ReportOnly) {
         $tlsOk = if ($null -ne $serial) { Test-RollcallSignature ([Text.Encoding]::UTF8.GetBytes($ttext + $tail)) ([string]$res.body.tls_sig2) } else { Test-RollcallSignature ([Text.Encoding]::UTF8.GetBytes($ttext)) ([string]$res.body.tls_sig) }
         if ($tp -gt 0 -and $tk -and $tlsOk) {
             if (-not $state.tls -or $state.tls.pin -ne $tk -or [int]$state.tls.port -ne $tp -or $state.tls.off) { Write-AgentLog "Rollcall's HTTPS is on: reports go to port $tp from the next run, to Rollcall's own key only" }
-            $state.tls = @{ port = $tp; pin = $tk; off = $false }
+            $keepOk = ''; if ($state.tls -and [string]$state.tls.ok -eq $tk) { $keepOk = $tk }
+            $state.tls = @{ port = $tp; pin = $tk; off = $false; ok = $keepOk }
         } else { Write-AgentLog "WARN Rollcall's HTTPS details didn't have a good signature; ignored" }
     } elseif ($signed -and $state.tls -and -not $state.tls.off) {
-        Write-AgentLog "Rollcall's HTTPS was turned off; reports go over the address this agent has"
-        $state.tls = @{ port = 0; pin = ''; off = $true }
+        # Only when Rollcall says so, signed (1.0.95, security review R4): a reply without its HTTPS details isn't enough
+        if ($null -ne $serial -and $res.body.tls_off_sig -and (Test-RollcallSignature ([Text.Encoding]::UTF8.GetBytes("rollcall-agent-tls/1`noff`n" + $tail)) ([string]$res.body.tls_off_sig))) {
+            Write-AgentLog "Rollcall's HTTPS was turned off; reports go over the address this agent has"
+            $state.tls = @{ port = 0; pin = ''; off = $true }
+        } else { Write-AgentLog "WARN Rollcall's reply had no HTTPS details and nothing signed saying it was turned off; kept using HTTPS" }
     } elseif ($signed -and -not $state.tls -and $TlsPin -notlike '__PM_*') { $state.tls = @{ port = 0; pin = ''; off = $true } }
     # The other event logs to read: only with Rollcall's signature and a serial, so a reply changed on the way can't
     # make this agent send logs nobody chose (1.0.65 on)
@@ -7117,6 +7312,15 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     Register-StartupTask
     Set-TaskTimeLimit
     $svcConf = if ($res.body) { $res.body.service } else { $null }
+    if ($svcConf -and $svcConf.relay -and $svcConf.relay.on) {
+        # A relay only with Rollcall's signature (1.0.95, security review R2): a reply changed on the way can't make
+        # this computer check addresses and ports for someone else, or open the firewall
+        $rt = Get-RelayText $svcConf.relay
+        if (-not ($null -ne $serial -and (Test-RollcallSignature ([Text.Encoding]::UTF8.GetBytes($rt + $tail)) ([string]$res.body.relay_sig)))) {
+            Write-AgentLog "WARN Rollcall's reply made this computer a relay without a good signature; not relaying"
+            $svcConf.relay = [pscustomobject]@{ on = $false; syslog = $false; udp_ports = @(); tcp_ports = @() }
+        }
+    }
     if ($svcConf -or $state.service -or $state.svc_hash) {
         try { Sync-AgentService $state $svcConf; Save-State $state } catch { Write-AgentLog "WARN Agent service: $($_.Exception.Message)" }
     }

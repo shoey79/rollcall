@@ -245,7 +245,7 @@ def test_windows_quiet_runs_source():
     src = WIN.read_text(encoding="utf-8-sig")
     body = src.split("function Remove-OldName", 1)[1].split("\nfunction ", 1)[0]
     assert "$have = Get-TaskNames" in body and body.count("schtasks.exe /Query") == 1   # only when Task Scheduler can't be asked
-    assert "Get-Command omreport.exe -ErrorAction Ignore" in src and "'Veeam.Archiver.Service' -ErrorAction Ignore" in src
+    assert "Get-Command omreport.exe" not in src and "'Veeam.Archiver.Service' -ErrorAction Ignore" in src
 
 
 WIN_PS = shutil.which("powershell.exe") if sys.platform == "win32" else None

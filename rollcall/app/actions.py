@@ -40,7 +40,7 @@ KEEP_BATCHES = 100
 STATES = ("sent", "waiting", "running", "done", "failed", "expired", "cancelled")
 FINAL = ("done", "failed", "expired", "cancelled")
 MIN_AGENT = "1.0.87"     # the first Windows agent that runs them
-MIN_LINUX = "1.0.34"     # the first Linux agent that runs them (owner, 12 Dec)
+MIN_LINUX = "1.0.35"     # Linux 1.0.34 took them but systemd stopped its runner (1.132): 1.0.35 on
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
@@ -74,7 +74,7 @@ def agent_os(agent: dict) -> str | None:
 
 
 def agent_can(agent: dict) -> bool:
-    """Windows agents from 1.0.87 and Linux agents from 1.0.34 know how (not the router agent)."""
+    """Windows agents from 1.0.87 and Linux agents from 1.0.35 know how (not the router agent)."""
     os_ = agent_os(agent)
     return bool(os_) and _ver(agent.get("agent_version")) >= _ver(MIN_AGENT if os_ == "windows" else MIN_LINUX)
 

@@ -188,6 +188,8 @@ class _Soap:
         status, data = await self.http.req("POST", "/sdk", headers={"Content-Type": "text/xml; charset=utf-8",
                                                                     "SOAPAction": self.action},
                                            body=body, ok=None, login_codes=())
+        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:   # entity tricks, as ilo.py and plex.py refuse (1.132, review R7)
+            raise VmwareError("unexpected answer from /sdk")
         try:
             root = ET.fromstring(data)
         except ET.ParseError:

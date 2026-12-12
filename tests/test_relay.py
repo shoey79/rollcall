@@ -16,7 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "rollcall" / "app"))
 sys.path.insert(0, str(ROOT / "tests"))
-from test_agent_service import _host, _setup, _wait, service_source  # noqa: E402
+from test_agent_service import signing_key, _host, _setup, _wait, service_source  # noqa: E402
 import snmp as snmplib  # noqa: E402
 import threading  # noqa: E402
 import base64  # noqa: E402
@@ -223,7 +223,7 @@ def test_the_real_service_as_a_relay(tmp_path):
     (tmp_path / "RollcallService.cs").write_text(service_source())
     exe = tmp_path / "svc" / "RollcallService.exe"
     b = subprocess.run(["mcs", "-langversion:5", "-target:exe", "-r:System.ServiceProcess.dll", "-r:System.Web.Extensions.dll",
-                        "-r:System.Core.dll", "-r:Microsoft.CSharp.dll", "-out:" + str(exe), str(tmp_path / "RollcallService.cs"),
+                        "-r:System.Core.dll", "-r:System.Numerics.dll", "-r:Microsoft.CSharp.dll", "-out:" + str(exe), str(tmp_path / "RollcallService.cs"),
                         str(ROOT / "tests" / "stubs" / "EventingStub.cs")], capture_output=True, text=True)
     assert b.returncode == 0, b.stdout + b.stderr
     dev = FakeSnmp()
@@ -236,7 +236,7 @@ def test_the_real_service_as_a_relay(tmp_path):
     try:
         (tmp_path / "svc" / "service.json").write_text(json.dumps({
             "token": tok, "servers": [addon.agent_url], "pin": "", "pin_port": 0, "ignore_cert": False, "task": "Rollcall Agent",
-            "agent": "1.0.76", "relay": {"on": True, "syslog": True, "port": sport, "udp_ports": [dev.port]}}))
+            "agent": "1.0.76", "relay": {"on": True, "syslog": True, "port": sport, "udp_ports": [dev.port]}, "key": signing_key(addon)}))
         proc = subprocess.Popen(["mono", str(exe), "--console", str(tmp_path / "svc")], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         log = tmp_path / "svc" / "service.log"
