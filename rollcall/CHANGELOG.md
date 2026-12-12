@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.131.0 - 2026-12-12
 
 - **Apps updating themselves aren't a compromise.** Edge, Chrome, OneDrive, Teams, Copilot and friends put a version number, an ID or a user's SID in their scheduled tasks', services' and Run keys' names and paths, so every update showed up as something new. The compromise check now compares them with those taken out, so a new version of the same thing is the same thing. What it does still notice: the same thing no longer signed by whoever signed it before ("Service no longer signed by Google LLC"). What's already listed from updates clears by itself.
 
