@@ -438,6 +438,9 @@ def rdap_summary(j: dict, kind: str) -> dict:
 
 # ---------------------------------------------------------------------------------------- MAC address makers
 OUI_URL = "https://standards-oui.ieee.org/oui/oui.csv"
+# The same list as Wireshark keeps it, for when the IEEE turns the download away (owner, 12 Dec: "the IEEE answered 418")
+MANUF_URL = "https://www.wireshark.org/download/automated/data/manuf"
+OUI_UA = {"User-Agent": "Mozilla/5.0 (compatible; Rollcall Home Assistant add-on; +https://github.com/shoey79/rollcall)", "Accept": "text/csv,text/plain,*/*"}
 OUI_MAX_AGE = 30 * 86400
 
 
@@ -472,13 +475,23 @@ class Oui:
             if self.table is None:
                 self._load()
             return None
+        why = []
+        body = b""
+        for url, check, name in ((OUI_URL, lambda b: b"Registry" in b[:200], "the IEEE"), (MANUF_URL, lambda b: b"\t" in b[:20000], "Wireshark")):
+            try:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=60), headers=OUI_UA) as resp:
+                    if resp.status >= 400:
+                        raise OSError(f"{name} answered {resp.status}")
+                    got = await resp.read()
+                if len(got) < 100000 or not check(got):
+                    raise OSError(f"{name}'s download wasn't the list")
+                body = got if name == "the IEEE" else manuf_to_csv(got.decode("utf-8", "replace")).encode()
+                break
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as err:
+                why.append(str(err) or type(err).__name__)
         try:
-            async with session.get(OUI_URL, timeout=aiohttp.ClientTimeout(total=60)) as resp:
-                if resp.status >= 400:
-                    raise OSError(f"the IEEE answered {resp.status}")
-                body = await resp.read()
-            if len(body) < 100000 or b"Registry" not in body[:200]:
-                raise OSError("that wasn't the list")
+            if not body:
+                raise OSError("; ".join(why))
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_bytes(gzip.compress(body))
@@ -496,6 +509,24 @@ class Oui:
         if self.table is None:
             return ""
         return self.table.get(clean_mac(mac).replace(":", "")[:6], "")
+
+
+def manuf_to_csv(text: str) -> str:
+    """Wireshark's manuf ("00:00:0C<tab>Cisco<tab>Cisco Systems, Inc") in the IEEE's CSV shape, three-byte prefixes."""
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Registry", "Assignment", "Organization Name", "Organization Address"])
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        pre = parts[0].strip()
+        if "/" in pre or len(parts) < 2:
+            continue   # longer (MA-M, MA-S) blocks: the three-byte owner is enough here
+        h = re.sub(r"[^0-9A-Fa-f]", "", pre)
+        if len(h) == 6:
+            w.writerow(["MA-L", h.upper(), (parts[2] if len(parts) > 2 and parts[2].strip() else parts[1]).strip(), ""])
+    return out.getvalue()
 
 
 def parse_oui(text: str) -> dict[str, str]:

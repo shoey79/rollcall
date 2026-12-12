@@ -2343,7 +2343,7 @@ The agents work on Windows and Linux in any language:
 | **SNMP** | A device's name, description, location and up time over SNMP v1/v2c, or up to 200 values under an OID | Yes |
 | **Wake-on-LAN** | Wakes a device by its MAC address | Yes (agent 1.0.93 / Linux 1.0.33) |
 | **Subnet** | A network's mask, range, broadcast and size, and which of your devices are in it | No |
-| **MAC maker** | Who made a network card, from the IEEE's public list (downloaded the first time, then once a month), and which of your devices has it | No |
+| **MAC maker** | Who made a network card, from the IEEE's public list (downloaded the first time, then once a month; Wireshark's copy of it if the IEEE turns the download away), and which of your devices has it | No |
 
 - **Who:** Subnet and MAC maker send nothing on your network, so editors can use them. The rest are for Home Assistant admins.
 - **Run from:** Rollcall itself, or a device whose agent service is connected, for a network Home Assistant can't reach. An admin allows it once per device (**Allow Tools from …**); the device then answers Rollcall's tool requests over the connection its agent service already has, as a relay does, with SNMP's port and HTTPS's (443) open to it. A device that's already a relay for another device works too. **Stop Tools from …** takes it back.

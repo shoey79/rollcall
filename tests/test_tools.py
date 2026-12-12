@@ -276,3 +276,12 @@ def test_whois_goes_to_the_registry():
     assert "Rollcall" in T.UA["User-Agent"]
     r = asyncio.run(T.whois(None, "10.0.1.5"))
     assert not r["ok"] and "private" in r["detail"]                                # never sent anywhere
+
+
+def test_mac_makers_from_wireshark_when_the_ieee_says_no():
+    """Owner, 12 Dec: the IEEE answered 418 (it turns away programs it doesn't know). Wireshark's copy of the same
+    list is read into the same shape."""
+    manuf = "# Wireshark manuf\n00:00:0C\tCisco\tCisco Systems, Inc\n00:11:22\tExampleNet\n00:55:DA:00/28\tLonger\tA longer block\n"
+    tab = T.parse_oui(T.manuf_to_csv(manuf))
+    assert tab == {"00000C": "Cisco Systems, Inc", "001122": "ExampleNet"}
+    assert "Rollcall" in T.OUI_UA["User-Agent"]

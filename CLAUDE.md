@@ -61,6 +61,12 @@ Remove each line once it's released.
   in the Linux agent (rollcall-agent.py), signed per device (rollcall-action/1, device tag), progress reported back
   (actions_done), off unless agent_actions is on, admins only. Linux agent service picks it up within a minute.
 
+- Rollcall's own disk reads (owner, 12 Dec): his Home Assistant VM froze twice with its disk reading 200-600 MB/s; to
+  clear or catch Rollcall, show Rollcall's read/write rate (from /proc/self/io read_bytes/write_bytes, per minute) on the
+  Overview's Rollcall card and Database page, keep a day of it, and log a warning naming what it was doing (start-up
+  loading, quick_check, compact, export, a big query) when it reads more than ~50 MB/s for a minute. Also: load the
+  vulnerability lists lazily at start rather than all at once. (Owner agreed: fewer test builds; bundle changes.)
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -123,4 +129,5 @@ agents (staged rollout as usual). So:
   no alert), main-address tcp/http go to the answering IP; via shown in subLine. Direct checks only (not agent/relay).
   Test: test_any_address.py. Owner prefers fewer test builds (12 Dec: Home Assistant rebuilds on each push).
   Also in test.7: whois via IANA bootstrap (tools.rdap_base, data.iana.org/rdap/*.json, a day) straight to the registry,
-  UA header, rdap.org fallback (rdap.org gave 403); wake_macs/agent_networks read checks.nics["adapters"] (Monitor.nic_list).
+  UA header, rdap.org fallback (rdap.org gave 403); wake_macs/agent_networks read checks.nics["adapters"] (Monitor.nic_list);
+  MAC maker: OUI_UA header, Wireshark manuf fallback (manuf_to_csv) after the IEEE's 418.
