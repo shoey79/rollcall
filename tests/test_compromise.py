@@ -129,7 +129,7 @@ PS = r"""
 $ErrorActionPreference = 'Stop'
 $src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
 $ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
-foreach ($n in 'Get-ExePath', 'Get-IocSigner', 'Get-IocReport', 'Limit-Text', 'Get-BrowserRegValue') {
+foreach ($n in 'Get-ExePath', 'Get-IocSigner', 'Resolve-IocFile', 'Get-IocHash', 'Get-IocReport', 'Limit-Text', 'Get-BrowserRegValue') {
   $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
   . ([scriptblock]::Create($f.Extent.Text))
 }

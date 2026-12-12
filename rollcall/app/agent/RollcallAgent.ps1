@@ -1769,7 +1769,15 @@ function Get-IocHash($File, $Cache, [ref]$Budget) {
     if ($Cache.ContainsKey($k)) { return [string]$Cache[$k] }
     if ($Budget.Value -le 0) { return $null }
     $Budget.Value--
-    try { $h = (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower(); $Cache[$k] = $h; return $h } catch { return $null }
+    # .NET's own SHA-256 (Get-FileHash is a module command that isn't always loaded), sharing the file with whoever has it open
+    $fs = $null; $sha = $null
+    try {
+        $fs = New-Object IO.FileStream($File.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $h = (([BitConverter]::ToString($sha.ComputeHash($fs))) -replace '-', '').ToLower()
+        $Cache[$k] = $h
+        return $h
+    } catch { return $null } finally { if ($fs) { $fs.Dispose() }; if ($sha) { $sha.Dispose() } }
 }
 
 function Get-IocSigner([string]$Path, $Cache) {
