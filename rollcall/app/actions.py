@@ -33,7 +33,9 @@ ACTIONS = {
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
-KEEP, KEEP_DAYS = 200, 30
+KEEP, KEEP_DAYS = 3000, 30
+BATCH_MAX = 500          # devices in one "on many devices" request (1.131)
+KEEP_BATCHES = 100
 STATES = ("sent", "waiting", "running", "done", "failed", "expired", "cancelled")
 FINAL = ("done", "failed", "expired", "cancelled")
 MIN_AGENT = "1.0.87"     # the first Windows agent that runs them
@@ -68,18 +70,77 @@ class Actions:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.items: list[dict] = []
+        self.batches: list[dict] = []   # one action asked of many devices at once (1.131): the progress page
         try:
             d = json.loads(self.path.read_text())
             self.items = [a for a in d.get("items") or [] if isinstance(a, dict) and a.get("id") and a.get("key")][-KEEP:]
+            self.batches = [b for b in d.get("batches") or [] if isinstance(b, dict) and b.get("id")][-KEEP_BATCHES:]
         except (OSError, ValueError):
             pass
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"items": self.items[-KEEP:]}, indent=1))
+        tmp.write_text(json.dumps({"items": self.items[-KEEP:], "batches": self.batches[-KEEP_BATCHES:]}, indent=1))
         os.replace(tmp, self.path)
 
-    def add(self, key: str, action: str, mode: str, warn: int, hours: int, by: str, now: float | None = None) -> dict:
+    def add_many(self, keys: list[str], action: str, mode: str, warn: int, hours: int, by: str, why_not: dict,
+                 source: str = "", now: float | None = None) -> dict:
+        """The same action for many devices (owner, 11 Dec: "Update Chrome on these 12"): each still its own
+        action, signed for that one device as before. why_not: {key: reason} for devices that can't (no agent,
+        too old...), which are listed as skipped, as are ones that already have it waiting. Returns the batch."""
+        now = time.time() if now is None else now
+        keys = list(dict.fromkeys(str(k) for k in keys))
+        if not keys:
+            raise ValueError("Choose some devices")
+        if len(keys) > BATCH_MAX:
+            raise ValueError(f"Up to {BATCH_MAX} devices at once")
+        if action not in ACTIONS:
+            raise ValueError("Rollcall can't do that")
+        b = {"id": "b" + secrets.token_hex(6), "action": action, "mode": mode, "warn": int(warn or 0) if mode == "warn" else 0,
+             "hours": hours, "by": str(by or "")[:80], "at": now, "source": str(source or "")[:120], "ids": [], "skipped": []}
+        for k in keys:
+            if why_not.get(k):
+                b["skipped"].append({"key": k, "why": why_not[k]})
+                continue
+            try:
+                a = self.add(k, action, mode, warn, hours, by, now, batch=b["id"], save=False)
+                b["ids"].append(a["id"])
+            except ValueError as err:
+                if str(err) in ("Choose when it should happen", "Choose how long to warn people for", "Choose how long it may wait"):
+                    raise
+                b["skipped"].append({"key": k, "why": str(err)})
+        self.batches.append(b)
+        self.save()
+        return b
+
+    def batch(self, bid: str) -> dict | None:
+        return next((b for b in self.batches if b["id"] == bid), None)
+
+    def batch_items(self, b: dict) -> list[dict]:
+        ids = set(b.get("ids") or [])
+        return [a for a in self.items if a["id"] in ids]
+
+    def batch_counts(self, b: dict) -> dict:
+        out = {s: 0 for s in STATES}
+        for a in self.batch_items(b):
+            out[a["state"]] = out.get(a["state"], 0) + 1
+        return out
+
+    def cancel_batch(self, bid: str, now: float | None = None) -> int:
+        """Withdraw every one of a batch that hasn't started."""
+        now = time.time() if now is None else now
+        b = self.batch(bid)
+        n = 0
+        for a in self.batch_items(b) if b else []:
+            if a["state"] in ("sent", "waiting"):
+                a.update(state="cancelled", detail="Withdrawn", updated=now)
+                n += 1
+        if n:
+            self.save()
+        return n
+
+    def add(self, key: str, action: str, mode: str, warn: int, hours: int, by: str, now: float | None = None,
+            batch: str = "", save: bool = True) -> dict:
         now = time.time() if now is None else now
         if action not in ACTIONS:
             raise ValueError("Rollcall can't do that")
@@ -97,9 +158,10 @@ class Actions:
         if len(live) >= PER_DEVICE:
             raise ValueError(f"This device already has {PER_DEVICE} actions waiting")
         a = {"id": secrets.token_hex(8), "key": str(key), "action": action, "mode": mode, "warn": warn, "by": str(by or "")[:80],
-             "at": now, "expires": now + hours * 3600, "state": "sent", "detail": "", "updated": now}
+             "at": now, "expires": now + hours * 3600, "state": "sent", "detail": "", "updated": now, **({"batch": batch} if batch else {})}
         self.items = [x for x in self.items if now - x.get("at", 0) < KEEP_DAYS * 86400 or x["state"] not in FINAL] + [a]
-        self.save()
+        if save:
+            self.save()
         return a
 
     def cancel(self, aid: str, now: float | None = None) -> dict | None:

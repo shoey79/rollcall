@@ -53,9 +53,7 @@ Remove each line once it's released.
   "an update is on its way from IT", no button; neither: "IT has been told". IT sees the gap: "Chrome 158.x fixes 6
   CVEs; below it 24 devices; available in Software Center 0 (not published yet)", then devices still to install. Per-app
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
-  Actions from Rollcall: one device at a time released in 1.130.0. Still to do: many devices at once (e.g. "Update
-  Chrome on these 12", from a vulnerability, tab or search) and a progress page per action, sent signed as now; owner/
-  admin only, confirm first, same history (owner, 11 Dec; mock-ups sent).
+  Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
 - Compromise check: stages 1-4 released in 1.130.0 (compromise.py, badlist.py; Windows agent 1.0.89-1.0.92; rules
   sent signed from the add-on, NEVER named in the agent). Still to do (owner, 11 Dec): "Seen together" on the Overview
@@ -107,3 +105,7 @@ agents (staged rollout as usual). So:
   live_ws_for, answers_probes, wake_macs (wired NICs), wake_route (HA's networks, else a live probe-answering agent on it);
   host "wakeable" -> Wake button on the device page. Agent service 1.6.0 / Windows agent 1.0.93 / Linux 1.0.33: probe
   kinds "trace" (hops) and "wol"; clean_probe passes hops. Tests: test_tools.py (incl. the real C# service), test_roles.
+- 1.131.0-test.5 (owner's list, 12 Dec): Actions on many devices (Manage -> manyBtn, manyDlg): actions.py batches
+  (add_many, batch_items/counts, cancel_batch; KEEP 3000; BATCH_MAX 500), GET /api/actions/devices, POST /api/actions/many,
+  GET /api/actions/batches[/{id}], POST .../cancel (admin); picker: Suggested (MANY_SUGGEST from checks), All that can,
+  search, tabs, ticks; progress page every 10 s; Earlier requests. Tests: test_actions_many.py, test_roles.

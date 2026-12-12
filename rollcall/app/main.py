@@ -8752,6 +8752,87 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
                 "label": actlib.ACTIONS[a["action"]][0]}
 
+    def _action_why_not(h, a) -> str:
+        if not a:
+            return "no agent"
+        if a.get("os_family") not in (None, "windows") or a.get("agent_kind") == "sh":
+            return "not Windows"
+        if not actlib.agent_can(a):
+            return f"its agent needs {actlib.MIN_AGENT} or later"
+        return ""
+
+    def _batch_row(b: dict, detail: bool = False) -> dict:
+        names = {k: h.name for k, h in monitor.hosts.items()}
+        out = {**{k: b.get(k) for k in ("id", "action", "mode", "warn", "hours", "by", "at", "source")},
+               "label": actlib.ACTIONS[b["action"]][0], "devices": len(b.get("ids") or []), "skipped_n": len(b.get("skipped") or []),
+               "counts": monitor.actions.batch_counts(b)}
+        if detail:
+            out["items"] = sorted([{**_action_row(a), "key": a["key"], "name": names.get(a["key"], a["key"])} for a in monitor.actions.batch_items(b)],
+                                  key=lambda x: (actlib.STATES.index(x["state"]) if x["state"] in actlib.STATES else 9, x["name"].lower()))
+            out["skipped"] = [{"key": x["key"], "name": names.get(x["key"], x["key"]), "why": x["why"]} for x in b.get("skipped") or []]
+        return out
+
+    async def actions_devices(req):
+        """Every device an action could be asked of, for "on many devices" (1.131): whether it can, and what's waiting."""
+        monitor.actions.expire()
+        out = []
+        for h in sorted(monitor.hosts.values(), key=lambda x: x.name.lower()):
+            if h.removed:
+                continue
+            _, a = _action_device(h.key)
+            if not a:
+                continue
+            waiting = sorted({x["action"] for x in monitor.actions.items if x["key"] == h.key and x["state"] not in actlib.FINAL})
+            out.append({"key": h.key, "name": h.name, "why": _action_why_not(h, a), "waiting": waiting,
+                        "live": agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live",
+                        "workstation": (h.agent_report or {}).get("workstation") is True})
+        return web.json_response({"enabled": bool(monitor.opts.get("agent_actions")), "devices": out,
+                                  "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()],
+                                  "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "max": actlib.BATCH_MAX})
+
+    async def actions_many(req):
+        """One action for many devices at once (owner, 11 Dec): each signed for its own device, as one at a time."""
+        if not monitor.opts.get("agent_actions"):
+            return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
+        body = await _json_body(req)
+        keys = [str(k) for k in body.get("keys") or [] if isinstance(k, str)]
+        why = {}
+        for k in keys:
+            h, a = _action_device(k)
+            why[k] = "not a device" if not h else _action_why_not(h, a)
+        user = await access.who(req)
+        try:
+            b = monitor.actions.add_many(keys, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
+                                         int(body.get("hours") or 24), user["display"] or "an admin", why, str(body.get("source") or ""))
+        except (ValueError, TypeError) as err:
+            return web.json_response({"error": str(err)}, status=400)
+        sent = [a["key"] for a in monitor.actions.batch_items(b)]
+        log.info("%s asked %d device%s to: %s (%s%s)%s", user["display"] or "an admin", len(sent), "" if len(sent) == 1 else "s",
+                 actlib.ACTIONS[b["action"]][0], b["mode"], f", {b['warn']} min warning" if b["mode"] == "warn" else "",
+                 f"; {len(b['skipped'])} skipped" if b["skipped"] else "")
+        now = await monitor.messages_now(sent)
+        return web.json_response({"ok": True, "now": now, "batch": _batch_row(b, True)})
+
+    async def actions_batches(req):
+        monitor.actions.expire()
+        return web.json_response({"batches": [_batch_row(b) for b in reversed(monitor.actions.batches)][:50]})
+
+    async def actions_batch(req):
+        monitor.actions.expire()
+        b = monitor.actions.batch(req.match_info["id"])
+        if not b:
+            raise web.HTTPNotFound()
+        return web.json_response(_batch_row(b, True))
+
+    async def actions_batch_cancel(req):
+        b = monitor.actions.batch(req.match_info["id"])
+        if not b:
+            raise web.HTTPNotFound()
+        user = await access.who(req)
+        n = monitor.actions.cancel_batch(b["id"])
+        log.info("%s withdrew %s on %d device%s that hadn't started it", user["display"] or "an admin", actlib.ACTIONS[b["action"]][0], n, "" if n == 1 else "s")
+        return web.json_response({"ok": True, "withdrawn": n, "batch": _batch_row(b, True)})
+
     async def actions_list(req):
         """One device's actions and what it can be asked to do (the device page's Actions menu)."""
         key = req.query.get("key") or ""
@@ -11328,6 +11409,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/actions", admin_only(actions_list))  # actions from Rollcall (1.130): admins only
     app.router.add_post("/api/actions", admin_only(actions_send))
     app.router.add_post("/api/actions/{id}/cancel", admin_only(actions_cancel))
+    app.router.add_get("/api/actions/devices", admin_only(actions_devices))   # on many devices at once (1.131)
+    app.router.add_post("/api/actions/many", admin_only(actions_many))
+    app.router.add_get("/api/actions/batches", admin_only(actions_batches))
+    app.router.add_get("/api/actions/batches/{id}", admin_only(actions_batch))
+    app.router.add_post("/api/actions/batches/{id}/cancel", admin_only(actions_batch_cancel))
     app.router.add_post("/api/hosts/{key}/agent/nic", editor_only(agent_nic))
     app.router.add_post("/api/hosts/{key}/agent/secret-scan", editor_only(agent_secret_scan))
     app.router.add_get("/api/software", software_search)

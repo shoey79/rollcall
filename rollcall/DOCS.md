@@ -1843,6 +1843,16 @@ Admins can ask a Windows agent device to do one of a fixed list of things from i
 
 ## Alerts and quiet times
 
+#### On many devices at once
+
+**Manage → Actions on many devices** (admins, with actions on) asks the same thing of many Windows agent devices together, such as *Update Google Chrome* on every workstation whose Chrome is behind.
+
+- Choose the action, then the devices: **Suggested** (the ones whose checks say they want it: a browser behind, updates waiting or known vulnerabilities, a restart waiting, Defender needing attention), **All that can**, your current search, any of your tabs, or ticked one by one. Devices that can't (not Windows, an agent older than 1.0.87, or it's already on its way there) are shown but can't be ticked.
+- When, and how long each may wait, are chosen once for all of them. It asks you to confirm, naming the devices.
+- Each device is sent its own action, signed for it alone, exactly as when you ask one device. Its own Actions list shows it too.
+- The progress page counts how many are sent, waiting, running, done, failed or not done in time, device by device, and updates itself every 10 seconds while open. **Withdraw the … not started** takes it back from every device that hasn't begun. **Earlier requests** lists the last 50, with who asked and how far each got.
+- Up to 500 devices at once.
+
 ### Notifications
 
 - **Phone and other notifications** go to each service in `notify_services` (without the `notify.` prefix, e.g. `mobile_app_your_phone`). Tapping one opens the dashboard, or `notification_url` if set.

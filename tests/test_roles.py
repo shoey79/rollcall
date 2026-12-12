@@ -40,7 +40,7 @@ EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "
                "/api/hosts/{key}/event-logs",  # event text can name users, files and commands
                "/api/logs/search", "/api/logs/setup",
                "/api/tools"}  # Tools (1.131): its sources; running most of them is checked in the handler (admins)  # every device's logs, saved searches and hide rules
-ADMIN_GETS = {"/api/messages", "/api/actions", "/api/changelog", "/api/offline", "/api/offline/export"}  # What's new and its changelog: admins only
+ADMIN_GETS = {"/api/messages", "/api/actions", "/api/actions/devices", "/api/actions/batches", "/api/actions/batches/{id}", "/api/changelog", "/api/offline", "/api/offline/export"}  # What's new and its changelog: admins only
 # Routes anyone viewing the panel may use, though they're not GETs (they change nothing)
 OPEN = {("POST", "/api/check/{key}"),   # Check now: only asks for a fresh check
         ("POST", "/api/ui")}             # each person's own dashboard choices (1.124): changes nothing for anyone else
