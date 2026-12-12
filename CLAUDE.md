@@ -56,6 +56,12 @@ Remove each line once it's released.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
 
+- Actions for Linux (owner, 12 Dec): extend Actions from Rollcall (one device and many at once) to Linux agents: run
+  updates (apt / dnf / zypper, whichever the agent finds; security-only option where the package manager has one) and
+  restart (now, or when nobody's signed in; warn signed-in users first via wall). Same design as Windows: a fixed list
+  in the Linux agent (rollcall-agent.py), signed per device (rollcall-action/1, device tag), progress reported back
+  (actions_done), off unless agent_actions is on, admins only. Linux agent service picks it up within a minute.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
