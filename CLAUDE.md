@@ -35,6 +35,8 @@ Remove each line once it's released.
   heading sorts (click again to reverse; default stays longest-standing first); plus a device picker to show only
   chosen devices (tick a few, or a tab) without typing a search; and a Remove button on each row to un-ignore it or
   delete the exception (edit rights only, confirm first, recorded with who and when; ticking several to remove at once).
+- Find software (Manage menu, swBtn; main.py software_search, /api/software) (owner, 12 Dec): before anything's typed,
+  show the top 10 programs (on the most devices) as clickable chips/list; clicking one searches for it.
 
 ## Requested features (not started)
 
