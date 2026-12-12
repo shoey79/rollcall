@@ -80,7 +80,11 @@ agents (staged rollout as usual). So:
   agent. Home Assistant (AwesomeVersion, semver) orders 1.129.0 < 1.130.0-test.1 < -test.2 < -test.10 < 1.130.0.
   Agent versions go up as normal with each change. Tell the owner the test number when one goes out.
 - **At release:** the release commit on pending renames "Unreleased" to "X.Y.0 - date", sets the version to `X.Y.0`
-  and clears this list; push pending, wait for CI, then push pending:main (a fast-forward).
+  and clears this list. No full suite or CI wait for it (owner, 12 Dec): the code is what was tested before each
+  test build and then run by the owner from pending. Instead a quick local check: `git diff` of the release commit
+  touches only config.yaml's version, CHANGELOG.md and CLAUDE.md; config.yaml parses with version `X.Y.0` (no
+  `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
+  suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
 - 1.131.0-test.1 (owner's queue, 12 Dec): compromise keys without versions/GUIDs/SIDs/long hex (compromise.nkey, KEYV 2,
   old normals re-keyed on load), signer change flagged ("resigned"); compact checkpoints the WAL before measuring;
