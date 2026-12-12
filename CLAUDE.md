@@ -57,17 +57,6 @@ Remove each line once it's released.
   Chrome on these 12", from a vulnerability, tab or search) and a progress page per action, sent signed as now; owner/
   admin only, confirm first, same history (owner, 11 Dec; mock-ups sent).
 
-- Tools tab (owner, 12 Dec): move Settings' "Rollcall's own log and troubleshooting" group (group "logging"; the
-  Look up a name / api/lookup tool) and Manage > Log (logBtn) into a tab of its own, with IT tools: ping, traceroute,
-  DNS lookup (existing), plus other useful ones, e.g. port check (TCP connect / is it listening), HTTP(S) and TLS
-  certificate check, SNMP get/walk test, Wake-on-LAN, subnet calculator, whois/reverse DNS, MAC vendor lookup.
-  Run from Rollcall, or from a chosen agent/relay ("Checked from") for networks HA can't reach. Owner/admin only
-  for anything that sends traffic; rate-limited; results not stored beyond the page.
-  Wake-on-LAN (owner liked it, 12 Dec): magic packets don't cross routers, so for another site the agent there sends
-  it (same relay route as "Checked from"). Plus a **Wake** button on a device's own page while it's off or paused,
-  using the MAC Rollcall already knows (agent/SNMP/ARP), sent from Rollcall or that subnet's agent; edit rights,
-  recorded with who and when.
-
 - Compromise check: stages 1-4 released in 1.130.0 (compromise.py, badlist.py; Windows agent 1.0.89-1.0.92; rules
   sent signed from the add-on, NEVER named in the agent). Still to do (owner, 11 Dec): "Seen together" on the Overview
   (same address / times across devices); requests to a flagged web page from IIS/Exchange logs; hashes of autostart
@@ -110,3 +99,11 @@ agents (staged rollout as usual). So:
   per-item ignore tls:proto|/suite|/ssh|/openssl| (IGNORE_KINDS, tls_check ign); JUMP vulns -> ["vulns"]; "i" tips:
   tipText/tipify/firstSentence for Settings help and intros, dialog subtitles and plain long hints; tips show on
   keyboard focus only. Tests: test_exceptions_report.py, test_tlsscan.py, test_new_look.py (jump sections).
+- 1.131.0-test.4 (owner's list, 12 Dec): Manage -> "Log and tools" (alDlg, logBtn kept): tabs Log (+ log_level select,
+  Settings "logging" section hidden), Ping, Traceroute, Port, Web page, DNS (+rdns), Whois (RDAP via rdap.org), SNMP,
+  Wake-on-LAN, Subnet, MAC maker (IEEE oui.csv, /data/oui.csv.gz, 30 days). tools.py; POST /api/tools/run (admin, but
+  subnet/mac for editors; 30/min each), GET /api/tools, POST /api/tools/allow (admin: agent_settings hosts[k].tools ->
+  relay on with udp 161 + tcp 443), /api/hosts/{key}/wake and /wake-mac (wol_mac by hand); Monitor.probe_via,
+  live_ws_for, answers_probes, wake_macs (wired NICs), wake_route (HA's networks, else a live probe-answering agent on it);
+  host "wakeable" -> Wake button on the device page. Agent service 1.6.0 / Windows agent 1.0.93 / Linux 1.0.33: probe
+  kinds "trace" (hops) and "wol"; clean_probe passes hops. Tests: test_tools.py (incl. the real C# service), test_roles.

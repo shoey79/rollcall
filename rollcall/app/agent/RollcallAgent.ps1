@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.92'
+$AgentVersion = '1.0.93'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5472,7 +5472,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.5.0'
+$ServiceVersion = '1.6.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -5537,7 +5537,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.5.0";
+        public const string Version = "1.6.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -5837,6 +5837,27 @@ namespace Rollcall
                     ProbeHttp(url, timeout, r);
                     return;
                 }
+                if (kind == "wol")
+                {
+                    // 1.6.0: Wake-on-LAN for a device on this network (magic packets don't cross routers): the
+                    // fixed 102-byte packet, to UDP 9 at the subnet's broadcast address and the local one
+                    byte[] mb = MacBytes(m.ContainsKey("mac") ? m["mac"] as string : null);
+                    string to = m.ContainsKey("to") ? m["to"] as string : null;
+                    IPAddress bc;
+                    if (mb == null) { r["detail"] = "not a MAC address"; return; }
+                    if (to == null || !IPAddress.TryParse(to, out bc) || bc.AddressFamily != AddressFamily.InterNetwork) { r["detail"] = "not a broadcast address"; return; }
+                    byte[] pkt = new byte[102];
+                    for (int i = 0; i < 6; i++) pkt[i] = 0xFF;
+                    for (int i = 1; i <= 16; i++) Buffer.BlockCopy(mb, 0, pkt, i * 6, 6);
+                    using (UdpClient uc = new UdpClient(AddressFamily.InterNetwork))
+                    {
+                        uc.EnableBroadcast = true;
+                        uc.Send(pkt, pkt.Length, new IPEndPoint(bc, 9));
+                        if (!bc.Equals(IPAddress.Broadcast)) { try { uc.Send(pkt, pkt.Length, new IPEndPoint(IPAddress.Broadcast, 9)); } catch { } }
+                    }
+                    r["ok"] = true; r["detail"] = "sent through " + bc;
+                    return;
+                }
                 if (host == null || host.Length == 0 || host.Length > 255 || !IsHostName(host)) { r["detail"] = "not a host name or address"; return; }
                 IPAddress ip = Resolve(host);
                 if (ip == null) { r["detail"] = "can't resolve " + host; return; }
@@ -5896,6 +5917,37 @@ namespace Rollcall
                         }
                         catch (SocketException e) { r["detail"] = e.SocketErrorCode == SocketError.TimedOut ? "no reply" : Why(e).ToLowerInvariant(); }
                     }
+                }
+                else if (kind == "trace")
+                {
+                    // 1.6.0: the route to it, hop by hop (pings with a growing time-to-live, as tracert does)
+                    int max = Math.Max(1, Math.Min(30, m.ContainsKey("hops") && m["hops"] is int ? (int)m["hops"] : 30));
+                    int each = Math.Max(500, Math.Min(2000, timeout / max));
+                    List<object> hops = new List<object>();
+                    byte[] buf = new byte[32];
+                    bool reached = false;
+                    using (Ping p = new Ping())
+                        for (int ttl = 1; ttl <= max; ttl++)
+                        {
+                            Dictionary<string, object> hop = new Dictionary<string, object>();
+                            hop["n"] = ttl;
+                            Stopwatch sw = Stopwatch.StartNew();
+                            try
+                            {
+                                PingReply pr = p.Send(ip, each, buf, new PingOptions(ttl, true));
+                                if (pr.Status == IPStatus.TtlExpired || pr.Status == IPStatus.Success)
+                                {
+                                    hop["ip"] = pr.Address.ToString();
+                                    hop["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+                                }
+                                reached = pr.Status == IPStatus.Success;
+                            }
+                            catch { }
+                            hops.Add(hop);
+                            if (reached) break;
+                        }
+                    r["hops"] = hops; r["ok"] = reached;
+                    r["detail"] = reached ? "reached " + ip + " in " + hops.Count + " hops" : "didn't reach " + ip;
                 }
                 else if (kind == "tcpx" || kind == "tlsx") ProbeStream(m, kind, ip, timeout, r);
                 else r["detail"] = "not a check the relay does";
@@ -5987,6 +6039,17 @@ namespace Rollcall
                 if (code < 500) r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
                 r["detail"] = "HTTP " + code;
             }
+        }
+
+        static byte[] MacBytes(string v)
+        {
+            if (v == null) return null;
+            StringBuilder hex = new StringBuilder();
+            foreach (char ch in v) { if (Uri.IsHexDigit(ch)) hex.Append(ch); else if (ch != ':' && ch != '-' && ch != '.') return null; }
+            if (hex.Length != 12) return null;
+            byte[] b = new byte[6];
+            for (int i = 0; i < 6; i++) b[i] = Convert.ToByte(hex.ToString(i * 2, 2), 16);
+            return b;
         }
 
         static bool IsHostName(string h)

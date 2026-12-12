@@ -2313,9 +2313,32 @@ The agents work on Windows and Linux in any language:
 - Text that comes from the system, such as Windows event messages, service names and program names, is shown as the system wrote it, so it may be in another language.
 - Anything the agents read to make decisions doesn't depend on the system's language. Linux commands run in the C locale. On Windows, the agents use IDs and values rather than translated labels, and the signed-in user check understands the common languages' words for an active session.
 
-## Rollcall's own log
+## Log and tools
 
-**Manage → Log** (admins and editors) shows the add-on's log, the same one as Home Assistant's **Settings → Apps → Rollcall → Log**, including lines from before the last restart. Choose **Warnings and errors** or **Errors only** (an error's traceback stays with it), search, and **Download** what's loaded as a text file. **Follow** reloads it every 5 seconds while it's open.
+**Manage → Log and tools** (admins and editors) has Rollcall's own log and a set of tools for looking into a problem. Nothing a tool finds is kept: the page shows the last ten answers until it's closed. Each run is written to Rollcall's log with who ran it (an SNMP community never is). Anyone is limited to 30 runs a minute.
+
+| Tool | What it does | From a device? |
+|---|---|---|
+| **Ping** | Up to 10 pings: replies, fastest, average and slowest, and the TTL | Yes (up to 5) |
+| **Traceroute** | The route, hop by hop (* where a hop doesn't answer), up to 30 hops | Yes (agent 1.0.93 / Linux 1.0.33) |
+| **Port** | Whether a TCP port is open, refused or dropped, and what the service says first (an SMTP or SSH banner) | Yes |
+| **Web page** | Its answer, redirects, where it ends up and its server; for HTTPS, the certificate (names, issuer, expiry) and TLS version | Yes (the answer only) |
+| **DNS** | A name's addresses, with the DNS settings Rollcall uses and how long it took; an address gives its name (reverse DNS) | No |
+| **Whois** | Who a public address or domain is registered to, from the registries (RDAP, through rdap.org, which is sent what you type) | No |
+| **SNMP** | A device's name, description, location and up time over SNMP v1/v2c, or up to 200 values under an OID | Yes |
+| **Wake-on-LAN** | Wakes a device by its MAC address | Yes (agent 1.0.93 / Linux 1.0.33) |
+| **Subnet** | A network's mask, range, broadcast and size, and which of your devices are in it | No |
+| **MAC maker** | Who made a network card, from the IEEE's public list (downloaded the first time, then once a month), and which of your devices has it | No |
+
+- **Who:** Subnet and MAC maker send nothing on your network, so editors can use them. The rest are for Home Assistant admins.
+- **Run from:** Rollcall itself, or a device whose agent service is connected, for a network Home Assistant can't reach. An admin allows it once per device (**Allow Tools from …**); the device then answers Rollcall's tool requests over the connection its agent service already has, as a relay does, with SNMP's port and HTTPS's (443) open to it. A device that's already a relay for another device works too. **Stop Tools from …** takes it back.
+- **Wake-on-LAN:** a magic packet doesn't cross routers. Choose a device and Rollcall sends it the right way by itself: from Rollcall when Home Assistant is on that network, otherwise from a device on it whose agent service runs Tools. It uses the MAC addresses of the device's agent's wired network adapters (Wi-Fi and virtual ones don't wake), or one you set by hand (**Set one by hand**). The device wakes only if its network card and BIOS/UEFI have Wake-on-LAN turned on.
+- **Wake** also appears on a device's own page (editors and admins) while it's down, unknown, paused or outside its schedule, if Rollcall knows its MAC address.
+- **How much Rollcall writes** to its log (the `log_level` option) is set under the log; it used to be in Settings.
+
+### Rollcall's own log
+
+The **Log** tab shows the add-on's log, the same one as Home Assistant's **Settings → Apps → Rollcall → Log**, including lines from before the last restart. Choose **Warnings and errors** or **Errors only** (an error's traceback stays with it), search, and **Download** what's loaded as a text file. **Follow** reloads it every 5 seconds while it's open.
 
 Anything that looks like a password, token, key or SNMP community is masked before it leaves the add-on. If Home Assistant's copy can't be read, it shows the lines logged since Rollcall last started, and says so.
 
@@ -2325,7 +2348,7 @@ Anything that looks like a password, token, key or SNMP community is masked befo
 Checks come from the Home Assistant machine, so remote sites must be routable from it, and firewalls must allow ICMP echo and the ports you check. For a device that can't be pinged, use an agent with **Tell it's up by: Automatic** or **Agent only**.
 
 **A hostname doesn't resolve.**
-Rollcall looks names up in its own container, through Home Assistant's DNS, which can differ from what a terminal on Home Assistant shows. **Settings → Dashboard and access → Look up a name** shows what Rollcall makes of a name, the DNS settings it uses and how long the lookup took. Common causes:
+Rollcall looks names up in its own container, through Home Assistant's DNS, which can differ from what a terminal on Home Assistant shows. **Manage → Log and tools → DNS** shows what Rollcall makes of a name, the DNS settings it uses and how long the lookup took. Common causes:
 - Home Assistant's DNS treats `.local` as mDNS, so Active Directory names like `server.example.local` may not resolve from the add-on.
 - Home Assistant's DNS falls back to Cloudflare if your own DNS servers don't answer quickly (at start-up, say), and Cloudflare says internal names don't exist. Turn that off with `ha dns options --fallback=false`, then `ha dns restart`.
 

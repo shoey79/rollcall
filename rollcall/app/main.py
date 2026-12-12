@@ -67,6 +67,7 @@ import syslogreadings
 import watchdog as watchdoglib
 import addonlog
 import discovery
+import tools as toolslib
 import hadevice
 import ilo as ilolib
 import iprange
@@ -2135,6 +2136,7 @@ class Monitor:
         self._svc: dict = {}         # agent id -> every service its computer has, as last sent
         self.want_svc: set = set()   # agents whose service list Rollcall is missing
         self.live: dict[str, dict] = {}      # agent id -> its agent service's connection (agentlive.py)
+        self.oui = toolslib.Oui(DB_PATH.parent / "oui.csv.gz")   # MAC address makers (Tools), fetched when first wanted
         self.live_ws: dict[str, web.WebSocketResponse] = {}
         self.live_run_asked: dict[str, float] = {}
         self.probe_wait: dict[int, tuple[str, asyncio.Future]] = {}   # relay probes waiting for their answer
@@ -5024,13 +5026,24 @@ class Monitor:
                 # on their syslog if any of them has a syslog check
                 "relay": self._relay_conf(h)}
 
+    def answers_probes(self, h: Host) -> bool:
+        """Its agent service does checks for Rollcall: a relay for some device, or Tools allowed there."""
+        return self.tools_allowed(h) or any(x.relay == h.key for x in self.hosts.values())
+
+    def tools_allowed(self, h: Host) -> bool:
+        """An admin has let Tools run from this device's agent service (1.131): it then answers Rollcall's checks
+        like a relay does, with SNMP and HTTPS's port open to it."""
+        return bool((self.agent_settings["hosts"].get(h.key) or {}).get("tools"))
+
     def _relay_conf(self, h: Host) -> dict:
         mine = [x for x in self.hosts.values() if x.relay == h.key]
-        return {"on": bool(mine), "syslog": any(s.kind == "syslog" for x in mine for s in x.services),
+        tools = self.tools_allowed(h)
+        snmp_port = int(os.environ.get("PM_SNMP_PORT", "161"))
+        return {"on": bool(mine) or tools, "syslog": any(s.kind == "syslog" for x in mine for s in x.services),
                 # UDP it may send for Rollcall: SNMP only, to its port (agent service 1.4.0)
-                "udp_ports": [int(os.environ.get("PM_SNMP_PORT", "161"))] if any(s.kind == "snmp" for x in mine for s in x.services) else [],
+                "udp_ports": [snmp_port] if tools or any(s.kind == "snmp" for x in mine for s in x.services) else [],
                 # TCP it may open for Rollcall (1.121): its devices' certificate ports, and an iLO's HTTPS
-                "tcp_ports": self._relay_tcp_ports(mine)}
+                "tcp_ports": sorted(set(self._relay_tcp_ports(mine)) | ({443} if tools else set()))[:16]}
 
     def _relay_tcp_ports(self, mine: list) -> list[int]:
         ports = {int(s.port) for x in mine for s in x.services if s.kind == "cert" and s.port}
@@ -5218,6 +5231,17 @@ class Monitor:
         rh, ws = self.relay_for(h)
         if ws is None or rh is None:
             return None
+        return await self.probe_via(rh, ws, msg, timeout)
+
+    def live_ws_for(self, rh: Host):
+        """rh's agent service connection, if it's live now (Tools, Wake)."""
+        aid = rh.agent_id or ""
+        ws = self.live_ws.get(aid)
+        if not ws or ws.closed or agentlive.state(self.live.get(aid), time.time())[0] != "live":
+            return None
+        return ws
+
+    async def probe_via(self, rh: Host, ws, msg: dict, timeout: float) -> dict | None:
         self._probe_n += 1
         pid = self._probe_n
         fut = asyncio.get_running_loop().create_future()
@@ -5246,6 +5270,92 @@ class Monitor:
             except ValueError:
                 return None
         return send
+
+    # -- Tools and Wake (1.131) ---------------------------------------------------------------------------------------
+    def tool_sources(self) -> list[dict]:
+        """Devices Tools can run from: each with an agent service connection (live now or not)."""
+        out = []
+        for h in self.hosts.values():
+            if h.removed or not h.agent_id or h.agent_id not in self.live:
+                continue
+            out.append({"key": h.key, "name": h.name, "live": self.live_ws_for(h) is not None, "allowed": self.tools_allowed(h),
+                        "relay": any(x.relay == h.key for x in self.hosts.values()),
+                        "os": ((h.agent_report or {}).get("os_family") or ""), "networks": self.agent_networks(h)})
+        return sorted(out, key=lambda x: x["name"].lower())
+
+    @staticmethod
+    def agent_networks(h: Host) -> list[str]:
+        """The networks h's agent says it's on ("10.0.1.0/24"), from its network adapters."""
+        nets = []
+        for n in (((h.agent_report or {}).get("checks") or {}).get("nics") or []):
+            for a in (n.get("ips") if isinstance(n, dict) else None) or []:
+                try:
+                    i = ipaddress.ip_interface(str(a))
+                except ValueError:
+                    continue
+                if i.version == 4 and not i.ip.is_loopback and not i.ip.is_link_local and i.network.prefixlen < 32:
+                    nets.append(str(i.network))
+        return sorted(set(nets))
+
+    def wake_macs(self, h: Host) -> list[str]:
+        """h's MAC address(es) to wake it with: one set by hand, else its agent's wired adapters (the one with its
+        address first). Wi-Fi and virtual adapters are left out (they don't wake)."""
+        hs = self.agent_settings["hosts"].get(h.key) or {}
+        if hs.get("wol_mac"):
+            return [hs["wol_mac"]]
+        ip = h.ip or h.host
+        first, rest = [], []
+        for n in (((h.agent_report or {}).get("checks") or {}).get("nics") or []):
+            if not isinstance(n, dict) or n.get("virtual") or re.search(r"wi-?fi|wireless|wlan|bluetooth|vpn|virtual|hyper-v|vmware|loopback",
+                                                                         f"{n.get('name')} {n.get('desc')}", re.I):
+                continue
+            try:
+                mac = toolslib.clean_mac(n.get("mac"))
+            except ValueError:
+                continue
+            ips = [str(a).split("/")[0] for a in n.get("ips") or []]
+            (first if ip in ips else rest).append(mac)
+        return list(dict.fromkeys(first + rest))[:4]
+
+    async def wake_route(self, ip: str) -> dict:
+        """How a magic packet reaches ip's network: from Rollcall when Home Assistant is on it, else from a device
+        whose agent service is live there. {"via": "rollcall"|key, "name", "broadcast"} or {"error": why}."""
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            return {"error": "it has no address Rollcall can work out a network from"}
+        for i in await self.interfaces():
+            for cidr in i.get("addresses") or []:
+                try:
+                    n = ipaddress.ip_interface(cidr).network
+                except ValueError:
+                    continue
+                if n.version == 4 and a in n:
+                    return {"via": "rollcall", "name": "Rollcall (Home Assistant)", "broadcast": str(n.broadcast_address)}
+        best = None
+        for h in self.hosts.values():
+            if h.removed or not h.agent_id or self.live_ws_for(h) is None or not self.answers_probes(h):
+                continue
+            for net in self.agent_networks(h):
+                n = ipaddress.ip_network(net)
+                if a in n and (best is None or n.prefixlen > best[1].prefixlen):
+                    best = (h, n)
+        if best:
+            return {"via": best[0].key, "name": best[0].name, "broadcast": str(best[1].broadcast_address)}
+        return {"error": "neither Home Assistant nor a device whose agent service runs Tools (or is a relay) is on its network; "
+                         "allow Tools on one there, under Manage → Tools"}
+
+    async def wake(self, mac: str, route: dict) -> dict:
+        if route.get("via") == "rollcall":
+            return await toolslib.wake(mac, route["broadcast"])
+        rh = self.hosts.get(route.get("via") or "")
+        ws = self.live_ws_for(rh) if rh else None
+        if ws is None:
+            return {"ok": False, "detail": f"{route.get('name') or 'that device'}'s agent service isn't connected just now"}
+        r = await self.probe_via(rh, ws, {"kind": "wol", "mac": toolslib.clean_mac(mac), "to": route["broadcast"]}, 10)
+        if r is None:
+            return {"ok": False, "detail": f"{rh.name} didn't answer"}
+        return {**r, "detail": tool_relay_detail(r, rh.name)}
 
     def relay_syslog(self, agent: dict, msg: dict) -> None:
         """Syslog a relay passed on: as if it had arrived here from that device's address."""
@@ -8385,6 +8495,7 @@ class Monitor:
                 ("Checked whenever it's on" if h.expect_off else None),
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
+                "wakeable": bool(self.wake_macs(h)),   # a MAC Rollcall can wake it with (Tools, 1.131)
                 "starting_up": bool(h.schedule and not h.off_schedule and h.status == MAINT and not h.maint_until)
                 or bool(startup_until(h, time.time()) and h.status in (GREEN, DEGRADED)),
                 "starting_until": startup_until(h, time.time()),
@@ -8534,6 +8645,17 @@ class Access:
 # --------------------------------------------------------------------------
 # Web
 # --------------------------------------------------------------------------
+def tool_relay_detail(r: dict, name: str) -> str:
+    """A relay's answer to a Tools check, said plainly; an agent from before 1.131 doesn't know trace or wol."""
+    d = r.get("detail") or ""
+    if "not a check the relay does" in d:
+        return (f"{name}'s agent is too old for this: it needs Windows agent 1.0.93 (agent service 1.6.0) or Linux agent "
+                f"1.0.33, which it gets with its next update")
+    if "not a port this relay" in d:
+        return f"{name} hasn't picked up that Tools are allowed yet: it does at its next run (a few minutes)"
+    return d
+
+
 def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = None) -> web.Application:
     def editor_only(handler):
         async def wrapped(req):
@@ -9004,6 +9126,196 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         except emaillib.EmailError as e:
             return web.json_response({"error": str(e)}, status=502)
         return web.json_response({"ok": True, "to": opts["email_to"]})
+
+    # ---- Tools (owner, 12 Dec) -------------------------------------------------------------------------------------
+    tool_runs: dict = {}          # who -> times of their recent runs (rate limit)
+    TOOL_RATE = (30, 60)          # 30 runs a minute each
+    TOOLS_FOR_EDITORS = ("subnet", "mac")   # send nothing anywhere: editors may use these; the rest, admins
+
+    async def tools_info(req):
+        wake = [{"key": h.key, "name": h.name, "ip": h.ip or h.host, "macs": macs, "set": bool((monitor.agent_settings["hosts"].get(h.key) or {}).get("wol_mac"))}
+                for h in sorted(monitor.hosts.values(), key=lambda x: x.name.lower()) if not h.removed for macs in [monitor.wake_macs(h)]]
+        return web.json_response({"sources": monitor.tool_sources(), "admin": await access.is_admin(req), "wake": wake,
+                                  "oui_age": monitor.oui.age(), "log_level": monitor.opts.get("log_level", "info")})
+
+    async def tools_allow(req):
+        """Let Tools run from a device's agent service, or stop them (admins)."""
+        body = await _json_body(req)
+        h = monitor.hosts.get(str(body.get("key") or ""))
+        if not h or not h.agent_id:
+            return web.json_response({"error": "not a device with an agent"}, status=400)
+        on = body.get("on") is True
+        hs = monitor.agent_settings["hosts"].setdefault(h.key, {})
+        if on:
+            hs["tools"] = True
+        else:
+            hs.pop("tools", None)
+        monitor._save_agent_settings()
+        user = await access.who(req)
+        log.info("%s %s Tools from %s", user["display"] or "someone", "allowed" if on else "stopped", h.name)
+        await monitor.live_run(h, force=True)   # its next run takes the new setting to its agent service
+        return web.json_response({"ok": True, "sources": monitor.tool_sources()})
+
+    def _tool_relay_snmp(rh: Host, ws):
+        port = int(os.environ.get("PM_SNMP_PORT", "161"))
+
+        def make(host):
+            async def send(packet: bytes, timeout: float) -> bytes | None:
+                r = await monitor.probe_via(rh, ws, {"kind": "udp", "host": host, "port": port,
+                                                      "data": base64.b64encode(packet).decode()}, timeout)
+                if r is None:
+                    raise snmplib.SnmpError(f"{rh.name} didn't answer")
+                if not r["ok"]:
+                    if "not a port this relay" in (r.get("detail") or ""):
+                        raise snmplib.SnmpError(tool_relay_detail(r, rh.name))
+                    return None
+                try:
+                    return base64.b64decode(r.get("data") or "", validate=True) or None
+                except ValueError:
+                    return None
+            return send
+        return make
+
+    async def tools_run(req):
+        body = await _json_body(req)
+        tool = str(body.get("tool") or "")
+        if tool not in ("ping", "trace", "port", "web", "snmp", "wake", "lookup", "rdns", "whois", "subnet", "mac"):
+            return web.json_response({"error": "not a tool"}, status=400)
+        user = await access.who(req)
+        who = user["display"] or "someone"
+        if tool not in TOOLS_FOR_EDITORS and not await access.is_admin(req):
+            return web.json_response({"error": "Only Home Assistant admins can run tools that send anything on the network."}, status=403)
+        now = time.time()
+        recent = [t for t in tool_runs.get(who, []) if now - t < TOOL_RATE[1]]
+        if len(recent) >= TOOL_RATE[0]:
+            return web.json_response({"error": "That's a lot of tools in a minute; give it a moment."}, status=429)
+        tool_runs[who] = recent + [now]
+        src = str(body.get("from") or "")
+        rh = ws = None
+        if src and tool not in TOOLS_FOR_EDITORS + ("lookup", "rdns", "whois"):
+            rh = monitor.hosts.get(src)
+            if not rh:
+                return web.json_response({"error": "that device has gone"}, status=400)
+            if not monitor.answers_probes(rh):
+                return web.json_response({"error": f"Tools aren't allowed from {rh.name}: allow them first"}, status=400)
+            ws = monitor.live_ws_for(rh)
+            if ws is None:
+                return web.json_response({"error": f"{rh.name}'s agent service isn't connected just now"}, status=400)
+        sess = monitor.ha.session
+        target = str(body.get("target") or "").strip()
+        try:
+            if tool == "ping":
+                host = toolslib.clean_host(target)
+                if rh:
+                    r = await monitor.probe_via(rh, ws, {"kind": "ping", "host": host, "count": max(1, min(5, int(body.get("count") or 4)))}, 15)
+                    out = {"ok": False, "detail": f"{rh.name} didn't answer"} if r is None else {**r, "detail": tool_relay_detail(r, rh.name)}
+                else:
+                    out = await toolslib.ping(host, int(body.get("count") or 4))
+            elif tool == "trace":
+                host = toolslib.clean_host(target)
+                if rh:
+                    r = await monitor.probe_via(rh, ws, {"kind": "trace", "host": host, "hops": 30}, 60)
+                    out = {"ok": False, "detail": f"{rh.name} didn't answer"} if r is None else {**r, "detail": tool_relay_detail(r, rh.name)}
+                else:
+                    out = await toolslib.trace(host)
+            elif tool == "port":
+                host, port_no = toolslib.clean_host(target), int(body.get("port") or 0)
+                if not 0 < port_no < 65536:
+                    raise ValueError("a port is 1 to 65535")
+                if rh:
+                    r = await monitor.probe_via(rh, ws, {"kind": "tcp", "host": host, "port": port_no}, 8)
+                    out = {"ok": False, "detail": f"{rh.name} didn't answer"} if r is None else {**r, "detail": tool_relay_detail(r, rh.name)}
+                else:
+                    out = await toolslib.port(host, port_no)
+            elif tool == "web":
+                if rh:
+                    url = target if re.match(r"^https?://", target, re.I) else "https://" + target
+                    r = await monitor.probe_via(rh, ws, {"kind": "http", "url": url[:2000]}, 15)
+                    out = {"ok": False, "detail": f"{rh.name} didn't answer"} if r is None else {**r, "url": url, "detail": tool_relay_detail(r, rh.name)}
+                else:
+                    out = await toolslib.web(sess, target)
+            elif tool == "snmp":
+                host = toolslib.clean_host(target)
+                known = next((h for h in monitor.hosts.values() if host in (h.host, h.ip)), None)
+                community = str(body.get("community") or "") or (known.snmp_community if known and known.snmp_community else "public")
+                relay = _tool_relay_snmp(rh, ws)(host) if rh else None
+                out = await toolslib.snmp(host, community[:100], str(body.get("oid") or ""), 1 if str(body.get("version")) == "1" else 2, relay)
+            elif tool == "wake":
+                mac = toolslib.clean_mac(body.get("mac"))
+                bc = str(body.get("broadcast") or "").strip()
+                if rh:
+                    if not bc:
+                        nets = monitor.agent_networks(rh)
+                        bc = str(ipaddress.ip_network(nets[0]).broadcast_address) if nets else "255.255.255.255"
+                    out = await monitor.wake(mac, {"via": rh.key, "name": rh.name, "broadcast": bc})
+                else:
+                    out = await toolslib.wake(mac, bc or "255.255.255.255")
+            elif tool == "lookup":
+                name = target.rstrip(".")
+                if not name or len(name) > 253 or any(c.isspace() or c in "/:@" for c in name):
+                    raise ValueError("a name, e.g. mail.example.local (no http://, port or spaces)")
+                r = await asyncio.to_thread(emaillib.lookup, name)
+                out = {"ok": not r.get("error"), **r, "resolver": emaillib.resolver_settings(),
+                       "detail": ", ".join(r.get("addresses") or []) or r.get("error") or ""}
+            elif tool == "rdns":
+                out = await toolslib.reverse_dns(target)
+            elif tool == "whois":
+                out = await toolslib.whois(sess, target)
+            elif tool == "subnet":
+                out = {"ok": True, **toolslib.subnet(target, [{"key": h.key, "name": h.name, "ip": h.ip or h.host}
+                                                               for h in monitor.hosts.values() if not h.removed])}
+            elif tool == "mac":
+                mac = toolslib.clean_mac(target)
+                why = await monitor.oui.ensure(sess)
+                kind = toolslib.mac_kind(mac)
+                maker = "" if kind else monitor.oui.lookup(mac)
+                mine = [{"key": h.key, "name": h.name} for h in monitor.hosts.values() if not h.removed and mac in monitor.wake_macs(h)]
+                out = {"ok": bool(maker), "mac": mac, "maker": maker, "kind": kind, "devices": mine,
+                       "detail": maker or kind or why or "not in the IEEE's list"}
+            else:
+                return web.json_response({"error": "not a tool"}, status=400)
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        log.info("%s ran %s %s%s: %s", who, tool, target[:120] if tool not in ("wake", "mac") else (body.get("mac") or target),
+                 f" from {rh.name}" if rh else "", str(out.get("detail") or "")[:160])
+        return web.json_response({"tool": tool, "from": rh.name if rh else "Rollcall", **out})
+
+    async def host_wake(req):
+        """Wake a device that's off (edit rights): its MAC, through Rollcall or an agent service on its network."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        macs = monitor.wake_macs(h)
+        if not macs:
+            return web.json_response({"error": f"Rollcall doesn't know {h.name}'s MAC address. Set it in Manage → Tools → Wake-on-LAN."}, status=400)
+        route = await monitor.wake_route(h.ip or h.host)
+        if route.get("error"):
+            return web.json_response({"error": f"Can't reach {h.name}'s network: {route['error']}"}, status=400)
+        user = await access.who(req)
+        res = [await monitor.wake(m, route) for m in macs]
+        ok = any(r.get("ok") for r in res)
+        log.info("%s woke %s (%s) through %s: %s", user["display"] or "someone", h.name, ", ".join(macs), route["name"],
+                 "; ".join(str(r.get("detail") or "") for r in res))
+        monitor.exc_note(f"wake|{h.key}", user["display"], True)
+        return web.json_response({"ok": ok, "via": route["name"], "macs": macs, "detail": "; ".join(str(r.get("detail") or "") for r in res)},
+                                 status=200 if ok else 502)
+
+    async def host_wake_mac(req):
+        """Remember the MAC to wake a device with (blank: back to what its agent reports)."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        hs = monitor.agent_settings["hosts"].setdefault(h.key, {})
+        if str(body.get("mac") or "").strip():
+            try:
+                hs["wol_mac"] = toolslib.clean_mac(body.get("mac"))
+            except ValueError as err:
+                return web.json_response({"error": str(err)}, status=400)
+        else:
+            hs.pop("wol_mac", None)
+        monitor._save_agent_settings()
+        return web.json_response({"ok": True, "macs": monitor.wake_macs(h)})
 
     async def name_lookup(req):
         """Settings > Troubleshooting: what Rollcall's own container makes of a name, and how long it took."""
@@ -11053,6 +11365,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/email/test", editor_only(email_test))
     app.router.add_post("/api/voice/test", editor_only(voice_test))
     app.router.add_post("/api/lookup", editor_only(name_lookup))
+    app.router.add_get("/api/tools", editor_only(tools_info))
+    app.router.add_post("/api/tools/run", editor_only(tools_run))
+    app.router.add_post("/api/tools/allow", admin_only(tools_allow))
+    app.router.add_post("/api/hosts/{key}/wake", editor_only(host_wake))
+    app.router.add_post("/api/hosts/{key}/wake-mac", editor_only(host_wake_mac))
     app.router.add_get("/api/log", editor_only(addon_log))
     app.router.add_get("/api/database", editor_only(database_info))
     app.router.add_post("/api/hints/ask", editor_only(hints_ask))

@@ -12,6 +12,12 @@
 
 - **Even buttons on a phone.** A device's Check now, Pause, Edit, Actions, Refresh and Close sit in an even grid of three, rather than two tall ones and a wrapped heap.
 
+- **Log and tools.** Manage → Log is now **Log and tools**: Rollcall's log, plus the things you'd otherwise open a terminal for. **Ping**, **Traceroute**, **Port** (open, refused or dropped, and what it says first), **Web page** (its answer, redirects, certificate and TLS version), **DNS** (the old "Look up a name", moved out of Settings, plus reverse DNS), **Whois**, **SNMP** (the basics, or a walk under an OID), **Wake-on-LAN**, a **Subnet** calculator that also says which of your devices are in it, and **MAC maker**. Most can **run from** a device's agent service on a network Home Assistant can't reach, once an admin allows it there. Nothing is kept: the page shows the answers until you close it. Tools that send anything on the network are for admins; Subnet and MAC maker are for editors too.
+
+- **Wake.** A device that's down, paused or off schedule has a **Wake** button on its page, if Rollcall knows its MAC address (from its agent's wired adapters, or set by hand). Rollcall sends the magic packet itself when Home Assistant is on that network, or has an agent service on it send it, because magic packets don't cross routers. Who woke it is logged.
+
+- **Windows agent 1.0.93** (agent service 1.6.0) and **Linux agent 1.0.33**: the agent service can trace a route and send a Wake-on-LAN packet when Rollcall asks. That's all that changed in them.
+
 - **Ignores and exceptions, now with a Remove button.** Each row can be taken back from the list itself: an ignore un-ignored, an acknowledgement withdrawn, a check turned back on, a filter or hide rule deleted, a pause ended, a Settings entry taken out. Tick several to remove them in one go. It asks first, needs edit rights (a log hide rule that stops events being kept still needs an admin), and anything it couldn't do is listed with why. Every heading sorts, click again to reverse, and a **Devices** picker narrows it to the devices you tick or one of your tabs, with or without what applies to every device.
 
 - **Find software suggests.** Before you type, it shows the ten programs on the most devices, versions and "(x64)" taken out so they count together; click one to search for it.

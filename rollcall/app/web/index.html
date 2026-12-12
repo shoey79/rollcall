@@ -100,6 +100,13 @@ button.danger:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}
 .menu .menuhead:first-child{padding-top:4px}
 .sfcset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px 0 0}.sfcset label{font-size:13px}
 .swtop{display:flex;flex-wrap:wrap;gap:6px}.swtop .mini{white-space:nowrap}
+.tltabs{display:flex;flex-wrap:wrap;gap:2px;padding:6px 20px 0;border-bottom:1px solid var(--line)}
+.tlfrom{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px}.tlfrom .field{margin:0;min-width:260px}
+.tlform{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.tlform .field{margin:0}.tlform input[type=text],.tlform input:not([type]){min-width:240px}
+.tlform .grow{flex:1;min-width:240px}.tlchips{display:flex;flex-wrap:wrap;gap:4px;width:100%}
+.tlout{margin-top:12px;display:grid;gap:10px}.tlres{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tlres h5{margin:0 0 6px;font-size:13px;display:flex;gap:8px;align-items:center}.tlres h5 small{font-weight:400;color:var(--muted)}
+.tlres table{margin-top:4px}.tlres .kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:13px}.tlres .kv span:nth-child(odd){color:var(--muted)}
 .expick{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
 #exDevs{position:relative}#exDevs summary{cursor:pointer;padding:5px 10px;border:1px solid var(--line);border-radius:8px;list-style:none}
 #exDevs summary::-webkit-details-marker{display:none}#exDevs summary::after{content:" ▾";opacity:.6}
@@ -1003,7 +1010,7 @@ body.home-on #qf{display:none!important}
         <button type="button" id="exBtn" role="menuitem" class="edit-only" title="Everything switched off, ignored or acknowledged, on every device: check nothing stays that way by accident"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M4 12l8-8"/></svg>Ignores and exceptions</button>
         <div class="menuhead" role="presentation">Activity</div>
         <button type="button" id="msgBtn" role="menuitem" hidden title="Send a short message to the screens of agent devices (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Messages</button>
-        <button type="button" id="logBtn" role="menuitem" title="Rollcall's own log, as in Home Assistant's Settings > Apps > Rollcall > Log"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="1.8" width="10" height="12.4" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>Log</button>
+        <button type="button" id="logBtn" role="menuitem" title="Rollcall's log, and tools: ping, traceroute, ports, web pages, DNS, whois, SNMP, Wake-on-LAN, subnets, MAC makers"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="1.8" width="10" height="12.4" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>Log and tools</button>
         <div class="menuhead" role="presentation">Data</div>
         <button type="button" id="backupBtn" role="menuitem" hidden title="Export everything to move it to another install, or import an export"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v10M2.5 10 5 12.5 7.5 10M11 13.5v-10M8.5 6 11 3.5 13.5 6"/></svg>Export / import</button>
         <button type="button" id="offBtn" role="menuitem" hidden title="Vulnerability lists and the winget catalogue for a Rollcall without the internet"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10v8H3zM5.5 4.5V3h5v1.5M8 7v3.5M6.3 8.8 8 10.5l1.7-1.7"/></svg>Offline data</button>
@@ -1141,8 +1148,18 @@ body.home-on #qf{display:none!important}
 </dialog>
 <dialog id="alDlg" class="wide">
   <form method="dialog">
-    <div class="dlg-head"><h2>Rollcall log</h2><div class="sub" id="alSub">The add-on's own log, newest at the bottom. Passwords, tokens and keys are masked.</div></div>
+    <div class="dlg-head"><h2>Tools</h2><div class="sub" id="alSub">Rollcall's own log, and tools for looking into a problem, run from Rollcall or from a device's agent service on another network.</div></div>
+    <div class="dtabs tltabs" role="tablist" id="tlTabs">
+      <button type="button" class="dtab on" data-tl="log">Log</button><button type="button" class="dtab" data-tl="ping">Ping</button><button type="button" class="dtab" data-tl="trace">Traceroute</button><button type="button" class="dtab" data-tl="port">Port</button><button type="button" class="dtab" data-tl="web">Web page</button><button type="button" class="dtab" data-tl="lookup">DNS</button><button type="button" class="dtab" data-tl="whois">Whois</button><button type="button" class="dtab" data-tl="snmp">SNMP</button><button type="button" class="dtab" data-tl="wake">Wake-on-LAN</button><button type="button" class="dtab" data-tl="subnet">Subnet</button><button type="button" class="dtab" data-tl="mac">MAC maker</button>
+    </div>
     <div class="dlg-body">
+      <div id="tlTool" hidden>
+        <div class="tlfrom" id="tlFromRow"><label class="field"><span>Run from<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Rollcall itself (Home Assistant), or a device whose agent service is connected, for a network Home Assistant can't reach. A device runs tools only once an admin allows it here; it then also answers as a relay, with SNMP and HTTPS's port open to it. Traceroute and Wake-on-LAN from a device need Windows agent 1.0.93 or Linux agent 1.0.33.</span></button></span><select id="tlFrom"></select></label>
+          <span id="tlAllow"></span></div>
+        <div id="tlForm" class="tlform"></div>
+        <div id="tlOut" class="tlout" aria-live="polite"></div>
+      </div>
+      <div id="tlLog">
       <div class="logbar">
         <select id="alLevel" aria-label="Show"><option value="all">Everything</option><option value="warn">Warnings and errors</option><option value="error">Errors only</option></select>
         <input type="search" id="alQ" placeholder="Search" autocomplete="off" aria-label="Search the log">
@@ -1152,6 +1169,8 @@ body.home-on #qf{display:none!important}
       </div>
       <pre id="alOut" class="logout" tabindex="0"></pre>
       <p class="hint" id="alNote"></p>
+      <p class="hint edit-only" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">How much Rollcall writes to it: <select id="tlLevel" aria-label="Log level"><option>debug</option><option>info</option><option>warning</option><option>error</option></select> <span id="tlLevelNote" class="muted">info is right for everyday use; debug helps when troubleshooting.</span></p>
+      </div>
     </div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
   </form>
@@ -2972,7 +2991,7 @@ function stRender() {
     }).join("") || `<p class="hint">No setting matches "${esc(ST.q)}".</p>`;
   } else {
     // Each section: its heading and what it's for, its own note, then its settings
-    html = (ST.meta.sections || []).filter(sc => sc.tab === ST.tab).map(sc => {
+    html = (ST.meta.sections || []).filter(sc => sc.tab === ST.tab && sc.key !== "logging").map(sc => {  // logging: Manage → Log and tools (1.131)
       const fs = ST.meta.fields.filter(f => f.section === sc.key);
       if (!fs.length) return "";
       const heads = sc.key === "email" ? ST_EMAIL_HEADS : {};
@@ -3583,7 +3602,10 @@ function renderDetActions() {
       ? `<button type="button" class="edit-only" data-dresume title="Resume monitoring and alerts now">Resume</button><small class="muted">Paused until ${esc(new Date(h.maint_until * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}</small>`
       : `<button type="button" class="edit-only" data-dpause title="Pause alerts, e.g. for a reboot">Pause</button>`) +
     `<button type="button" class="edit-only" data-dedit title="Change this device's checks and settings">Edit</button>` +
-    (actAllowed(h) ? `<button type="button" data-dact title="Ask this device to install updates, restart, update its browsers…">Actions</button>` : "");
+    (actAllowed(h) ? `<button type="button" data-dact title="Ask this device to install updates, restart, update its browsers…">Actions</button>` : "") +
+    // Wake (1.131): while it's off, down or paused, and Rollcall knows a MAC to wake it with
+    (h.wakeable && (h.status === "red" || h.status === "unknown" || h.maint_until || h.off_schedule)
+      ? `<button type="button" class="edit-only" data-dwake title="Send a Wake-on-LAN packet, from Rollcall or an agent service on its network">Wake</button>` : "");
 }
 document.getElementById("detActions").addEventListener("click", async e => {
   const h = detKey && data.hosts.find(x => x.key === detKey);
@@ -3592,6 +3614,15 @@ document.getElementById("detActions").addEventListener("click", async e => {
   if (!b) return;
   if (b.hasAttribute("data-dedit")) { editFromDetails = true; return openDialog(h); }
   if (b.hasAttribute("data-dact")) return actOpen(h);
+  if (b.hasAttribute("data-dwake")) {
+    b.disabled = true; b.textContent = "Waking…";
+    const r = await fetch(`api/hosts/${encodeURIComponent(h.key)}/wake`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    const j = await r.json().catch(() => ({}));
+    b.textContent = r.ok ? "Sent" : "Wake"; b.disabled = false;
+    b.title = r.ok ? `Sent through ${j.via}. It can take a minute or two to start; Rollcall notices on its next check.` : (j.error || j.detail || noAnswer(r));
+    if (!r.ok) alert(b.title);
+    return;
+  }
   if (b.hasAttribute("data-dpause")) await pauseHost(h.key, h.name);
   else if (b.hasAttribute("data-dresume")) { b.disabled = true; await resumeHost(h.key); }
   else if (b.hasAttribute("data-dcheck")) {
@@ -7596,7 +7627,7 @@ async function logLoad() {
 }
 function logFollow() {
   clearInterval(addonLogTimer);
-  if (document.getElementById("alFollow").checked && document.getElementById("alDlg").open) addonLogTimer = setInterval(logLoad, 5000);
+  if (document.getElementById("alFollow").checked && document.getElementById("alDlg").open && (!TL.tab || TL.tab === "log")) addonLogTimer = setInterval(logLoad, 5000);
 }
 document.addEventListener("click", async e => {
   if (e.target.id !== "aiTest") return;
@@ -7982,10 +8013,177 @@ document.getElementById("wnDlg").addEventListener("close", () => {
 });
 document.getElementById("logBtn").addEventListener("click", () => {
   document.getElementById("mainMenu").hidden = true;
-  const out = document.getElementById("alOut"); delete out.dataset.seen; out.innerHTML = `<span class="muted">Loading…</span>`;
-  document.getElementById("alDlg").showModal(); logLoad(); logFollow();
+  toolsOpen(TL.tab || "log");
 });
 document.getElementById("alDlg").addEventListener("close", () => clearInterval(addonLogTimer));
+// ---- Tools (owner, 12 Dec): the log, and ping, traceroute, ports, web pages, DNS, whois, SNMP, Wake-on-LAN, subnets, MAC makers ----
+const TL = {tab: "", info: null, from: ""};
+const TL_RELAY = ["ping", "trace", "port", "web", "snmp", "wake"];   // can run from a device's agent service
+const tlIn = (id, label, attrs = "", cls = "") => `<label class="field ${cls}"><span>${label}</span><input id="${id}" autocomplete="off" spellcheck="false" ${attrs}></label>`;
+function tlFormHtml(t) {
+  const go = (label = "Run") => `<button type="button" class="primary" id="tlGo">${label}</button>`;
+  const known = (data ? data.hosts : []).slice().sort((a, b) => collator.compare(a.name, b.name));
+  const dl = `<datalist id="tlHosts">${known.map(h => `<option value="${esc(h.host)}">${esc(h.name)}</option>`).join("")}</datalist>`;
+  const target = (label = "Device, name or address", ph = "e.g. 10.0.1.10 or srv01.example.local") => tlIn("tlTarget", label, `list="tlHosts" placeholder="${ph}"`, "grow") + dl;
+  if (t === "ping") return target() + tlIn("tlCount", "Pings", `type="number" min="1" max="10" value="4" style="width:80px"`) + go("Ping");
+  if (t === "trace") return target() + go("Trace") + `<p class="hint" style="width:100%;margin:0">Up to 30 hops; a hop that doesn't answer (many firewalls don't) shows as *. It can take up to a minute.</p>`;
+  if (t === "port") return target() + tlIn("tlPort", "Port", `type="number" min="1" max="65535" style="width:110px" placeholder="443"`) + go("Check") +
+    `<div class="tlchips">${[[22, "SSH"], [25, "SMTP"], [53, "DNS"], [80, "HTTP"], [135, "RPC"], [161, "SNMP (UDP, so not here)"], [389, "LDAP"], [443, "HTTPS"], [445, "SMB"], [1433, "SQL Server"], [3389, "RDP"], [5985, "WinRM"], [8443, "HTTPS alt"]]
+      .filter(p => p[0] !== 161).map(p => `<button type="button" class="mini" data-tlport="${p[0]}">${p[0]} ${p[1]}</button>`).join("")}</div>`;
+  if (t === "web") return tlIn("tlTarget", "Web address", `placeholder="https://intranet.example.local"`, "grow") + go("Fetch") +
+    `<p class="hint" style="width:100%;margin:0">Its answer, where it ends up, its server, and for HTTPS its certificate and TLS version (from a device: the answer only).</p>`;
+  if (t === "lookup") return tlIn("tlTarget", "Name", `placeholder="mail.example.local"`, "grow") + go("Look up") +
+    `<p class="hint" style="width:100%;margin:0">What Rollcall's own container makes of a name, with the DNS settings it uses and how long it took. It can differ from Home Assistant's terminal. An address gives its name (reverse DNS).</p>`;
+  if (t === "whois") return tlIn("tlTarget", "Public address or domain", `placeholder="example.com or 192.0.2.10"`, "grow") + go("Whois") +
+    `<p class="hint" style="width:100%;margin:0">Who it's registered to, from the registries (RDAP, through rdap.org): this sends what you type there. A private address has no record.</p>`;
+  if (t === "snmp") return target() + `<label class="field"><span>Community</span><input id="tlComm" type="password" autocomplete="off" placeholder="as the device has it, else public" style="width:200px"></label>` +
+    `<label class="field"><span>Version</span><select id="tlVer"><option value="2">v2c</option><option value="1">v1</option></select></label>` +
+    tlIn("tlOid", "Walk under (optional)", `placeholder="e.g. 1.3.6.1.2.1.2.2" style="width:200px"`) + go("Ask") +
+    `<p class="hint" style="width:100%;margin:0">Blank: its name, description, location and up time. With an OID: up to 200 values under it. Read only, v1/v2c; for v3, use a device's SNMP check. The community isn't kept or logged.</p>`;
+  if (t === "wake") {
+    const w = (TL.info && TL.info.wake) || [];
+    return `<label class="field grow"><span>Device</span><select id="tlWakeDev"><option value="">Type a MAC address instead</option>${w.map(d =>
+        `<option value="${esc(d.key)}">${esc(d.name)}${d.macs.length ? ` (${esc(d.macs[0])})` : " (no MAC known)"}</option>`).join("")}</select></label>` +
+      tlIn("tlMac", "MAC address", `placeholder="00:11:22:33:44:55" style="width:190px"`) + tlIn("tlBc", "Broadcast (optional)", `placeholder="10.0.1.255" style="width:150px"`) + go("Wake") +
+      `<p class="hint" style="width:100%;margin:0">A magic packet doesn't cross routers, so a device on another network needs <b>Run from</b> a device there (a device picked above goes the right way by itself). It wakes only if its network card and BIOS/UEFI have Wake-on-LAN turned on, and usually only from a wired connection.</p>
+       <div class="edit-only" id="tlMacSet" style="width:100%"></div>`;
+  }
+  if (t === "subnet") return tlIn("tlTarget", "Address and prefix or mask", `placeholder="10.0.1.0/24 or 10.0.1.7 255.255.254.0"`, "grow") + go("Work it out");
+  if (t === "mac") return tlIn("tlTarget", "MAC address", `placeholder="00:11:22:33:44:55"`, "grow") + go("Look up") +
+    `<p class="hint" style="width:100%;margin:0">Its maker, from the IEEE's public list (downloaded the first time, then once a month), and which of your devices has it.</p>`;
+  return "";
+}
+async function toolsOpen(tab) {
+  const dlg = document.getElementById("alDlg");
+  if (!dlg.open) dlg.showModal();
+  try { const r = await fetch("api/tools", {cache: "no-store"}); if (r.ok) TL.info = await r.json(); } catch (e) { }
+  toolsTab(tab);
+}
+function toolsTab(tab) {
+  TL.tab = tab;
+  document.querySelectorAll("#tlTabs [data-tl]").forEach(b => { b.classList.toggle("on", b.dataset.tl === tab); b.setAttribute("aria-selected", String(b.dataset.tl === tab)); });
+  const isLog = tab === "log";
+  document.getElementById("tlLog").hidden = !isLog; document.getElementById("tlTool").hidden = isLog;
+  if (isLog) {
+    const out = document.getElementById("alOut"); delete out.dataset.seen; out.innerHTML = `<span class="muted">Loading…</span>`;
+    const lv = document.getElementById("tlLevel"); if (TL.info && TL.info.log_level) lv.value = TL.info.log_level;
+    logLoad(); logFollow(); return;
+  }
+  clearInterval(addonLogTimer);
+  document.getElementById("tlFromRow").hidden = !TL_RELAY.includes(tab);
+  tlFromRender();
+  document.getElementById("tlForm").innerHTML = tlFormHtml(tab);
+  document.getElementById("tlOut").innerHTML = "";
+  const first = document.querySelector("#tlForm input, #tlForm select"); if (first) first.focus();
+}
+function tlFromRender() {
+  const src = (TL.info && TL.info.sources) || [], sel = document.getElementById("tlFrom"), admin = TL.info && TL.info.admin;
+  sel.innerHTML = `<option value="">Rollcall (Home Assistant)</option>` + src.map(x => `<option value="${esc(x.key)}"${x.live && (x.allowed || x.relay) ? "" : ""}>${esc(x.name)}${
+    !x.live ? " (agent service not connected)" : x.allowed || x.relay ? "" : " (Tools not allowed yet)"}</option>`).join("");
+  sel.value = src.some(x => x.key === TL.from) ? TL.from : "";
+  const cur = src.find(x => x.key === sel.value);
+  document.getElementById("tlAllow").innerHTML = !cur || !admin ? "" : cur.allowed
+    ? `<button type="button" class="mini" data-tlallow="0" title="It stops answering Tools (still a relay for any device checked from it)">Stop Tools from ${esc(cur.name)}</button>`
+    : cur.relay ? `<small class="muted">A relay already, so Tools work from it.</small> <button type="button" class="mini" data-tlallow="1">Allow Tools here anyway</button>`
+    : `<button type="button" class="mini primary" data-tlallow="1">Allow Tools from ${esc(cur.name)}</button> <small class="muted">it picks it up within a minute or two</small>`;
+}
+function tlVal(id) { const el = document.getElementById(id); return el ? el.value.trim() : ""; }
+function tlResult(j, t) {
+  const ok = j.ok, head = `<h5><span class="dot ${ok ? "green" : "red"}"></span>${esc(j.detail || (ok ? "Done" : "No answer"))} <small>${esc(j.from || "Rollcall")} · ${new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"})}</small></h5>`;
+  const kv = pairs => `<div class="kv">${pairs.filter(p => p[1] !== undefined && p[1] !== null && p[1] !== "").map(p => `<span>${esc(p[0])}</span><span>${p[2] ? p[1] : esc(String(p[1]))}</span>`).join("")}</div>`;
+  let body = "";
+  if (t === "ping") body = kv([["Address", j.ip], ["Replies", j.received != null ? `${j.received} of ${j.sent}` : undefined], ["Fastest", j.min != null ? j.min + " ms" : undefined],
+    ["Average", j.avg != null ? j.avg + " ms" : j.ms != null ? j.ms + " ms" : undefined], ["Slowest", j.max != null ? j.max + " ms" : undefined], ["TTL", j.ttl]]);
+  else if (t === "trace") body = (j.hops || []).length ? tbl(["Hop", "Address", "Time"], j.hops.map(h => `<tr><td>${h.n}</td><td>${h.ip ? esc(h.ip) : `<span class="muted">*</span>`}${h.ip && (data ? data.hosts : []).find(x => x.ip === h.ip) ? ` <small class="muted">${esc(data.hosts.find(x => x.ip === h.ip).name)}</small>` : ""}</td><td>${h.ms != null ? h.ms + " ms" : ""}</td></tr>`)) : "";
+  else if (t === "port") body = kv([["Address", j.ip], ["Time", j.ms != null ? j.ms + " ms" : undefined], ["It said", j.banner ? `<code>${esc(j.banner)}</code>` : undefined, true]]);
+  else if (t === "web") { const c = j.cert || {};
+    body = kv([["Address", j.url], ["Answer", j.status ? `${j.status} ${j.reason || ""}` : undefined], ["Ended up at", j.final && j.final !== j.url ? j.final : undefined], ["Redirects", (j.redirects || []).length || undefined],
+      ["Server", j.server], ["Time", j.ms != null ? j.ms + " ms" : undefined], ["TLS", c.tls], ["Certificate for", c.subject || c.cn], ["Also covers", (c.sans || c.names || []).slice(0, 8).join(", ")],
+      ["Issued by", c.issuer ? c.issuer + (c.self_signed ? " (self-signed)" : "") : undefined], ["Expires", c.expires ? `${new Date(c.expires * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"})} (${Math.round((c.expires * 1000 - Date.now()) / 86400000)} days)` : undefined], ["Certificate", c.error ? "couldn't read it: " + c.error : undefined]]); }
+  else if (t === "lookup") body = kv([["Addresses", (j.addresses || []).join(", ")], ["Name", j.name && j.name !== tlVal("tlTarget") ? j.name : undefined], ["Took", j.seconds != null ? j.seconds + " s" : undefined],
+      ["Aliases", (j.aliases || []).join(", ")], ["DNS settings", Array.isArray(j.resolver) && j.resolver.length ? j.resolver.map(esc).join("<br>") : undefined, true]]);
+  else if (t === "whois") body = kv([["Name", j.name], ["Handle", j.handle], ["Range", j.range], ["CIDR", (j.cidr || []).join(", ")], ["Country", j.country], ["Registered", j.registered],
+      ["Changed", j.changed], ["Expires", j.expires], ["Name servers", (j.nameservers || []).join(", ")], ["Status", (j.status || []).join(", ")]]) +
+      ((j.contacts || []).length ? tbl(["Role", "Name"], j.contacts.map(c => `<tr><td>${esc(c.role)}</td><td>${esc(c.name)}</td></tr>`)) : "");
+  else if (t === "snmp") body = (j.rows || []).length ? tbl(["", "OID", "Value"], j.rows.map(r => `<tr><td>${esc(r.name || "")}</td><td><code>${esc(r.oid)}</code></td><td class="fwmsg">${esc(r.value)}</td></tr>`)) : "";
+  else if (t === "subnet") body = kv([["Network", j.network], ["Mask", j.netmask], ["Wildcard", j.wildcard], ["First address", j.first], ["Last address", j.last], ["Broadcast", j.broadcast],
+      ["Usable addresses", j.hosts != null ? Number(j.hosts).toLocaleString() : undefined], ["Private", j.private === undefined ? undefined : j.private ? "yes" : "no"],
+      ["Your devices in it", (j.devices || []).length ? j.devices.map(d => `<button type="button" class="namelink" data-tldev="${esc(d.key)}">${esc(d.name)}</button> <small class="muted">${esc(d.ip)}</small>`).join(", ") : "none", true]]);
+  else if (t === "mac") body = kv([["MAC", j.mac], ["Maker", j.maker], ["Note", j.kind], ["Your devices", (j.devices || []).map(d => d.name).join(", ")]]);
+  else if (t === "wake") body = kv([["Through", j.via], ["MAC", (j.macs || []).join(", ")]]);
+  return `<div class="tlres">${head}${body}</div>`;
+}
+async function tlRun() {
+  const t = TL.tab, btn = document.getElementById("tlGo"), out = document.getElementById("tlOut");
+  const body = {tool: t, from: TL_RELAY.includes(t) ? document.getElementById("tlFrom").value : "", target: tlVal("tlTarget")};
+  if (t === "lookup" && /^[\d.]+$|:/.test(body.target)) body.tool = "rdns";
+  if (t === "ping") body.count = +tlVal("tlCount") || 4;
+  if (t === "port") body.port = +tlVal("tlPort");
+  if (t === "snmp") { body.community = tlVal("tlComm"); body.oid = tlVal("tlOid"); body.version = tlVal("tlVer"); }
+  if (t === "wake") {
+    const dev = tlVal("tlWakeDev");
+    if (dev && !tlVal("tlMac") && !body.from) {   // a device: its own way (Rollcall or the agent service on its network)
+      btn.disabled = true;
+      try {
+        const r = await fetch(`api/hosts/${encodeURIComponent(dev)}/wake`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+        const j = await r.json().catch(() => ({}));
+        out.insertAdjacentHTML("afterbegin", tlResult(r.ok || j.detail ? {...j, from: j.via} : {ok: false, detail: j.error || noAnswer(r)}, "wake"));
+      } finally { btn.disabled = false; }
+      return;
+    }
+    body.mac = tlVal("tlMac") || (((TL.info.wake || []).find(d => d.key === dev) || {}).macs || [])[0] || ""; body.broadcast = tlVal("tlBc");
+  }
+  btn.disabled = true; const was = btn.textContent; btn.textContent = t === "trace" ? "Tracing… (up to a minute)" : "Working…";
+  try {
+    const r = await fetch("api/tools/run", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json().catch(() => ({}));
+    out.insertAdjacentHTML("afterbegin", r.ok ? tlResult(j, t) : tlResult({ok: false, detail: j.error || noAnswer(r), from: body.from ? "" : "Rollcall"}, t));
+    while (out.children.length > 10) out.lastElementChild.remove();   // the page keeps the last ten; nothing is stored
+  } catch (e) { out.insertAdjacentHTML("afterbegin", tlResult({ok: false, detail: e.message}, t)); }
+  btn.disabled = false; btn.textContent = was;
+}
+function tlMacSetRender() {
+  const box = document.getElementById("tlMacSet"); if (!box) return;
+  const dev = ((TL.info && TL.info.wake) || []).find(d => d.key === tlVal("tlWakeDev"));
+  box.innerHTML = !dev ? "" : `<p class="hint" style="margin:0">${dev.macs.length ? `${esc(dev.name)}: ${dev.macs.map(esc).join(", ")}${dev.set ? " (set by hand)" : " (from its agent's wired adapters)"}.` : `Rollcall doesn't know ${esc(dev.name)}'s MAC address (it learns it from an agent).`}
+    <button type="button" class="mini" data-tlmacset="1">${dev.set ? "Change" : "Set one by hand"}</button>${dev.set ? ` <button type="button" class="mini" data-tlmacset="0">Use its agent's</button>` : ""}</p>`;
+}
+document.getElementById("tlTabs").addEventListener("click", e => { const b = e.target.closest("[data-tl]"); if (b) toolsTab(b.dataset.tl); });
+document.getElementById("alDlg").addEventListener("change", e => {
+  if (e.target.id === "tlFrom") { TL.from = e.target.value; tlFromRender(); }
+  if (e.target.id === "tlWakeDev") tlMacSetRender();
+  if (e.target.id === "tlLevel") {
+    const note = document.getElementById("tlLevelNote");
+    fetch("api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({values: {log_level: e.target.value}})})
+      .then(r => { note.textContent = r.ok ? `✓ Saved: ${e.target.value}.` : "Not saved (" + r.status + ")."; if (r.ok && TL.info) TL.info.log_level = e.target.value; })
+      .catch(x => { note.textContent = "Not saved: " + x.message; });
+  }
+});
+document.getElementById("alDlg").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.closest("#tlForm") && e.target.tagName === "INPUT") { e.preventDefault(); tlRun(); } });
+document.getElementById("alDlg").addEventListener("click", async e => {
+  if (e.target.closest("#tlGo")) return tlRun();
+  const p = e.target.closest("[data-tlport]"); if (p) { document.getElementById("tlPort").value = p.dataset.tlport; return; }
+  const d = e.target.closest("[data-tldev]"); if (d) { document.getElementById("alDlg").close(); openDetails(d.dataset.tldev); return; }
+  const a = e.target.closest("[data-tlallow]");
+  if (a) {
+    const key = document.getElementById("tlFrom").value, on = a.dataset.tlallow === "1";
+    if (on && !confirm("Let Rollcall's admins run tools (ping, traceroute, ports, web pages, SNMP, Wake-on-LAN) from this device, on its network? Only what Rollcall asks, over the connection its agent service already has.")) return;
+    const r = await fetch("api/tools/allow", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key, on})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(j.error || noAnswer(r));
+    TL.info.sources = j.sources; tlFromRender(); return;
+  }
+  const ms = e.target.closest("[data-tlmacset]");
+  if (ms) {
+    const key = tlVal("tlWakeDev"), v = ms.dataset.tlmacset === "1" ? prompt("MAC address to wake it with (e.g. 00:11:22:33:44:55):", tlVal("tlMac")) : "";
+    if (v === null) return;
+    const r = await fetch(`api/hosts/${encodeURIComponent(key)}/wake-mac`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({mac: v})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(j.error || noAnswer(r));
+    const dev = TL.info.wake.find(x => x.key === key); if (dev) { dev.macs = j.macs; dev.set = !!v; }
+    tlMacSetRender();
+  }
+});
 document.getElementById("alLevel").addEventListener("change", logRender);
 document.getElementById("alQ").addEventListener("input", logRender);
 document.getElementById("alFollow").addEventListener("change", logFollow);

@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.32"
+AGENT_VERSION = "1.0.33"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -2964,6 +2964,30 @@ class Live:
                 else:
                     self.probe_http(url, timeout, r)
                 return
+            if kind == "wol":
+                # 1.0.33: Wake-on-LAN for a device on this network (magic packets don't cross routers)
+                mac = re.sub(r"[:.-]", "", str(m.get("mac") or ""))
+                to = str(m.get("to") or "")
+                if not re.match(r"^[0-9A-Fa-f]{12}$", mac):
+                    r["detail"] = "not a MAC address"
+                    return
+                if not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", to):
+                    r["detail"] = "not a broadcast address"
+                    return
+                pkt = b"\xff" * 6 + bytes.fromhex(mac) * 16
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    s.sendto(pkt, (to, 9))
+                    if to != "255.255.255.255":
+                        try:
+                            s.sendto(pkt, ("255.255.255.255", 9))
+                        except OSError:
+                            pass
+                finally:
+                    s.close()
+                r.update(ok=True, detail="sent through " + to)
+                return
             host = str(m.get("host") or "")
             if not re.match(r"^[A-Za-z0-9._:-]{1,255}$", host):
                 r["detail"] = "not a host name or address"
@@ -3024,6 +3048,33 @@ class Live:
                     r["detail"] = str(err.strerror or err).lower()
                 finally:
                     s.close()
+            elif kind == "trace":
+                # 1.0.33: the route to it, hop by hop
+                hops = max(1, min(30, int(m.get("hops") or 30)))
+                rc, out, err = run(["tracepath", "-n", "-m", str(hops), ip], timeout=90)
+                if rc == 127:
+                    rc, out, err = run(["traceroute", "-n", "-q", "1", "-w", "2", "-m", str(hops), ip], timeout=90)
+                if rc == 127:
+                    r["detail"] = "no traceroute or tracepath command on the relay"
+                    return
+                rows = {}
+                for line in out.splitlines():
+                    mm = re.match(r"\s*(\d+)\??:?\s+(.*)$", line)
+                    if not mm:
+                        continue
+                    n, rest = int(mm.group(1)), mm.group(2)
+                    hop = {"n": n}
+                    a = re.search(r"((?:\d{1,3}\.){3}\d{1,3})", rest)
+                    t = re.search(r"([\d.]+)\s*ms", rest)
+                    if a and "LOCALHOST" not in rest:
+                        hop["ip"] = a.group(1)
+                    if t:
+                        hop["ms"] = float(t.group(1))
+                    if n not in rows or "ip" not in rows[n]:
+                        rows[n] = hop
+                r["hops"] = [rows[k] for k in sorted(rows)][:30]
+                r["ok"] = any(h.get("ip") == ip for h in r["hops"])
+                r["detail"] = ("reached %s in %d hops" % (ip, len(r["hops"]))) if r["ok"] else "didn't reach " + ip
             elif kind in ("tcpx", "tlsx"):
                 self.probe_stream(m, kind, ip, timeout, r)
             else:

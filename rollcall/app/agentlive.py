@@ -190,6 +190,22 @@ def clean_probe(msg: dict) -> dict:
     out = {"ok": msg.get("ok") is True, "ms": ms, "detail": str(msg.get("detail") or "")[:200], "ip": ip}
     if isinstance(data, str) and len(data) <= 6 * 1024 * 1024:   # what came back (SNMP's UDP, a TLS hello, an iLO), base64
         out["data"] = data
+    hops = msg.get("hops")   # traceroute (agent service 1.6.0 / Linux agent 1.0.33)
+    if isinstance(hops, list):
+        clean = []
+        for h in hops[:30]:
+            if not isinstance(h, dict):
+                continue
+            row = {"n": int(_num(h.get("n"), 0, 64) or 0)}
+            try:
+                if h.get("ip"):
+                    row["ip"] = str(ipaddress.ip_address(str(h["ip"])))
+            except ValueError:
+                pass
+            if h.get("ms") is not None:
+                row["ms"] = _num(h.get("ms"), 0, 600000)
+            clean.append(row)
+        out["hops"] = clean
     cert = msg.get("cert")
     if isinstance(cert, str) and len(cert) <= 64 * 1024:          # the certificate a TLS service presented, base64 DER
         out["cert"] = cert

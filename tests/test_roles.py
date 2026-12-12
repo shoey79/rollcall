@@ -30,14 +30,16 @@ AS = {"user": {"X-Remote-User-Id": "u-guest", "X-Remote-User-Name": "guest"},
 ADMIN_ONLY = {("GET", "/api/export"), ("POST", "/api/export"), ("POST", "/api/hints/test"), ("POST", "/api/import"), ("POST", "/api/import/chunk"),
               ("POST", "/api/database/compact"), ("POST", "/api/agents/tls"), ("POST", "/api/agents/legacy-updates"),
               ("POST", "/api/whats-new/seen"), ("POST", "/api/offline/import"),
-              ("GET", "/api/checklist"), ("POST", "/api/checklist/skip")}   # Get more from Rollcall (1.120): admins only
+              ("GET", "/api/checklist"), ("POST", "/api/checklist/skip"),
+              ("POST", "/api/tools/allow")}   # Tools (1.131): which agent services run them, admins only   # Get more from Rollcall (1.120): admins only
 ADMIN_ONLY_PREFIX = ("/api/messages", "/api/actions")  # actions from Rollcall (1.130): admins only
 # GET routes that show what only someone who can make changes should see
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
                "/api/ha/devices", "/api/ha/entities", "/api/settings",
                "/api/hosts/{key}/firewall-events",  # Sophos mail details are personal data
                "/api/hosts/{key}/event-logs",  # event text can name users, files and commands
-               "/api/logs/search", "/api/logs/setup"}  # every device's logs, saved searches and hide rules
+               "/api/logs/search", "/api/logs/setup",
+               "/api/tools"}  # Tools (1.131): its sources; running most of them is checked in the handler (admins)  # every device's logs, saved searches and hide rules
 ADMIN_GETS = {"/api/messages", "/api/actions", "/api/changelog", "/api/offline", "/api/offline/export"}  # What's new and its changelog: admins only
 # Routes anyone viewing the panel may use, though they're not GETs (they change nothing)
 OPEN = {("POST", "/api/check/{key}"),   # Check now: only asks for a fresh check
