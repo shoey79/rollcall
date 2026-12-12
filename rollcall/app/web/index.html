@@ -2266,6 +2266,7 @@ function renderHome() {
     return `<button type="button" class="gl ${h.status}" data-glance="${esc(h.key)}" title="${esc(h.name + (subLine(h)[0] && subLine(h)[0] !== h.ip ? " · " + subLine(h)[0] : "") + (h.ip ? " · " + h.ip + (h.ip_range ? " (" + h.ip_range + ")" : "") : "") + (h.agent ? " · click for details" : ""))}"><span class="dot ${dot}"></span>${iconHtml(h)}<span><b>${esc(h.name)}</b><small>${esc(sub2)}</small></span></button>`;
   };
   const sel = (id, label, opts, cur) => `<label class="gsort">${label} <select id="${id}" aria-label="${label} at a glance">${Object.entries(opts).map(([k, [n]]) => `<option value="${k}"${k === cur ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
+  html += togetherHtml(now);   // security first: before the device grid
   html += `<div class="panel"><h2>At a glance<small>${hosts.length} device${hosts.length === 1 ? "" : "s"} · ${sel("glanceGroup", "group by", groupOpts, gb)} ${sel("glanceSort", "sort by", GLANCE_SORT, gs)}</small></h2>`;
   if (gb === "none") html += `<div class="glance">${sorted.map(glTile).join("")}</div>`;
   else {
@@ -2301,7 +2302,6 @@ function renderHome() {
         <span class="actions edit-only">${known ? `<button type="button" data-sysedit="${esc(known.key)}">Tick Syslog</button>` : `<button type="button" data-sysadd="${esc(u.ip)}" data-sysname="${esc(u.name || "")}">Add</button>`}<button type="button" data-sysforget="${esc(u.ip)}" title="Hide until it sends again">✕</button></span></div>`;
       }).join("") + `</div>`;
   }
-  html += togetherHtml(now);
   el.innerHTML = html;
   homeAlerts = list;
 }
