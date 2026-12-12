@@ -2301,9 +2301,24 @@ function renderHome() {
         <span class="actions edit-only">${known ? `<button type="button" data-sysedit="${esc(known.key)}">Tick Syslog</button>` : `<button type="button" data-sysadd="${esc(u.ip)}" data-sysname="${esc(u.name || "")}">Add</button>`}<button type="button" data-sysforget="${esc(u.ip)}" title="Hide until it sends again">✕</button></span></div>`;
       }).join("") + `</div>`;
   }
+  html += togetherHtml(now);
   el.innerHTML = html;
   homeAlerts = list;
 }
+// Seen together (1.131, owner's list): the same compromise finding on several devices within a day, which a single
+// device's page can't show: one address talking to many, one new service turning up everywhere at once
+function togetherHtml(now) {
+  const g = (data && data.together) || [];
+  if (!g.length) return "";
+  const day = t => new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  return `<div class="panel"><h2>Seen together<small>the same finding on several devices within a day</small></h2>` + g.map(x =>
+    `<div class="alert" style="cursor:default;align-items:flex-start"><span class="dot ${x.red ? "red" : "amber"}"></span>
+      <span class="what"><b>${esc(x.title)}</b> <span class="chk">· ${esc(x.what)}</span><br>
+      <small>${x.devices.map(d => `<button type="button" class="namelink" data-togdev="${esc(d.key)}">${esc(d.name)}</button>`).join(", ")}${x.others ? ` <span class="muted">(and ${x.others} more on other days)</span>` : ""}</small></span>
+      <span class="when" title="${esc(day(x.first))} to ${esc(day(x.last))}">${x.devices.length} devices · ${ago(x.last, now).replace(" ago", "")}</span></div>`).join("") +
+    `<p class="hint" style="margin:6px 14px 10px">From each device's Compromise check (Security tab): the same address, file, service, task, Run key or rule, first seen on these devices within 24 hours of each other. Something spreading looks like this; so does software you've just rolled out, which you can mark Expected everywhere.</p></div>`;
+}
+document.addEventListener("click", e => { const d = e.target.closest && e.target.closest("[data-togdev]"); if (d) openDetails(d.dataset.togdev, ["security", "Compromise check"]); });
 let homeAlerts = [], shownHosts = [];
 const num = (v, d) => v == null ? d : v;
 const GLANCE_SORT = {
@@ -3329,6 +3344,7 @@ async function offLoad() {
   box.innerHTML = `<div class="kv" style="margin-bottom:10px">
     <div><span>Mode</span>${j.offline ? "<b>Offline</b>: nothing is downloaded" : "Online: downloaded daily"}</div>
     <div><span>Vulnerability data</span>${newest ? `${dateOf(newest)} <small class="muted">(${ageOf(newest)})</small>` : "None yet"}</div>
+    <div><span>Known-bad lists</span>${j.badlist && (j.badlist.ips || j.badlist.hashes) ? `${(j.badlist.ips || 0).toLocaleString()} addresses, ${(j.badlist.hashes || 0).toLocaleString()} files${j.badlist.at ? ` <small class="muted">(${dateOf(j.badlist.at)})</small>` : ""}` : "None yet"}</div>
     <div><span>winget catalogue</span>${w.fetched ? `${dateOf(w.fetched)} <small class="muted">(${ageOf(w.fetched)}; ${(w.packages || 0).toLocaleString()} packages)</small>` : "None yet"}</div>
     ${b.imported ? `<div><span>Last import</span>${dateOf(b.imported)}${b.by ? " by " + esc(b.by) : ""}<br><small class="muted">made ${dateOf(b.made)}</small></div>` : ""}</div>
     ${j.offline ? "" : `<p class="hint">To stop Rollcall trying to download (and warning that it can't), turn on <b>Offline (no internet)</b> in Settings.</p>`}`;

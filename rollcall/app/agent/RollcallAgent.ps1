@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.93'
+$AgentVersion = '1.0.94'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -221,6 +221,7 @@ function Read-State {
             if ($raw.ioc_sent) { $state.ioc_sent = [string]$raw.ioc_sent }
             if ($raw.ioc_at) { try { $state.ioc_at = [int64]$raw.ioc_at } catch { } }
             if ($raw.web_at) { try { $state.web_at = [int64]$raw.web_at } catch { } }
+            if ($raw.webhits_at) { try { $state.webhits_at = [int64]$raw.webhits_at } catch { } }
             if ($raw.ps_at) { try { $state.ps_at = [int64]$raw.ps_at } catch { } }
             if ($raw.ioc_rules) { $state.ioc_rules = [string]$raw.ioc_rules; $state.ioc_rules_v = [string]$raw.ioc_rules_v }
             if ($raw.wp_sent) { $state.wp_sent = [string]$raw.wp_sent }
@@ -1748,6 +1749,29 @@ function Get-ExePath([string]$Command) {
     return ($c -split '\s+')[0]
 }
 
+function Resolve-IocFile([string]$Command) {
+    # The program file a command line runs, if it's there
+    $p = Get-ExePath $Command
+    if (-not $p) { return $null }
+    if ($p -notmatch '\\') {
+        $w = Join-Path $env:SystemRoot "System32\$p"
+        if (Test-Path -LiteralPath $w) { $p = $w }
+    }
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $null }
+    return Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
+}
+
+function Get-IocHash($File, $Cache, [ref]$Budget) {
+    # 1.0.94: a program's SHA-256, for Rollcall to match with known-bad file lists. Remembered by path, size and time,
+    # so each file is read once; up to 64 MB, and only so many new ones a run.
+    if (-not $File -or $File.Length -gt 64MB) { return $null }
+    $k = "$($File.FullName)|$($File.Length)|$($File.LastWriteTimeUtc.Ticks)"
+    if ($Cache.ContainsKey($k)) { return [string]$Cache[$k] }
+    if ($Budget.Value -le 0) { return $null }
+    $Budget.Value--
+    try { $h = (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower(); $Cache[$k] = $h; return $h } catch { return $null }
+}
+
 function Get-IocSigner([string]$Path, $Cache) {
     # Who signed a program: its certificate's name, '' if not signed (or the signature is bad), $null if it isn't
     # there. Remembered by path, size and time, so each file is checked once.
@@ -1779,6 +1803,10 @@ function Get-IocReport {
     $sigPath = Join-Path $DataPath 'ioc-signers.json'
     $cache = @{}
     try { $raw = Get-Content -LiteralPath $sigPath -Raw | ConvertFrom-Json; foreach ($p in $raw.PSObject.Properties) { $cache[$p.Name] = [string]$p.Value } } catch { }
+    $hashPath = Join-Path $DataPath 'ioc-hashes.json'
+    $hashes = @{}
+    try { $raw = Get-Content -LiteralPath $hashPath -Raw | ConvertFrom-Json; foreach ($p in $raw.PSObject.Properties) { $hashes[$p.Name] = [string]$p.Value } } catch { }
+    $budget = 400
     $items = New-Object System.Collections.Generic.List[object]
     $add = {
         param([string]$Kind, [string]$Name, [string]$Cmd, [string]$Extra)
@@ -1786,6 +1814,9 @@ function Get-IocReport {
         $e = [ordered]@{ k = $Kind; n = Limit-Text $Name 200; c = Limit-Text $Cmd 300 }
         if ($Extra) { $e.x = Limit-Text $Extra 120 }
         if ($Cmd -and $Kind -ne 'defexcl') { $sg = Get-IocSigner $Cmd $cache; if ($null -ne $sg) { $e.s = Limit-Text $sg 80 } }
+        $file = $null
+        if ($Kind -eq 'startup') { $file = Get-Item -LiteralPath $Name -ErrorAction SilentlyContinue } elseif ($Cmd -and $Kind -ne 'defexcl') { $file = Resolve-IocFile $Cmd }
+        if ($file) { $h = Get-IocHash $file $hashes ([ref]$budget); if ($h) { $e.h = $h; $e.p = Limit-Text $file.FullName 260 } }
         $items.Add($e)
     }
     try {
@@ -1892,6 +1923,12 @@ function Get-IocReport {
     try { foreach ($u in @(Get-LocalUser -ErrorAction Stop | Where-Object { $_.Enabled -and $_.Name.EndsWith('$') })) { $users.Add([string]$u.Name) } } catch { }
     $out.hidden_users = $users.ToArray()
     try { Set-Content -LiteralPath $sigPath -Value (ConvertTo-Json -InputObject $cache -Compress) -Encoding UTF8 } catch { }
+    try {
+        # Only the files still in use are remembered, so the list doesn't grow for ever
+        $inUse = @{}; foreach ($i in $items) { if ($i.p) { $inUse[[string]$i.p] = $true } }
+        $keep = @{}; foreach ($k in $hashes.Keys) { if ($inUse.ContainsKey(($k -split '\|')[0])) { $keep[$k] = $hashes[$k] } }
+        Set-Content -LiteralPath $hashPath -Value (ConvertTo-Json -InputObject $keep -Compress) -Encoding UTF8
+    } catch { }
     return $out
 }
 
@@ -1997,6 +2034,80 @@ function Get-WebFilesReport([string[]]$Roots = $null, [int]$Budget = 240, $RuleS
     try { Set-Content -LiteralPath $pendPath -Value (ConvertTo-Json -InputObject @($events) -Depth 4 -Compress) -Encoding UTF8 } catch { }
     return [ordered]@{ roots = @($rootList | ForEach-Object { Limit-Text $_.path 200 }); files = $files; unchecked = $unchecked; first = $first
         events = @($events) }
+}
+
+# Requests to flagged web pages (1.0.94): for each page that matches a web shell rule, the site's IIS logs from the
+# last week are read for requests to it (Exchange's OWA and ECP are IIS sites too): how many, from which addresses,
+# how many sent something (POST), and when. Only those counts and addresses leave the server.
+function Get-WebHits([int]$Budget = 45) {
+    $idxPath = Join-Path $DataPath 'web-index.json'
+    if (-not (Test-Path -LiteralPath $idxPath)) { return @() }
+    $flagged = @()
+    try {
+        $raw = Get-Content -LiteralPath $idxPath -Raw | ConvertFrom-Json
+        foreach ($p in $raw.PSObject.Properties) {
+            if ($p.Name -eq '|rules') { continue }
+            $rules = ([string]$p.Value -split '\|', 3)[2]
+            if ($rules -and $rules -ne '?') { $flagged += $p.Name }
+        }
+    } catch { return @() }
+    if (-not $flagged.Count) { return @() }
+    $xml = Invoke-AppCmd @('list', 'vdir', '/xml')
+    $sx = Invoke-AppCmd @('list', 'site', '/config', '/xml')
+    if (-not $xml -or -not $sx) { return @() }
+    $logDir = @{}
+    foreach ($site in @(([xml]$sx).appcmd.SITE | Where-Object { $_ })) {
+        $d = [string]$site.site.logFile.directory
+        if (-not $d) { $d = '%SystemDrive%\inetpub\logs\LogFiles' }
+        $logDir[[string]$site.'SITE.NAME'] = Join-Path ([Environment]::ExpandEnvironmentVariables($d)) ("W3SVC" + [string]$site.'SITE.ID')
+    }
+    $vdirs = @()
+    foreach ($v in @(([xml]$xml).appcmd.VDIR | Where-Object { $_ })) {
+        $phys = [Environment]::ExpandEnvironmentVariables([string]$v.physicalPath).TrimEnd('\')
+        $name = [string]$v.'VDIR.NAME'
+        $site = ($name -split '/')[0]
+        $url = '/' + (($name.Substring($site.Length)).Trim('/'))
+        if ($phys) { $vdirs += [pscustomobject]@{ phys = $phys; site = $site; url = $url.TrimEnd('/') } }
+    }
+    $vdirs = @($vdirs | Sort-Object { $_.phys.Length } -Descending)
+    $want = @{}
+    foreach ($f in ($flagged | Select-Object -First 20)) {
+        $v = $vdirs | Where-Object { $f.StartsWith($_.phys + '\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+        if (-not $v -or -not $logDir.ContainsKey($v.site)) { continue }
+        $url = $v.url + '/' + ($f.Substring($v.phys.Length + 1) -replace '\\', '/')
+        $want[$f] = [ordered]@{ p = Limit-Text $f 260; url = Limit-Text $url 300; site = $v.site; n = 0; post = 0; ips = @{}; first = $null; last = $null }
+    }
+    if (-not $want.Count) { return @() }
+    $end = (Get-Date).AddSeconds($Budget)
+    foreach ($site in @($want.Values | ForEach-Object { $_.site } | Sort-Object -Unique)) {
+        $mine = @($want.Values | Where-Object { $_.site -eq $site })
+        $logs = @(Get-ChildItem -LiteralPath $logDir[$site] -Filter '*.log' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-7) } | Sort-Object LastWriteTime -Descending | Select-Object -First 8)
+        foreach ($lf in $logs) {
+            if ((Get-Date) -gt $end) { break }
+            $cols = @{}
+            try {
+                foreach ($line in [IO.File]::ReadLines($lf.FullName)) {
+                    if ($line.StartsWith('#Fields:')) { $i = 0; $cols = @{}; foreach ($c in ($line.Substring(8).Trim() -split ' ')) { $cols[$c] = $i; $i++ }; continue }
+                    if ($line.StartsWith('#') -or -not $cols.ContainsKey('cs-uri-stem')) { continue }
+                    foreach ($w in $mine) {
+                        if ($line.IndexOf($w.url, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+                        $parts = $line -split ' '
+                        if ($parts[$cols['cs-uri-stem']] -ne $w.url -and -not $parts[$cols['cs-uri-stem']].Equals($w.url, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                        $w.n++
+                        if ($cols.ContainsKey('cs-method') -and $parts[$cols['cs-method']] -eq 'POST') { $w.post++ }
+                        if ($cols.ContainsKey('c-ip') -and $w.ips.Count -lt 50) { $w.ips[$parts[$cols['c-ip']]] = $true }
+                        if ($cols.ContainsKey('date') -and $cols.ContainsKey('time')) {
+                            $t = "$($parts[$cols['date']])T$($parts[$cols['time']])Z"
+                            if (-not $w.first -or $t -lt $w.first) { $w.first = $t }
+                            if (-not $w.last -or $t -gt $w.last) { $w.last = $t }
+                        }
+                    }
+                    if ((Get-Date) -gt $end) { break }
+                }
+            } catch { }
+        }
+    }
+    return @($want.Values | ForEach-Object { [ordered]@{ p = $_.p; url = $_.url; n = $_.n; post = $_.post; ips = @($_.ips.Keys | Select-Object -First 10); first = $_.first; last = $_.last } })
 }
 
 # Suspicious PowerShell (1.0.91, compromise check stage 3): PowerShell writes script blocks to its Operational log
@@ -4458,6 +4569,14 @@ function Get-Report($State, [string[]]$ExtraWatch) {
             if (@($wf.roots).Count) { $report.webfiles = $wf }
             $State.web_at = $nowS
         } catch { Add-CollectorError 'web files' $_ }
+    }
+    if ($State.ioc_on -and ($nowS - [int64]$State.webhits_at -ge 3600 -or $nowS -lt [int64]$State.webhits_at)) {
+        # Requests to flagged web pages, from the site's IIS logs: hourly, only where a page matches a rule
+        try {
+            $wh = @(Measure-Step 'web page requests' { Get-WebHits })
+            if ($wh.Count) { $report.webhits = $wh }
+            $State.webhits_at = $nowS
+        } catch { Add-CollectorError 'web page requests' $_ }
     }
     if ($State.integrity) { $report.agent_integrity = $State.integrity }  # its folder's permissions had been changed (put back)
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions

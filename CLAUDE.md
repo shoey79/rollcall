@@ -55,10 +55,6 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-- Compromise check: stages 1-4 released in 1.130.0 (compromise.py, badlist.py; Windows agent 1.0.89-1.0.92; rules
-  sent signed from the add-on, NEVER named in the agent). Still to do (owner, 11 Dec): "Seen together" on the Overview
-  (same address / times across devices); requests to a flagged web page from IIS/Exchange logs; hashes of autostart
-  programs against known-bad file lists; offline import of the known-bad lists (Manage -> Offline data).
 
 ## Built, waiting for release
 
@@ -109,3 +105,10 @@ agents (staged rollout as usual). So:
   (add_many, batch_items/counts, cancel_batch; KEEP 3000; BATCH_MAX 500), GET /api/actions/devices, POST /api/actions/many,
   GET /api/actions/batches[/{id}], POST .../cancel (admin); picker: Suggested (MANY_SUGGEST from checks), All that can,
   search, tabs, ticks; progress page every 10 s; Earlier requests. Tests: test_actions_many.py, test_roles.
+- 1.131.0-test.6 (owner's list, 12 Dec): compromise remainder. Windows agent 1.0.94: items carry h (SHA-256) and p
+  (Resolve-IocFile, Get-IocHash, ioc-hashes.json cache, 400 new/run, 64 MB max); Get-WebHits (flagged pages from
+  web-index.json -> URL via appcmd vdirs, site log dir via appcmd site /config, last 7 days, 45 s) -> report "webhits"
+  hourly (state webhits_at). Add-on: badlist hashes (ThreatFox sha256_hash, MalwareBazaar recent.csv via the same key,
+  kept 30 days; known_bad.json "hashes"); Store.badfile / web_hits / d["hashes"]; Monitor.bad_files, recheck_bad_files,
+  load_badlist; seen_together (same together_key on 2+ devices within 24 h) -> snap["together"] (editors) -> Overview
+  panel; offline bundle carries known-bad.json (clean_badlist). Tests: test_compromise_more.py (Windows: IIS log test in CI).

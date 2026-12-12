@@ -22,7 +22,7 @@ from pathlib import Path
 OK, WARN, CRIT = "ok", "warn", "crit"
 KINDS = {"service": "Service", "task": "Scheduled task", "run": "Run key", "startup": "Startup folder", "wmi": "WMI subscription",
          "ifeo": "Program debugger", "defexcl": "Defender exclusion", "user": "Hidden account", "access": "Accessibility tool",
-         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page", "ps": "PowerShell", "badip": "Known-bad address"}
+         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page", "ps": "PowerShell", "badip": "Known-bad address", "badfile": "Known-bad file"}
 # Suspicious PowerShell (Windows agent 1.0.91): what each rule means, and whether it's red whenever found
 PS_WORDS = {"cred_dump": ("Credential dumping in PowerShell", "Mimikatz-style commands, or dumping LSASS's memory: how passwords and hashes are stolen", True),
             "amsi_bypass": ("Antivirus scanning switched off in PowerShell", "an AMSI bypass, which stops Defender seeing what a script does", True),
@@ -64,8 +64,11 @@ def normalize(ioc) -> dict | None:
     items = []
     for i in ioc.get("items") or []:
         if isinstance(i, dict) and i.get("k") in ("service", "task", "run", "startup", "wmi", "ifeo") and i.get("n"):
+            h = str(i.get("h") or "").lower()
             items.append({"k": i["k"], "n": _s(i["n"], 200), "c": _s(i.get("c")), "x": _s(i.get("x"), 120),
-                          **({"s": _s(i["s"], 80)} if isinstance(i.get("s"), str) else {})})
+                          **({"s": _s(i["s"], 80)} if isinstance(i.get("s"), str) else {}),
+                          # the program's SHA-256 and where it is (agent 1.0.94), for the known-bad file lists
+                          **({"h": h, "p": _s(i.get("p"), 260)} if re.match(r"^[0-9a-f]{64}$", h) else {})})
     d = ioc.get("defender") if isinstance(ioc.get("defender"), dict) else None
     return {"items": items[:3000],
             "access": [{"n": _s(a.get("n"), 40), "signer": _s(a["signer"], 80) if isinstance(a.get("signer"), str) else None, "orig": _s(a.get("orig"), 60)}
@@ -271,9 +274,21 @@ def _describe(e: dict) -> tuple[str, str]:
     if k == "web":
         rules = [RULE_WORDS.get(r, r) for r in e.get("rules") or []]
         where = f"{n}" + (f" ({e['site']})" if e.get("site") else "") + (f", {e['z']:,} bytes, written {e['t'][:16].replace('T', ' ')}" if e.get("z") is not None and e.get("t") else "")
+        hits = e.get("hits") or {}
+        asked = ""
+        if hits.get("n"):
+            asked = (f" Asked for {hits['n']} time(s) in the last week ({hits['post']} sending something)" if hits.get("post") else f" Asked for {hits['n']} time(s) in the last week") + \
+                (f" from {', '.join(hits['ips'][:4])}{' and more' if len(hits.get('ips') or []) > 4 else ''}" if hits.get("ips") else "") + \
+                (f", last {hits['last'][:16].replace('T', ' ')}" if hits.get("last") else "") + "." + \
+                (f" {', '.join(hits['bad'])} {'is' if len(hits['bad']) == 1 else 'are'} on a known-bad list." if hits.get("bad") else "")
+        elif hits:
+            asked = " Not asked for in the last week of the site's logs."
         if rules:
-            return ("PHP in an uploads folder" if rules == [RULE_WORDS["php_in_uploads"]] else "Web page that looks like a web shell"), f"{where}: {'; '.join(rules)}."
-        return ("New web page" if x == "new" else "Changed web page"), f"{where}. Not part of an update to the site."
+            return ("PHP in an uploads folder" if rules == [RULE_WORDS["php_in_uploads"]] else "Web page that looks like a web shell"), f"{where}: {'; '.join(rules)}.{asked}"
+        return ("New web page" if x == "new" else "Changed web page"), f"{where}. Not part of an update to the site.{asked}"
+    if k == "badfile":
+        return "Known-bad program starts by itself", (f"{n} ({x}) is on {e.get('src') or 'a'} list of known-bad files as {e.get('what') or 'malware'}. "
+                                                       f"SHA-256 {e.get('sha256', '')}. Look at it with your antivirus before removing it.")
     if k == "badip":
         return "Talking to a known-bad address", f"{n} ({e.get('what') or 'on a list of bad addresses'}, from {e.get('src') or 'abuse.ch'}): {x}; last {str(e.get('t') or '')[:16].replace('T', ' ')}, {e.get('count', 1)} time(s)."
     if k == "ps":
@@ -391,9 +406,12 @@ class Store:
         for k in [k for k, e in new.items() if e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], svc_names, e.get("cmd") or "")))]:
             new.pop(k)  # listed before Rollcall knew its own, or a per-user copy of a service
         for k, e in new.items():
-            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip") and k not in cur
+            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip", "badfile") and k not in cur
         for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access") and k not in always(ioc)]:
             new.pop(k)  # put right: nothing to look at any more
+        # Each program's SHA-256 (agent 1.0.94), kept to be checked against the known-bad file lists, now and when they change
+        d["hashes"] = {nkey(f"{i['k']}|{i['n']}".lower()): {"k": i["k"], "n": i["n"], "p": i.get("p") or "", "h": i["h"]}
+                       for i in ioc["items"] if i.get("h")}
         d.update(hash=ioc_hash, at=now, counts={kind: sum(1 for e in cur.values() if e["kind"] == kind) for kind in KINDS})
         self.save(agent_id)
         return d
@@ -473,6 +491,44 @@ class Store:
         self.save(agent_id)
         return new[key]
 
+    def badfile(self, agent_id: str, item: dict, info: dict, now: float | None = None) -> dict | None:
+        """A program this device starts by itself is on a known-bad file list (1.131). Red; once per file."""
+        now = time.time() if now is None else now
+        d = self.get(agent_id)
+        key = f"badfile|{item.get('h')}"
+        if key in (d.get("known") or {}) or key in (d.get("new") or {}):
+            return None
+        e = {"kind": "badfile", "name": _s(item.get("p") or item.get("n"), 260), "cmd": "", "extra": f"{KINDS.get(item.get('k'), item.get('k'))} {_s(item.get('n'), 200)}",
+             "sha256": item.get("h"), "what": _s(info.get("what"), 80), "src": _s(info.get("src"), 30), "first": now, "red": True}
+        d.setdefault("new", {})[key] = e
+        self.save(agent_id)
+        return e
+
+    def web_hits(self, agent_id: str, hits, bad: dict | None = None) -> int:
+        """Requests to flagged web pages, from the site's IIS logs (agent 1.0.94): added to each page's finding
+        (who asked for it, how often, when). Returns how many findings it added to. A requester on a known-bad list
+        is said."""
+        d = self.get(agent_id)
+        pages = {}
+        for k, e in (d.get("new") or {}).items():
+            if e.get("kind") == "web":
+                pages.setdefault(str(e.get("name") or "").lower(), []).append(e)
+        n = 0
+        for h in hits if isinstance(hits, list) else []:
+            if not isinstance(h, dict) or not h.get("p"):
+                continue
+            for e in pages.get(_s(h["p"], 260).lower(), []):
+                ips = [_s(x, 45) for x in h.get("ips") or [] if isinstance(x, str)][:10]
+                e["hits"] = {"url": _s(h.get("url"), 300), "n": int(h.get("n") or 0) if isinstance(h.get("n"), int) else 0, "ips": ips,
+                             "first": _s(h.get("first"), 25), "last": _s(h.get("last"), 25), "post": int(h.get("post") or 0) if isinstance(h.get("post"), int) else 0,
+                             "bad": [ip for ip in ips if bad and ip in bad]}
+                if e["hits"]["bad"] or e["hits"]["post"]:
+                    e["red"] = True   # asked for by a known-bad address, or sent something (a POST): likely in use
+                n += 1
+        if n:
+            self.save(agent_id)
+        return n
+
     def expect(self, agent_id: str, keys, now: float | None = None) -> int:
         """Mark findings Expected on this device: they become part of its normal."""
         now = time.time() if now is None else now
@@ -537,3 +593,53 @@ def check(d: dict, everywhere=()) -> dict | None:
     head = f[0]
     return {"key": "compromise", "label": "Compromise check", "level": lvl,
             "detail": (f"{head['title']}: {head['detail']}")[:240] + (f"; {len(f) - 1} more" if len(f) > 1 else "")}
+
+
+TOGETHER_S = 86400   # "seen together": the same thing turning up on several devices within a day
+
+
+def together_key(k: str, e: dict) -> str | None:
+    """What makes two devices' findings the same thing: the address, the file, the item (as compared), the rule."""
+    kind = e.get("kind")
+    if kind == "badip":
+        return f"badip|{e.get('name')}"
+    if kind == "badfile":
+        return f"badfile|{e.get('sha256')}"
+    if kind in ("service", "task", "run", "wmi", "ifeo", "startup", "defexcl", "user"):
+        if kind == "startup":
+            return "startup|" + re.split(r"[\\/]", str(e.get("name") or ""))[-1].lower()
+        return k
+    if kind == "web":
+        return "web|" + re.split(r"[\\/]", str(e.get("name") or ""))[-1].lower() + "|" + ",".join(sorted(e.get("rules") or []))
+    if kind == "ps":
+        return f"ps|{e.get('name')}"
+    return None
+
+
+def seen_together(per_device: list, everywhere=()) -> list:
+    """per_device: [(key, name, store dict)]. Groups of two or more devices whose findings are the same thing within
+    a day of each other, biggest first: {"what", "title", "kind", "first", "last", "devices": [{key, name, first}], "red"}."""
+    groups: dict = {}
+    for key, name, d in per_device:
+        for f in findings(d, everywhere):
+            e = (d.get("new") or {}).get(f["key"]) or {}
+            tk = together_key(f["key"], e)
+            if not tk:
+                continue
+            g = groups.setdefault(tk, {"title": f["title"], "kind": f["kind"], "what": f["name"], "devices": {}, "red": False})
+            g["red"] = g["red"] or f["level"] == CRIT
+            g["devices"].setdefault(key, {"key": key, "name": name, "first": f["first"]})
+    out = []
+    for tk, g in groups.items():
+        devs = sorted(g["devices"].values(), key=lambda x: x["first"])
+        # within a day of each other: the largest run of devices whose first sightings fit in TOGETHER_S
+        best, i = [], 0
+        for j in range(len(devs)):
+            while devs[j]["first"] - devs[i]["first"] > TOGETHER_S:
+                i += 1
+            if j - i + 1 > len(best):
+                best = devs[i:j + 1]
+        if len(best) >= 2:
+            out.append({"key": tk, "title": g["title"], "kind": g["kind"], "what": g["what"], "red": g["red"], "devices": best,
+                        "first": best[0]["first"], "last": best[-1]["first"], "others": len(devs) - len(best)})
+    return sorted(out, key=lambda x: (not x["red"], -len(x["devices"]), -x["last"]))[:30]

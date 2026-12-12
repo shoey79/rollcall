@@ -40,7 +40,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
@@ -4713,6 +4713,9 @@ class Monitor:
                 if fresh:
                     log.warning("%s: compromise check: %d new: %s", agent.get("hostname"), len(fresh),
                                 "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
+                hb = self.hosts.get(agent.get("host_key") or "")
+                if hb:
+                    self.bad_files(hb)   # its programs against the known-bad file lists (agent 1.0.94 sends their hashes)
             elif ioc_hash and self.ioc.get(agent["id"]).get("hash") != ioc_hash:
                 self.want_ioc.add(agent["id"])
         conns = report.pop("conns", None) if isinstance(report, dict) else None  # public addresses it's connected to (1.0.91)
@@ -4732,6 +4735,10 @@ class Monitor:
             if fresh:
                 log.warning("%s: compromise check: %d web page(s): %s", agent.get("hostname"), len(fresh),
                             "; ".join(ioclib.describe(e)[0] + " " + e["name"] for e in fresh[:3]))
+        webhits = report.pop("webhits", None) if isinstance(report, dict) else None  # requests to flagged pages (1.0.94)
+        if webhits is not None and self.opts.get("compromise_check", True) and agent.get("id"):
+            if self.ioc.web_hits(agent["id"], webhits, self.__dict__.get("badlist") or {}):
+                log.info("%s: compromise check: requests to flagged web pages, from the site's logs", agent.get("hostname"))
         elog = report.pop("event_logs", None) if isinstance(report, dict) else None  # other event logs: kept apart
         raw_sec = report.get("secrets") if isinstance(report, dict) else None
         findings = raw_sec.get("findings") if isinstance(raw_sec, dict) else None  # kept apart: the tidy-up below drops them
@@ -5930,11 +5937,7 @@ class Monitor:
     async def badlist_loop(self) -> None:
         """Every 6 hours when online, with the compromise check on: known-bad addresses from abuse.ch (Feodo Tracker,
         free; ThreatFox too with a key). Saved, so a restart or a spell offline keeps the last lists."""
-        try:
-            saved = json.loads(BADLIST_PATH.read_text())
-            self.badlist, self.badlist_info = saved.get("ips") or {}, saved.get("info") or {}
-        except (OSError, ValueError):
-            self.badlist, self.badlist_info = {}, {}
+        self.load_badlist()
         await asyncio.sleep(40)
         while True:
             if self.opts.get("compromise_check", True) and not self.offline():
@@ -5948,21 +5951,81 @@ class Monitor:
                         got.update(f)
                         info["feodo"] = {"n": len(f), "at": int(time.time())}
                         key = str(self.opts.get("threatfox_api_key") or "").strip()
+                        fresh_h: dict = {}
                         if key:
                             async with session.post(badlib.THREATFOX_URL, json={"query": "get_iocs", "days": 7}, headers={"Auth-Key": key}) as r:
                                 if r.status != 200:
                                     raise RuntimeError(f"ThreatFox: HTTP {r.status}")
-                                t = badlib.from_threatfox(await r.json(content_type=None))
+                                doc = await r.json(content_type=None)
+                            t = badlib.from_threatfox(doc)
                             for ip, v in t.items():
                                 got.setdefault(ip, v)
                             info["threatfox"] = {"n": len(t), "at": int(time.time())}
-                    self.badlist, self.badlist_info = got, info
-                    BADLIST_PATH.write_text(json.dumps({"ips": got, "info": info}))
-                    log.info("Compromise check: %d known-bad addresses (%s)", len(got), ", ".join(f"{k} {v['n']}" for k, v in info.items()))
+                            fresh_h.update(badlib.hashes_from_threatfox(doc))
+                            # MalwareBazaar's recent additions (the same abuse.ch key): file hashes, kept 30 days here
+                            try:
+                                async with session.get(badlib.BAZAAR_URL.format(key=quote(key, safe=""))) as r:
+                                    if r.status == 200:
+                                        body = await r.read()
+                                        text = body.decode("utf-8", "replace")
+                                        if body[:2] == b"PK":   # sometimes zipped
+                                            import io
+                                            import zipfile
+                                            with zipfile.ZipFile(io.BytesIO(body)) as z:
+                                                text = z.read(z.namelist()[0]).decode("utf-8", "replace")
+                                        b = badlib.hashes_from_bazaar(text)
+                                        fresh_h.update({h: v for h, v in b.items() if h not in fresh_h})
+                                        info["malwarebazaar"] = {"n": len(b), "at": int(time.time())}
+                                    else:
+                                        log.info("Compromise check: MalwareBazaar answered HTTP %s; its file list is skipped this time", r.status)
+                            except Exception as err:  # noqa: BLE001
+                                log.info("Compromise check: couldn't fetch MalwareBazaar's recent files (%s)", err)
+                        hashes = badlib.keep_hashes(self.__dict__.get("badhashes") or {}, fresh_h, time.time())
+                        if hashes:
+                            info["hashes"] = {"n": len(hashes), "at": int(time.time())}
+                    self.badlist, self.badhashes, self.badlist_info = got, hashes, info
+                    BADLIST_PATH.write_text(json.dumps({"ips": got, "hashes": hashes, "info": info}))
+                    log.info("Compromise check: %d known-bad addresses, %d known-bad files (%s)", len(got), len(hashes),
+                             ", ".join(f"{k} {v['n']}" for k, v in info.items()))
+                    self.recheck_bad_files()
                 except Exception as err:  # noqa: BLE001
                     log.warning("Compromise check: couldn't download the known-bad addresses (%s); keeping the last list", err)
                     self.badlist_info = {**self.badlist_info, "error": str(err)[:200]}
             await asyncio.sleep(6 * 3600)
+
+    def load_badlist(self) -> None:
+        try:
+            saved = json.loads(BADLIST_PATH.read_text())
+            self.badlist, self.badhashes, self.badlist_info = saved.get("ips") or {}, saved.get("hashes") or {}, saved.get("info") or {}
+        except (OSError, ValueError):
+            self.badlist, self.badhashes, self.badlist_info = {}, {}, {}
+
+    def bad_files(self, h: Host) -> int:
+        """The programs h starts by itself (agent 1.0.94 sends their SHA-256) that are on a known-bad file list:
+        each a red finding. Returns how many new."""
+        bad = self.__dict__.get("badhashes") or {}
+        if not bad or not h.agent_id:
+            return 0
+        d = self.ioc.get(h.agent_id)
+        if not d.get("baseline_at"):
+            return 0
+        n = 0
+        for i in (d.get("hashes") or {}).values():
+            info = bad.get(i.get("h") or "")
+            if info and self.ioc.badfile(h.agent_id, i, info):
+                n += 1
+                log.warning("%s: %s starts %s, a known-bad file (%s, %s)", h.name, i.get("n"), i.get("p"), info.get("what"), info.get("src"))
+        if n:
+            self.publish_soon(h)
+        return n
+
+    def recheck_bad_files(self) -> None:
+        """A new list: every device's programs looked at again (a file can turn out bad after it's been seen)."""
+        for h in list(self.hosts.values()):
+            try:
+                self.bad_files(h)
+            except Exception as err:  # noqa: BLE001
+                log.debug("%s: bad files: %s", h.name, err)
 
     def bad_seen(self, h: Host, ip: str, how: str, when: str) -> None:
         """One device talking to a known-bad address: a red finding on it (devices with an agent), or the log."""
@@ -6178,6 +6241,13 @@ class Monitor:
         if not h.agent_id or not self.opts.get("compromise_check", True):
             return None
         return ioclib.check(self.ioc.get(h.agent_id), self.ioc_everywhere())
+
+    def compromise_together(self) -> list:
+        """The same finding on several devices within a day (owner, 11 Dec: "Seen together" on the Overview)."""
+        if not self.opts.get("compromise_check", True):
+            return []
+        per = [(h.key, h.name, self.ioc.get(h.agent_id)) for h in self.hosts.values() if h.agent_id and not h.removed]
+        return ioclib.seen_together([p for p in per if p[2].get("baseline_at")], self.ioc_everywhere())
 
     def compromise_view(self, h: Host) -> dict | None:
         """For the device page's Security tab."""
@@ -6504,9 +6574,12 @@ class Monitor:
             return {}
 
     async def import_offline(self, path: Path, who: str | None) -> dict:
-        manifest = await asyncio.to_thread(offlib.import_bundle, path, VULN_DIR, WINGET_PATH, WINGET_PATH.with_suffix(".json"))
+        manifest = await asyncio.to_thread(offlib.import_bundle, path, VULN_DIR, WINGET_PATH, WINGET_PATH.with_suffix(".json"), BADLIST_PATH)
         info = {"made": manifest.get("made"), "made_by": manifest.get("made_by"), "imported": manifest["imported"]["at"],
-                "by": who or "", "vulns": manifest.get("vulns"), "winget": manifest.get("winget")}
+                "by": who or "", "vulns": manifest.get("vulns"), "winget": manifest.get("winget"), "badlist": manifest.get("badlist")}
+        if manifest["imported"].get("badlist"):
+            self.load_badlist()   # the compromise check's known-bad addresses and files, from a Rollcall that's online
+            self.recheck_bad_files()
         OFFLINE_PATH.write_text(json.dumps(info))
         if manifest["imported"]["vulns"]:
             await asyncio.to_thread(self.vulnfeeds.load)
@@ -8990,6 +9063,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             snap["whats_new"] = wn.unseen(user["id"])
         snap["messages_on"] = bool(monitor.opts.get("messages"))
         snap["actions_on"] = bool(monitor.opts.get("agent_actions"))  # an Actions button on Windows agent devices (admins)
+        # The same compromise finding on several devices within a day (1.131): security detail, editors and admins only
+        snap["together"] = monitor.compromise_together() if user["can_edit"] else []
         # This person's dashboard choices (new or classic, light or dark, the tab it opens on), and the new Overview's
         # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
         snap["ui"] = UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic"))
@@ -9519,7 +9594,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.json_response({"offline": monitor.offline(), "bundle": monitor.offline_bundle(),
                                   "vulns": {"msrc_at": vi.get("msrc_at"), "kev_at": vi.get("kev_at"), "osv_at": vi.get("osv_at"),
                                             "msrc_months": vi.get("msrc_months"), "osv_releases": vi.get("osv_releases")},
-                                  "winget": {"fetched": wm.get("fetched"), "packages": len(monitor.winget.packages) if monitor.winget else 0}})
+                                  "winget": {"fetched": wm.get("fetched"), "packages": len(monitor.winget.packages) if monitor.winget else 0},
+                                  "badlist": {"ips": len(monitor.__dict__.get("badlist") or {}), "hashes": len(monitor.__dict__.get("badhashes") or {}),
+                                              "at": max([int(v.get("at") or 0) for v in (monitor.__dict__.get("badlist_info") or {}).values() if isinstance(v, dict)] or [0]) or None}})
 
     async def offline_export(req):
         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -9531,7 +9608,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         except (OSError, ValueError):
             pass
         try:
-            m = await asyncio.to_thread(offlib.export_bundle, path, VULN_DIR, WINGET_PATH, wm, os.environ.get("PM_VERSION") or "")
+            m = await asyncio.to_thread(offlib.export_bundle, path, VULN_DIR, WINGET_PATH, wm, os.environ.get("PM_VERSION") or "", BADLIST_PATH)
         except OSError as err:
             path.unlink(missing_ok=True)
             return web.json_response({"error": f"Couldn't make the bundle: {err}"}, status=500)
