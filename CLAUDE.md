@@ -69,6 +69,10 @@ Remove each line once it's released.
   certificate check, SNMP get/walk test, Wake-on-LAN, subnet calculator, whois/reverse DNS, MAC vendor lookup.
   Run from Rollcall, or from a chosen agent/relay ("Checked from") for networks HA can't reach. Owner/admin only
   for anything that sends traffic; rate-limited; results not stored beyond the page.
+  Wake-on-LAN (owner liked it, 12 Dec): magic packets don't cross routers, so for another site the agent there sends
+  it (same relay route as "Checked from"). Plus a **Wake** button on a device's own page while it's off or paused,
+  using the MAC Rollcall already knows (agent/SNMP/ARP), sent from Rollcall or that subnet's agent; edit rights,
+  recorded with who and when.
 
 - Compromise check: stages 1-4 released in 1.130.0 (compromise.py, badlist.py; Windows agent 1.0.89-1.0.92; rules
   sent signed from the add-on, NEVER named in the agent). Still to do (owner, 11 Dec): "Seen together" on the Overview
