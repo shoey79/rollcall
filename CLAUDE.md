@@ -31,6 +31,9 @@ Remove each line once it's released.
 - "i" buttons everywhere there's a lot of text (owner, 12 Dec): as done in a device's Add/Edit (`button.tip` with
   `span.tiptext`, aria-label "More about this"), do the same in Settings and anywhere else with long explanations
   under fields or sections; keep a short line visible where it's needed to make sense, move the rest into the "i".
+- Ignores and exceptions (Manage menu, exBtn; code near "---- Ignores and exceptions") (owner, 12 Dec): every column
+  heading sorts (click again to reverse; default stays longest-standing first); plus a device picker to show only
+  chosen devices (tick a few, or a tab) without typing a search.
 
 ## Requested features (not started)
 
