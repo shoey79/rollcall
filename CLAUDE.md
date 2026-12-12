@@ -37,6 +37,11 @@ Remove each line once it's released.
   delete the exception (edit rights only, confirm first, recorded with who and when; ticking several to remove at once).
 - Find software (Manage menu, swBtn; main.py software_search, /api/software) (owner, 12 Dec): before anything's typed,
   show the top 10 programs (on the most devices) as clickable chips/list; clicking one searches for it.
+- Weak TLS section (owner, 12 Dec): the Weak TLS chip (JUMP tls: ["security"]) opens the Security tab, which has no TLS
+  section (detail only in the check's line). Add "Old TLS and weak ciphers" to the Security tab and point JUMP at it:
+  fine -> one line (TLS 1.0/1.1/SSL off, no weak suites, last checked); amber -> a row per protocol/suite/SSH algorithm
+  (from checks.tls: protocols, suites, ssh.weak, openssl_min; how set: default/registry) with what to turn off, Ignore
+  per row as elsewhere, Acknowledge covers all; weak_tls_ok or mode "show" -> still listed, noting it doesn't alert.
 
 ## Requested features (not started)
 
