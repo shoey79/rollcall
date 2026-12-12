@@ -12,6 +12,14 @@
 
 - **Even buttons on a phone.** A device's Check now, Pause, Edit, Actions, Refresh and Close sit in an even grid of three, rather than two tall ones and a wrapped heap.
 
+- **Ignores and exceptions, now with a Remove button.** Each row can be taken back from the list itself: an ignore un-ignored, an acknowledgement withdrawn, a check turned back on, a filter or hide rule deleted, a pause ended, a Settings entry taken out. Tick several to remove them in one go. It asks first, needs edit rights (a log hide rule that stops events being kept still needs an admin), and anything it couldn't do is listed with why. Every heading sorts, click again to reverse, and a **Devices** picker narrows it to the devices you tick or one of your tabs, with or without what applies to every device.
+
+- **Find software suggests.** Before you type, it shows the ten programs on the most devices, versions and "(x64)" taken out so they count together; click one to search for it.
+
+- **Weak TLS has somewhere to go.** Its chip opened the Security tab, which had nothing about TLS on it. The Security tab now has **Old TLS and weak ciphers**: each protocol on or off and how it's set (Windows' default, or in the registry), the weak cipher suites (or SSH algorithms on Linux), what to do about them, and Ignore for one item you've decided to live with. When it's all fine, it says so. The vulnerabilities chip was pointing at a heading that doesn't exist either; it opens the tab now, which is where it landed anyway.
+
+- **Less to read in Settings.** Long explanations under a setting, a section or a dialog's title are down to their first sentence, with the rest behind an **i**, as in Add/Edit device. Set-up steps with links and bold stay as they are. Tips open on hover, tap or the keyboard, not because a dialog put the focus there.
+
 - **Live figures that live.** A device whose agent service posts its status every minute (because something on the way won't keep a connection open) only ever had one point on its Live graph and "no history yet" on its CPU and memory tiles: each post started the record again, keeping the latest reading and forgetting the rest. It keeps them now, and the Live graph says "every minute" for these rather than claiming every 30 seconds.
 
 - The Possible compromise tile's dot is red, as intended, rather than grey.

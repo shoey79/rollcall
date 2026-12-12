@@ -223,3 +223,17 @@ def test_check_now_asks_again(monkeypatch):
     pressed = time.time()
     assert asyncio.run(T.cached(("192.168.1.30", 443, ""), None, None, fresh_after=pressed)) == {"protocols": [], "weak": []}
     assert asyncio.run(T.cached(("192.168.1.30", 443, ""), None, None, fresh_after=pressed))["protocols"] == []   # once
+
+
+def test_one_weak_tls_item_can_be_ignored():
+    """Ignore on a row of the Security tab's Old TLS and weak ciphers (1.131): that item stops counting, the rest still do."""
+    import agents as A
+    win = {"os": "windows", "protocols": [{"name": "TLS 1.0", "on": True, "how": "default"}, {"name": "TLS 1.1", "on": True, "how": "set"},
+                                          {"name": "TLS 1.2", "on": False}],
+           "suites": [{"kind": "3DES", "name": "TLS_RSA_WITH_3DES_EDE_CBC_SHA"}]}
+    assert A.clean_ignore_item("tls", "proto|TLS 1.0") == "tls:proto|TLS 1.0"
+    ign = A.Ignore(["tls:proto|TLS 1.0", "tls:suite|TLS_RSA_WITH_3DES_EDE_CBC_SHA"])
+    c = A.tls_check(win, "warn", ign)
+    assert c["level"] == A.WARN and "TLS 1.1" in c["detail"] and "TLS 1.0" not in c["detail"] and "3DES" not in c["detail"]
+    ign = A.Ignore(["tls:proto|TLS 1.0", "tls:proto|TLS 1.1", "tls:suite|TLS_RSA_WITH_3DES_EDE_CBC_SHA"])
+    assert A.tls_check(win, "warn", ign)["level"] == A.OK

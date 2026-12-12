@@ -99,6 +99,14 @@ button.danger:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}
 .menu .menuhead{padding:8px 12px 2px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .menu .menuhead:first-child{padding-top:4px}
 .sfcset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px 0 0}.sfcset label{font-size:13px}
+.swtop{display:flex;flex-wrap:wrap;gap:6px}.swtop .mini{white-space:nowrap}
+.expick{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
+#exDevs{position:relative}#exDevs summary{cursor:pointer;padding:5px 10px;border:1px solid var(--line);border-radius:8px;list-style:none}
+#exDevs summary::-webkit-details-marker{display:none}#exDevs summary::after{content:" ▾";opacity:.6}
+.expop{position:absolute;z-index:20;margin-top:4px;min-width:260px;max-width:340px;max-height:360px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.expop label{display:flex;gap:8px;align-items:center;padding:3px 0}.expop .exptabs{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 8px}
+.expop h5{margin:6px 0 4px;font-size:12px;color:var(--muted);font-weight:600}
+#exOut td.exck,#exOut th.exck{width:24px}
 .exlist .exrow{padding:9px 0;border-bottom:1px solid var(--line);display:grid;gap:2px}.exlist .exrow:last-child{border-bottom:none}
 .sfcfix{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0 4px}.sfcfix .muted{font-size:12.5px}
 .btnlink{display:inline-flex;align-items:center;padding:7px 12px;font-size:13.5px;color:var(--accent);text-decoration:none;border-radius:8px}.btnlink:hover{text-decoration:underline}
@@ -1116,8 +1124,10 @@ body.home-on #qf{display:none!important}
 </dialog>
 <dialog id="exDlg" class="wide lgdlg">
   <form method="dialog">
-    <div class="dlg-head"><h2>Ignores and exceptions</h2><div class="sub">Everything switched off, ignored or acknowledged, on every device and in Settings, with who did it and when where Rollcall recorded it. Longest-standing first.</div></div>
+    <div class="dlg-head"><h2>Ignores and exceptions</h2><div class="sub">Everything switched off, ignored or acknowledged, on every device and in Settings, with who did it and when where Rollcall recorded it. Longest-standing first; click a heading to sort by it.</div></div>
     <div class="dlg-body"><div class="swsearch"><input type="search" id="exQ" placeholder="Filter: a device, a check, a person…" autocomplete="off" spellcheck="false" aria-label="Filter"></div>
+      <div class="expick"><details id="exDevs"><summary id="exDevSum">Devices: all</summary><div class="expop" id="exDevPop"></div></details>
+        <span id="exSel" class="edit-only" hidden><b id="exSelN"></b> <button type="button" class="mini" id="exRmSel">Remove ticked</button> <button type="button" class="mini" id="exSelNone">Clear</button></span></div>
       <div id="exKinds" class="lgchips"></div><div id="exOut"><p class="empty-note">Loading…</p></div></div>
     <div class="dlg-foot"><div><button type="button" id="exCsv">Export CSV</button> <button type="button" id="exPrint">Print</button></div><div><button class="primary">Close</button></div></div>
   </form>
@@ -2832,13 +2842,35 @@ function stCheck(f, v) {
   }
   return "";
 }
+// Long explanations behind an "i" (owner, 12 Dec, as Add/Edit device): the first sentence stays, the whole of it is in the tip.
+function firstSentence(t, min = 25) {
+  const rx = /[.:](?=\s+[A-Z(“"])/g;
+  let m;
+  while ((m = rx.exec(t))) {
+    const before = t.slice(0, m.index).toLowerCase();
+    if (m.index >= min && !/\b(e\.g|i\.e|etc|vs|approx|no)$/.test(before)) return t.slice(0, m.index + 1);
+  }
+  return t;
+}
+function tipText(t, tag = "small", max = 120, cls = "") {
+  t = String(t || "");
+  const first = t.length > max ? firstSentence(t) : t, open = `<${tag}${cls ? ` class="${cls}"` : ""}>`;
+  if (first.length >= t.length - 2) return `${open}${esc(t)}</${tag}>`;
+  return `${open}${esc(first)}<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">${esc(t)}</span></button></${tag}>`;
+}
+function tipify(el, max = 160) {  // a plain-text line in the page's own markup
+  if (!el || el.querySelector(".tip") || el.children.length || el.textContent.length <= max) return;
+  const t = el.textContent.trim(), first = firstSentence(t);
+  if (first.length >= t.length - 2) return;
+  el.innerHTML = `${esc(first)}<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">${esc(t)}</span></button>`;
+}
 function stField(f) {
   const v = ST.vals[f.key], id = "st_" + f.key, dis = stLocked(f) ? " disabled" : "";
   const tick = f.type === "bool" && f.section === "email" && f.key.startsWith("email_");   // the email choices: two to a row
   const cls = ["st-f", f.type === "bool" ? "bool" : "", (LIST_TYPES.includes(f.type) || (f.type === "bool" && !tick)) ? "wide" : "",
     stSame(v, ST.orig[f.key]) ? "" : "changed", ST.errors[f.key] ? "bad" : ""].filter(Boolean).join(" ");
   const err = ST.errors[f.key] ? `<small class="st-err">${esc(ST.errors[f.key])}</small>` : "";
-  const help = `<small>${esc(f.help)}</small>`;
+  const help = tipText(f.help);
   if (f.type === "bool")
     return `<label class="${cls}" data-f="${f.key}"><input type="checkbox" id="${id}"${v ? " checked" : ""}${dis}><span>${esc(f.label)}${help}${err}</span></label>`;
   let input;
@@ -2944,7 +2976,7 @@ function stRender() {
       const fs = ST.meta.fields.filter(f => f.section === sc.key);
       if (!fs.length) return "";
       const heads = sc.key === "email" ? ST_EMAIL_HEADS : {};
-      return `<section class="st-sec"><h4>${esc(sc.title)}</h4><p class="st-intro">${esc(sc.intro)}</p>${stNote(sc.key)}
+      return `<section class="st-sec"><h4>${esc(sc.title)}</h4>${tipText(sc.intro, "p", 160, "st-intro")}${stNote(sc.key)}
         <div class="st-grid">${fs.filter(stShown).map(f => (heads[f.key] ? `<div class="st-sub">${heads[f.key]}</div>` : "") + stField(f)).join("")}</div></section>`;
     }).join("");
   }
@@ -3728,7 +3760,7 @@ function renderDetails(d) {
   const diskKey = v => { const t = String(v || "").trim();
     return t.startsWith("/") ? (t.replace(/\/+$/, "") || "/") : t.replace(/[\\\/]+$/, "").replace(/:$/, "").toUpperCase() + ":"; };
   const norm = (kind, v) => kind === "disk" ? diskKey(v) : String(v).trim().toLowerCase();
-  const parse = e => { const i = e.indexOf(":"); const kinds = ["service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "exchange", "domain", "aduser", "secret", "machinekey", "browser"];
+  const parse = e => { const i = e.indexOf(":"); const kinds = ["service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls"];
     const k = i > 0 ? e.slice(0, i).toLowerCase() : "service"; return kinds.includes(k) ? [k, e.slice(i + 1)] : ["service", e]; };
   // A password-scan folder ignore ("D:\\Logs\\*") covers every file in that folder and below it
   const isFolderIgn = v => !v.includes("|") && /[\\/]\*$/.test(v) && v.length > 2;
@@ -4366,6 +4398,29 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   if (c.laps) html += lapsSection(c.laps, (d.checks || []).find(x => x.key === "laps"));
   flush("security");
   if (!linux && !sh && st.sfc) html += sfcSection(c.sfc, st.sfc, (d.checks || []).find(x => x.key === "sfc"), r.agent_version);
+  if (c.tls && typeof c.tls === "object") {
+    // Old TLS and weak ciphers (1.131): what the Weak TLS check is about, so its chip has somewhere to go
+    const t = c.tls, chk = (d.checks || []).find(x => x.key === "tls"), win = t.os === "windows";
+    const rows = [], hh = (data && data.hosts || []).find(x => x.key === detKey) || {};
+    for (const p of t.protocols || []) if (p && p.name) rows.push({id: "proto|" + p.name, what: p.name, kind: "Protocol", bad: !!p.on,
+      state: p.on ? "On" : "Off", how: p.how === "default" ? "Windows' default for this version" : p.how === "set" ? "Set in the registry (SCHANNEL)" : ""});
+    for (const x of t.suites || []) if (x && x.name) rows.push({id: "suite|" + x.name, what: x.name, kind: `${x.kind} cipher suite`, bad: true, state: "Enabled", how: ""});
+    for (const x of ((t.ssh || {}).weak) || []) if (x && x.name) rows.push({id: "ssh|" + x.name, what: x.name, kind: "SSH " + ({ciphers: "cipher", macs: "MAC", kexalgorithms: "key exchange"}[x.kind] || x.kind || ""), bad: true, state: "Allowed", how: "sshd_config or the crypto policy"});
+    if (t.openssl_min) rows.push({id: "openssl|" + t.openssl_min, what: `OpenSSL MinProtocol ${t.openssl_min}`, kind: "OpenSSL", bad: true, state: "Allowed", how: "the system's openssl.cnf"});
+    const bad = rows.filter(x => x.bad), counting = bad.filter(x => !findIgnore("tls", x.id));
+    const quiet = !counting.length ? "" : hh.weak_tls_ok ? "“Accept old TLS and weak ciphers here” is ticked in this device's Edit, so none of this alerts."
+      : !chk ? "The Weak TLS check is turned off in Settings (Agents), so none of this alerts."
+      : chk.status === "green" ? "The Weak TLS check is set to show only (Settings: Agents), or it's acknowledged, so this doesn't alert." : "";
+    const fix = win ? "Turn them off with IIS Crypto or the SCHANNEL registry keys (Protocols\\…\\Server, Enabled=0), then restart; check first that nothing old still needs them (an old client, a printer, SQL Server's older drivers)."
+      : "Remove them in sshd_config (Ciphers, MACs, KexAlgorithms) or the system crypto policy, and raise MinProtocol to TLSv1.2.";
+    const inner = (!bad.length ? `<p class="hint ok" style="margin:0 0 6px">✓ ${win ? "TLS 1.0, TLS 1.1 and SSL are off, and no weak cipher suites are enabled" : "No weak SSH algorithms or old TLS allowed"}.</p>`
+        : `<p class="hint" style="margin:0 0 6px">${esc(fix)}</p>`)
+      + (quiet ? `<p class="hint">${esc(quiet)}</p>` : "")
+      + tbl(["What", "Kind", "State", "How it's set", ""], rows.filter(x => x.bad || x.kind === "Protocol").map(x =>
+        `<tr class="${rowCls(x.bad && !quiet, "tls", x.id)}"><td>${esc(x.what)}</td><td>${esc(x.kind)}</td><td>${x.bad ? `<b>${esc(x.state)}</b>` : esc(x.state)}</td><td><small>${esc(x.how)}</small></td><td>${x.bad ? ignBtn("tls", x.id, x.what) : ""}</td></tr>`))
+      + `<p class="hint">Checked with each agent run, last ${esc(ago(d.received, Date.now() / 1000))}. Ignore leaves one item out of the check on this device; Acknowledge on the check covers everything there now.</p>`;
+    html += sect("Old TLS and weak ciphers", inner);
+  }
   if (c.bitlocker && (c.bitlocker.volumes || []).length) {
     // BitLocker: each fixed drive's encryption and protection state. Keys are never read.
     const chk = (d.checks || []).find(x => x.key === "bitlocker");
@@ -6861,10 +6916,10 @@ document.getElementById("detBody").addEventListener("click", async e => {
 
 // Which tab (and section) each agent check lives in, for jumping from the Checks cards.
 const TAB_LABEL = {vulns: "Vulnerabilities", wordpress: "WordPress"};  // tab names the Overview's links show where the key alone reads oddly
-const JUMP = {agent: ["agent", "Agent run"], mecm: ["overview", "Updates (MECM)"], tls: ["security"], agentsvc: ["agent", "Agent service"], resources: ["overview", "System"], nics: ["network", "Network adapters"], disk: ["storage", "Disks"], storage: ["storage", "Storage health"], hardware: ["storage", "Hardware"],
+const JUMP = {agent: ["agent", "Agent run"], mecm: ["overview", "Updates (MECM)"], tls: ["security", "Old TLS and weak ciphers"], agentsvc: ["agent", "Agent service"], resources: ["overview", "System"], nics: ["network", "Network adapters"], disk: ["storage", "Disks"], storage: ["storage", "Storage health"], hardware: ["storage", "Hardware"],
   services: ["services"], iis: ["services", "IIS"], updates: ["overview", "System"], ad: ["roles", "Active Directory"], dhcp: ["roles", "DHCP"],
   hyperv: ["roles", "Hyper-V"], printers: ["roles", "Shared printers"], immich: ["roles", "Immich"], defender: ["security", "Microsoft Defender"],
-  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], compromise: ["security", "Compromise check"], domain: ["domain", "Domain security"], vulns: ["vulns", "Known vulnerabilities"], wordpress: ["wordpress"]};
+  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], compromise: ["security", "Compromise check"], domain: ["domain", "Domain security"], vulns: ["vulns"], wordpress: ["wordpress"]};
 let detTab = "overview";
 function showDetTab(tab, sectionTitle) {
   const body = document.getElementById("detBody");
@@ -7944,7 +7999,9 @@ document.getElementById("alSave").addEventListener("click", () => {
 document.getElementById("swBtn").addEventListener("click", () => {
   document.getElementById("mainMenu").hidden = true;
   document.getElementById("swOut").innerHTML = ""; document.getElementById("swDlg").showModal(); document.getElementById("swQ").focus();
+  if (!document.getElementById("swQ").value.trim()) swTop();
 });
+document.getElementById("swQ").addEventListener("input", e => { if (!e.target.value.trim()) swTop(); });
 // Search logs: one search over every device's logs (logsearch.py), tick-box filters, saved searches, hide rules, AI
 const LG = {sources: new Set(), levels: new Set(), last: null, setup: null, pick: {inc: {}, exc: {}}, showHidden: false,
             open: new Set(["devices", "logs", "levels"]), ai: null, rows: [], hideForm: null};
@@ -8241,7 +8298,13 @@ document.getElementById("lgCsv").addEventListener("click", async () => {
   b.disabled = false;
 });
 // ---- Ignores and exceptions (owner's request, 2 Dec): a report of everything switched off, ignored or acknowledged ----
-const EX = {rows: [], now: 0, kind: "", q: ""};
+const EX = {rows: [], now: 0, kind: "", q: "", sort: "since", dir: 1, devs: null, every: true, sel: new Set()};
+// Sortable headings, a device picker and Remove (owner, 12 Dec). devs: null = all, else a Set of device keys.
+const EX_COLS = [["kind", "Kind"], ["where", "Where"], ["what", "What"], ["detail", ""], ["by", "Who"], ["since", "Since"], ["until", "Until"]];
+const exId = r => JSON.stringify(r.undo || [r.kind, r.scope, r.what]);
+function exSortVal(r, c) {
+  return c === "where" ? (r.scope === "all" ? "" : r.scope) : c === "since" ? r.at : c === "until" ? r.until : c === "by" ? r.by : r[c];
+}
 async function exLoad() {
   document.getElementById("exOut").innerHTML = `<p class="empty-note">Loading…</p>`;
   try {
@@ -8254,8 +8317,47 @@ async function exLoad() {
 }
 function exShown() {
   const q = EX.q.toLowerCase();
-  return EX.rows.filter(r => (!EX.kind || r.kind === EX.kind) && (!q || [r.kind, r.scope, r.what, r.detail, r.by].join(" ").toLowerCase().includes(q)))
-    .sort((a, b) => (a.at == null) - (b.at == null) || (a.at || 0) - (b.at || 0) || a.kind.localeCompare(b.kind) || collator.compare(a.scope, b.scope));
+  const dev = r => !EX.devs || (r.scope === "all" ? EX.every : EX.devs.has(r.key));
+  const c = EX.sort, d = EX.dir;
+  return EX.rows.filter(r => (!EX.kind || r.kind === EX.kind) && dev(r) && (!q || [r.kind, r.scope, r.what, r.detail, r.by].join(" ").toLowerCase().includes(q)))
+    .sort((a, b) => {
+      const x = exSortVal(a, c), y = exSortVal(b, c), ex = x == null || x === "", ey = y == null || y === "";
+      if (ex !== ey) return ex - ey;  // blanks ("not recorded") last either way
+      const v = ex ? 0 : typeof x === "number" ? x - y : collator.compare(String(x), String(y));
+      return v * d || (a.at || 0) - (b.at || 0) || a.kind.localeCompare(b.kind) || collator.compare(a.scope, b.scope);
+    });
+}
+function exDevPop() {
+  const counts = {};
+  EX.rows.forEach(r => { if (r.key) counts[r.key] = (counts[r.key] || 0) + 1; });
+  const hosts = (data ? data.hosts : []).filter(h => counts[h.key]).sort((a, b) => collator.compare(a.name, b.name));
+  const tabs = allTabs().filter(t => { const n = hosts.filter(h => tabMatch(h, t)).length; return n > 0 && n < hosts.length; });  // only tabs that narrow it
+  const on = k => !EX.devs || EX.devs.has(k);
+  document.getElementById("exDevPop").innerHTML = `<div class="exptabs"><button type="button" class="mini${EX.devs ? "" : " on"}" data-exall>All devices</button>${tabs.map(t =>
+      `<button type="button" class="mini" data-extab="${esc(t.id)}" title="Only the devices in this tab">${esc(t.name)}</button>`).join("")}</div>
+    <label><input type="checkbox" id="exEvery"${EX.every ? " checked" : ""}> Include what applies to every device</label>
+    <h5>Devices with something listed</h5>${hosts.map(h => `<label><input type="checkbox" data-exk="${esc(h.key)}"${on(h.key) ? " checked" : ""}> ${esc(h.name)} <small class="muted">${counts[h.key]}</small></label>`).join("") || `<p class="hint">None</p>`}`;
+  document.getElementById("exDevSum").textContent = !EX.devs ? "Devices: all" : `Devices: ${EX.devs.size} chosen`;
+}
+function exSelBar() {
+  const n = [...EX.sel].filter(id => exShown().some(r => exId(r) === id)).length;
+  document.getElementById("exSel").hidden = !n;
+  document.getElementById("exSelN").textContent = `${n} ticked`;
+}
+async function exRemove(rows) {
+  rows = rows.filter(r => r.undo);
+  if (!rows.length) return;
+  const one = rows.length === 1 ? `"${rows[0].what}"${rows[0].scope === "all" ? " (every device)" : " on " + rows[0].scope}` : `${rows.length} items`;
+  if (!confirm(`Remove ${one}? ${rows.length === 1 ? "It" : "They"} go${rows.length === 1 ? "es" : ""} back to being checked and alerting as normal.`)) return;
+  try {
+    const r = await fetch("api/exceptions/remove", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({undo: rows.map(x => x.undo)})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || noAnswer(r));
+    if ((j.failed || []).length) alert(`${j.done} removed. Not removed:\n` + j.failed.map(f => "• " + (EX.rows.find(x => JSON.stringify(x.undo) === JSON.stringify(f.undo)) || {what: f.undo.join(" ")}).what + ": " + f.why).join("\n"));
+  } catch (err) { alert("Couldn't remove: " + err.message); }
+  EX.sel.clear();
+  await exLoad();
+  load();
 }
 function exWhen(r) {
   const d = ts => new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
@@ -8266,19 +8368,23 @@ function exRender() {
   EX.rows.forEach(r => { kinds[r.kind] = (kinds[r.kind] || 0) + 1; });
   document.getElementById("exKinds").innerHTML = `<span class="segbtns" role="group" aria-label="Kind" style="flex-wrap:wrap"><button type="button" class="mini${EX.kind ? "" : " on"}" data-exkind="" aria-pressed="${!EX.kind}">All <small>${EX.rows.length}</small></button>${Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
     `<button type="button" class="mini${EX.kind === k ? " on" : ""}" data-exkind="${esc(k)}" aria-pressed="${EX.kind === k}">${esc(k)} <small>${n}</small></button>`).join("")}</span>`;
-  const rows = exShown();
+  const rows = exShown(), canEdit = data && data.can_edit === true;
+  exDevPop(); exSelBar();
+  const rm = r => canEdit && r.undo ? `<button type="button" class="mini" data-exrm="${esc(exId(r))}" title="Un-ignore, take back or turn back on">Remove</button>` : "";
+  const ck = r => canEdit ? (r.undo ? `<input type="checkbox" data-exsel="${esc(exId(r))}"${EX.sel.has(exId(r)) ? " checked" : ""} aria-label="Tick ${esc(r.what)}">` : "") : "";
+  const head = EX_COLS.map(([c, l]) => l ? `<th class="sortable${EX.sort === c ? " sorted" : ""}" data-exsort="${c}" aria-sort="${EX.sort === c ? (EX.dir > 0 ? "ascending" : "descending") : "none"}" title="Sort by ${l}">${l}<span class="arrow">${EX.sort === c ? (EX.dir > 0 ? "▲" : "▼") : "▲"}</span></th>` : "<th></th>");
   const where = r => r.scope === "all" ? `<b>Every device</b>` : r.key ? `<button type="button" class="namelink" data-exdev="${esc(r.key)}" title="Open its details">${esc(r.scope)}</button>` : esc(r.scope);
   document.getElementById("exOut").innerHTML = !EX.rows.length ? `<p class="empty-note">✓ Nothing is switched off, ignored or acknowledged.</p>`
     : !rows.length ? `<p class="empty-note">Nothing matches.</p>`
     : window.innerWidth < 760 ? `<div class="exlist">${rows.map(r => `<div class="exrow"><div><b>${esc(r.what)}</b> <small class="muted">· ${esc(r.kind)}</small></div>
         <div>${where(r)}${r.detail ? ` <small class="muted">· ${esc(r.detail)}</small>` : ""}</div>
-        <small class="muted">${r.by ? esc(r.by) + " · " : ""}${r.at ? new Date(r.at * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"}) + ` (${r.age_days >= 1 ? r.age_days + " d" : "today"})` : "when not recorded"}${r.until ? " · until " + esc(new Date(r.until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : ""}</small></div>`).join("")}</div>`
+        ${canEdit && r.undo ? `<div style="display:flex;gap:8px;align-items:center;margin-top:4px">${ck(r)}${rm(r)}</div>` : ""}<small class="muted">${r.by ? esc(r.by) + " · " : ""}${r.at ? new Date(r.at * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"}) + ` (${r.age_days >= 1 ? r.age_days + " d" : "today"})` : "when not recorded"}${r.until ? " · until " + esc(new Date(r.until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : ""}</small></div>`).join("")}</div>`
       + `<p class="hint">${rows.length.toLocaleString()} shown.</p>`
-    : tbl(["Kind", "Where", "What", "", "Who", "Since", "Until"], rows.map(r => `<tr><td>${esc(r.kind)}</td>
+    : `<table class="small"><thead><tr>${canEdit ? `<th class="exck"><input type="checkbox" id="exAll" aria-label="Tick every row shown"></th>` : ""}${head.join("")}${canEdit ? "<th></th>" : ""}</tr></thead><tbody>${rows.map(r => `<tr>${canEdit ? `<td class="exck">${ck(r)}</td>` : ""}<td>${esc(r.kind)}</td>
       <td>${r.scope === "all" ? `<b>Every device</b>` : r.key ? `<button type="button" class="namelink" data-exdev="${esc(r.key)}" title="Open its details">${esc(r.scope)}</button>` : esc(r.scope)}${r.where ? `<br><small class="muted">${esc(r.where)}</small>` : ""}</td>
       <td class="fwmsg">${esc(r.what)}</td><td class="fwmsg"><small>${esc(r.detail)}</small></td><td>${esc(r.by) || `<small class="muted">—</small>`}</td><td>${exWhen(r)}</td>
-      <td>${r.until ? esc(new Date(r.until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : ""}</td></tr>`))
-      + `<p class="hint">${rows.length.toLocaleString()} shown. "Not recorded": set before Rollcall started noting who and when, or in Settings, where it isn't noted. Undo each where it was set: the device's details, its Edit, or Settings.</p>`;
+      <td>${r.until ? esc(new Date(r.until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : ""}</td>${canEdit ? `<td>${rm(r)}</td>` : ""}</tr>`).join("")}</tbody></table>`
+      + `<p class="hint">${rows.length.toLocaleString()} shown. "Not recorded": set before Rollcall started noting who and when, or in Settings, where it isn't noted. Remove takes one back (un-ignores it, turns the check back on or deletes the filter); you can also undo each where it was set.</p>`;
 }
 function exCsvText() {
   const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`, day = ts => ts ? new Date(ts * 1000).toISOString().slice(0, 10) : "";
@@ -8293,9 +8399,32 @@ document.getElementById("exBtn").addEventListener("click", () => {
 document.getElementById("exDlg").addEventListener("click", e => {
   const k = e.target.closest("[data-exkind]");
   if (k) { EX.kind = k.dataset.exkind; exRender(); return; }
+  const so = e.target.closest("[data-exsort]");
+  if (so) { const c = so.dataset.exsort; EX.dir = EX.sort === c ? -EX.dir : 1; EX.sort = c; exRender(); return; }
+  if (e.target.closest("[data-exall]")) { EX.devs = null; exRender(); return; }
+  const tb = e.target.closest("[data-extab]");
+  if (tb) { const t = allTabs().find(x => x.id === tb.dataset.extab); EX.devs = new Set((data ? data.hosts : []).filter(h => tabMatch(h, t)).map(h => h.key)); exRender(); return; }
+  const rmb = e.target.closest("[data-exrm]");
+  if (rmb) { const r = EX.rows.find(x => exId(x) === rmb.dataset.exrm); if (r) exRemove([r]); return; }
+  if (e.target.closest("#exRmSel")) { exRemove(exShown().filter(r => EX.sel.has(exId(r)))); return; }
+  if (e.target.closest("#exSelNone")) { EX.sel.clear(); exRender(); return; }
   const d = e.target.closest("[data-exdev]");
   if (d) { document.getElementById("exDlg").close(); openDetails(d.dataset.exdev); }
 });
+document.getElementById("exDlg").addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.exsel != null) { t.checked ? EX.sel.add(t.dataset.exsel) : EX.sel.delete(t.dataset.exsel); exSelBar(); return; }
+  if (t.id === "exAll") { exShown().filter(r => r.undo).forEach(r => t.checked ? EX.sel.add(exId(r)) : EX.sel.delete(exId(r))); exRender(); return; }
+  if (t.id === "exEvery") { EX.every = t.checked; exRender(); return; }
+  if (t.dataset.exk != null) {
+    const all = EX.rows.filter(r => r.key).map(r => r.key);
+    if (!EX.devs) EX.devs = new Set(all);
+    t.checked ? EX.devs.add(t.dataset.exk) : EX.devs.delete(t.dataset.exk);
+    if (new Set(all).size === EX.devs.size) EX.devs = null;
+    exRender(); document.getElementById("exDevs").open = true;
+  }
+});
+document.addEventListener("click", e => { const d = document.getElementById("exDevs"); if (d && d.open && !e.target.closest("#exDevs")) d.open = false; });
 document.getElementById("exQ").addEventListener("input", e => { EX.q = e.target.value.trim(); exRender(); });
 document.getElementById("exCsv").addEventListener("click", () => {
   const a = document.createElement("a");
@@ -8312,8 +8441,21 @@ document.getElementById("exPrint").addEventListener("click", () => {
     <table><tr><th>Kind</th><th>Where</th><th>What</th><th>Detail</th><th>Who</th><th>Since</th><th>Until</th></tr>${rows.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.scope === "all" ? "Every device" : r.scope)}</td><td>${esc(r.what)}</td><td>${esc(r.detail)}</td><td>${esc(r.by)}</td><td>${r.at ? esc(new Date(r.at * 1000).toLocaleDateString()) + ` (${r.age_days} d)` : "not recorded"}</td><td>${r.until ? esc(new Date(r.until * 1000).toLocaleString()) : ""}</td></tr>`).join("")}</table>`);
   w.document.close(); w.focus(); w.print();
 });
+async function swTop() {
+  // Before anything's typed: the programs on the most devices, to click (owner, 12 Dec)
+  const out = document.getElementById("swOut");
+  try {
+    const r = await fetch("api/software/top", {cache: "no-store"});
+    const top = r.ok ? (await r.json()).top || [] : [];
+    if (document.getElementById("swQ").value.trim()) return;
+    out.innerHTML = top.length ? `<p class="hint" style="margin:4px 0 6px">On the most devices:</p><div class="swtop">${top.map(t =>
+      `<button type="button" class="mini" data-swtop="${esc(t.name)}" title="Find ${esc(t.name)}">${esc(t.name)} <small class="muted">${t.devices}</small></button>`).join("")}</div>`
+      : `<p class="empty-note">No device with an agent has reported its programs yet.</p>`;
+  } catch (e) { }
+}
 async function findSoftware() {
   const q = document.getElementById("swQ").value.trim(), out = document.getElementById("swOut");
+  if (!q) return swTop();
   if (q.length < 2) { out.innerHTML = `<p class="empty-note">Type at least 2 characters.</p>`; return; }
   out.innerHTML = `<p class="empty-note">Searching…</p>`;
   const r = await fetch("api/software?q=" + encodeURIComponent(q), {cache: "no-store"});
@@ -8328,6 +8470,8 @@ async function findSoftware() {
 document.getElementById("swGo").addEventListener("click", findSoftware);
 document.getElementById("swQ").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); findSoftware(); } });
 document.getElementById("swOut").addEventListener("click", e => {
+  const t = e.target.closest("[data-swtop]");
+  if (t) { document.getElementById("swQ").value = t.dataset.swtop; findSoftware(); return; }
   const b = e.target.closest("[data-swhost]"); if (!b) return;
   document.getElementById("swDlg").close(); openDetails(b.dataset.swhost, ["software"]);
 });
@@ -8760,7 +8904,7 @@ function showTip(b) {
 }
 function hideTip() { if (tipBox) tipBox.remove(); if (tipFor) tipFor.classList.remove("on"); tipBox = tipFor = null; }
 document.addEventListener("mouseover", e => { const b = e.target.closest && e.target.closest(".tip"); if (b && b !== tipFor) showTip(b); else if (!b && tipFor && tipFor.dataset.tapped !== "1") hideTip(); });
-document.addEventListener("focusin", e => { const b = e.target.closest && e.target.closest(".tip"); if (b) showTip(b); });
+document.addEventListener("focusin", e => { const b = e.target.closest && e.target.closest(".tip"); if (b && b.matches(":focus-visible")) showTip(b); });  // keyboard only: a dialog opening focuses its first button
 document.addEventListener("focusout", e => { if (e.target.closest && e.target.closest(".tip")) hideTip(); });
 document.addEventListener("click", e => {
   const b = e.target.closest && e.target.closest(".tip");
@@ -8769,6 +8913,8 @@ document.addEventListener("click", e => {
   if (tipFor === b && b.dataset.tapped === "1") { b.dataset.tapped = ""; hideTip(); } else { showTip(b); b.dataset.tapped = "1"; }
 }, true);
 document.addEventListener("scroll", hideTip, true);
+document.querySelectorAll("dialog .dlg-head .sub").forEach(el => tipify(el));
+document.querySelectorAll("dialog p.hint, dialog .st-note").forEach(el => tipify(el, 200));  // plain ones; set-up steps with links and bold stay as they are
 async function openDialog(h) {
   try { await loadPresets(); } catch (e) { return alert("Couldn't load the list of checks. Is the add-on running?"); }
   editing = h || null;

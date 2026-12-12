@@ -28,20 +28,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- "i" buttons everywhere there's a lot of text (owner, 12 Dec): as done in a device's Add/Edit (`button.tip` with
-  `span.tiptext`, aria-label "More about this"), do the same in Settings and anywhere else with long explanations
-  under fields or sections; keep a short line visible where it's needed to make sense, move the rest into the "i".
-- Ignores and exceptions (Manage menu, exBtn; code near "---- Ignores and exceptions") (owner, 12 Dec): every column
-  heading sorts (click again to reverse; default stays longest-standing first); plus a device picker to show only
-  chosen devices (tick a few, or a tab) without typing a search; and a Remove button on each row to un-ignore it or
-  delete the exception (edit rights only, confirm first, recorded with who and when; ticking several to remove at once).
-- Find software (Manage menu, swBtn; main.py software_search, /api/software) (owner, 12 Dec): before anything's typed,
-  show the top 10 programs (on the most devices) as clickable chips/list; clicking one searches for it.
-- Weak TLS section (owner, 12 Dec): the Weak TLS chip (JUMP tls: ["security"]) opens the Security tab, which has no TLS
-  section (detail only in the check's line). Add "Old TLS and weak ciphers" to the Security tab and point JUMP at it:
-  fine -> one line (TLS 1.0/1.1/SSL off, no weak suites, last checked); amber -> a row per protocol/suite/SSH algorithm
-  (from checks.tls: protocols, suites, ssh.weak, openssl_min; how set: default/registry) with what to turn off, Ignore
-  per row as elsewhere, Acknowledge covers all; weak_tls_ok or mode "show" -> still listed, noting it doesn't alert.
+(none)
 
 ## Requested features (not started)
 
@@ -116,3 +103,10 @@ agents (staged rollout as usual). So:
   grid; q:compromise tile sev "bad". Tests: test_compromise.py (updating apps, rekey), test_database.py (WAL).
 - 1.131.0-test.2 (owner, 12 Dec): agent service posting (no WebSocket) kept acc/recent/run_at between posts (Live graph
   had one point, tiles "no history yet"); Live caption says "every minute" for posting. Test: test_agent_service.py.
+- 1.131.0-test.3 (owner's queue, 12 Dec): Ignores and exceptions: each row has "undo" (exceptions_report add(undo=)),
+  Monitor.undo_exception + POST /api/exceptions/remove (opt lists via live.save, log rules admin for drop), sortable
+  headings, device picker (tabs that narrow, "every device" toggle), tick + Remove ticked; Find software top 10
+  (software_top, /api/software/top, versions/parentheses stripped); Security tab "Old TLS and weak ciphers" (JUMP tls),
+  per-item ignore tls:proto|/suite|/ssh|/openssl| (IGNORE_KINDS, tls_check ign); JUMP vulns -> ["vulns"]; "i" tips:
+  tipText/tipify/firstSentence for Settings help and intros, dialog subtitles and plain long hints; tips show on
+  keyboard focus only. Tests: test_exceptions_report.py, test_tlsscan.py, test_new_look.py (jump sections).

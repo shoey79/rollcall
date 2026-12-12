@@ -298,13 +298,19 @@ def service_check(sv: dict | None, now: float) -> dict | None:
     return None
 
 
-def tls_check(t: dict | None, mode: str = "warn") -> dict | None:
+def tls_ignored(ign, ident: str) -> bool:
+    """One item of the Weak TLS check ignored from the Security tab (1.131): tls:proto|TLS 1.0, tls:suite|<name>, …"""
+    return bool(ign) and ign.has("tls", ident)
+
+
+def tls_check(t: dict | None, mode: str = "warn", ign=None) -> dict | None:
     """Old TLS and weak algorithms the computer still allows (agent 1.0.80 / Linux 1.0.31): amber, saying what to turn
-    off; "show" keeps it in the details without going amber; "off", no check. Acknowledging it covers what's there now."""
+    off; "show" keeps it in the details without going amber; "off", no check. Acknowledging it covers what's there now.
+    Items ignored one by one (ign, "tls:<id>") don't count."""
     if not isinstance(t, dict) or mode == "off":
         return None
     bad, ids = [], []
-    protos = [p for p in t.get("protocols") or [] if isinstance(p, dict) and p.get("on")]
+    protos = [p for p in t.get("protocols") or [] if isinstance(p, dict) and p.get("on") and not tls_ignored(ign, f"proto|{p.get('name')}")]
     if protos:
         names = [str(p.get("name")) for p in protos]
         dflt = all(p.get("how") == "default" for p in protos)
@@ -312,12 +318,12 @@ def tls_check(t: dict | None, mode: str = "warn") -> dict | None:
         ids += [f"proto|{n}" for n in names]
     kinds: dict = {}
     for x in t.get("suites") or []:
-        if isinstance(x, dict) and x.get("name"):
+        if isinstance(x, dict) and x.get("name") and not tls_ignored(ign, f"suite|{x['name']}"):
             kinds.setdefault(str(x.get("kind")), []).append(str(x["name"]))
     for k, names in kinds.items():
         bad.append(f"{k} cipher suites enabled ({', '.join(names[:2])}{'…' if len(names) > 2 else ''})")
         ids += [f"suite|{n}" for n in names]
-    ssh = [x for x in ((t.get("ssh") or {}).get("weak") or []) if isinstance(x, dict)]
+    ssh = [x for x in ((t.get("ssh") or {}).get("weak") or []) if isinstance(x, dict) and not tls_ignored(ign, f"ssh|{x.get('name')}")]
     if ssh:
         by = {"ciphers": "ciphers", "macs": "MACs", "kexalgorithms": "key exchanges"}
         grp: dict = {}
@@ -325,7 +331,7 @@ def tls_check(t: dict | None, mode: str = "warn") -> dict | None:
             grp.setdefault(by.get(x.get("kind"), x.get("kind")), []).append(str(x.get("name")))
         bad.append("SSH allows weak " + "; ".join(f"{k} ({', '.join(v[:3])}{'…' if len(v) > 3 else ''})" for k, v in grp.items()))
         ids += [f"ssh|{x.get('name')}" for x in ssh]
-    if t.get("openssl_min"):
+    if t.get("openssl_min") and not tls_ignored(ign, f"openssl|{t['openssl_min']}"):
         bad.append(f"OpenSSL's system settings allow {t['openssl_min']} (MinProtocol)")
         ids.append(f"openssl|{t['openssl_min']}")
     if not bad:
@@ -1360,7 +1366,7 @@ def _days_since(iso: str | None, now: float) -> float | None:
 
 
 DAY = 86400
-IGNORE_KINDS = ("service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser")
+IGNORE_KINDS = ("service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls")
 
 
 def disk_key(name) -> str:
@@ -2715,7 +2721,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     sc = service_check(report.get("service"), now or time.time())
     if sc:
         checks.append(sc)
-    tc = tls_check(rc.get("tls"), "show" if settings.get("weak_tls_ok") and mode != "off" else mode)
+    tc = tls_check(rc.get("tls"), "show" if settings.get("weak_tls_ok") and mode != "off" else mode, ign)
     if tc:
         checks.append(tc)
     bc = browser_check(rc.get("browsers"), now or time.time(), bool(rc.get("mecm")), boot_time(report, now or time.time()), ign)

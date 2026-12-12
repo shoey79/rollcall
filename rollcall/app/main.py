@@ -6475,6 +6475,27 @@ class Monitor:
                 out.append({"key": h.key, "name": h.name, "updated": sw.get("updated"), "apps": hits[:50]})
         return sorted(out, key=lambda x: x["name"].lower())
 
+    _SW_VER = re.compile(r"\s*[-–(]?\s*\bv?\d+(?:\.\d+){1,}[^\s)]*\)?|\s*\(\s*\)|\s*[-–]\s*$")
+
+    def software_top(self, n: int = 10) -> list:
+        """The programs on the most devices (owner, 12 Dec: something to click in Find software before typing).
+        Versions are taken out of names ("… Redistributable (x64) - 14.38.33135" counts with the others)."""
+        seen: dict = {}
+        for h in self.hosts.values():
+            if h.removed or not h.agent_id:
+                continue
+            names = set()
+            for a in (self.software(h.agent_id) or {}).get("apps") or []:
+                nm = self._SW_VER.sub("", str(a.get("name") or "")).strip(" -–")
+                nm = self._SW_VER.sub("", nm).strip(" -–")
+                nm = re.sub(r"\s*\([^)]*\)", "", nm).strip(" -–")  # (x64), (64-bit), (en-GB): one program, and searchable as is
+                if len(nm) >= 2:
+                    names.add(nm)
+            for nm in names:
+                seen[nm.lower()] = seen.get(nm.lower()) or [nm, 0]
+                seen[nm.lower()][1] += 1
+        return [{"name": nm, "devices": c} for nm, c in sorted(seen.values(), key=lambda x: (-x[1], x[0].lower()))[:n]]
+
     @staticmethod
     def _agent_row(h: Host, kind: str, i: dict) -> dict:
         """One of an agent's events, security events or detections, enough to check against hide rules."""
@@ -7287,99 +7308,173 @@ class Monitor:
                  "laps": "LAPS", "bitlocker": "BitLocker", "cert": "Certificate", "task": "Scheduled task", "sqldb": "SQL database",
                  "sqljob": "SQL job", "gpo": "Group Policy", "sysvol": "SYSVOL", "dfsr": "DFS Replication", "time": "Time", "wan": "WAN",
                  "exchange": "Exchange", "domain": "Domain", "aduser": "AD account", "secret": "Password found in",
-                 "machinekey": "ASP.NET machine key in", "browser": "Browser updates for"}
+                 "machinekey": "ASP.NET machine key in", "browser": "Browser updates for", "tls": "Weak TLS:"}
 
         def said(item):  # "service:Spooler" -> "Service Spooler"
             kind, _, val = str(item).partition(":")
+            if kind == "tls":
+                val = val.split("|", 1)[-1]
             return f"{words[kind]} {val}" if kind in words and val else str(item)
 
-        def add(kind, scope, what, detail="", by="", at=None, until=None, key=None, where=""):
+        def add(kind, scope, what, detail="", by="", at=None, until=None, key=None, where="", undo=None):
+            # undo: how Remove takes it away (undo_exception); None where it can only be changed where it was set
             out.append({"kind": kind, "scope": scope, "key": key, "what": str(what)[:300], "detail": str(detail or "")[:300],
-                        "by": by or "", "at": at, "until": until, "where": where})
+                        "by": by or "", "at": at, "until": until, "where": where, "undo": undo})
         S = "Settings"
         # Add-on wide (Settings)
         for x in self.opts.get("agent_ignore") or []:
-            add("Ignored check", "all", said(x), "every device (Settings: Agents → Ignore)", where=S)
+            add("Ignored check", "all", said(x), "every device (Settings: Agents → Ignore)", where=S, undo=["opt", "agent_ignore", x])
         for x in self.agent_settings.get("global_ignore") or []:
             m = meta(f"ignore||{x}")
-            add("Ignored check", "all", said(x), "every device (from a device's Ignore → all servers)", m.get("by"), m.get("at"), where=S)
+            add("Ignored check", "all", said(x), "every device (from a device's Ignore → all servers)", m.get("by"), m.get("at"), where=S, undo=["ign", "", x])
         for f in self.agent_settings.get("global_sec_filters") or []:
             add("Security filter", "all", f.get("note") or f.get("reason") or f.get("kind") or "filter",
-                ", ".join(f"{k} {f[k]}" for k in ("events", *agentlib.SEC_FILTER_FIELDS) if f.get(k))[:300], f.get("by_user"), f.get("at"), where="Security")
+                ", ".join(f"{k} {f[k]}" for k in ("events", *agentlib.SEC_FILTER_FIELDS) if f.get(k))[:300], f.get("by_user"), f.get("at"), where="Security", undo=["secf", "", f.get("id")])
         for x in self.opts.get("agent_sfc_ignore") or []:
-            add("System file that doesn't count", "all", x, "every device", where=S)
+            add("System file that doesn't count", "all", x, "every device", where=S, undo=["opt", "agent_sfc_ignore", x])
         for x in self.opts.get("secret_ignore_folders") or []:
             if str(x).strip():
-                add("Password scan: folder not scanned", "all", str(x).strip(), "every device", where=S)
+                add("Password scan: folder not scanned", "all", str(x).strip(), "every device", where=S, undo=["opt", "secret_ignore_folders", x])
         for x in self.opts.get("vuln_skip_os") or []:
-            add("Vulnerabilities not alerted", "all", x, "end-of-life operating system", where=S)
+            add("Vulnerabilities not alerted", "all", x, "end-of-life operating system", where=S, undo=["opt", "vuln_skip_os", x])
         for x in self.opts.get("vuln_skip_os_programs") or []:
-            add("Vulnerabilities not alerted", "all", x, "end-of-life operating system, its programs too", where=S)
+            add("Vulnerabilities not alerted", "all", x, "end-of-life operating system, its programs too", where=S, undo=["opt", "vuln_skip_os_programs", x])
         for r in self.log_rules():
             add("Log hide rule", "all", logsearch.rule_text(r, {k: h.name for k, h in self.hosts.items()}), r.get("note") or "",
-                r.get("by"), r.get("at"), where="Search logs")
+                r.get("by"), r.get("at"), where="Search logs", undo=["logrule", "", r["id"]] + (["drop"] if r.get("drop") else []))
         # Per device
         for h in sorted(self.hosts.values(), key=lambda x: x.name.lower()):
             if h.removed:
                 continue
             k, n = h.key, h.name
             if h.no_alerts:
-                add("Notifications off", n, "Never alerts", "shown, but never notifies", key=k, where="Edit")
+                add("Notifications off", n, "Never alerts", "shown, but never notifies", key=k, where="Edit", undo=["noalerts", k])
             if h.maint_until and h.maint_until > now:
-                add("Paused", n, "Paused for maintenance", "", until=h.maint_until, key=k, where="Pause")
+                add("Paused", n, "Paused for maintenance", "", until=h.maint_until, key=k, where="Pause", undo=["pause", k])
             hs = self.agent_settings["hosts"].get(k) or {}
             for x in hs.get("ignore") or []:
                 m = meta(f"ignore|{k}|{x}")
-                add("Ignored check", n, said(x), "", m.get("by"), m.get("at"), key=k, where="Details")
+                add("Ignored check", n, said(x), "", m.get("by"), m.get("at"), key=k, where="Details", undo=["ign", k, x])
             for c, a in (hs.get("check_acks") or {}).items():
-                add("Acknowledged", n, c.replace("_", " ").capitalize(), a.get("detail") or a.get("status") or "", a.get("by"), a.get("at"), key=k, where="Details")
+                add("Acknowledged", n, c.replace("_", " ").capitalize(), a.get("detail") or a.get("status") or "", a.get("by"), a.get("at"), key=k, where="Details", undo=["ackc", k, c])
             for c, a in (hs.get("ack") or {}).items():
                 if a.get("at") and (c == "security" or now - a["at"] < 86400):
-                    add("Acknowledged", n, c.capitalize(), "everything up to then", a.get("by"), a.get("at"), key=k, where="Details")
+                    add("Acknowledged", n, c.capitalize(), "everything up to then", a.get("by"), a.get("at"), key=k, where="Details", undo=["ack", k, c])
             for f in hs.get("sec_filters") or []:
                 add("Security filter", n, f.get("note") or f.get("reason") or f.get("kind") or "filter",
-                    ", ".join(f"{kk} {f[kk]}" for kk in ("events", *agentlib.SEC_FILTER_FIELDS) if f.get(kk))[:300], f.get("by_user"), f.get("at"), key=k, where="Security")
+                    ", ".join(f"{kk} {f[kk]}" for kk in ("events", *agentlib.SEC_FILTER_FIELDS) if f.get(kk))[:300], f.get("by_user"), f.get("at"), key=k, where="Security", undo=["secf", k, f.get("id")])
             for jk, a in (hs.get("backup_ack") or {}).items():
                 od = jk.startswith("overdue:")
                 add("Acknowledged", n, f"Backup job {a.get('name') or (jk[8:] if od else jk)}",
-                    "not running acknowledged until it runs again" if od else "warning acknowledged until it runs again", a.get("by"), a.get("at"), key=k, where="Backups")
+                    "not running acknowledged until it runs again" if od else "warning acknowledged until it runs again", a.get("by"), a.get("at"), key=k, where="Backups", undo=["bkack", k, jk])
             for jk, a in (hs.get("backup_manual") or {}).items():
-                add("Backup job run by hand", n, a.get("name") or jk, "no alert for not having run lately", a.get("by"), a.get("at"), key=k, where="Backups")
+                add("Backup job run by hand", n, a.get("name") or jk, "no alert for not having run lately", a.get("by"), a.get("at"), key=k, where="Backups", undo=["bkman", k, jk])
             for jk, a in (hs.get("backup_forgot") or {}).items():
-                add("Backup job hidden", n, a.get("name") or jk, "retired: hidden until it runs again", "", a.get("at"), key=k, where="Backups")
+                add("Backup job hidden", n, a.get("name") or jk, "retired: hidden until it runs again", "", a.get("at"), key=k, where="Backups", undo=["bkforget", k, jk])
             sf = hs.get("sfc") or {}
             for x in sf.get("ignore") or []:
                 m = meta(f"sfc|{k}|{x}")
-                add("System file that doesn't count", n, x, "", m.get("by"), m.get("at"), key=k, where="Details")
+                add("System file that doesn't count", n, x, "", m.get("by"), m.get("at"), key=k, where="Details", undo=["sfc", k, x])
             if sf.get("mode") == "off" and self.opts.get("agent_sfc", "off") != "off":
-                add("Check turned off", n, "System file check", "off on this device", key=k, where="Details")
+                add("Check turned off", n, "System file check", "off on this device", key=k, where="Details", undo=["sfcon", k])
             for dk, d in (hs.get("disks") or {}).items():
                 if d.get("warn") == 0 and d.get("crit") == 0:
-                    add("Check turned off", n, f"Disk {dk}", "not monitored", key=k, where="Details")
+                    add("Check turned off", n, f"Disk {dk}", "not monitored", key=k, where="Details", undo=["disk", k, dk])
             if (hs.get("resources") or {}).get("off"):
-                add("Check turned off", n, "Resources (CPU and memory)", "off on this device", key=k, where="Details")
+                add("Check turned off", n, "Resources (CPU and memory)", "off on this device", key=k, where="Details", undo=["res", k])
             for x in hs.get("vuln_quiet") or []:
                 m = meta(f"vquiet|{k}|{x}")
-                add("Vulnerabilities not alerted", n, x, "quietened on this device", m.get("by"), m.get("at"), key=k, where="Vulnerabilities")
+                add("Vulnerabilities not alerted", n, x, "quietened on this device", m.get("by"), m.get("at"), key=k, where="Vulnerabilities", undo=["vquiet", k, x])
             if hs.get("vuln_skip"):
                 add("Vulnerabilities not alerted", n, "This device", "excluded as end of life" + (", its programs too" if hs.get("vuln_skip_programs") else ""),
-                    key=k, where="Vulnerabilities")
+                    key=k, where="Vulnerabilities", undo=["vskip", k])
             if (hs.get("secret_scan") or {}).get("mode") == "off" and str(self.opts.get("agent_secret_scan", "off")) != "off":
-                add("Check turned off", n, "Password scan", "off on this device", key=k, where="Details")
+                add("Check turned off", n, "Password scan", "off on this device", key=k, where="Details", undo=["secret", k])
             for kind, lst in (("SNMP", h.snmp_ignore), ("iLO", h.ilo_ignore), ("VMware", h.vm_ignore)):
                 for x in lst or []:
                     m = meta(f"{kind.lower()}|{k}|{x}")
-                    add("Ignored check", n, f"{kind}: {x}", "", m.get("by"), m.get("at"), key=k, where=kind)
+                    add("Ignored check", n, f"{kind}: {x}", "", m.get("by"), m.get("at"), key=k, where=kind, undo=["hlist", k, kind.lower() + "_ignore", x])
             for kind, acks in (("SNMP", h.snmp_acks), ("iLO", h.ilo_acks)):
                 for x, lvl in (acks or {}).items():
-                    add("Acknowledged", n, f"{kind}: {x}", f"while it stays {'amber' if lvl == 'warn' else 'red'} or better", key=k, where=kind)
+                    add("Acknowledged", n, f"{kind}: {x}", f"while it stays {'amber' if lvl == 'warn' else 'red'} or better", key=k, where=kind, undo=["hlist", k, kind.lower() + "_acks", x])
             for x in h.snmp_vpn_ignore or []:
-                add("Ignored check", n, f"VPN {x}", "never alerts", key=k, where="SNMP")
+                add("Ignored check", n, f"VPN {x}", "never alerts", key=k, where="SNMP", undo=["hlist", k, "snmp_vpn_ignore", x])
             for x in h.syslog_ignore or []:
-                add("Ignored check", n, f"Syslog: {x}", "messages with this never alert", key=k, where="Logs")
+                add("Ignored check", n, f"Syslog: {x}", "messages with this never alert", key=k, where="Logs", undo=["hlist", k, "syslog_ignore", x])
         for r in out:
             r["age_days"] = int((now - r["at"]) // 86400) if r.get("at") else None
         return out
+
+    HOST_LISTS = {"vmware_ignore": "vm_ignore", "snmp_ignore": "snmp_ignore", "ilo_ignore": "ilo_ignore", "snmp_acks": "snmp_acks",
+                  "ilo_acks": "ilo_acks", "snmp_vpn_ignore": "snmp_vpn_ignore", "syslog_ignore": "syslog_ignore"}
+
+    async def undo_exception(self, u: list, who: str | None) -> str | None:
+        """Remove one row of the ignores and exceptions report (owner, 12 Dec): un-ignore it, take back the
+        acknowledgement, turn the check back on, delete the filter. u is the row's "undo". None if done, else why not.
+        Settings ("opt") and log hide rules are done by the web handler (they need the settings saver / admin check)."""
+        if not isinstance(u, list) or not u or not all(isinstance(x, str) for x in u):
+            return "not something Rollcall can undo here"
+        op, key, rest = u[0], u[1] if len(u) > 1 else "", u[2:]
+        h = self.hosts.get(key) if key else None
+        if key and not h:
+            return "that device has gone"
+        arg = rest[0] if rest else ""
+        any_h = h or next((x for x in self.hosts.values() if x.agent_report), None) or next(iter(self.hosts.values()), None)
+        if op == "ign":
+            if not any_h:
+                return "no device to undo it through"
+            await self.set_ignore(any_h, arg, "host" if h else "all", True, who)
+        elif op == "secf":
+            if not any_h or not await self.set_sec_filter(any_h, "remove", "host" if h else "all", fid=arg, who=who):
+                return "that filter has already gone"
+        elif not h:
+            return "not something Rollcall can undo here"
+        elif op == "noalerts":
+            h.no_alerts = False
+            self._save_hosts()
+            await self.reevaluate(h)
+        elif op == "pause":
+            await self.resume(h)
+        elif op == "ackc":
+            await self.acknowledge_check(h, arg, who, True)
+        elif op == "ack":
+            await self.acknowledge(h, arg, who, True)
+        elif op == "bkack":
+            od = arg.startswith("overdue:")
+            if not await self.ack_backup_job(h, arg[8:] if od else arg, who, True, "overdue" if od else "warning"):
+                return "already taken back"
+        elif op == "bkman":
+            await self.manual_backup_job(h, arg, False, who)
+        elif op == "bkforget":
+            await self.forget_backup_job(h, arg, False)
+        elif op == "sfc":
+            await self.set_sfc(h, None, None, False, who, unignore=arg)
+        elif op == "sfcon":
+            await self.set_sfc(h, "default", None, False, who)
+        elif op == "disk":  # by the key it's kept under, as listed
+            ((self.agent_settings["hosts"].get(h.key) or {}).get("disks") or {}).pop(arg, None)
+            self._save_agent_settings()
+            await self.reevaluate(h)
+        elif op == "res":
+            await self.set_resources(h, None)
+        elif op == "vquiet":
+            await self.set_vuln_quiet(h, arg, False, who)
+        elif op == "vskip":
+            await self.set_vuln_skip(h, False, who, False)
+        elif op == "secret":
+            await self.set_secret_scan(h, "default", [], 24, who)
+        elif op == "hlist" and arg in self.HOST_LISTS and len(rest) > 1:
+            attr, item = self.HOST_LISTS[arg], rest[1]
+            cur = getattr(h, attr) or ([] if not arg.endswith("_acks") else {})
+            setattr(h, attr, {k: v for k, v in cur.items() if k.lower() != item.lower()} if isinstance(cur, dict)
+                    else [x for x in cur if str(x).lower() != item.lower()])
+            self.exc_note(f"{arg.split('_')[0]}|{h.key}|{item}", who, False)
+            self._save_hosts()
+            await self.reevaluate(h)
+        else:
+            return "not something Rollcall can undo here"
+        log.info("%s removed from ignores and exceptions: %s%s", who or "someone", " ".join(u[:1] + rest[:2]), f" on {h.name}" if h else "")
+        return None
 
     async def set_ignore(self, h: Host, item: str, scope: str, remove: bool, who: str | None = None) -> None:
         self.exc_note(f"ignore|{'' if scope == 'all' else h.key}|{item}", who, not remove)
@@ -8801,6 +8896,56 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": f"Not saved: {err}"}, status=502)
         return web.json_response({"ok": True, **result, "values": settingslib.values(monitor.opts)})
 
+    async def exceptions_remove(req):
+        """Remove rows of the ignores and exceptions report (owner, 12 Dec): {"undo": [[...], ...]}, each a row's undo.
+        Answers what was done and what wasn't (and why)."""
+        try:
+            body = await req.json()
+        except (json.JSONDecodeError, ValueError):
+            body = {}
+        items = [u for u in body.get("undo") or [] if isinstance(u, list) and u and all(isinstance(x, str) for x in u)][:500]
+        if not items:
+            return web.json_response({"error": "nothing to remove"}, status=400)
+        user = await access.who(req)
+        who, admin = user.get("display") or "", await access.is_admin(req)
+        done, failed, opt_drop = 0, [], {}
+        rules_gone = set()
+        for u in items:
+            if u[0] == "opt" and len(u) == 3 and u[1] in ("agent_ignore", "agent_sfc_ignore", "secret_ignore_folders", "vuln_skip_os",
+                                                          "vuln_skip_os_programs"):
+                opt_drop.setdefault(u[1], set()).add(u[2])
+            elif u[0] == "logrule" and len(u) >= 3:
+                if "drop" in u[3:] and not admin:
+                    failed.append({"undo": u, "why": "only Home Assistant admins can remove a rule that stops events being kept"})
+                else:
+                    rules_gone.add(u[2])
+            else:
+                why = await monitor.undo_exception(u, who)
+                if why:
+                    failed.append({"undo": u, "why": why})
+                else:
+                    done += 1
+        if rules_gone:
+            names = {k: h.name for k, h in monitor.hosts.items()}
+            rules = monitor.log_rules()
+            for r in rules:
+                if r["id"] in rules_gone:
+                    log.info("%s removed the log hide rule: %s", who or "someone", logsearch.rule_text(r, names))
+                    done += 1
+            monitor.agent_settings["log_hide"] = [r for r in rules if r["id"] not in rules_gone]
+            monitor._save_agent_settings()
+        if opt_drop:
+            if not live:
+                failed += [{"undo": ["opt", k, v], "why": "Settings can't be changed here; use the Configuration tab"} for k, vs in opt_drop.items() for v in vs]
+            else:
+                changes = {k: [x for x in monitor.opts.get(k) or [] if x not in vs] for k, vs in opt_drop.items()}
+                try:
+                    await live.save(changes, who)
+                    done += sum(len(vs) for vs in opt_drop.values())
+                except (ValueError, RuntimeError) as err:
+                    failed += [{"undo": ["opt", k, v], "why": f"Settings not saved: {err}"} for k, vs in opt_drop.items() for v in vs]
+        return web.json_response({"ok": not failed, "done": done, "failed": failed})
+
     async def acks_dismiss(req):
         """Dismiss acknowledged items from the Overview's list, or bring them back (undo)."""
         try:
@@ -9356,6 +9501,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not await monitor.forget_backup_job(h, key, body.get("forget") is not False):
             return web.json_response({"error": "that job isn't in the last report"}, status=404)
         return web.json_response({"ok": True})
+
+    async def software_top(req):
+        return web.json_response({"top": monitor.software_top(10)})
 
     async def software_search(req):
         q = (req.query.get("q") or "").strip()
@@ -10871,6 +11019,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/agent/nic", editor_only(agent_nic))
     app.router.add_post("/api/hosts/{key}/agent/secret-scan", editor_only(agent_secret_scan))
     app.router.add_get("/api/software", software_search)
+    app.router.add_get("/api/software/top", software_top)
     app.router.add_post("/api/hosts/{key}/agent/backup-forget", editor_only(agent_backup_forget))
     app.router.add_post("/api/hosts/{key}/agent/backup-ack", editor_only(agent_backup_ack))
     app.router.add_post("/api/hosts/{key}/agent/backup-manual", editor_only(agent_backup_manual))
@@ -10882,6 +11031,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/agent/service", editor_only(agent_service))
     app.router.add_post("/api/hosts/{key}/agent/watch", editor_only(agent_watch))
     app.router.add_get("/api/exceptions", editor_only(exceptions))
+    app.router.add_post("/api/exceptions/remove", editor_only(exceptions_remove))
     app.router.add_get("/api/action1", editor_only(action1_status))
     app.router.add_post("/api/action1/check", editor_only(action1_now))
     app.router.add_get("/api/changelog", admin_only(changelog))

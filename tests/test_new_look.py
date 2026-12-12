@@ -279,3 +279,13 @@ def test_every_agent_check_has_somewhere_to_go():
     src = (ROOT / "rollcall" / "app" / "agents.py").read_text() + (ROOT / "rollcall" / "app" / "main.py").read_text()
     keys = set(re.findall(r'_check\("([a-z_]+)"', src)) | set(re.findall(r'"key": "([a-z_]+)", "label"', src))
     assert sorted(keys - have) == []
+
+
+def test_every_jump_has_a_section_to_land_on():
+    """Owner, 12 Dec: the Weak TLS chip opened the Security tab, which had no TLS section. Each JUMP section named must be
+    the start of a section heading the page draws."""
+    page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    jump = re.search(r"^const JUMP = \{(.*?)\};", page, re.M | re.S).group(1)
+    missing = [(k, sec) for k, tab, sec in re.findall(r'(\w+): \["(\w+)"(?:, "([^"]+)")?\]', jump)
+               if sec and not re.search(r'(sect\(|<h3>|>)["`]?' + re.escape(sec), page)]
+    assert not missing, missing
