@@ -147,6 +147,35 @@ def per_user_base(name: str, services: set, cmd: str = "") -> str | None:
     return None
 
 
+# Apps that update themselves (Edge, Chrome, OneDrive, Teams, Copilot, Office...) put a version number, an ID or a
+# user's SID in their tasks', services' and Run keys' names and paths, so each update looked new (owner, 12 Dec). They're
+# compared with those taken out; a different signer for the same thing still counts (see Store.update).
+_GUID = re.compile(r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?", re.I)
+_SID = re.compile(r"s-1-5-21(-\d+)+", re.I)
+_VER = re.compile(r"(?<![a-z])\d+(\.\d+){1,3}(?![\d.])", re.I)
+_HEX = re.compile(r"(?<![0-9a-z])[0-9a-f]{16,}(?![0-9a-z])", re.I)
+SAME_ACROSS_UPDATES = ("service", "task", "run", "startup", "wmi", "ifeo")
+
+
+def plain(text: str) -> str:
+    """A name or command line with its versions, IDs and SIDs taken out."""
+    t = _GUID.sub("{id}", text or "")
+    t = _SID.sub("s-1-5-21-*", t)
+    t = _HEX.sub("#", t)
+    return _VER.sub("#", t)
+
+
+def nkey(key: str) -> str:
+    """A compared item's key, as compared: kind|name|command with versions, IDs and SIDs taken out."""
+    kind = key.split("|", 1)[0]
+    if kind not in SAME_ACROSS_UPDATES:
+        return key
+    return "|".join([kind] + [plain(p) for p in key.split("|")[1:]]) if "|" in key else key
+
+
+KEYV = 2  # 2: keys as nkey() makes them (1.131)
+
+
 def entries(ioc: dict) -> dict:
     """key -> what it is, for everything compared. Keys hold what matters (a service's name and what it runs), so a
     service pointed at a new program is new too."""
@@ -157,7 +186,7 @@ def entries(ioc: dict) -> dict:
             continue
         if i["k"] == "service" and per_user_base(i["n"], services, i["c"]):
             continue  # its template is compared instead
-        key = f"{i['k']}|{i['n']}|{i['c']}".lower() if i["k"] != "startup" else f"startup|{i['n']}".lower()
+        key = nkey(f"{i['k']}|{i['n']}|{i['c']}".lower() if i["k"] != "startup" else f"startup|{i['n']}".lower())
         out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": i["s"]} if "s" in i else {})}
     for e in (ioc.get("defender") or {}).get("exclusions") or []:
         if not e["gpo"]:  # set by Group Policy: an admin's choice, not compared
@@ -202,10 +231,22 @@ def odd(e: dict) -> list:
 
 def describe(e: dict) -> tuple[str, str]:
     """(title, plain words) for one finding."""
+    title, words = _describe(e)
+    if e.get("resigned"):
+        title = title.replace("New ", "", 1).replace(f" (no longer signed by {e['resigned']})", "")
+        title = f"{title[:1].upper()}{title[1:]} no longer signed by {e['resigned']}"
+    return title, words
+
+
+def _describe(e: dict) -> tuple[str, str]:
+    """(title, plain words) for one finding."""
     k, n, c, x = e["kind"], e["name"], e.get("cmd") or "", e.get("extra") or ""
     why = odd(e)
     tail = (" Stands out: " + ", ".join(why) + ".") if why else ""
     changed = " (changed: it ran something else before)" if e.get("changed") else ""
+    if e.get("resigned"):
+        changed = f" (no longer signed by {e['resigned']})"
+        tail = f" Signed by {e.get('signer') or 'nobody'} now." + tail
     if k == "service":
         x = re.sub(r"\s+as\s*$", "", x)  # no account given (per-user and some driver services)
         return f"New service{changed}", f"{n}: {c} ({x}).{tail}"
@@ -269,7 +310,29 @@ class Store:
                 self.cache[agent_id] = json.loads(self._path(agent_id).read_text())
             except (OSError, ValueError):
                 self.cache[agent_id] = {}
+            d = self.cache[agent_id]
+            if d.get("baseline_at") and d.get("keyv") != KEYV:
+                self._rekey(d)
+                try:
+                    self.save(agent_id)
+                except OSError:
+                    pass
         return self.cache[agent_id]
+
+    @staticmethod
+    def _rekey(d: dict) -> None:
+        """A normal saved before 1.131: its keys as nkey() makes them, and anything listed that's only a newer version of
+        something in the normal (an app updating itself) goes."""
+        d["known"] = {nkey(k): v for k, v in (d.get("known") or {}).items()}
+        new = {}
+        for k, e in (d.get("new") or {}).items():
+            k2 = nkey(k)
+            if k2 in d["known"] and e.get("kind") in SAME_ACROSS_UPDATES:
+                continue
+            new[k2] = e
+        d["new"] = new
+        d["signers"] = {nkey(k): v for k, v in (d.get("signers") or {}).items()}
+        d["keyv"] = KEYV
 
     def save(self, agent_id: str) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -285,13 +348,20 @@ class Store:
         first = not d.get("baseline_at")
         known = d.setdefault("known", {})
         new = d.setdefault("new", {})
+        signers = d.setdefault("signers", {})
         if first:
             d["baseline_at"] = now
+            d["keyv"] = KEYV
             for k in cur:
                 known[k] = now
         else:
             names_known = {"|".join(k.split("|", 2)[:2]) for k in known if k.split("|", 1)[0] in ("service", "task", "run", "wmi", "ifeo")}
             for k, e in cur.items():
+                was = signers.get(k)
+                if k in known and was and e.get("signer") is not None and e["signer"] != was and k not in new:
+                    # The same thing as before, but no longer signed by whoever signed it in the normal
+                    new[k] = {**e, "first": now, "resigned": was}
+                    continue
                 if k in known or k in new:
                     continue
                 if pattern_hit(everywhere, e):
@@ -300,6 +370,9 @@ class Store:
                 parts = k.split("|", 2)
                 changed = len(parts) == 3 and "|".join(parts[:2]) in names_known
                 new[k] = {**e, "first": now, **({"changed": True} if changed else {})}
+        for k, e in cur.items():
+            if e.get("signer") and k in known and k not in new:
+                signers[k] = e["signer"]  # who signs it in the normal (an empty one isn't remembered)
         for k, e in always(ioc).items():
             if k not in new and not (k in known and d.get("expected_always", {}).get(k)):
                 new[k] = {**e, "first": new.get(k, {}).get("first", now)}
@@ -417,6 +490,8 @@ class Store:
                 d.setdefault("known", {})[str(k)] = now
             else:
                 d.setdefault("known", {})[str(k)] = now
+                if e.get("signer") is not None:
+                    d.setdefault("signers", {})[str(k)] = e["signer"]
         if n:
             self.save(agent_id)
         return n

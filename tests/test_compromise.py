@@ -425,3 +425,39 @@ def test_windows_per_user_services_without_their_template():
     fake = [{"k": "service", "n": "CDPUserSvc_1a2b3c", "c": r"C:\Users\Public\cdp.exe", "x": "Auto as LocalSystem"}]   # a Windows name, but not Windows' program
     d = s.update("a1", listing(items=listing()["items"] + win + fake), "h2", now=2000)
     assert [f["name"] for f in C.findings(d)] == ["CDPUserSvc_1a2b3c"]
+
+
+def test_apps_updating_themselves_arent_new(tmp_path):
+    """Owner, 12 Dec: Edge, Copilot and OneDrive kept alarming when they updated: their tasks, services and Run keys
+    carry a version, an ID or a user's SID. Compared without those; a different signer still counts."""
+    def items(v, guid, sid):
+        return listing()["items"] + [
+            {"k": "task", "n": f"\\MicrosoftEdgeUpdateTaskMachineUA{{{guid}}}", "c": r"C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe /ua /installsource scheduler", "x": "SYSTEM", "s": "Microsoft Corporation"},
+            {"k": "task", "n": f"\\OneDrive Standalone Update Task-{sid}", "c": rf"C:\Users\jsmith\AppData\Local\Microsoft\OneDrive\OneDriveStandaloneUpdater.exe", "x": "CONTOSO\\jsmith", "s": "Microsoft Corporation"},
+            {"k": "service", "n": f"GoogleUpdaterService{v}", "c": rf'"C:\Program Files (x86)\Google\GoogleUpdater\{v}\updater.exe" --system --windows-service', "x": "Auto as LocalSystem", "s": "Google LLC"},
+            {"k": "service", "n": "MicrosoftEdgeElevationService", "c": rf'"C:\Program Files (x86)\Microsoft\Edge\Application\{v}\elevation_service.exe"', "x": "Manual as LocalSystem", "s": "Microsoft Corporation"},
+            {"k": "run", "n": r"HKU\S-1-5-21-111-222-333-1001\Software\Microsoft\Windows\CurrentVersion\Run\MicrosoftEdgeAutoLaunch_" + guid.replace("-", "")[:32].upper(),
+             "c": rf'"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window', "s": "Microsoft Corporation"}]
+    s = C.Store(tmp_path)
+    s.update("a1", listing(items=items("159.0.8140.0", "11111111-2222-3333-4444-555555555555", "S-1-5-21-111-222-333-1001")), "h1", now=1000)
+    d = s.update("a1", listing(items=items("160.0.8195.19", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "S-1-5-21-111-222-333-1001")), "h2", now=2000)
+    assert C.findings(d) == []
+    # The same Google service, now not signed by Google: that counts
+    bad = items("160.0.8195.19", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "S-1-5-21-111-222-333-1001")
+    bad[-3] = dict(bad[-3], s="")
+    d = s.update("a1", listing(items=bad), "h3", now=3000)
+    f = C.findings(d)
+    assert len(f) == 1 and "no longer signed by Google LLC" in f[0]["title"] and "Signed by nobody now" in f[0]["detail"]
+
+
+def test_a_normal_saved_before_is_rekeyed(tmp_path):
+    """A device's normal from 1.130 (keys with the versions in): read as the new keys, and anything listed that's only
+    a newer version of something in it goes."""
+    old = {"baseline_at": 1000, "known": {"task|\\microsoftedgeupdatetaskmachineua{11111111-2222-3333-4444-555555555555}|x.exe": 1000},
+           "new": {"task|\\microsoftedgeupdatetaskmachineua{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}|x.exe":
+                   {"kind": "task", "name": "\\MicrosoftEdgeUpdateTaskMachineUA{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}", "cmd": "x.exe", "extra": "", "first": 2000},
+                   "service|evil|c:\\users\\public\\e.exe": {"kind": "service", "name": "evil", "cmd": "c:\\users\\public\\e.exe", "extra": "", "first": 2000}}}
+    (tmp_path / "a1.json").write_text(json.dumps(old))
+    d = C.Store(tmp_path).get("a1")
+    assert [f["name"] for f in C.findings(d)] == ["evil"] and d["keyv"] == C.KEYV
+    assert json.loads((tmp_path / "a1.json").read_text())["keyv"] == C.KEYV

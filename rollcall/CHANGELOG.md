@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Apps updating themselves aren't a compromise.** Edge, Chrome, OneDrive, Teams, Copilot and friends put a version number, an ID or a user's SID in their scheduled tasks', services' and Run keys' names and paths, so every update showed up as something new. The compromise check now compares them with those taken out, so a new version of the same thing is the same thing. What it does still notice: the same thing no longer signed by whoever signed it before ("Service no longer signed by Google LLC"). What's already listed from updates clears by itself.
+
+- **Compact tells the truth.** Compacting the database said "1.6 GB → 1.6 GB" when it had really gone under 800 MB: the result sits in the write-ahead log until it's folded back in, and Rollcall measured before that. It folds it in first now.
+
+- **Red alerts on the half hour.** The Overview's red alerts chart now has 48 clean half-hour bars on the clock (07:30–08:00), not hours ending at whatever minute it happened to be.
+
+- **Yesterday is yesterday.** The uptime box's "Lowest" said 08:00 at seven in the morning; it now says "yesterday 08:00".
+
+- **Even buttons on a phone.** A device's Check now, Pause, Edit, Actions, Refresh and Close sit in an even grid of three, rather than two tall ones and a wrapped heap.
+
+- The Possible compromise tile's dot is red, as intended, rather than grey.
+
 ## 1.130.0 - 2026-12-11
 
 - **Leave a device out of a tab.** A tab's conditions place devices well, but some need leaving out whatever the conditions say. In the tab editor, the devices that match now have a × each: it leaves that one out for good (listed underneath as "Left out by hand", with ↺ to put it back).

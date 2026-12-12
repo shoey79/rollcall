@@ -832,7 +832,7 @@ body.ui-new #home[hidden]{display:none}
 .ov-legend button:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .ov-legend b{margin-left:auto;font-variant-numeric:tabular-nums}
 .ov-legend .sw{width:10px;height:10px;border-radius:50%;flex:none}
-.ov-bars{display:flex;align-items:flex-end;gap:3px;height:58px}
+.ov-bars{display:flex;align-items:flex-end;gap:2px;height:58px}
 .ov-bars span{flex:1;border-radius:3px 3px 0 0;background:color-mix(in srgb,var(--muted) 18%,transparent);min-height:4px}
 .ov-bars span.r{background:var(--red)}
 .ov-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
@@ -951,6 +951,12 @@ body.home-on #qf{display:none!important}
   body.ui-new #detBody{grid-column:1;grid-row:3;padding:14px}
   body.ui-new #detDlg .dlg-head{padding:12px 14px}
   body.ui-new #detDlg .dlg-foot{grid-row:4;justify-self:stretch;padding:10px 14px;border-top:1px solid var(--line);background:var(--card)}
+  /* Phones: the buttons in an even grid, three to a row, all the same size (owner, 11 Dec: odd and uneven) */
+  body.ui-new #detDlg .dlg-foot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  body.ui-new #detDlg .dlg-foot > div, body.ui-new #detDlg .dlg-foot #detActions{display:contents}
+  body.ui-new #detDlg .dlg-foot button{width:100%;margin:0;padding:10px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.ui-new #detDlg .dlg-foot button[hidden]{display:none}
+  body.ui-new #detDlg .dlg-foot #detActions small{grid-column:1/-1;text-align:center}
 }
 </style>
 </head>
@@ -9058,7 +9064,7 @@ const ATTENTION = [
   {id: "q:restart", name: "Restart needed", sev: "warn", of: "agent", match: h => !!(h.agent && h.agent.pending_reboot && !h.off_schedule), describe: "Waiting for a restart, usually after updates"},
   {id: "q:updates", name: "Updates waiting", sev: "warn", of: "agent", describe: "Updates to install, or not patched for a while",
     match: h => h.services.some(s => ["agent_updates", "agent_mecm", "agent_action1"].includes(s.key) && svcBad(s) && !/^(reboot|restart) (pending|needed)\.?$/i.test((s.detail || "").trim()))},
-  {id: "q:compromise", name: "Possible compromise", sev: "crit", of: "agent", match: h => anySvc(h, ["agent_compromise"]), describe: "Something new that an intruder would use to stay in, or a protection switched off"},
+  {id: "q:compromise", name: "Possible compromise", sev: "bad", of: "agent", match: h => anySvc(h, ["agent_compromise"]), describe: "Something new that an intruder would use to stay in, or a protection switched off"},
   {id: "q:browsers", name: "Browser updates", sev: "warn", of: "agent", match: h => anySvc(h, ["agent_browsers"]), describe: "Chrome or Edge can't update itself (policy, or its update task)"},
   {id: "q:vulns", name: "Known vulnerabilities", sev: "bad", of: "agent", match: h => anySvc(h, ["agent_vulns", "agent_wordpress"]), describe: "Known vulnerabilities with an alert"},
   {id: "q:disks", name: "Disk space", sev: "warn", of: "agent", match: h => anySvc(h, ["agent_disk", "agent_storage"]), describe: "Disks running out of space, or storage with problems"},
@@ -9092,21 +9098,27 @@ function ovNewHtml(hosts, now) {
     <svg viewBox="0 0 132 132" role="img" aria-label="${segs.map(s => `${s[1]} ${s[0].toLowerCase()}`).join(", ")}"><circle cx="66" cy="66" r="52" fill="none" stroke="color-mix(in srgb,var(--muted) 16%,transparent)" stroke-width="16"/>${arcs}
       <text class="pct" x="66" y="68" text-anchor="middle">${pct}%</text><text class="sub" x="66" y="87" text-anchor="middle">all clear</text></svg>
     <div class="ov-legend">${segs.map(([l, v, col, go]) => `<button type="button" data-hometab="${go}"><span class="sw" style="background:${col}"></span>${l}<b>${v}</b></button>`).join("")}</div></div></div>`;
-  // Red alerts by hour, the last 24 hours (Rollcall keeps the times only)
-  const reds = ((data.overview || {}).reds || []).filter(r => r[0] > now - 86400), bins = Array(24).fill(0);
-  for (const [t] of reds) bins[Math.min(23, Math.max(0, 23 - Math.floor((now - t) / 3600)))]++;
+  // Red alerts by half hour on the clock (:00 and :30), the last 24 hours, this half hour so far last (owner, 11 Dec:
+  // not hours ending at whatever minute it is now). Rollcall keeps the times only.
+  const HALF = 1800, top = Math.floor(now / HALF) * HALF, first = top - 47 * HALF;
+  const reds = ((data.overview || {}).reds || []).filter(r => r[0] >= first), bins = Array(48).fill(0);
+  for (const [t] of reds) bins[Math.min(47, Math.max(0, Math.floor((t - first) / HALF)))]++;
   const max = Math.max(1, ...bins), still = reds.filter(r => !r[1]).length;
-  const hourAt = i => new Date((now - (23 - i) * 3600) * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const hm = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const hourAt = i => hm(first + i * HALF), binTip = i => `${hm(first + i * HALF)}–${i === 47 ? "now" : hm(first + (i + 1) * HALF)}`;
   const redCard = `<div class="ov-card"><h3>Red alerts, last 24 hours</h3>
     <div class="ov-big"><b>${reds.length}</b><span>${reds.length ? `${reds.length - still} cleared · ${still} still red` : "none"}</span></div>
-    <div class="ov-bars" role="img" aria-label="Red alerts per hour">${bins.map((v, i) => `<span class="${v ? "r" : ""}" style="height:${v ? 12 + Math.round(v / max * 46) : 4}px" title="${v} red alert${v === 1 ? "" : "s"} in the hour to ${hourAt(i)}"></span>`).join("")}</div>
+    <div class="ov-bars" role="img" aria-label="Red alerts per half hour">${bins.map((v, i) => `<span class="${v ? "r" : ""}" style="height:${v ? 12 + Math.round(v / max * 46) : 4}px" title="${v} red alert${v === 1 ? "" : "s"}, ${binTip(i)}"></span>`).join("")}</div>
     <div class="ov-axis"><span>${hourAt(0)}</span><span>Now</span></div></div>`;
   // Every device's uptime together: hour by hour for 24 hours, day by day for 7 or 30 (each person's choice, 10 Dec;
   // only the ranges History keeps enough for)
   const upt = (data.overview || {}).uptime || {ranges: ["7d"], "7d": (data.overview || {}).week || []};
   const ranges = upt.ranges || ["7d"], rng = ranges.includes(UIP.uptime_range) ? UIP.uptime_range : ranges.includes("7d") ? "7d" : ranges[0];
   const hourly = rng === "24h", pts = (upt[rng] || []).filter(d => d.pct != null);
-  const when = d => hourly ? new Date(d.day + ":00Z").toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})
+  // An hour that isn't today says so (owner, 12 Dec: "Lowest: 08:00" at 07:08 was yesterday's 08:00)
+  const sameDay = (a, b) => a.toDateString() === b.toDateString();
+  const when = d => hourly ? (t => (sameDay(t, new Date()) ? "" : sameDay(t, new Date(Date.now() - 86400000)) ? "yesterday " : t.toLocaleDateString([], {weekday: "short"}) + " ") +
+      t.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))(new Date(d.day + ":00Z"))
     : new Date(d.day + "T12:00:00").toLocaleDateString([], rng === "7d" ? {weekday: "long"} : {weekday: "short", day: "numeric", month: "short"});
   const rngBtns = ranges.length > 1 ? `<span class="ov-rng" role="group" aria-label="Uptime over">${ranges.map(r =>
     `<button type="button" data-uprange="${r}" aria-pressed="${r === rng}" title="${r === "24h" ? "Hour by hour, last 24 hours" : `Day by day, last ${r === "7d" ? 7 : 30} days`}">${r}</button>`).join("")}</span>` : "";

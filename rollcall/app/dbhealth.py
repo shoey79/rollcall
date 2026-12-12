@@ -181,6 +181,12 @@ def vacuum(db: sqlite3.Connection, db_path: Path) -> tuple[int, int, float]:
     try:
         db.commit()
         db.execute("VACUUM")
+        # In WAL mode the compacted database sits in the -wal file until a checkpoint, so the file itself is still the
+        # old size (owner, 11 Dec: "1.6 GB -> 1.6 GB" when it was really under 800 MB): fold it in first, then measure
+        try:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.Error:
+            pass
     finally:
         if old is None:
             os.environ.pop("SQLITE_TMPDIR", None)

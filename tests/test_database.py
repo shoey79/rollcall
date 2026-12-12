@@ -203,3 +203,23 @@ def test_nearly_full_disk_alerts_once(tmp_path, monkeypatch):
             await m.db_health_tick(time.time())
     asyncio.run(run())
     assert sent == ["🔴 Home Assistant's disk is nearly full", "🟢 Home Assistant's disk has room again"]
+
+
+def test_compact_measures_after_the_wal_is_folded_in(tmp_path):
+    """Owner, 11 Dec: "1.6 GB -> 1.6 GB" though the database went to under 800 MB. In WAL mode the compacted
+    database sits in the -wal file until a checkpoint; the size after is measured once it's folded in."""
+    import sqlite3
+    import dbhealth
+    p = tmp_path / "pm.db"
+    db = sqlite3.connect(p)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE t (x BLOB)")
+    db.executemany("INSERT INTO t VALUES (?)", [(b"x" * 4000,) for _ in range(3000)])
+    db.commit()
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.execute("DELETE FROM t")
+    db.commit()
+    before, after, _took = dbhealth.vacuum(db, p)
+    db.close()
+    assert after < before / 4, (before, after)
+    assert after == p.stat().st_size

@@ -28,23 +28,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Compact reports the wrong "after" size (owner, 11 Dec: "1.6 GB → 1.6 GB" though the database went to under 800 MB).
-  Likely cause: in WAL mode VACUUM's result sits in the -wal file until a checkpoint, and dbhealth.vacuum() measures
-  (db + wal) straight after. Fix: PRAGMA wal_checkpoint(TRUNCATE) after VACUUM, then measure; test with a WAL database.
-- Overview "Red alerts, last 24 hours" chart (owner, 11 Dec): clean 30-minute bars on the clock (ending :00/:30, so 48
-  bars; hover "95 red alerts, 07:30-08:00"), not hours ending at whatever minute it is now (bins in index.html ~9097).
-- Phone: device page footer buttons odd and uneven (owner, 11 Dec; Refresh/Close stretched tall beside the wrapped
-  Check now/Pause/Edit/Actions). Fix tried and looked right: in the phone @media block, #detDlg .dlg-foot as a grid of
-  3 equal columns, its inner divs and #detActions display:contents, buttons width:100%.
-- Overview "Uptime, last 24 hours" (owner, 12 Dec): "Lowest: 08:00, 95.23%" at 07:08 meant yesterday's 08:00. Say
-  "yesterday 08:00" (or the day) when it isn't today (when() in index.html ~9125). The lowest was also the very first
-  point, the oldest hour, which may be only partly inside the 24 h: check it isn't counted short.
-- Compromise check: well-known apps updating themselves keep alarming (owner, 12 Dec: Edge, Copilot, OneDrive). Their
-  tasks/services/Run keys change name or path with each version (MicrosoftEdgeUpdateTaskMachineUA{GUID}, OneDrive
-  Standalone Update Task-S-1-5-21-..., ...\OneDrive\25.1.0.1\...). Plan: compare keys with version numbers, GUIDs and
-  SIDs taken out (so a new version of the same thing is the same item), but only when the program is signed by the same
-  publisher as before; plus a short built-in list of well-known updaters (Edge/Google/OneDrive/Teams/Copilot/Office
-  ClickToRun/Adobe/Mozilla) shown on the Settings page. Unsigned or a different publisher still counts.
+(none)
 
 ## Requested features (not started)
 
@@ -98,4 +82,7 @@ agents (staged rollout as usual). So:
 - **At release:** the release commit on pending renames "Unreleased" to "X.Y.0 - date", sets the version to `X.Y.0`
   and clears this list; push pending, wait for CI, then push pending:main (a fast-forward).
 
-(none)
+- 1.131.0-test.1 (owner's queue, 12 Dec): compromise keys without versions/GUIDs/SIDs/long hex (compromise.nkey, KEYV 2,
+  old normals re-keyed on load), signer change flagged ("resigned"); compact checkpoints the WAL before measuring;
+  red alerts in 48 half-hour bars on the clock; uptime "Lowest" says "yesterday"; phone footer buttons in a 3-column
+  grid; q:compromise tile sev "bad". Tests: test_compromise.py (updating apps, rekey), test_database.py (WAL).
