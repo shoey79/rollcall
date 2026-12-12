@@ -253,7 +253,7 @@ function Read-State {
                 if ($null -ne $raw.service.restarts_24h) { $state.service.restarts_24h = [int]$raw.service.restarts_24h }
                 if ($raw.service.asr) { $state.service.asr = [ordered]@{ at = [string]$raw.service.asr.at; rule = [string]$raw.service.asr.rule; path = [string]$raw.service.asr.path } } }
             if ($raw.svc_starts) { $state.svc_starts = @($raw.svc_starts | ForEach-Object { [string]$_ }) }
-            if ($raw.tls) { $state.tls = @{ port = [int]$raw.tls.port; pin = [string]$raw.tls.pin; off = [bool]$raw.tls.off } }
+            if ($raw.tls) { $state.tls = @{ port = [int]$raw.tls.port; pin = [string]$raw.tls.pin; off = [bool]$raw.tls.off; ok = [string]$raw.tls.ok } }
             if ($raw.messages_log) { $state.messages_log = @($raw.messages_log | Where-Object { $_ -and $_.id } | Select-Object -Last 20 | ForEach-Object {
                     $e = [ordered]@{ id = [string]$_.id; sessions = [int]$_.sessions }; if ($_.error) { $e.error = [string]$_.error }; $e }) }
             if ($raw.reboot_pkgs) { $state.reboot_pkgs = @{ boot = [string]$raw.reboot_pkgs.boot; checked = $raw.reboot_pkgs.checked; list = @($raw.reboot_pkgs.list | Where-Object { $_ } | ForEach-Object { [string]$_ }) } }
@@ -3340,8 +3340,8 @@ function Get-AmdRaidHealth($State) {
 
 function Test-ProgramFilesPath([string]$Path) {
     # Under Program Files (either), with no '..': folders only administrators can write to, by default
-    if (-not $Path -or $Path -match '\.\.') { return $false }
-    try { $full = [IO.Path]::GetFullPath($Path) } catch { return $false }
+    if (-not $Path -or $Path -match '\.\.' -or $Path -match '^\\\\') { return $false }
+    $full = $Path.Replace('/', '\')
     foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432)) {
         if ($root -and $full.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
