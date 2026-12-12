@@ -12,6 +12,8 @@
 
 - **Even buttons on a phone.** A device's Check now, Pause, Edit, Actions, Refresh and Close sit in an even grid of three, rather than two tall ones and a wrapped heap.
 
+- **Up if any address answers.** A laptop or phone is on your network over Wi-Fi one moment and on the VPN the next, and every one of its addresses had to answer, so it was always half red. A new tick under **Other addresses** makes them either/or: it's up while any of them replies, says which (*via VPN*), checks its ports there, and goes red only when none answer, which is the bit you want to know: that it couldn't reach home at all ([#23](https://github.com/shoey79/rollcall/issues/23), thanks to [tomvining](https://github.com/tomvining) for the request).
+
 - **Compromise check, the rest of it.** Four things from the list:
   - **Seen together**, on the Overview: the same finding on several devices within a day (one bad address, one new service turning up everywhere at once), which no single device's page could show.
   - **Known-bad programs:** Windows agent 1.0.94 sends the SHA-256 of each program that starts by itself, and Rollcall matches them with ThreatFox's and MalwareBazaar's known-bad files (needs the free abuse.ch Auth-Key you may already have set for ThreatFox). Each file is read once, and only its hash leaves the device.

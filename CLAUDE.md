@@ -55,13 +55,6 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-
-- Other addresses as either/or ([#23](https://github.com/shoey79/rollcall/issues/23), Tom Vining, 12 Dec): a per-device
-  choice for "Other addresses": today each extra address is checked while the main one answers and goes red alone
-  (all must answer). New option "Up if any address answers": e.g. a phone/laptop on the LAN over Wi-Fi or on a VPN range
-  when away; the device is up while any address replies, checks run against the one answering, and it says which
-  ("via VPN 10.0.9.x"); red only when none answer. Thank tomvining in the changelog.
-
 - Actions for Linux (owner, 12 Dec): extend Actions from Rollcall (one device and many at once) to Linux agents: run
   updates (apt / dnf / zypper, whichever the agent finds; security-only option where the package manager has one) and
   restart (now, or when nobody's signed in; warn signed-in users first via wall). Same design as Windows: a fixed list
@@ -124,3 +117,8 @@ agents (staged rollout as usual). So:
   kept 30 days; known_bad.json "hashes"); Store.badfile / web_hits / d["hashes"]; Monitor.bad_files, recheck_bad_files,
   load_badlist; seen_together (same together_key on 2+ devices within 24 h) -> snap["together"] (editors) -> Overview
   panel; offline bundle carries known-bad.json (clean_badlist). Tests: test_compromise_more.py (Windows: IIS log test in CI).
+- 1.131.0-test.7 (#23, tomvining, 12 Dec; reply posted on the issue, update it when the build is out): Host.any_addr
+  ("Up if any address answers", fAnyAddr under Other addresses) and via_addr: main ping fails -> ping each ping:target
+  in turn; first answer = up, latency from it; check_services: target addresses not answering -> MAINT "info" (greyed,
+  no alert), main-address tcp/http go to the answering IP; via shown in subLine. Direct checks only (not agent/relay).
+  Test: test_any_address.py. Owner prefers fewer test builds (12 Dec: Home Assistant rebuilds on each push).

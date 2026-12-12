@@ -1307,6 +1307,7 @@ body.home-on #qf{display:none!important}
         <summary>Other addresses <span id="addrCount" class="muted"></span><button type="button" class="tip" aria-label="More about this">i<span class="tiptext">For a device with more than one network address, e.g. a firewall's WAN and internal IPs. Each one is pinged while the main address answers, and goes red if it stops answering. Add ports to check those too. Syslog from any of these addresses counts as this device's.</span></button></summary>
         <div id="addrList"></div>
         <button type="button" id="addAddr">+ Add address</button>
+        <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fAnyAddr"> <span><b>Up if any address answers</b>: for a laptop or phone that's on the network one moment and on the VPN the next. It's up while any of its addresses replies, its checks go to the one that does, and it's red only when none do. Addresses not answering are shown greyed, not red</span></label>
       </details>
       <div class="fields" style="margin:12px 0 0">
         <label class="field"><span>Upstream device<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The device this one is reached through, such as its router, switch or VPN. While that's down, this one shows as <i>Unreachable</i> and doesn't alert on its own: you get one alert, for the upstream device, listing what's behind it.</span></button></span><select id="fParent"><option value="">None</option></select></label>
@@ -2503,7 +2504,7 @@ function userText(h) {
   const u = a.users.map(x => x.replace(/^[^\\]*\\/, ""));
   return !u.length ? "Nobody signed in" : u.length === 1 ? a.users[0] : `${u[0]} + ${u.length - 1} other${u.length > 2 ? "s" : ""}`;
 }
-function addrText(h) { return h.ip && h.ip !== h.host ? `${h.host} · ${h.ip}` : (h.host || h.ip || ""); }
+function addrText(h) { return (h.ip && h.ip !== h.host ? `${h.host} · ${h.ip}` : (h.host || h.ip || "")) + (h.via_addr ? ` · via ${h.via_addr}` : ""); }
 let svcDetQ = "";
 document.getElementById("detBody").addEventListener("input", e => {
   if (e.target.id !== "svcDetQ") return;
@@ -2531,6 +2532,10 @@ function mgmtLine(h) {
 }
 // The line under a device's name: [text, tooltip], from its own choice or the add-on's name_line default
 function subLine(h) {
+  const r = subLine0(h);   // either/or addresses (#23): which one it's answering on, whatever the line shows
+  return h.via_addr && !String(r[0]).includes("via ") ? [(r[0] ? r[0] + " · " : "") + "via " + h.via_addr, r[1]] : r;
+}
+function subLine0(h) {
   const mode = h.subtitle || (data && data.name_line) || "auto";
   const hw = hwText(h), model = h.model || hw;
   const tip = hw + (h.agent && h.agent.hw_board ? " (motherboard: the device has no make or model set)" : "");
@@ -9301,6 +9306,7 @@ async function openDialog(h) {
   setSchedMode(h && h.expect_off ? "ondemand" : h && h.schedule ? "times" : "always");
   document.getElementById("fNoAlerts").checked = !!(h && h.no_alerts);
   document.getElementById("fWeakTls").checked = !!(h && h.weak_tls_ok);
+  document.getElementById("fAnyAddr").checked = !!(h && h.any_addr);
   document.getElementById("fCritical").checked = !!(h && h.critical);
   document.getElementById("fVoice").checked = !!(h && h.voice);
   syncCritical();
@@ -9382,7 +9388,7 @@ form.addEventListener("submit", async e => {
     relay: document.getElementById("fRelay").value,
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,
-    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
+    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
     voice: document.getElementById("fVoice").checked && !document.getElementById("fNoAlerts").checked};
   body.ha_device = linkedDevs.length ? linkedDevs[0].id : ""; body.ha_device_name = linkedDevs.length ? linkedDevs[0].name : "";
   body.ha_more = linkedDevs.slice(1).map(x => ({id: x.id, name: x.name}));

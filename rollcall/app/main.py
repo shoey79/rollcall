@@ -921,6 +921,8 @@ def validate_entry(raw: dict) -> dict:
             entry["schedule"] = sched
     if raw.get("weak_tls_ok"):
         entry["weak_tls_ok"] = True   # old TLS and weak ciphers accepted on this device (1.122)
+    if raw.get("any_addr"):
+        entry["any_addr"] = True      # up while any of its addresses answers (#23, 1.131)
     if raw.get("no_alerts"):
         entry["no_alerts"] = True
     elif raw.get("critical"):
@@ -1990,6 +1992,8 @@ class Host:
     startup_end: float | None = None   # when the current start-up allowance ends (None: not starting up)
     no_alerts: bool = False            # show its status, never notify
     weak_tls_ok: bool = False          # old TLS and weak ciphers here are known and accepted: shown, never amber (1.122)
+    any_addr: bool = False             # up while any of its addresses answers, e.g. LAN or VPN (#23, 1.131)
+    via_addr: str = ""                 # with any_addr: the other address it answered on when the main one didn't
     critical: bool = False             # its problem alerts are critical notifications on phones
     voice: bool = False                # its alerts are announced on speakers (Settings, Voice announcements)
     off_schedule: bool = False         # outside its monitoring schedule right now
@@ -2303,6 +2307,7 @@ class Monitor:
                 **({"expect_off": True, "grace": h.startup_grace} if h.expect_off else {}),
                 **({"no_alerts": True} if h.no_alerts else {}),
                 **({"weak_tls_ok": True} if h.weak_tls_ok else {}),
+                **({"any_addr": True} if h.any_addr else {}),
                 **({"critical": True} if h.critical else {}),
                 **({"check_by": h.check_by} if h.check_by != "auto" else {}),
                 **({"relay": h.relay} if h.relay else {}),
@@ -2351,6 +2356,7 @@ class Monitor:
                  checks=list(entry.get("checks") or []), next_due=due)
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
+        h.any_addr = bool(entry.get("any_addr"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -2432,6 +2438,7 @@ class Monitor:
         h.schedule = entry.get("schedule")
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
+        h.any_addr = bool(entry.get("any_addr"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -3143,6 +3150,19 @@ class Monitor:
                         )
                     else:
                         ok, latency = False, None
+                h.via_addr = ""
+                if not ok and h.any_addr:
+                    # Up while any of its addresses answers (#23): a laptop or phone on the network, or on the VPN
+                    for alt in [x for x in h.services if x.kind == "ping" and x.target]:
+                        aip = await resolve(alt.target)
+                        if not aip:
+                            continue
+                        async with self.sem:
+                            aok, alat = await ping(aip, int(self.opts["ping_count"]), int(self.opts["ping_timeout"]), [])
+                        if aok:
+                            ok, latency, h.via_addr = True, alat, f"{alt.label} ({aip})" if alt.label and alt.label != alt.target else aip
+                            alt.resolved = aip
+                            break
                 now = time.time()
                 pinged = ok
                 if pinged:
@@ -3326,7 +3346,32 @@ class Monitor:
             return 64
 
     async def check_services(self, h: Host, now: float) -> None:
+        via_ip = None
+        if h.any_addr and h.via_addr:
+            alt = next((x for x in h.services if x.kind == "ping" and x.target and x.resolved and x.resolved in h.via_addr), None)
+            via_ip = alt.resolved if alt else None
+
         async def run_one(s: Service):
+            if h.any_addr and s.target and s.kind in ("ping", "tcp"):
+                # Either/or addresses (#23): one that isn't answering just isn't the one in use now
+                if s.kind == "ping" and via_ip and s.resolved == via_ip:
+                    return True, h.latency, f"{via_ip} replied (in use now)"
+                ip = await resolve(s.target)
+                if ip:
+                    s.resolved = ip
+                    if s.kind == "ping":
+                        ok, ms = await ping(ip, int(self.opts["ping_count"]), int(self.opts["ping_timeout"]), [])
+                    else:
+                        ok, ms, _d = (await tcp_check(ip, s.port, self.svc_timeout))[:3]
+                    if ok:
+                        return True, ms, f"{ip} replied" + (" (in use now)" if ip == via_ip else "")
+                return False, None, f"not answering on {s.target} (fine: it's up on {'its main address' if not h.via_addr else h.via_addr})", "info"
+            if via_ip and not s.target and s.kind in ("tcp", "http", "https"):
+                # The main address isn't answering, but another is: its checks go there
+                if s.kind == "tcp":
+                    return await tcp_check(via_ip, s.port, self.svc_timeout)
+                ok, ms, detail, scheme = await http_check(s.url.replace("{host}", via_ip), self.svc_timeout, s.fallback, s.scheme_pref)
+                return ok, ms, detail
             if s.kind in ("syslog", "reading"):   # worked out from what's already here: nothing to wait for
                 return await probe(s)
             async with self.probe_sem:
@@ -3426,6 +3471,11 @@ class Monitor:
             else:
                 ok, lat, detail = res[:3]
             level = res[3] if not isinstance(res, Exception) and len(res) > 3 else None
+            if level == "info":   # either/or addresses (#23): not answering, but not a problem; shown greyed
+                s.last_check, s.latency, s.detail, s.failures = now, None, detail, 0
+                if s.status != MAINT:
+                    s.status, s.last_change = MAINT, now
+                continue
             warn = level == "warn"
             s.last_check = now
             s.latency = lat if ok else None
@@ -8567,6 +8617,7 @@ class Monitor:
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
                 ("Checked whenever it's on" if h.expect_off else None),
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
+                "any_addr": h.any_addr, "via_addr": h.via_addr,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "wakeable": bool(self.wake_macs(h)),   # a MAC Rollcall can wake it with (Tools, 1.131)
                 "starting_up": bool(h.schedule and not h.off_schedule and h.status == MAINT and not h.maint_until)

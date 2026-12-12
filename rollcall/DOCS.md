@@ -460,6 +460,7 @@ This shows the SIP service is running, not that the line is registered with your
 A firewall, router or multi-homed server can have more than one address worth watching, e.g. a WAN IP and an internal IP. Under **Other addresses** in Edit, add each one with a name (e.g. *WAN*), the IP address or hostname, and optionally ports to check there (e.g. `443, 4444`).
 
 - The main address still decides whether the device is up or down. The other addresses are checked while it answers, each with its own chip. One that stops replying turns the device **Degraded** (amber at the first miss, red if it's still missing at the next check).
+- **Up if any address answers** (under Other addresses) turns that round, for a laptop or phone that's on the network over Wi-Fi one moment and on a VPN range the next. When the main address doesn't answer, Rollcall pings the others in turn: if one replies, the device is up, its line says which (*via VPN (10.0.9.5)*), and its port and web checks go to that address. Other addresses that aren't answering are shown greyed, not red. It's down only when none of them answer. (For devices checked from Rollcall itself; a device checked through an agent or a relay is decided by that.)
 - Syslog from any of the device's addresses is matched to it.
 - They're stored as checks, so you can also type them as custom checks: `WAN=ping:203.0.113.5` and `WAN 443=tcp:203.0.113.5:443`. IPv6 addresses go in brackets: `ping:[2001:db8::1]`.
 
