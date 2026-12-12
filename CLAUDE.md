@@ -63,6 +63,13 @@ Remove each line once it's released.
   Chrome on these 12", from a vulnerability, tab or search) and a progress page per action, sent signed as now; owner/
   admin only, confirm first, same history (owner, 11 Dec; mock-ups sent).
 
+- Tools tab (owner, 12 Dec): move Settings' "Rollcall's own log and troubleshooting" group (group "logging"; the
+  Look up a name / api/lookup tool) and Manage > Log (logBtn) into a tab of its own, with IT tools: ping, traceroute,
+  DNS lookup (existing), plus other useful ones, e.g. port check (TCP connect / is it listening), HTTP(S) and TLS
+  certificate check, SNMP get/walk test, Wake-on-LAN, subnet calculator, whois/reverse DNS, MAC vendor lookup.
+  Run from Rollcall, or from a chosen agent/relay ("Checked from") for networks HA can't reach. Owner/admin only
+  for anything that sends traffic; rate-limited; results not stored beyond the page.
+
 - Compromise check: stages 1-4 released in 1.130.0 (compromise.py, badlist.py; Windows agent 1.0.89-1.0.92; rules
   sent signed from the add-on, NEVER named in the agent). Still to do (owner, 11 Dec): "Seen together" on the Overview
   (same address / times across devices); requests to a flagged web page from IIS/Exchange logs; hashes of autostart
