@@ -8190,7 +8190,7 @@ function tlFormHtml(t) {
   if (t === "lookup") return tlIn("tlTarget", "Name", `placeholder="mail.example.local"`, "grow") + go("Look up") +
     `<p class="hint" style="width:100%;margin:0">What Rollcall's own container makes of a name, with the DNS settings it uses and how long it took. It can differ from Home Assistant's terminal. An address gives its name (reverse DNS).</p>`;
   if (t === "whois") return tlIn("tlTarget", "Public address or domain", `placeholder="example.com or 192.0.2.10"`, "grow") + go("Whois") +
-    `<p class="hint" style="width:100%;margin:0">Who it's registered to, from the registries (RDAP, through rdap.org): this sends what you type there. A private address has no record.</p>`;
+    `<p class="hint" style="width:100%;margin:0">Who it's registered to, from the registry that holds it (RDAP, as whois does): this sends what you type there. A private address has no record.</p>`;
   if (t === "snmp") return target() + `<label class="field"><span>Community</span><input id="tlComm" type="password" autocomplete="off" placeholder="as the device has it, else public" style="width:200px"></label>` +
     `<label class="field"><span>Version</span><select id="tlVer"><option value="2">v2c</option><option value="1">v1</option></select></label>` +
     tlIn("tlOid", "Walk under (optional)", `placeholder="e.g. 1.3.6.1.2.1.2.2" style="width:200px"`) + go("Ask") +
@@ -8258,7 +8258,7 @@ function tlResult(j, t) {
   else if (t === "lookup") body = kv([["Addresses", (j.addresses || []).join(", ")], ["Name", j.name && j.name !== tlVal("tlTarget") ? j.name : undefined], ["Took", j.seconds != null ? j.seconds + " s" : undefined],
       ["Aliases", (j.aliases || []).join(", ")], ["DNS settings", Array.isArray(j.resolver) && j.resolver.length ? j.resolver.map(esc).join("<br>") : undefined, true]]);
   else if (t === "whois") body = kv([["Name", j.name], ["Handle", j.handle], ["Range", j.range], ["CIDR", (j.cidr || []).join(", ")], ["Country", j.country], ["Registered", j.registered],
-      ["Changed", j.changed], ["Expires", j.expires], ["Name servers", (j.nameservers || []).join(", ")], ["Status", (j.status || []).join(", ")]]) +
+      ["Changed", j.changed], ["Expires", j.expires], ["Name servers", (j.nameservers || []).join(", ")], ["Status", (j.status || []).join(", ")], ["From", j.registry]]) +
       ((j.contacts || []).length ? tbl(["Role", "Name"], j.contacts.map(c => `<tr><td>${esc(c.role)}</td><td>${esc(c.name)}</td></tr>`)) : "");
   else if (t === "snmp") body = (j.rows || []).length ? tbl(["", "OID", "Value"], j.rows.map(r => `<tr><td>${esc(r.name || "")}</td><td><code>${esc(r.oid)}</code></td><td class="fwmsg">${esc(r.value)}</td></tr>`)) : "";
   else if (t === "subnet") body = kv([["Network", j.network], ["Mask", j.netmask], ["Wildcard", j.wildcard], ["First address", j.first], ["Last address", j.last], ["Broadcast", j.broadcast],

@@ -2339,7 +2339,7 @@ The agents work on Windows and Linux in any language:
 | **Port** | Whether a TCP port is open, refused or dropped, and what the service says first (an SMTP or SSH banner) | Yes |
 | **Web page** | Its answer, redirects, where it ends up and its server; for HTTPS, the certificate (names, issuer, expiry) and TLS version | Yes (the answer only) |
 | **DNS** | A name's addresses, with the DNS settings Rollcall uses and how long it took; an address gives its name (reverse DNS) | No |
-| **Whois** | Who a public address or domain is registered to, from the registries (RDAP, through rdap.org, which is sent what you type) | No |
+| **Whois** | Who a public address or domain is registered to, from the registry that holds it (RDAP, found through IANA's list as whois does; rdap.org if that list can't be had), which is sent what you type | No |
 | **SNMP** | A device's name, description, location and up time over SNMP v1/v2c, or up to 200 values under an OID | Yes |
 | **Wake-on-LAN** | Wakes a device by its MAC address | Yes (agent 1.0.93 / Linux 1.0.33) |
 | **Subnet** | A network's mask, range, broadcast and size, and which of your devices are in it | No |

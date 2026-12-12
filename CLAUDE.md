@@ -122,3 +122,5 @@ agents (staged rollout as usual). So:
   in turn; first answer = up, latency from it; check_services: target addresses not answering -> MAINT "info" (greyed,
   no alert), main-address tcp/http go to the answering IP; via shown in subLine. Direct checks only (not agent/relay).
   Test: test_any_address.py. Owner prefers fewer test builds (12 Dec: Home Assistant rebuilds on each push).
+  Also in test.7: whois via IANA bootstrap (tools.rdap_base, data.iana.org/rdap/*.json, a day) straight to the registry,
+  UA header, rdap.org fallback (rdap.org gave 403); wake_macs/agent_networks read checks.nics["adapters"] (Monitor.nic_list).

@@ -321,28 +321,88 @@ async def reverse_dns(ip: str) -> dict:
         return {"ok": False, "detail": f"no name for {a} (no PTR record)"}
 
 
-async def whois(session, q: str) -> dict:
-    """RDAP (whois's replacement, as JSON) through rdap.org, which passes it to the right registry."""
+UA = {"User-Agent": "Rollcall (Home Assistant add-on; https://github.com/shoey79/rollcall)", "Accept": "application/rdap+json, application/json"}
+BOOTSTRAP = {"domain": "https://data.iana.org/rdap/dns.json", "ip4": "https://data.iana.org/rdap/ipv4.json", "ip6": "https://data.iana.org/rdap/ipv6.json"}
+_boot: dict = {}   # kind -> (fetched at, services)
+
+
+async def _bootstrap(session, kind: str) -> list:
+    """IANA's list of which registry answers for which domains and address ranges (kept a day)."""
     import aiohttp
-    q = str(q or "").strip().lower()
+    got = _boot.get(kind)
+    if got and time.time() - got[0] < 86400:
+        return got[1]
+    async with session.get(BOOTSTRAP[kind], timeout=aiohttp.ClientTimeout(total=15), headers=UA) as resp:
+        if resp.status >= 400:
+            raise OSError(f"IANA answered {resp.status}")
+        services = (await resp.json(content_type=None)).get("services") or []
+    _boot[kind] = (time.time(), services)
+    return services
+
+
+def rdap_base(services: list, kind: str, q: str) -> str | None:
+    """The registry's RDAP address for q, from IANA's bootstrap list: the longest matching domain suffix or prefix."""
+    best, best_len = None, -1
+    if kind == "domain":
+        for entry in services:
+            if not isinstance(entry, list) or len(entry) < 2:
+                continue
+            for tld in entry[0]:
+                t = str(tld).lower()
+                if (q == t or q.endswith("." + t)) and len(t) > best_len and entry[1]:
+                    best, best_len = entry[1][0], len(t)
+    else:
+        a = ipaddress.ip_address(q)
+        for entry in services:
+            if not isinstance(entry, list) or len(entry) < 2:
+                continue
+            for cidr in entry[0]:
+                try:
+                    n = ipaddress.ip_network(str(cidr), strict=False)
+                except ValueError:
+                    continue
+                if a.version == n.version and a in n and n.prefixlen > best_len and entry[1]:
+                    best, best_len = entry[1][0], n.prefixlen
+    return best
+
+
+async def whois(session, q: str) -> dict:
+    """RDAP (whois's replacement, as JSON), straight from the registry that holds it (IANA's list says which), as
+    whois itself does; rdap.org, which passes it on, if that list can't be had. A proper User-Agent: some registries
+    and rdap.org refuse an unnamed program (owner, 12 Dec: "the registry answered 403")."""
+    import aiohttp
+    q = str(q or "").strip().lower().rstrip(".")
     try:
-        ipaddress.ip_address(q)
+        a = ipaddress.ip_address(q)
         kind = "ip"
+        if not a.is_global:
+            return {"ok": False, "detail": "a private or reserved address: no registry has a record of it"}
     except ValueError:
         if not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", q):
             raise ValueError("whois needs a public address or a domain name")
         kind = "domain"
+    urls = []
     try:
-        async with session.get(f"https://rdap.org/{kind}/{q}", timeout=aiohttp.ClientTimeout(total=15),
-                               headers={"Accept": "application/rdap+json"}) as resp:
-            if resp.status == 404:
-                return {"ok": False, "detail": "the registry has no record of it (a private address, or not registered)"}
-            if resp.status >= 400:
-                return {"ok": False, "detail": f"the registry answered {resp.status}"}
-            j = await resp.json(content_type=None)
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
-        return {"ok": False, "detail": f"couldn't reach the registry ({err or type(err).__name__})"}
-    return {"ok": True, **rdap_summary(j, kind)}
+        base = rdap_base(await _bootstrap(session, "domain" if kind == "domain" else ("ip6" if ":" in q else "ip4")), kind, q)
+        if base:
+            urls.append(base.rstrip("/") + f"/{kind}/{q}")
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        pass
+    urls.append(f"https://rdap.org/{kind}/{q}")
+    last = ""
+    for url in urls:
+        try:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=15), headers=UA, allow_redirects=True) as resp:
+                if resp.status == 404:
+                    return {"ok": False, "detail": "the registry has no record of it (not registered)"}
+                if resp.status >= 400:
+                    last = f"{resp.url.host} answered {resp.status}"
+                    continue
+                j = await resp.json(content_type=None)
+            return {"ok": True, **rdap_summary(j, kind), "registry": str(resp.url.host or "")}
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            last = f"couldn't reach {url.split('/')[2]} ({err or type(err).__name__})"
+    return {"ok": False, "detail": last or "no registry answered"}
 
 
 def rdap_summary(j: dict, kind: str) -> dict:

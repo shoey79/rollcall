@@ -239,10 +239,13 @@ def test_wake_a_device_from_its_page(tmp_path):
     m, _ = monitor(tmp_path, pytest.MonkeyPatch(), [{"id": "pc01", "name": "PC01", "host": "10.0.1.20", "checks": []},
                                                     {"id": "srv01", "name": "SRV01", "host": "10.0.5.10", "checks": []}])
     pc, srv = m.hosts["pc01"], m.hosts["srv01"]
-    pc.agent_report = {"checks": {"nics": [{"name": "Wi-Fi", "mac": "00:11:22:33:44:01", "ips": ["10.0.1.21/24"]},
+    # As the report is kept: checks.nics = {"adapters": [...]} (owner, 12 Dec: "no MAC known" for every device).
+    # A Hyper-V host's physical adapter has no address of its own (its vEthernet has it) but is the one that wakes.
+    pc.agent_report = {"checks": {"nics": {"adapters": [{"name": "Wi-Fi", "mac": "00:11:22:33:44:01", "ips": ["10.0.1.21/24"]},
                                            {"name": "Ethernet", "mac": "00:11:22:33:44:02", "ips": ["10.0.1.20/24"]},
-                                           {"name": "vEthernet", "mac": "00:15:5D:00:00:01", "virtual": True, "ips": []}]}}
-    assert m.wake_macs(pc) == ["00:11:22:33:44:02"]
+                                           {"name": "vEthernet (External)", "desc": "Hyper-V Virtual Ethernet Adapter", "mac": "00:15:5D:00:00:01", "virtual": True, "ips": ["10.0.1.22/24"]},
+                                           {"name": "Ethernet 2", "desc": "Example Gigabit Network Connection", "mac": "00:11:22:33:44:04", "ips": []}]}}}
+    assert m.wake_macs(pc) == ["00:11:22:33:44:02", "00:11:22:33:44:04"]
     m.agent_settings["hosts"].setdefault("pc01", {})["wol_mac"] = "00:11:22:33:44:99"
     assert m.wake_macs(pc) == ["00:11:22:33:44:99"]
 
@@ -252,10 +255,24 @@ def test_wake_a_device_from_its_page(tmp_path):
     r = asyncio.run(m.wake_route("10.0.5.10"))
     assert r["via"] == "rollcall" and r["broadcast"] == "10.0.5.255"
     # Not on Home Assistant's network: a live agent service there that runs Tools
-    srv.agent_id, srv.agent_report = "a-srv", {"checks": {"nics": [{"name": "Ethernet", "mac": "00:11:22:33:44:03", "ips": ["10.0.1.5/24"]}]}}
+    srv.agent_id, srv.agent_report = "a-srv", {"checks": {"nics": {"adapters": [{"name": "Ethernet", "mac": "00:11:22:33:44:03", "ips": ["10.0.1.5/24"]}]}}}
     m.live["a-srv"] = {"via": "ws"}
     m.live_ws_for = lambda h: object() if h is srv else None
     assert asyncio.run(m.wake_route("10.0.1.20")).get("error")        # it isn't running Tools
     m.agent_settings["hosts"].setdefault("srv01", {})["tools"] = True
     r = asyncio.run(m.wake_route("10.0.1.20"))
     assert r["via"] == "srv01" and r["broadcast"] == "10.0.1.255", r
+
+
+def test_whois_goes_to_the_registry():
+    """Owner, 12 Dec: rdap.org answered 403. IANA's list says which registry holds a domain or range; Rollcall asks it
+    directly (rdap.org only if that list can't be had), with a proper User-Agent."""
+    dns = [[["com", "net"], ["https://rdap.registry.example/com/v1/"]], [["uk"], ["https://rdap.registry.example/uk/"]]]
+    assert T.rdap_base(dns, "domain", "bing.com") == "https://rdap.registry.example/com/v1/"
+    assert T.rdap_base(dns, "domain", "example.co.uk") == "https://rdap.registry.example/uk/"
+    assert T.rdap_base(dns, "domain", "example.org") is None
+    ip = [[["192.0.0.0/8"], ["https://rdap.rir.example/a/"]], [["192.0.2.0/24"], ["https://rdap.rir.example/b/"]]]
+    assert T.rdap_base(ip, "ip", "192.0.2.5") == "https://rdap.rir.example/b/"     # the narrowest range wins
+    assert "Rollcall" in T.UA["User-Agent"]
+    r = asyncio.run(T.whois(None, "10.0.1.5"))
+    assert not r["ok"] and "private" in r["detail"]                                # never sent anywhere

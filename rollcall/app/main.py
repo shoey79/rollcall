@@ -5341,11 +5341,18 @@ class Monitor:
         return sorted(out, key=lambda x: x["name"].lower())
 
     @staticmethod
+    def nic_list(h: Host) -> list:
+        """h's agent's network adapters: checks.nics is {"adapters": [...]} (a plain list in older saved reports)."""
+        n = ((h.agent_report or {}).get("checks") or {}).get("nics")
+        n = n.get("adapters") if isinstance(n, dict) else n
+        return [a for a in n or [] if isinstance(a, dict)]
+
+    @staticmethod
     def agent_networks(h: Host) -> list[str]:
         """The networks h's agent says it's on ("10.0.1.0/24"), from its network adapters."""
         nets = []
-        for n in (((h.agent_report or {}).get("checks") or {}).get("nics") or []):
-            for a in (n.get("ips") if isinstance(n, dict) else None) or []:
+        for n in Monitor.nic_list(h):
+            for a in n.get("ips") or []:
                 try:
                     i = ipaddress.ip_interface(str(a))
                 except ValueError:
@@ -5362,8 +5369,8 @@ class Monitor:
             return [hs["wol_mac"]]
         ip = h.ip or h.host
         first, rest = [], []
-        for n in (((h.agent_report or {}).get("checks") or {}).get("nics") or []):
-            if not isinstance(n, dict) or n.get("virtual") or re.search(r"wi-?fi|wireless|wlan|bluetooth|vpn|virtual|hyper-v|vmware|loopback",
+        for n in self.nic_list(h):
+            if n.get("virtual") or re.search(r"wi-?fi|wireless|wlan|bluetooth|vpn|virtual|hyper-v|vmware|loopback",
                                                                          f"{n.get('name')} {n.get('desc')}", re.I):
                 continue
             try:
