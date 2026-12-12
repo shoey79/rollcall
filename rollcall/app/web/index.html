@@ -5082,7 +5082,7 @@ function mSys(live) {
   return {kind: "sys", title: "CPU and memory", range: "24h", fixedMax: 100, fmt: v => Math.round(v) + "%", live,
     series: [{key: "cpu", name: "CPU", short: "CPU"}, {key: "mem", name: "Memory used", short: "Mem"}],
     summary: (resp, st) => {
-      if (st.range === "live") return `Every 30 seconds from the agent service (each point the average over those 30 seconds), for the last hour; it updates by itself while it's open.${resp.live ? "" : " <b class='old'>The agent service isn't connected just now</b>, so nothing new is arriving."}`;
+      if (st.range === "live") return `${resp.via === "post" ? "Every minute from the agent service (it posts its status, as something on the way doesn't carry a connection kept open)" : "Every 30 seconds from the agent service (each point the average over those 30 seconds)"}, for the last hour; it updates by itself while it's open.${resp.live ? "" : " <b class='old'>The agent service isn't connected just now</b>, so nothing new is arriving."}`;
       const s = k => { const p = resp.series[k] || []; return p.length ? `${Math.round(p.reduce((a, q) => a + q[1], 0) / p.length)}% on average, ${Math.round(Math.max(...p.map(q => q[3])))}% at most` : "—"; };
       return `CPU ${s("cpu")}; memory ${s("mem")}. CPU is the reading at each agent report, so it shows how busy it usually is rather than every spike.`;
     }};

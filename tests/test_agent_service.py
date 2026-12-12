@@ -223,6 +223,11 @@ def test_posting_instead_of_a_websocket(tmp_path):
         assert st == 200 and json.loads(raw) == {"ok": True, "run": False}, raw
         lv = _host(addon)["agent"]["live"]
         assert lv["state"] == "live" and lv["via"] == "post"
+        # Each post adds to the Live graph rather than starting it again (it only ever had one point)
+        for cpu in (7, 9):
+            call(addon.agent_url + "/agent/live", {"type": "status", "cpu": cpu, "mem": 50}, auth)
+        live = json.loads(call(addon.ui + f"/api/hosts/{hkey}/live", None, UI)[1])
+        assert [p[1] for p in live["series"]["cpu"]] == [5.0, 7.0, 9.0], live
         st, raw = call(addon.ui + f"/api/check/{hkey}", {}, UI)
         assert json.loads(raw).get("agent") == "queued"                        # told with its next post
         assert json.loads(call(addon.agent_url + "/agent/live", {"type": "status"}, auth)[1])["run"] is True

@@ -86,3 +86,5 @@ agents (staged rollout as usual). So:
   old normals re-keyed on load), signer change flagged ("resigned"); compact checkpoints the WAL before measuring;
   red alerts in 48 half-hour bars on the clock; uptime "Lowest" says "yesterday"; phone footer buttons in a 3-column
   grid; q:compromise tile sev "bad". Tests: test_compromise.py (updating apps, rekey), test_database.py (WAL).
+- 1.131.0-test.2 (owner, 12 Dec): agent service posting (no WebSocket) kept acc/recent/run_at between posts (Live graph
+  had one point, tiles "no history yet"); Live caption says "every minute" for posting. Test: test_agent_service.py.

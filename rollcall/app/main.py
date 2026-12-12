@@ -5153,8 +5153,11 @@ class Monitor:
             rec = prev  # it has a WebSocket too (an old post arriving late): the WebSocket is what counts
         else:
             fresh = agentlive.state(prev, now)[0] != "live" or prev.get("via") != "post"
+            # Keep what's built up between posts: the live graph's readings, the next report's average, when a run
+            # was last asked for. 1.130 kept only the status, so the Live graph never had more than one point.
             rec = {"via": "post", "connected": False, "since": now if fresh else prev.get("since", now), "seen": now,
-                   "status": prev.get("status") or {}}
+                   "status": prev.get("status") or {},
+                   **{k: prev[k] for k in ("acc", "recent", "run_at") if k in prev}}
             self.live[agent["id"]] = rec
             if fresh:
                 log.info("%s: agent service reporting by post (no WebSocket)", agent.get("hostname"))
@@ -9762,7 +9765,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         rec = monitor.live.get(h.agent_id or "") if h.agent_id else None
         now = time.time()
         return web.json_response({"series": agentlive.live_series((rec or {}).get("recent"), now), "step": 30,
-                                  "live": agentlive.state(rec, now)[0] == "live" if rec else False, "now": now})
+                                  "live": agentlive.state(rec, now)[0] == "live" if rec else False, "now": now,
+                                  "via": (rec or {}).get("via") or "ws"})
 
     async def host_metrics(req):
         """History for graphs: ?series=disk|C:|used,disk|C:|size&range=30d (24h, 7d, 30d, 90d, 1y).

@@ -12,6 +12,8 @@
 
 - **Even buttons on a phone.** A device's Check now, Pause, Edit, Actions, Refresh and Close sit in an even grid of three, rather than two tall ones and a wrapped heap.
 
+- **Live figures that live.** A device whose agent service posts its status every minute (because something on the way won't keep a connection open) only ever had one point on its Live graph and "no history yet" on its CPU and memory tiles: each post started the record again, keeping the latest reading and forgetting the rest. It keeps them now, and the Live graph says "every minute" for these rather than claiming every 30 seconds.
+
 - The Possible compromise tile's dot is red, as intended, rather than grey.
 
 ## 1.130.0 - 2026-12-11
