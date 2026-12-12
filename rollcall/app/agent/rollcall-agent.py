@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.33"
+AGENT_VERSION = "1.0.34"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -2302,6 +2302,213 @@ def show_messages(state, messages):
     state["messages_log"] = log_[-20:]
 
 
+# --------------------------------------------------------------------------
+# Actions from Rollcall (1.0.34; actions.py in the add-on): an admin asks this computer to check for updates, install
+# them (all, or security ones only) or restart. Nothing here is a command line from Rollcall: an action is a name from
+# the list below, and the code for each is here. Each comes signed with Rollcall's own key, bound to this one computer
+# (the start of its token's SHA-256) with an expiry, so a reply changed on the way can't start anything. They run in
+# their own process (--run-actions), one at a time, and the next report says how far each got.
+# --------------------------------------------------------------------------
+ACTIONS_PATH = os.path.join(DATA_DIR, "actions.json")
+ACTION_LOCK = os.path.join(DATA_DIR, "actions.lock")
+LINUX_ACTIONS = {"updates_scan": ("now",), "updates_install": ("now",), "updates_security": ("now",), "restart": ("idle", "warn")}
+ACTION_WARN = (0, 5, 10, 15, 30, 60)
+
+
+def device_tag(token):
+    return hashlib.sha256(str(token or "").encode()).hexdigest()[:16]
+
+
+def action_text(a, device):
+    """What Rollcall signed (actions.signed_text in the add-on), with this computer's own tag."""
+    return ("rollcall-action/1\nid=%s\ndevice=%s\naction=%s\nmode=%s\nwarn=%d\nexpires=%d\n"
+            % (a.get("id"), device, a.get("action"), a.get("mode"), int(a.get("warn") or 0), int(a.get("expires") or 0))).encode("utf-8")
+
+
+def action_bad(a, token, now=None):
+    """Why an action can't be run ('' if it can)."""
+    now = time.time() if now is None else now
+    if not isinstance(a, dict) or not re.match(r"^[0-9a-f]{16}$", str(a.get("id") or "")):
+        return "not an action"
+    if a.get("action") not in LINUX_ACTIONS:
+        return "not something this agent does"
+    if a.get("mode") not in LINUX_ACTIONS[a["action"]]:
+        return "not a way it can be done"
+    try:
+        warn, expires = int(a.get("warn") or 0), int(a.get("expires") or 0)
+    except (TypeError, ValueError):
+        return "not an action"
+    if warn not in ACTION_WARN:
+        return "not a warning time"
+    if expires <= now:
+        return "it had expired"
+    if not rollcall_signed(action_text(a, device_tag(token)), a.get("sig")):
+        return "its signature isn't Rollcall's for this computer"
+    return ""
+
+
+def load_actions():
+    return [x for x in load_json(ACTIONS_PATH, []) if isinstance(x, dict) and x.get("id")] if os.path.exists(ACTIONS_PATH) else []
+
+
+def save_actions(rows):
+    save_json(ACTIONS_PATH, rows[-20:])
+
+
+def receive_actions(state, actions, cancel):
+    """From the reply to a report: new actions checked and queued; withdrawn ones not yet started dropped."""
+    rows = load_actions()
+    for cid in [str(x) for x in cancel or []][:20]:
+        for r in rows:
+            if r["id"] == cid and r.get("state") in ("queued", "waiting"):
+                r.update(state="failed", detail="Withdrawn in Rollcall")
+                log("Rollcall withdrew an action: %s" % r.get("action"))
+    for a in (actions if isinstance(actions, list) else [])[:5]:
+        aid = str((a or {}).get("id") or "") if isinstance(a, dict) else ""
+        if any(r["id"] == aid for r in rows):
+            continue
+        why = action_bad(a, state.get("token"))
+        if why:
+            log("WARN An action from Rollcall wasn't accepted: %s" % why)
+            if re.match(r"^[0-9a-f]{16}$", aid):
+                rows.append({"id": aid, "action": limit(str(a.get("action")), 40), "state": "failed", "detail": "Not accepted: " + why})
+            continue
+        rows.append(dict({k: a[k] for k in ("id", "action", "mode", "warn", "expires", "sig")}, state="queued", detail=""))
+        log("Rollcall asked for: %s (%s)" % (a["action"], a["mode"]))
+    save_actions(rows)
+
+
+def actions_done():
+    return [{"id": r["id"], "state": "waiting" if r.get("state") == "queued" else r.get("state"), "detail": limit(str(r.get("detail") or ""), 300)}
+            for r in load_actions()]
+
+
+def start_action_runner():
+    """Run what's queued in its own process, which carries on when this run ends (and does nothing if one's running)."""
+    if not any(r.get("state") in ("queued", "waiting") for r in load_actions()):
+        return
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "--run-actions"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+
+def package_manager():
+    for pm in ("apt-get", "dnf", "yum", "zypper"):
+        if shutil.which(pm):
+            return pm
+    return None
+
+
+APT_ENV = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "a", "LC_ALL": "C"}
+APT_KEEP = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+
+
+def _pm(cmd, timeout=3600, env=None):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env or {**os.environ, "LC_ALL": "C"})
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def _tail(out, n=160):
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    return limit(lines[-1] if lines else "", n)
+
+
+def act_updates_scan(a):
+    pm = package_manager()
+    if pm == "apt-get":
+        _pm(["apt-get", "update", "-q"], 900, APT_ENV)
+        rc, out = _pm(["apt-get", "-s", "-q", "upgrade"], 600, APT_ENV)
+        n = len(re.findall(r"^Inst ", out, re.M))
+    elif pm in ("dnf", "yum"):
+        rc, out = _pm([pm, "-q", "check-update"], 900)
+        if rc not in (0, 100):
+            return "failed", "%s check-update: %s" % (pm, _tail(out))
+        n = len([ln for ln in out.splitlines() if re.match(r"^\S+\.\S+\s+\S+\s+\S+", ln)])
+    elif pm == "zypper":
+        _pm(["zypper", "-n", "-q", "refresh"], 900)
+        rc, out = _pm(["zypper", "-n", "-q", "list-updates"], 600)
+        n = len([ln for ln in out.splitlines() if ln.startswith("v ")])
+    else:
+        return "failed", "No apt, dnf, yum or zypper here"
+    return "done", "%d update%s waiting" % (n, "" if n == 1 else "s") if n else "Up to date"
+
+
+def act_updates_install(a, security=False):
+    pm = package_manager()
+    if pm == "apt-get":
+        if security:
+            uu = shutil.which("unattended-upgrade")
+            if not uu:
+                return "failed", "Security-only needs the unattended-upgrades package (it picks the security updates); use Install updates instead"
+            rc, out = _pm([uu, "-v"], 3600, APT_ENV)
+        else:
+            _pm(["apt-get", "update", "-q"], 900, APT_ENV)
+            rc, out = _pm(["apt-get", "-y", "-q", *APT_KEEP, "upgrade"], 3600, APT_ENV)
+    elif pm in ("dnf", "yum"):
+        rc, out = _pm([pm, "-y", "-q", "upgrade", *(["--security"] if security else [])], 3600)
+    elif pm == "zypper":
+        rc, out = _pm(["zypper", "-n", "patch", "--category", "security"] if security else ["zypper", "-n", "update"], 3600)
+    else:
+        return "failed", "No apt, dnf, yum or zypper here"
+    if rc != 0:
+        return "failed", "%s: %s" % (pm, _tail(out))
+    restart = os.path.exists("/var/run/reboot-required") or os.path.exists("/run/reboot-required")
+    return "done", ("Security updates installed" if security else "Updates installed") + ("; a restart is waiting" if restart else "")
+
+
+def act_restart(a):
+    who = subprocess.run(["who"], capture_output=True, text=True, timeout=10).stdout
+    users = sorted({ln.split()[0] for ln in who.splitlines() if ln.strip()})
+    if a.get("mode") == "idle":
+        if users:
+            return "waiting", "Waiting until nobody is signed in (now: %s)" % ", ".join(users[:5])
+        rc, out = _pm(["shutdown", "-r", "+1", "Rollcall: restart asked for by IT"], 30)
+        return ("done", "Restarting in a minute (nobody was signed in)") if rc == 0 else ("failed", "shutdown: " + _tail(out))
+    mins = max(1, int(a.get("warn") or 0))
+    msg = "IT will restart this computer in %d minute%s. Please save your work." % (mins, "" if mins == 1 else "s")
+    try:
+        send_to_terminals(msg)
+    except Exception:  # noqa: BLE001
+        pass
+    rc, out = _pm(["shutdown", "-r", "+%d" % mins, msg], 30)
+    return ("done", "Restarting in %d minute%s%s" % (mins, "" if mins == 1 else "s", ", warned %s" % ", ".join(users[:5]) if users else "")) if rc == 0 \
+        else ("failed", "shutdown: " + _tail(out))
+
+
+def run_actions():
+    """The actions process: everything queued (and anything waiting for its moment), one at a time."""
+    import fcntl
+    os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    lock = open(ACTION_LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return   # another is running
+    token = load_json(STATE_PATH, {}).get("token")
+    rows = load_actions()
+    for r in rows:
+        if r.get("state") == "running":
+            r.update(state="failed", detail="Stopped before it finished (the computer restarted, or it was stopped). Last: %s" % r.get("detail", ""))
+    save_actions(rows)
+    for r in [x for x in rows if x.get("state") in ("queued", "waiting")]:
+        why = action_bad(r, token)
+        if why:
+            r.update(state="failed", detail="Not done in time" if why == "it had expired" else "Not run: " + why)
+            save_actions(rows)
+            continue
+        if r["state"] == "queued":
+            r.update(state="running", detail="Started")
+            save_actions(rows)
+        log("Action from Rollcall: %s (%s)" % (r["action"], r["mode"]))
+        try:
+            st, detail = {"updates_scan": act_updates_scan, "updates_install": act_updates_install,
+                          "updates_security": lambda a: act_updates_install(a, True), "restart": act_restart}[r["action"]](r)
+        except Exception as err:  # noqa: BLE001
+            st, detail = "failed", limit(str(err), 250)
+        r.update(state=st, detail=limit(detail, 300))
+        save_actions(rows)
+        log("Action %s: %s - %s" % (r["action"], st, detail))
+
+
 def self_update(offer, token, server, ignore):
     """Install a newer agent the add-on offers (only when an admin has turned updates on).
 
@@ -2385,6 +2592,8 @@ def agent_run(conf, report_only=False):
             state["route_side"] = ACTIVE["side"]
     if state.get("service"):
         report["service"] = state["service"]   # how the agent service was, after the last report (1.0.29)
+    if os.path.exists(ACTIONS_PATH):
+        report["actions_done"] = actions_done()   # how far each action from Rollcall got (1.0.34)
     status, body = send("/agent/report", report, state["token"], server, ignore)
     if status == 401:
         log("Not enrolled yet: asking to join")
@@ -2500,6 +2709,13 @@ def agent_run(conf, report_only=False):
             save_json(STATE_PATH, state)
         except Exception as err:  # noqa: BLE001
             log("WARN Messages: %s" % err)
+    if (body or {}).get("actions") or (body or {}).get("actions_cancel") or os.path.exists(ACTIONS_PATH):
+        try:   # actions from Rollcall (1.0.34): checked, queued, run in their own process
+            if (body or {}).get("actions") or (body or {}).get("actions_cancel"):
+                receive_actions(state, body.get("actions"), body.get("actions_cancel"))
+            start_action_runner()
+        except Exception as err:  # noqa: BLE001
+            log("WARN Actions: %s" % err)
     if (body or {}).get("agent_update"):
         try:
             self_update(body["agent_update"], state["token"], server, ignore)
@@ -3544,6 +3760,7 @@ def main():
                     help="scan PATH for passwords left in files and print what would be reported (nothing is sent)")
     ap.add_argument("--ignore-cert", dest="ignore_cert", action="store_true", help="accept a self-signed HTTPS certificate")
     ap.add_argument("--live", action="store_true", help="run as the agent service (started by its systemd unit)")
+    ap.add_argument("--run-actions", dest="run_actions", action="store_true", help="run actions from Rollcall (started by the agent)")
     args = ap.parse_args()
     # Keys given on the command line show in the process list while it runs (review F14): they can also come from
     # RC_ENROL_KEY / RC_IMMICH_API_KEY, or "-" to read them from standard input
@@ -3559,6 +3776,8 @@ def main():
             return install(args)
         if args.live:
             return Live().main()
+        if args.run_actions:
+            return run_actions()
         if args.secret_test:
             st = secret_scan({}, budget=0, roots=[os.path.abspath(args.secret_test)])
             print(json.dumps(sorted(st["found"], key=lambda f: (f["path"], f["line"] or 0, f["rule"])), indent=1))

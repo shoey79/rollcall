@@ -163,7 +163,7 @@ legend{font-size:12px;color:var(--muted);font-weight:600;padding:0;margin-bottom
 /* "i": the explanation on hover, focus or tap */
 .tip{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:6px;padding:0;border-radius:50%;border:1px solid var(--muted);background:none;color:var(--muted);font:italic 700 10.5px/1 Georgia,serif;cursor:help;vertical-align:1px;text-transform:none;letter-spacing:0}
 .tip:hover,.tip:focus-visible,.tip.on{border-color:var(--accent);color:var(--accent);outline:none}
-.tiptext{display:none}
+.tiptext,.tip .tiptext{display:none!important}  /* never shown in place: Settings rows show their spans (owner, 12 Dec) */
 .tlsprompt{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:8px 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,var(--card));font-size:13.5px}
 .msgcompose .msgpreview{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg)}
 .msgcompose .msgpreview b{display:block;margin-bottom:6px}
@@ -1109,7 +1109,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 <dialog id="manyDlg" class="wide">
   <form method="dialog">
-    <div class="dlg-head"><h2 id="manyTitle">Actions on many devices</h2><div class="sub">One action for many Windows agent devices at once. Each device is sent its own, signed for it alone, as when you ask one device; then follow how far each has got.</div></div>
+    <div class="dlg-head"><h2 id="manyTitle">Actions on many devices</h2><div class="sub">One action for many Windows and Linux agent devices at once. Each device is sent its own, signed for it alone, as when you ask one device; then follow how far each has got.</div></div>
     <div class="dlg-body" id="manyBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div><button type="button" id="manyHist">Earlier requests</button></div><div><button class="primary">Close</button></div></div>
   </form>
@@ -7677,12 +7677,26 @@ document.addEventListener("click", async e => {
 // ---- Manage > Database: sizes, what takes the room, and health ----
 const fmtBytes = n => n == null ? "—" : n < 1024 ? n + " bytes" : n < 1048576 ? Math.round(n / 1024) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB";
 // The Overview's Rollcall card: database health and room on Home Assistant's disk
+const fmtRate = b => b < 1048576 ? `${Math.round(b / 1024)} KB/s` : `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB/s`;
+function ioSect() {
+  // Rollcall's own disk reads, a minute at a time for the last day: to clear it (or catch it) when the disk is busy
+  const io = data && data.db_health && data.db_health.io;
+  if (!io || io.read == null) return sect("Rollcall's own disk reads", `<p class="hint">Measured once a minute from Rollcall's start: the first figures come in a couple of minutes.</p>`);
+  const bins = io.bins || [], max = Math.max(1048576, ...bins);
+  const p = io.peak || {};
+  const at = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  return sect("Rollcall's own disk reads", `<div class="kv"><div><span>Now</span>reading ${fmtRate(io.read)}, writing ${fmtRate(io.write)}${(io.busy || []).length ? ` <small class="muted">(${esc(io.busy.join(", "))})</small>` : ""}</div>
+      ${p.at ? `<div><span>Most in the last day</span>${fmtRate(p.read)} at ${at(p.at)} <small class="muted">${(p.what || []).length ? "while " + esc(p.what.join(", ")) : "ordinary work"}</small></div>` : ""}</div>
+    <div class="ov-bars" role="img" aria-label="Rollcall's disk reads, highest each half hour, last 24 hours" style="margin-top:8px">${bins.map(v => `<span class="${v >= 52428800 ? "r" : ""}" style="height:${4 + Math.round(v / max * 46)}px" title="${fmtRate(v)}"></span>`).join("")}</div>
+    <p class="hint">The most it read in each half hour of the last day (red: over 50 MB/s, which is also written to Rollcall's log with what it was doing). This is Rollcall alone; Home Assistant and its other add-ons share the same disk.</p>`);
+}
 function dbTile(tile) {
   const h = data.db_health;
   if (!h) return "";
   const cls = h.level === "crit" ? "hot" : h.level === "warn" ? "warm" : "", dot = h.level === "crit" ? "red" : h.level === "warn" ? "amber" : h.ok === null ? "" : "green";
   const disk = h.disk && h.disk.total ? ` · ${Math.round(h.disk.free_pct)}% of disk free` : "";
-  return tile(cls, dot, "Rollcall", fmtBytes(h.db_bytes), esc(h.text) + disk, "db");
+  const io = h.io && h.io.read != null ? ` · reading ${fmtRate(h.io.read)}` : "";   // its own disk reads (owner, 12 Dec)
+  return tile(cls, dot, "Rollcall", fmtBytes(h.db_bytes), esc(h.text) + disk + io, "db");
 }
 let dbInfo = null;
 async function openDatabase() {
@@ -7740,6 +7754,7 @@ function dbRender(j) {
   html += sect("What takes the room in the database", `<div style="overflow-x:auto">` + tbl(["What", "Size", "Entries", "Oldest", "Kept for"], (j.tables || []).map(t =>
     `<tr><td style="white-space:normal;min-width:140px">${esc(t.label)}${t.parts ? `<br><small class="muted">${t.parts.map(p => `${p.rows.toLocaleString()} ${esc(p.label)}`).join(" · ")}</small>` : ""}</td>
       <td style="white-space:nowrap">${t.estimate ? "about " : ""}${fmtBytes(t.bytes)}</td><td>${(t.rows || 0).toLocaleString()}</td><td style="white-space:nowrap">${day(t.oldest)}</td><td style="min-width:160px"><small>${esc(t.keep)}</small></td></tr>`)) + `</div>`);
+  html += ioSect();
   html += sect("Data folder", tbl(["", "Size"], (j.folder || []).filter(f => f.bytes > 0).map(f =>
     `<tr><td style="white-space:normal">${esc(f.label || f.name)}${f.label ? ` <small class="muted">${esc(f.name)}${f.folder ? "/" : ""}</small>` : ""}</td><td style="white-space:nowrap">${fmtBytes(f.bytes)}</td></tr>`)));
   html += `<p class="hint">The integrity check runs once a day in the early hours. Amber below ${j.disk_warn}% free on Home Assistant's disk, red (with an alert) below ${j.disk_crit}%.` +
@@ -7755,6 +7770,7 @@ const MANY = {info: null, action: "", sel: new Set(), batch: null, timer: null, 
 const MANY_SUGGEST = {   // devices a check says would want it
   updates_scan: h => svcNotGreen(h, ["agent_updates", "agent_mecm"]),
   updates_install: h => svcNotGreen(h, ["agent_updates", "agent_mecm", "agent_vulns"]),
+  updates_security: h => svcNotGreen(h, ["agent_updates", "agent_vulns"]),
   restart: h => h.services.some(s => s.agent && /Reboot pending|restart waiting/i.test(s.detail || "")),
   chrome_update: h => h.services.some(s => s.key === "agent_browsers" && s.status !== "green" && /Chrome/.test(s.detail || "")),
   edge_update: h => h.services.some(s => s.key === "agent_browsers" && s.status !== "green" && /Edge/.test(s.detail || "")),
@@ -7774,7 +7790,9 @@ function manyRender() {
   const box = document.getElementById("manyBody"), a = MANY.info;
   document.getElementById("manyTitle").textContent = "Actions on many devices";
   if (!a.enabled) { box.innerHTML = `<p class="empty-note">Actions are turned off. An admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>`; return; }
-  const hosts = new Map((data ? data.hosts : []).map(h => [h.key, h])), devs = a.devices.filter(d => hosts.has(d.key));
+  const hosts = new Map((data ? data.hosts : []).map(h => [h.key, h]));
+  const forAct = (a.list.find(x => x.action === MANY.action) || {}).os || [];
+  const devs = a.devices.filter(d => hosts.has(d.key)).map(d => ({...d, why: d.why || (MANY.action && d.os && !forAct.includes(d.os) ? (d.os === "linux" ? "not on Linux" : "not on Windows") : "")}));
   const ok = devs.filter(d => !d.why), act = MANY.action, byName = Object.fromEntries(a.list.map(x => [x.action, x]));
   const pick = ACT_GROUPS.map(([g, names]) => `<span class="manybar"><b>${g}</b>${names.filter(n => byName[n]).map(n =>
     `<button type="button" class="mini${n === act ? " on" : ""}" data-manyact="${n}">${esc(byName[n].label)}</button>`).join("")}</span>`).join("");
@@ -7978,11 +7996,11 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 });
 // Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
-const ACT_GROUPS = [["Windows", ["updates_scan", "updates_install", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]]];
+const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
 let actHost = null, actInfo = null, actPick = null, actLast = "";
 function actAllowed(h) {
-  return !!(h && data && data.can_admin && data.actions_on && h.agent && h.agent.os_family === "windows");
+  return !!(h && data && data.can_admin && data.actions_on && h.agent && (h.agent.os_family === "windows" || h.agent.os_family === "linux"));
 }
 function actBtn(h, action, label) {
   h = h || (detKey && data && data.hosts.find(x => x.key === detKey));
@@ -8010,7 +8028,7 @@ function actModes(action) {
     now: ["Straight away", "Nothing anyone has open is closed."],
     idle: action === "restart" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then restarts. Rollcall keeps checking until it stops waiting."]
       : [`Only when ${short} isn't open`, `Waits until nobody has ${short} open, then updates it.`],
-    warn: action === "restart" ? [`Tell ${who || "whoever's signed in"}, then restart`, "A message on their screen first, then Windows' own countdown."]
+    warn: action === "restart" ? [`Tell ${who || "whoever's signed in"}, then restart`, h.agent && h.agent.os_family === "linux" ? "A message to everyone signed in (wall), then a restart once the time's up." : "A message on their screen first, then Windows' own countdown."]
       : [`Close and reopen ${short}, telling ${who || "whoever has it open"} first`, "Their tabs come back after."],
     later: [`Download now, finish the next time ${short} is closed`, `Nothing interrupts anyone: ${short} offers to relaunch in its menu. If it isn't open, it's finished straight away.`]};
   const say = action === "restart" ? m => `IT will restart this computer at (time)${m ? ` (in ${m} minutes)` : ""}.\n\nPlease save your work and close your programs before then.`

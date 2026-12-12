@@ -68,6 +68,7 @@ import watchdog as watchdoglib
 import addonlog
 import discovery
 import tools as toolslib
+import rcio
 import hadevice
 import ilo as ilolib
 import iprange
@@ -2129,8 +2130,14 @@ class Monitor:
         self.ioc = ioclib.Store(IOC_DIR)
         self.want_elog_list: set = set()  # host keys asked for their list of event logs
         self.vulnfeeds = vulnlib.Feeds(VULN_DIR, log)  # known vulnerabilities: Microsoft, OSV.dev, CISA (vulns.py)
+        self.io = rcio.DiskIO()   # Rollcall's own disk reads and writes, a minute at a time (owner, 12 Dec)
         try:
-            self.vulnfeeds.load()
+            t0, r0 = time.monotonic(), rcio.read_proc()
+            with self.io.doing("loading the vulnerability lists"):
+                self.vulnfeeds.load()
+            r1 = rcio.read_proc()
+            log.info("Loaded the vulnerability lists in %.1f s%s", time.monotonic() - t0,
+                     f" ({(r1[0] - r0[0]) / 1048576:.0f} MB read from disk)" if r0 and r1 else "")
         except Exception as err:  # noqa: BLE001 - a damaged cache is downloaded again
             log.warning("Couldn't read the saved vulnerability data (%s); it will be downloaded again", err)
         self._vf: dict = {}          # agent id -> (what it was worked out from, findings)
@@ -5361,6 +5368,11 @@ class Monitor:
                     nets.append(str(i.network))
         return sorted(set(nets))
 
+    @staticmethod
+    def is_vm(h: Host) -> bool:
+        """A virtual machine (its agent says so, e.g. Hyper-V or VMware): woken by its host, not by Wake-on-LAN."""
+        return bool((h.agent_report or {}).get("virtual"))
+
     def wake_macs(self, h: Host) -> list[str]:
         """h's MAC address(es) to wake it with: one set by hand, else its agent's wired adapters (the one with its
         address first). Wi-Fi and virtual adapters are left out (they don't wake)."""
@@ -5990,6 +6002,18 @@ class Monitor:
             if v["from"] == "feed" and fd.get(k, {}).get("rolling"):
                 v["rolling"] = fd[k]["rolling"]  # newer, but only going out to some users so far
         return out
+
+    async def io_loop(self) -> None:
+        """Once a minute: what Rollcall read from and wrote to disk, and a line in the log for a heavy minute."""
+        while True:
+            try:
+                row = self.io.sample()
+                if row and row["read"] >= rcio.WARN_BPS:
+                    log.warning("Rollcall read %.0f MB/s from disk over the last minute%s", row["read"] / 1048576,
+                                f", while {', '.join(row['what'])}" if row["what"] else " (nothing big under way: ordinary work)")
+            except Exception as err:  # noqa: BLE001
+                log.debug("Disk reads: %s", err)
+            await asyncio.sleep(60)
 
     async def badlist_loop(self) -> None:
         """Every 6 hours when online, with the compromise check on: known-bad addresses from abuse.ch (Feodo Tracker,
@@ -6631,7 +6655,8 @@ class Monitor:
             return {}
 
     async def import_offline(self, path: Path, who: str | None) -> dict:
-        manifest = await asyncio.to_thread(offlib.import_bundle, path, VULN_DIR, WINGET_PATH, WINGET_PATH.with_suffix(".json"), BADLIST_PATH)
+        with self.io.doing("importing offline data"):
+            manifest = await asyncio.to_thread(offlib.import_bundle, path, VULN_DIR, WINGET_PATH, WINGET_PATH.with_suffix(".json"), BADLIST_PATH)
         info = {"made": manifest.get("made"), "made_by": manifest.get("made_by"), "imported": manifest["imported"]["at"],
                 "by": who or "", "vulns": manifest.get("vulns"), "winget": manifest.get("winget"), "badlist": manifest.get("badlist")}
         if manifest["imported"].get("badlist"):
@@ -7034,7 +7059,8 @@ class Monitor:
         """SQLite's quick_check on Rollcall's database; damage is red with an alert."""
         self.dbh.busy = "check"
         try:
-            ok, found, took = await asyncio.to_thread(lambda: dblib.quick_check(self.store.conn()))
+            with self.io.doing("the daily database check"):
+                ok, found, took = await asyncio.to_thread(lambda: dblib.quick_check(self.store.conn()))
         finally:
             self.dbh.busy = ""
         was = self.dbh.state.get("ok")
@@ -8626,7 +8652,7 @@ class Monitor:
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
                 "any_addr": h.any_addr, "via_addr": h.via_addr,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
-                "wakeable": bool(self.wake_macs(h)),   # a MAC Rollcall can wake it with (Tools, 1.131)
+                "wakeable": bool(self.wake_macs(h)) and not self.is_vm(h),   # a MAC Rollcall can wake it with (Tools, 1.131)
                 "starting_up": bool(h.schedule and not h.off_schedule and h.status == MAINT and not h.maint_until)
                 or bool(startup_until(h, time.time()) and h.status in (GREEN, DEGRADED)),
                 "starting_until": startup_until(h, time.time()),
@@ -8674,7 +8700,7 @@ class Monitor:
                 "syslog_port": self.syslog_port, "syslog_unknown": [{k: v for k, v in u.items() if k != "held"} for u in sorted(self.syslog_unknown.values(), key=lambda u: -u["last"])[:20]],
                 "retry_interval": self.retry_interval,
                 "maintenance_minutes": int(self.opts["maintenance_minutes"]),
-                "ping_mode": PING_MODE, "db_health": self.dbh.summary(DB_PATH), "claude_hints": self.claude_on(),
+                "ping_mode": PING_MODE, "db_health": {**self.dbh.summary(DB_PATH), "io": self.io.summary()}, "claude_hints": self.claude_on(),
                 "ai_name": hintlib.PROVIDERS[self.ai_settings()[0]]["name"],
                 "hosts": hosts}
 
@@ -8883,14 +8909,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
                 "label": actlib.ACTIONS[a["action"]][0]}
 
-    def _action_why_not(h, a) -> str:
-        if not a:
-            return "no agent"
-        if a.get("os_family") not in (None, "windows") or a.get("agent_kind") == "sh":
-            return "not Windows"
-        if not actlib.agent_can(a):
-            return f"its agent needs {actlib.MIN_AGENT} or later"
-        return ""
+    def _action_why_not(h, a, action: str = "") -> str:
+        return actlib.why_not(a, action)
 
     def _batch_row(b: dict, detail: bool = False) -> dict:
         names = {k: h.name for k, h in monitor.hosts.items()}
@@ -8914,11 +8934,12 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             if not a:
                 continue
             waiting = sorted({x["action"] for x in monitor.actions.items if x["key"] == h.key and x["state"] not in actlib.FINAL})
-            out.append({"key": h.key, "name": h.name, "why": _action_why_not(h, a), "waiting": waiting,
+            out.append({"key": h.key, "name": h.name, "why": _action_why_not(h, a), "os": actlib.agent_os(a) or "", "waiting": waiting,
                         "live": agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live",
                         "workstation": (h.agent_report or {}).get("workstation") is True})
         return web.json_response({"enabled": bool(monitor.opts.get("agent_actions")), "devices": out,
-                                  "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()],
+                                  "list": [{"action": k, "label": v[0], "modes": list(v[1]), "os": [o for o, l in actlib.OS_ACTIONS.items() if k in l]}
+                                           for k, v in actlib.ACTIONS.items()],
                                   "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "max": actlib.BATCH_MAX})
 
     async def actions_many(req):
@@ -8930,7 +8951,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         why = {}
         for k in keys:
             h, a = _action_device(k)
-            why[k] = "not a device" if not h else _action_why_not(h, a)
+            why[k] = "not a device" if not h else _action_why_not(h, a, str(body.get("action") or ""))
         user = await access.who(req)
         try:
             b = monitor.actions.add_many(keys, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
@@ -8974,10 +8995,12 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         can = bool(a and actlib.agent_can(a))
         return web.json_response({
             "enabled": bool(monitor.opts.get("agent_actions")), "can": can,
-            "why": "" if can else ("Only Windows agents can be asked to do things" if not a or a.get("os_family") not in (None, "windows") or a.get("agent_kind") == "sh"
-                                   else f"Its agent needs updating to {actlib.MIN_AGENT} or later first"),
+            "why": "" if can else ("Only Windows and Linux agents can be asked to do things" if not actlib.agent_os(a)
+                                   else f"Its agent needs updating to {actlib.MIN_AGENT if actlib.agent_os(a) == 'windows' else actlib.MIN_LINUX} or later first"),
             "live": bool(a and agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live"),
-            "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()],
+            "os": actlib.agent_os(a) if a else None,
+            "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()
+                     if not a or not actlib.agent_os(a) or k in actlib.OS_ACTIONS[actlib.agent_os(a)]],
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
 
@@ -8989,8 +9012,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         h, a = _action_device(key)
         if not h:
             raise web.HTTPNotFound()
-        if not a or not actlib.agent_can(a):
-            return web.json_response({"error": "This device's agent can't do that yet"}, status=400)
+        why = actlib.why_not(a, str(body.get("action") or ""))
+        if why:
+            return web.json_response({"error": f"This device can't do that: {why}"}, status=400)
         user = await access.who(req)
         try:
             item = monitor.actions.add(key, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
@@ -9083,7 +9107,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         monitor.dbh.busy = "compact"
         try:
             monitor.store.flush()
-            before, after, took = await asyncio.to_thread(_vacuum_own_connection)
+            with monitor.io.doing("compacting the database"):
+                before, after, took = await asyncio.to_thread(_vacuum_own_connection)
         except sqlite3.Error as e:
             log.warning("Couldn't compact the database: %s", e)
             return web.json_response({"error": f"Couldn't compact the database: {e}"}, status=500)
@@ -9348,7 +9373,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
 
     async def tools_info(req):
         wake = [{"key": h.key, "name": h.name, "ip": h.ip or h.host, "macs": macs, "set": bool((monitor.agent_settings["hosts"].get(h.key) or {}).get("wol_mac"))}
-                for h in sorted(monitor.hosts.values(), key=lambda x: x.name.lower()) if not h.removed for macs in [monitor.wake_macs(h)]]
+                for h in sorted(monitor.hosts.values(), key=lambda x: x.name.lower()) if not h.removed and not monitor.is_vm(h)
+                for macs in [monitor.wake_macs(h)]]
         return web.json_response({"sources": monitor.tool_sources(), "admin": await access.is_admin(req), "wake": wake,
                                   "oui_age": monitor.oui.age(), "log_level": monitor.opts.get("log_level", "info")})
 
@@ -9550,7 +9576,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             passphrase = str((await _json_body(req)).get("passphrase") or "")
             if len(passphrase) < 10:
                 return web.json_response({"error": "Choose a passphrase of at least 10 characters"}, status=400)
-        data = await asyncio.to_thread(make_backup, os.environ.get("PM_VERSION"), passphrase)
+        with monitor.io.doing("an export"):
+            data = await asyncio.to_thread(make_backup, os.environ.get("PM_VERSION"), passphrase)
         name = time.strftime("rollcall-export-%Y%m%d-%H%M.zip")
         log.info("Exported data (%d KB)", len(data) // 1024)
         return web.Response(body=data, content_type="application/zip",
@@ -9666,7 +9693,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         except (OSError, ValueError):
             pass
         try:
-            m = await asyncio.to_thread(offlib.export_bundle, path, VULN_DIR, WINGET_PATH, wm, os.environ.get("PM_VERSION") or "", BADLIST_PATH)
+            with monitor.io.doing("an offline data export"):
+                m = await asyncio.to_thread(offlib.export_bundle, path, VULN_DIR, WINGET_PATH, wm, os.environ.get("PM_VERSION") or "", BADLIST_PATH)
         except OSError as err:
             path.unlink(missing_ok=True)
             return web.json_response({"error": f"Couldn't make the bundle: {err}"}, status=500)
@@ -12572,6 +12600,7 @@ async def main() -> None:
         monitor._winget_task = asyncio.create_task(monitor.winget_loop())
         monitor._browser_task = asyncio.create_task(monitor.browser_feed_loop())
         monitor._bad_task = asyncio.create_task(monitor.badlist_loop())
+        monitor._io_task = asyncio.create_task(monitor.io_loop())
         monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
         monitor._a1_task = asyncio.create_task(monitor.a1_loop())

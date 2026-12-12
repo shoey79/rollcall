@@ -12,6 +12,14 @@
 
 - **Even buttons on a phone.** A device's Check now, Pause, Edit, Actions, Refresh and Close sit in an even grid of three, rather than two tall ones and a wrapped heap.
 
+- **Actions for Linux.** Linux agents (1.0.34) can be asked to check for updates, install them (or security updates only) and restart, one device at a time or many at once, with apt, dnf, yum or zypper, whichever they have. Restart waits until nobody's signed in, or warns everyone signed in first. Signed for each computer and admins only, as on Windows.
+
+- **Rollcall's own disk reads.** Home Assistant's disk was found reading hundreds of MB/s, and Rollcall was a suspect. The Rollcall card and Manage → Database now show what Rollcall itself reads from disk, with the day's peak and what it was doing then, and a minute over 50 MB/s goes in the log with what it was busy with. Start-up logs how long the vulnerability lists took to load and how much they read. Either it clears Rollcall's name or it catches it.
+
+- **"i" bubbles that stay in their bubbles.** In Settings, the explanation behind an "i" was printed beside some ticks and headings, a word per line. Settings shows every bit of text in a tick's row, and the bubble's hidden text counted. It stays hidden now.
+
+- **Wake-on-LAN leaves out virtual machines,** which are started by their host, not by a magic packet.
+
 - **Tools, put right.** Whois said "the registry answered 403": it went through rdap.org, which turns away programs that don't say who they are. It now asks the registry that holds the domain or address directly, found through IANA's list as whois does, and says who it is. MAC maker had the same trouble with the IEEE ("418": I'm a teapot, apparently); it says who it is too, and falls back to Wireshark's copy of the same list. And Wake-on-LAN said "no MAC known" for every device: it was reading the agents' network adapters in the wrong shape. It finds them now, a Hyper-V host's physical adapter included.
 
 - **Up if any address answers.** A laptop or phone is on your network over Wi-Fi one moment and on the VPN the next, and every one of its addresses had to answer, so it was always half red. A new tick under **Other addresses** makes them either/or: it's up while any of them replies, says which (*via VPN*), checks its ports there, and goes red only when none answer, which is the bit you want to know: that it couldn't reach home at all ([#23](https://github.com/shoey79/rollcall/issues/23), thanks to [tomvining](https://github.com/tomvining) for the request).

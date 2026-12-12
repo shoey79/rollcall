@@ -285,3 +285,12 @@ def test_mac_makers_from_wireshark_when_the_ieee_says_no():
     tab = T.parse_oui(T.manuf_to_csv(manuf))
     assert tab == {"00000C": "Cisco Systems, Inc", "001122": "ExampleNet"}
     assert "Rollcall" in T.OUI_UA["User-Agent"]
+
+
+def test_virtual_machines_arent_offered_for_wake(tmp_path):
+    """Owner, 12 Dec: a VM is started by its host, not by a magic packet, so it isn't listed or given a Wake button."""
+    from test_exceptions_report import monitor
+    m, _ = monitor(tmp_path, pytest.MonkeyPatch(), [{"id": "vm01", "name": "VM01", "host": "10.0.1.30", "checks": []}])
+    vm = m.hosts["vm01"]
+    vm.agent_report = {"virtual": "Hyper-V", "checks": {"nics": {"adapters": [{"name": "Ethernet", "mac": "00:15:5D:01:02:03", "ips": ["10.0.1.30/24"]}]}}}
+    assert m.is_vm(vm)

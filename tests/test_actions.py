@@ -84,7 +84,7 @@ def test_signed_text_names_the_device():
                  + b"\naction=restart\nmode=warn\nwarn=10\nexpires=1700000000\n")
     assert A.agent_can({"os_family": "windows", "agent_version": "1.0.87"})
     assert not A.agent_can({"os_family": "windows", "agent_version": "1.0.86"})
-    assert not A.agent_can({"os_family": "linux", "agent_version": "9.0.0"})
+    assert A.agent_can({"os_family": "linux", "agent_version": "9.0.0"}) and not A.agent_can({"os_family": "linux", "agent_version": "1.0.33"})  # Linux from 1.0.34 (12 Dec)
     assert not A.agent_can({"os_family": "windows", "agent_kind": "sh", "agent_version": "9.0.0"})
 
 
@@ -93,7 +93,7 @@ def test_the_agent_knows_the_same_list():
     src = AGENT_PS.read_text(encoding="utf-8")
     block = re.search(r"\$ActionList = @\{(.*?)\n\}", src, re.S).group(1)
     agent = {m.group(1): tuple(re.findall(r"'(\w+)'", m.group(2))) for m in re.finditer(r"(\w+)\s*=\s*@\(([^)]*)\)", block)}
-    assert agent == {k: v[1] for k, v in A.ACTIONS.items()}
+    assert agent == {k: v[1] for k, v in A.ACTIONS.items() if k in A.OS_ACTIONS["windows"]}
     warn = tuple(int(x) for x in re.search(r"\$ActionWarnMinutes = @\(([^)]*)\)", src).group(1).split(","))
     assert warn == A.WARN_MINUTES
     assert re.search(r"\$AgentVersion = '([^']+)'", src).group(1) >= A.MIN_AGENT

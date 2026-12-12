@@ -24,6 +24,7 @@ from pathlib import Path
 ACTIONS = {
     "updates_scan": ("Check for updates", ("now",)),
     "updates_install": ("Install updates", ("now",)),
+    "updates_security": ("Install security updates only", ("now",)),
     "restart": ("Restart", ("idle", "warn")),
     "chrome_update": ("Update Google Chrome", ("later", "warn", "idle")),
     "edge_update": ("Update Microsoft Edge", ("later", "warn", "idle")),
@@ -39,6 +40,10 @@ KEEP_BATCHES = 100
 STATES = ("sent", "waiting", "running", "done", "failed", "expired", "cancelled")
 FINAL = ("done", "failed", "expired", "cancelled")
 MIN_AGENT = "1.0.87"     # the first Windows agent that runs them
+MIN_LINUX = "1.0.34"     # the first Linux agent that runs them (owner, 12 Dec)
+# Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
+OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan"),
+              "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
 def device_tag(token_hash: str) -> str:
@@ -60,10 +65,32 @@ def _ver(v) -> tuple:
     return tuple(out)
 
 
+def agent_os(agent: dict) -> str | None:
+    """"windows" or "linux" for an agent that can be asked to do things at all (not the router agent)."""
+    if not agent or agent.get("agent_kind") == "sh":
+        return None
+    fam = agent.get("os_family") or "windows"
+    return fam if fam in OS_ACTIONS else None
+
+
 def agent_can(agent: dict) -> bool:
-    """Only Windows agents (not the router agent) from 1.0.87 on know how."""
-    return (agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh"
-            and _ver(agent.get("agent_version")) >= _ver(MIN_AGENT))
+    """Windows agents from 1.0.87 and Linux agents from 1.0.34 know how (not the router agent)."""
+    os_ = agent_os(agent)
+    return bool(os_) and _ver(agent.get("agent_version")) >= _ver(MIN_AGENT if os_ == "windows" else MIN_LINUX)
+
+
+def why_not(agent: dict | None, action: str = "") -> str:
+    """Why this agent can't be asked (for this action), or ''."""
+    if not agent:
+        return "no agent"
+    os_ = agent_os(agent)
+    if not os_:
+        return "not Windows or Linux"
+    if not agent_can(agent):
+        return f"its agent needs {MIN_AGENT if os_ == 'windows' else MIN_LINUX} or later"
+    if action and action not in OS_ACTIONS[os_]:
+        return "not on Windows" if os_ == "windows" else "not on Linux"
+    return ""
 
 
 class Actions:

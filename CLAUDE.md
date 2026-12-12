@@ -55,17 +55,8 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-- Actions for Linux (owner, 12 Dec): extend Actions from Rollcall (one device and many at once) to Linux agents: run
-  updates (apt / dnf / zypper, whichever the agent finds; security-only option where the package manager has one) and
-  restart (now, or when nobody's signed in; warn signed-in users first via wall). Same design as Windows: a fixed list
-  in the Linux agent (rollcall-agent.py), signed per device (rollcall-action/1, device tag), progress reported back
-  (actions_done), off unless agent_actions is on, admins only. Linux agent service picks it up within a minute.
-
-- Rollcall's own disk reads (owner, 12 Dec): his Home Assistant VM froze twice with its disk reading 200-600 MB/s; to
-  clear or catch Rollcall, show Rollcall's read/write rate (from /proc/self/io read_bytes/write_bytes, per minute) on the
-  Overview's Rollcall card and Database page, keep a day of it, and log a warning naming what it was doing (start-up
-  loading, quick_check, compact, export, a big query) when it reads more than ~50 MB/s for a minute. Also: load the
-  vulnerability lists lazily at start rather than all at once. (Owner agreed: fewer test builds; bundle changes.)
+- Load the vulnerability lists lazily at start (owner, 12 Dec): not done yet, on purpose. 1.131.0-test.8 measures it
+  (start-up logs seconds and MB read; rcio on the Rollcall card). Only if that shows it's heavy.
 
 ## Built, waiting for release
 
@@ -131,3 +122,10 @@ agents (staged rollout as usual). So:
   Also in test.7: whois via IANA bootstrap (tools.rdap_base, data.iana.org/rdap/*.json, a day) straight to the registry,
   UA header, rdap.org fallback (rdap.org gave 403); wake_macs/agent_networks read checks.nics["adapters"] (Monitor.nic_list);
   MAC maker: OUI_UA header, Wireshark manuf fallback (manuf_to_csv) after the IEEE's 418.
+- 1.131.0-test.8 (owner, 12 Dec): .tiptext display:none!important (Settings bool rows showed it); Wake leaves out VMs
+  (Monitor.is_vm: report "virtual"); Linux actions: Linux agent 1.0.34 (LINUX_ACTIONS updates_scan/install/security,
+  restart idle|warn; action_bad/action_text, receive_actions, actions.json, --run-actions runner with flock, apt/dnf/yum/
+  zypper, actions_done in report); add-on actions.OS_ACTIONS, MIN_LINUX, agent_os, why_not per action, updates_security;
+  rcio.DiskIO (/proc/self/io per minute, a day, doing() labels on vuln load/quick_check/compact/export/offline; warn
+  >50 MB/s) -> db_health.io -> Rollcall card + Database "Rollcall's own disk reads". Tests: test_linux_actions.py,
+  test_rcio.py, test_tools.py (VMs), test_actions*.py updated.
