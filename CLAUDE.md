@@ -39,6 +39,12 @@ Remove each line once it's released.
 - Overview "Uptime, last 24 hours" (owner, 12 Dec): "Lowest: 08:00, 95.23%" at 07:08 meant yesterday's 08:00. Say
   "yesterday 08:00" (or the day) when it isn't today (when() in index.html ~9125). The lowest was also the very first
   point, the oldest hour, which may be only partly inside the 24 h: check it isn't counted short.
+- Compromise check: well-known apps updating themselves keep alarming (owner, 12 Dec: Edge, Copilot, OneDrive). Their
+  tasks/services/Run keys change name or path with each version (MicrosoftEdgeUpdateTaskMachineUA{GUID}, OneDrive
+  Standalone Update Task-S-1-5-21-..., ...\OneDrive\25.1.0.1\...). Plan: compare keys with version numbers, GUIDs and
+  SIDs taken out (so a new version of the same thing is the same item), but only when the program is signed by the same
+  publisher as before; plus a short built-in list of well-known updaters (Edge/Google/OneDrive/Teams/Copilot/Office
+  ClickToRun/Adobe/Mozilla) shown on the Settings page. Unsigned or a different publisher still counts.
 
 ## Requested features (not started)
 
