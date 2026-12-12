@@ -28,7 +28,9 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- "i" buttons everywhere there's a lot of text (owner, 12 Dec): as done in a device's Add/Edit (`button.tip` with
+  `span.tiptext`, aria-label "More about this"), do the same in Settings and anywhere else with long explanations
+  under fields or sections; keep a short line visible where it's needed to make sense, move the rest into the "i".
 
 ## Requested features (not started)
 
