@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Agent version: a check on every agent.** Each device with an agent now has an Agent version item. It turns amber when the agent is older than the one in Rollcall, whatever the reason, and says what to do:
+  - Windows and Linux agents with updates turned off for their system (or never turned on): amber straight away, pointing to Agents to turn updates on or update that one.
+  - Updates on: a day for the staged update first, then amber if it still hasn't updated (a stopped rollout, say).
+  - Router (OpenWrt) and firewall (pfSense, OPNsense, FreeBSD) agents, which never update themselves: amber, with "download it again from Agents".
+  - A router or firewall agent without Rollcall's certificate built in while Rollcall's HTTPS is on (it stays on plain HTTP): amber, for the same reason. Router agent 1.0.6 and firewall agent 1.0.1 say whether they have it.
+  - A Windows agent service older than its agent builds (one that couldn't be rebuilt): amber, pointing to the agent log.
+
+  The Agents page also says how many agents are out of date at the top. The firewall agent (1.0.1) no longer trusts the first certificate it's sent either, as the router agent already doesn't.
+
 - **Linux updates that actually run.** Asking a Linux agent to install updates or restart said "Sent" (or "Waiting") and nothing happened. The agent got the action, but its report runs as a short systemd job, and when that job ends systemd stops everything it started, the program doing the update included, within a second. Linux agent 1.0.35 runs actions in a systemd unit of their own (`rollcall-agent-actions`), and Rollcall sends actions only to Linux agents from 1.0.35 on. If one was stopped part way through apt, `sudo dpkg --configure -a` tidies up.
 
 - **Security review of 1.131: the fixes.** Two independent reviews of 1.131 found the same two main problems, and some smaller ones. All of these are fixed:

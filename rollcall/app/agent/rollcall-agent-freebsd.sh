@@ -15,7 +15,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.0.0"
+AGENT_VERSION="1.0.1"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -224,8 +224,8 @@ updates() {
 
 build_report() {
     started=$(date +%s)
-    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","platform":"freebsd","ps_version":%s,"collected":"%s","tls_capable":true,' \
-        "$AGENT_VERSION" "$(js "sh ($PRODUCT)" 60)" "$(utc)"
+    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","platform":"freebsd","ps_version":%s,"collected":"%s","tls_capable":true,"tls_ca":%s,' \
+        "$AGENT_VERSION" "$(js "sh ($PRODUCT)" 60)" "$(utc)" "$(case "$TLS_CA" in *"BEGIN CERTIFICATE"*) echo true ;; *) [ -s "$PEM" ] && echo true || echo false ;; esac)"
     system_info || err "system info failed"
     printf '"disks":[%s],' "$(disks)"
     printf '"services":{"watched":[],"stopped_auto":[]},'
@@ -267,17 +267,15 @@ tls_builtin() {
     printf '%s\n' "$TLS_CA" > "$TMP.ca"
     cmp -s "$TMP.ca" "$PEM" || { cp "$TMP.ca" "$PEM"; chmod 600 "$PEM"; }
 }
-# The reply only says which port Rollcall's HTTPS is on (and, for a copy without the authority built in, its
-# certificate, trusted once and never replaced). Nothing in a reply turns HTTPS off.
+# The reply only says which port Rollcall's HTTPS is on. A copy without Rollcall's authority built in stays on
+# plain HTTP (1.0.1, security review F-04: before, it trusted the certificate its first reply sent, which someone on
+# the way could swap); one it saved then is kept. Nothing in a reply turns HTTPS off.
 tls_reply() {
     port=$(sed -n 's/.*"tls":{[^}]*"port":\([0-9]*\).*/\1/p' "$TMP.reply" 2>/dev/null | head -1)
     case "$port" in ''|*[!0-9]*) return 0 ;; esac
     if [ ! -s "$PEM" ]; then
-        sed -n 's/.*"tls_cert":"\([^"]*\)".*/\1/p' "$TMP.reply" | sed 's/\\n/\
-/g' > "$TMP.pem"
-        grep -q 'BEGIN CERTIFICATE' "$TMP.pem" || return 0
-        cp "$TMP.pem" "$PEM"; chmod 600 "$PEM"
-        log "Rollcall's HTTPS is on: reports go to port $port from the next run"
+        [ -s "$DIR/tls_told" ] || { log "Rollcall's HTTPS is on, but this copy of the agent hasn't got its certificate built in: it stays on plain HTTP. Download the agent again from Rollcall (Agents) to move it to HTTPS"; echo 1 > "$DIR/tls_told"; }
+        return 0
     fi
     [ "$(cat "$TLSPORT" 2>/dev/null)" = "$port" ] || echo "$port" > "$TLSPORT"
 }

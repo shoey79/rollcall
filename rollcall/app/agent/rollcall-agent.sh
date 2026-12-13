@@ -202,8 +202,9 @@ security() {
 build_report() {
     started=$(date +%s)
     tls=false; tls_ok && tls=true
-    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","ps_version":%s,"collected":"%s","tls_capable":%s,' \
-        "$AGENT_VERSION" "$(js "$(bbver)" 60)" "$(utc)" "$tls"
+    ca=false; case "$TLS_CA" in *"BEGIN CERTIFICATE"*) ca=true ;; *) [ -s "$PEM" ] && ca=true ;; esac   # (1.0.6) for Rollcall's Agent version check
+    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","ps_version":%s,"collected":"%s","tls_capable":%s,"tls_ca":%s,' \
+        "$AGENT_VERSION" "$(js "$(bbver)" 60)" "$(utc)" "$tls" "$ca"
     system_info || err "system info failed"
     printf '"disks":[%s],' "$(disks)"
     sv=$(services) || err "services failed"

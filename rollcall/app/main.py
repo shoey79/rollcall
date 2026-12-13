@@ -6503,6 +6503,52 @@ class Monitor:
                 f"({'Windows Server' if self._vuln_server(h) else 'Windows'}, build {b.rsplit('.', 1)[0]}) "
                 "in the last 12 months, so it's probably out of support")
 
+    AGENT_BEHIND_GRACE = 24 * 3600   # how long an agent may be behind before it's amber (its staged update's time)
+
+    def agent_version_check(self, h: Host, report: dict) -> dict | None:
+        """Agent version (1.132): amber when the agent is older than the one in this add-on, whatever the reason:
+        updates turned off (or never on), a staged update that stopped, or a router agent, which never updates itself.
+        Also when the agent service (Windows) is older than the agent's, and when a router agent can't use Rollcall's
+        HTTPS because its certificate isn't built in. Windows and Linux agents get a day first, for staged updates."""
+        if not self.opts.get("agent_version_check", True):
+            return None
+        agent = (self.agents.agents.get(h.agent_id or "") if getattr(self, "agents", None) else None) or {}
+        sh = report.get("agent_kind") == "sh"
+        bsd = sh and (report.get("platform") == "freebsd" or re.search(r"pfSense|OPNsense|FreeBSD", str(report.get("os") or agent.get("os") or "")))
+        os_name = "freebsd" if bsd else "openwrt" if sh else "linux" if report.get("os_family") == "linux" else "windows"
+        latest = {"freebsd": lambda: _sh_script_version(BSD_AGENT_SCRIPT), "openwrt": _sh_script_version,
+                  "linux": _linux_script_version, "windows": _script_version}[os_name]()
+        running = str(report.get("agent_version") or "")
+        problems, now = [], time.time()
+        behind = bool(latest and running and _vt(latest) > _vt(running))
+        auto = not sh and bool((self.agent_settings.get("auto_update") or {}).get(os_name))
+        if behind:
+            if sh:
+                problems.append(f"agent {running}; Rollcall has {latest}. "
+                                f"{'Router' if os_name == 'openwrt' else 'Firewall'} agents don't update themselves: download it again from Agents")
+            else:
+                if auto:
+                    problems.append(f"agent {running}; Rollcall has {latest}, and it hasn't updated itself: check its staged update on Agents")
+                else:
+                    problems.append(f"agent {running}; Rollcall has {latest}. Updates are off for {os_name.title()} agents: "
+                                    "turn them on in Agents, or press Update by this one")
+        svc = report.get("service") if isinstance(report.get("service"), dict) else {}
+        want_svc = _service_version() if os_name == "windows" else None
+        if not behind and svc.get("on") and want_svc and svc.get("version") and _vt(want_svc) > _vt(str(svc["version"])):
+            problems.append(f"agent service {svc['version']}; this agent builds {want_svc}, and the service hasn't been rebuilt: see its agent log")
+        if sh and report.get("tls_ca") is False and self.tls_builtin():
+            problems.append("its certificate for Rollcall's HTTPS isn't built in, so it reports over plain HTTP: download it again from Agents")
+        if not problems:
+            agent.pop("behind_since", None)
+            return {"key": "version", "label": "Agent version", "level": agentlib.OK,
+                    "detail": f"Up to date ({running or '?'})" + (f", service {svc['version']}" if svc.get("on") and svc.get("version") else "")}
+        since = agent.setdefault("behind_since", now) if agent else now
+        # Updates on: a day for its staged update first. Off (or never on): amber straight away
+        waiting = auto and behind and now - float(since) < self.AGENT_BEHIND_GRACE and len(problems) == 1
+        detail = "; ".join(problems)
+        return {"key": "version", "label": "Agent version", "level": agentlib.OK if waiting else agentlib.WARN,
+                "detail": ("Updating: " + detail) if waiting else detail[:1].upper() + detail[1:]}
+
     def vuln_check(self, h: Host) -> dict | None:
         """The Vulnerabilities agent check: amber at or above the score, red if any is known to be exploited."""
         if not self.opts.get("vuln_checks", True):
@@ -8104,6 +8150,9 @@ class Monitor:
         checks = [{"key": "agent", "label": "Agent", "confirm": False, "detail": agent_detail,
                    "level": agentlib.WARN if slow_limit and run_s > slow_limit else agentlib.OK}]
         checks += result["checks"]
+        avc = self.agent_version_check(h, report)
+        if avc:
+            checks.append(avc)
         vc = self.vuln_check(h)
         if vc:
             checks.append(vc)
@@ -12232,6 +12281,15 @@ def _linux_script_version() -> str | None:
 def _sh_script_version(path: Path | None = None) -> str | None:
     try:
         m = re.search(r'^AGENT_VERSION="([^"]+)"', (path or SH_AGENT_SCRIPT).read_text(encoding="utf-8"), re.M)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def _service_version() -> str | None:
+    """The agent service version the Windows agent in this add-on builds."""
+    try:
+        m = re.search(r"^\$ServiceVersion = '([^']+)'", AGENT_SCRIPT.read_text(encoding="utf-8"), re.M)
         return m.group(1) if m else None
     except OSError:
         return None

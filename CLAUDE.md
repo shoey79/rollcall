@@ -61,6 +61,10 @@ Remove each line once it's released.
   Agents), agent service version, OS, last agent report, group, make/model, signed-in user, CPU/memory now, disk free,
   pending updates/restart, compromise check, uptime since boot. Sortable like the rest; hidden on phones as now.
 
+- Router agents that update themselves (owner, 13 Dec, option 2): sign router updates (and "HTTPS is off") with a
+  usign/ed25519 key that OpenWrt's own `usign` can check, so router agents can self-update and drop the plain-HTTP
+  fallback. First confirm usign is still on current OpenWrt (the move from opkg to apk); firewall agents need their own way.
+
 - Load the vulnerability lists lazily at start (owner, 12 Dec): not done yet, on purpose. 1.131.0-test.8 measures it
   (start-up logs seconds and MB read; rcio on the Rollcall card). Only if that shows it's heavy.
 
@@ -94,3 +98,6 @@ agents (staged rollout as usual). So:
   (service 1.7.0), editors by username, iLO/SNMP secrets asked again on address change, no PATH/registry commands as
   SYSTEM, action ids kept until expiry, VMware DOCTYPE, Ask AI from the stored row, syslog limiter, two headers.
   Not done, on purpose: a separate CA key (its own release), viewer data policy (owner's call), signed offline bundles.
+- 1.132.0-test.2: Agent version check on every agent (owner, 13 Dec: system-wide, for updates off/never on, stopped
+  rollouts, router/firewall agents that never self-update, router without built-in certificate, old agent service);
+  Agents page count; firewall agent 1.0.1 no first-certificate trust.
