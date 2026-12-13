@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.132.0 - 2026-12-13
 
 - **Agent version: a check on every agent.** Each device with an agent now has an Agent version item. It turns amber when the agent is older than the one in Rollcall, whatever the reason, and says what to do:
   - Windows and Linux agents with updates turned off for their system (or never turned on): amber straight away, pointing to Agents to turn updates on or update that one.
