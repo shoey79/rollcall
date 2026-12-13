@@ -65,6 +65,13 @@ Remove each line once it's released.
   usign/ed25519 key that OpenWrt's own `usign` can check, so router agents can self-update and drop the plain-HTTP
   fallback. First confirm usign is still on current OpenWrt (the move from opkg to apk); firewall agents need their own way.
 
+- One set of network alerts when a device has both an agent and SNMP (owner, 13 Dec): today the device page shows the
+  same NICs twice, SNMP "Ports" and the agent's "Network adapters", each with its own Alert tick, so one link can be
+  ticked (and alert) twice. Match them up (MAC first: SNMP ifPhysAddress vs the adapter's MAC; then name/alias vs
+  description), show one table with one Alert tick per port, take the agent's detail (addresses, traffic) and use SNMP
+  where the agent has nothing (switch-only ports, agent down). Existing ticks on either side carry over; one alert per
+  port, not two. Unmatched rows stay as they are.
+
 - Load the vulnerability lists lazily at start (owner, 12 Dec): not done yet, on purpose. 1.131.0-test.8 measures it
   (start-up logs seconds and MB read; rcio on the Rollcall card). Only if that shows it's heavy.
 
