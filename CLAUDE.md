@@ -56,6 +56,11 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
+- Wording (owner, 13 Dec): he finds a lot of the dashboard's descriptions and hints read as "AI English", not how
+  they should be read, and will go over much of the text himself. So: never undo or reword text he has changed
+  (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
+  (see his own commits); keep strings easy to find (no wording built from fragments).
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
