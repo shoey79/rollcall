@@ -59,6 +59,11 @@ class SigningKey:
         n = self._load().public_key().public_numbers().n
         return base64.b64encode(n.to_bytes((n.bit_length() + 7) // 8, "big")).decode()
 
+    def public_pem(self) -> str:
+        """The public key as PEM, for the firewall agent, which checks signatures with the openssl command (1.133)."""
+        from cryptography.hazmat.primitives import serialization
+        return self._load().public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode().strip()
+
     def fingerprint(self) -> str:
         """A short id for the key, for the log and Details: SHA-256 of the modulus, first 16 hex digits."""
         return hashlib.sha256(base64.b64decode(self.public())).hexdigest()[:16]

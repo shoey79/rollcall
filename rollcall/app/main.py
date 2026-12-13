@@ -4908,6 +4908,7 @@ class Monitor:
                      roles=[str(r) for r in (report.get("roles") or [])][:30])
         if report.get("agent_kind") == "sh":
             agent["usign"] = report.get("usign") is True   # router agent 1.0.7 on: can check an update itself
+            agent["sigcheck"] = report.get("sigcheck") is True   # firewall agent 1.0.2 on: the same, with openssl
         apps, ahash = report.pop("apps", None), str(report.pop("apps_hash", "") or "")[:64]
         sec = report.get("secrets") if isinstance(report.get("secrets"), dict) else None
         if sec is not None:
@@ -6622,12 +6623,13 @@ class Monitor:
         running = str(report.get("agent_version") or "")
         problems, now = [], time.time()
         behind = bool(latest and running and _vt(latest) > _vt(running))
-        can_update = not sh or (os_name == "openwrt" and report.get("usign") is True)   # router agents with usign (1.133)
+        can_update = (not sh or (os_name == "openwrt" and report.get("usign") is True)   # router agents with usign (1.133)
+                      or (os_name == "freebsd" and report.get("sigcheck") is True))     # firewall agents with Rollcall's key
         auto = can_update and bool((self.agent_settings.get("auto_update") or {}).get(os_name))
         if behind:
-            if os_name == "freebsd":
-                problems.append(f"agent {running}; Rollcall has {latest}. Firewall agents don't update themselves: "
-                                "download it again from Agents")
+            if os_name == "freebsd" and not can_update:
+                problems.append(f"agent {running}; Rollcall has {latest}. This firewall agent can't update itself yet: download "
+                                "it again from Agents once, and from 1.0.2 it updates itself")
             elif not can_update:
                 problems.append(f"agent {running}; Rollcall has {latest}. This router agent can't update itself"
                                 + (" (it has no usign: install the usign package and it can)" if "usign" in report else "")
@@ -6636,7 +6638,7 @@ class Monitor:
                 if auto:
                     problems.append(f"agent {running}; Rollcall has {latest}, and it hasn't updated itself: check its staged update on Agents")
                 else:
-                    label = {"openwrt": "router"}.get(os_name, os_name.title())
+                    label = {"openwrt": "router", "freebsd": "firewall"}.get(os_name, os_name.title())
                     problems.append(f"agent {running}; Rollcall has {latest}. Updates are off for {label} agents: "
                                     "turn them on in Agents, or press Update by this one")
         svc = report.get("service") if isinstance(report.get("service"), dict) else {}
@@ -7025,11 +7027,12 @@ class Monitor:
         """Offer the agent the version in this add-on if updates are on for its OS (or an
         admin asked for this one) and it's older. Agents never update otherwise."""
         os_name = agent_os_key(agent, report)
-        if os_name == "freebsd":
-            return None  # the firewall agent can't check a signature: updated by downloading it again
+        if os_name == "freebsd" and not (report.get("sigcheck") if "sigcheck" in report else agent.get("sigcheck")):
+            return None  # a firewall agent updates itself once it has Rollcall's key built in (1.0.2, openssl)
         if os_name == "openwrt" and not (report.get("usign") if "usign" in report else agent.get("usign")):
             return None  # a router agent updates itself only where usign can check Rollcall's signature (1.133)
-        latest = {"linux": _linux_script_version, "openwrt": _sh_script_version}.get(os_name, _script_version)()
+        latest = {"linux": _linux_script_version, "openwrt": _sh_script_version,
+                  "freebsd": lambda: _sh_script_version(BSD_AGENT_SCRIPT)}.get(os_name, _script_version)()
         running = report.get("agent_version") or agent.get("agent_version")
         now = set(self.agent_settings.get("update_now") or [])
         legacy = os_name in ("windows", "linux") and _vt(running or "0") < _vt("1.0.21" if os_name == "linux" else "1.0.53")
@@ -10427,6 +10430,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 **monitor.agent_side(a),
                 "update_queued": a["id"] in (monitor.agent_settings.get("update_now") or []),
                 "usign": bool(a.get("usign")),   # a router agent that can update itself (1.133)
+                "sigcheck": bool(a.get("sigcheck")),   # ...and a firewall agent (1.133)
                 # too old to check updates with Rollcall's key (review F5): only updated over HTTPS, or when allowed
                 "legacy_update": _legacy_agent(a)}
 
@@ -10448,7 +10452,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "latest_version": _script_version(),
             "legacy_until": float(AGENT_TLS.state.get("legacy_until") or 0),
             "latest_linux_version": _linux_script_version(), "latest_sh_version": _sh_script_version(), "latest_bsd_version": _sh_script_version(BSD_AGENT_SCRIPT),
-            "auto_update": {k: bool((monitor.agent_settings.get("auto_update") or {}).get(k)) for k in ("windows", "linux", "openwrt")},
+            "auto_update": {k: bool((monitor.agent_settings.get("auto_update") or {}).get(k)) for k in ("windows", "linux", "openwrt", "freebsd")},
             "rollout": {k: v for k, v in (monitor.agent_settings.get("rollout") or {}).items()
                         if v.get("version") == (_linux_script_version() if k == "linux" else _script_version())},
             "servers": monitor.agent_settings.get("servers") or {},
@@ -10648,8 +10652,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def agents_auto_update(req):
         body = await req.json()
         os_name = body.get("os")
-        if os_name not in ("windows", "linux", "openwrt"):
-            return web.json_response({"error": "os must be windows, linux or openwrt"}, status=400)
+        if os_name not in ("windows", "linux", "openwrt", "freebsd"):
+            return web.json_response({"error": "os must be windows, linux, openwrt or freebsd"}, status=400)
         au = monitor.agent_settings.setdefault("auto_update", {})
         au[os_name] = bool(body.get("enabled"))
         monitor._save_agent_settings()
@@ -12408,6 +12412,11 @@ def build_agent_script(os_name: str, server: str, enrol_key: str, ignore_cert: b
         ca = AGENT_TLS.cert_pem().strip() if AGENT_TLS.on else ""
         if "BEGIN CERTIFICATE" in ca and "'" not in ca:  # the one certificate it trusts, built in (review F1)
             text = text.replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1)
+        if os_name == "freebsd":   # Rollcall's key, for updates and signed HTTPS answers it checks with openssl (1.133)
+            try:
+                text = text.replace("RC_KEY='__PM_RC_KEY__'", f"RC_KEY='{SIGNER.public_pem()}'", 1)
+            except Exception as err:  # noqa: BLE001
+                log.warning("Couldn't read the key that signs agent updates: %s", err)
         if os_name == "openwrt":   # the router key, for updates and signed HTTPS answers it checks with usign (1.133)
             try:
                 text = text.replace("USIGN_KEY='__PM_USIGN_KEY__'", f"USIGN_KEY='{ROUTER_KEY.public()}'", 1)
@@ -12713,24 +12722,26 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         except ValueError:
             return web.json_response({"error": "bad request"}, status=400)
         state, agent = store.lookup(str(body.get("agent_token") or ""))
-        if state != "approved" or agent_os_key(agent) != "openwrt":
+        os_name = agent_os_key(agent) if state == "approved" else ""
+        if os_name not in ("openwrt", "freebsd"):
             return web.json_response({"error": "unknown agent"}, status=401)
-        if not monitor.agent_update_offer(agent, {"agent_kind": "sh", "usign": agent.get("usign"), "os": agent.get("os"),
-                                                  "agent_version": agent.get("agent_version")}):
+        if not monitor.agent_update_offer(agent, {"agent_kind": "sh", "usign": agent.get("usign"), "sigcheck": agent.get("sigcheck"),
+                                                  "os": agent.get("os"), "agent_version": agent.get("agent_version")}):
             return web.json_response({"error": "no update offered"}, status=404)
         server = clean_servers(str(body.get("server") or ""))
         if not server:
             raise web.HTTPBadRequest(text="invalid server address")
         server = ",".join(monitor.agent_servers()) or server
-        script = build_agent_script("openwrt", server, store.enrol_key, str(body.get("ignore_cert")) == "1")
+        script = build_agent_script(os_name, server, store.enrol_key, str(body.get("ignore_cert")) == "1")
         if body.get("part") == "sig":
-            try:
-                return web.Response(text=await asyncio.to_thread(ROUTER_KEY.sign, script), content_type="text/plain")
+            try:   # the router agent checks with usign, the firewall agent with openssl and Rollcall's own key
+                sig = await asyncio.to_thread(ROUTER_KEY.sign if os_name == "openwrt" else SIGNER.sign, script)
+                return web.Response(text=sig, content_type="text/plain")
             except Exception as err:  # noqa: BLE001
                 log.warning("Couldn't sign the router agent update: %s", err)
                 return web.json_response({"error": "no signing key"}, status=503)
-        log.info("Sending the router agent update to %s", agent.get("hostname"))
-        monitor.rollout_sent(agent, "openwrt")
+        log.info("Sending the %s agent update to %s", "router" if os_name == "openwrt" else "firewall", agent.get("hostname"))
+        monitor.rollout_sent(agent, os_name)
         return web.Response(body=script, content_type="text/plain")
 
     async def ping_view(_req):
@@ -12763,6 +12774,9 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         except Exception:  # noqa: BLE001
             return web.json_response({"error": "can't sign"}, status=503)
         out = {"https": "on", "port": port, "pin": pin, "sig": sig} if on else {"https": "off", "sig": sig}
+        if req.query.get("fmt") == "lines":
+            # The firewall agent (1.133) has no JSON reader: Rollcall's signature on the first line, the text as signed after it
+            return web.Response(text=f"sig={sig}\n" + agenttls.tls_state_text(nonce, on, port, pin).decode(), content_type="text/plain")
         if req.query.get("fmt") == "usign":
             # The router agent checks with usign (1.133): the text as signed, and Rollcall's router key's signature of it
             text = agenttls.tls_state_text(nonce, on, port, pin)

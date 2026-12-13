@@ -7373,7 +7373,7 @@ function renderAgents() {
       <h5>Remove</h5><p>${o.remove}</p>
       <h5>Troubleshoot</h5><p>${o.trouble}</p>
     </div>`;
-  const updWarn = !a.ssl && (a.auto_update?.windows || a.auto_update?.linux || a.auto_update?.openwrt)
+  const updWarn = !a.ssl && (a.auto_update?.windows || a.auto_update?.linux || a.auto_update?.openwrt || a.auto_update?.freebsd)
     ? `<p class="hint">⚠ Agents report over plain HTTP. Updates are signed with each server's own token, but turning on <b>Agent port uses HTTPS</b> under Manage &rsaquo; Settings &rsaquo; Agent port is still recommended.</p>` : "";
   const kindOf = x => x.agent_kind === "sh" ? (/pfSense|OPNsense|FreeBSD/.test(x.os || "") ? "freebsd" : "openwrt") : x.os_family === "linux" ? "linux" : "windows";
   const osTab = (os, label) => {
@@ -7415,13 +7415,13 @@ function renderAgents() {
       remove: "<code>sh /etc/rollcall/agent.sh --uninstall</code>, then <b>Revoke</b> below.",
       trouble: "<code>sh /etc/rollcall/agent.sh --report</code> prints what it would send. Log: <code>/tmp/rollcall-agent.log</code> (in memory: cleared on restart). For HTTPS to Home Assistant the router needs <code>ca-bundle</code> and an SSL library for <code>uclient-fetch</code>, which recent OpenWrt includes."
     })}${card({
-      title: "pfSense / FreeBSD", os: "freebsd", version: a.latest_bsd_version, btn: "agDownloadBsd", file: "rollcall-agent-freebsd.sh", noAuto: true,
+      title: "pfSense / FreeBSD", os: "freebsd", version: a.latest_bsd_version, btn: "agDownloadBsd", file: "rollcall-agent-freebsd.sh",
       req: "pfSense, OPNsense or FreeBSD: a shell script using what's built in, and curl (pfSense and OPNsense have it; on FreeBSD <code>pkg install curl</code>). Sends uptime, CPU, memory, temperatures, disks and ZFS pools, interfaces with traffic and errors, and on a firewall its gateways, CARP, IPsec and OpenVPN tunnels, the state table and whether a pfSense update is waiting. Read only: it never changes the firewall's settings.",
       install: [
         "Copy the file to the firewall, e.g. <code>scp rollcall-agent-freebsd.sh admin@192.168.1.1:/tmp/</code> (pfSense: enable SSH under <i>System → Advanced</i>, or paste it in <i>Diagnostics → Edit File</i>)",
         "As root (pfSense's shell, option 8) run <code>sh /tmp/rollcall-agent-freebsd.sh --install</code>.",
         "It copies itself to <code>/usr/local/etc/rollcall</code>, adds a cron job in <code>/usr/local/etc/cron.d</code> that runs every 5 minutes (pfSense doesn't rewrite that folder, so it survives changes made in the GUI), and the firewall appears below for approval."],
-      update: "Download it again and run <code>--install</code> again; approval is kept. It doesn't update itself. After a major pfSense or OPNsense upgrade, check it's still reporting.",
+      update: "From 1.0.2 it updates itself as the others do when the box below is ticked, taking only an update signed with Rollcall's key (checked with the <code>openssl</code> command, which pfSense, OPNsense and FreeBSD all have). Before 1.0.2, download it again and run <code>--install</code> again once; approval is kept. After a major pfSense or OPNsense upgrade, check it's still reporting.",
       remove: "<code>sh /usr/local/etc/rollcall/agent.sh --uninstall</code>, then <b>Revoke</b> below.",
       trouble: "<code>sh /usr/local/etc/rollcall/agent.sh --report</code> prints what it would send. Log: <code>/var/log/rollcall-agent.log</code>. The pfSense update check runs once a day (it takes several seconds)."
     })}</div>`);
@@ -7448,7 +7448,7 @@ function renderAgents() {
     const kind = kindOf(x), sh = kind === "openwrt" || kind === "freebsd";
     const latest = kind === "freebsd" ? a.latest_bsd_version : sh ? a.latest_sh_version : kind === "linux" ? a.latest_linux_version : a.latest_version;
     const old = latest && x.version && cmpVer(latest, x.version) > 0;
-    const selfUpd = !sh || (kind === "openwrt" && x.usign);   // router agents with usign update themselves (1.133)
+    const selfUpd = !sh || (kind === "openwrt" && x.usign) || (kind === "freebsd" && x.sigcheck);   // (1.133)
     const auto = selfUpd && a.auto_update && a.auto_update[kind];
     const from = x.forwarded_for ? `${x.forwarded_for} (through ${x.source_ip || "a proxy"})` : x.source_ip;
     return `<tr><td><b>${esc(x.hostname)}</b><br><small class="muted">${esc((x.ips || []).join(", "))}</small></td>

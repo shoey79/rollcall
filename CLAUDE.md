@@ -86,3 +86,5 @@ agents (staged rollout as usual). So:
   tab_columns), one Alert tick per port for agent+SNMP (port_links, MAC from SNMP), router agent 1.0.7 self-updates
   with usign (routersign.py key, /agent/router-update, signed tls-state fmt=usign, strict HTTPS), vulnerability lists
   load after start (load_vulns), and the Rollcall card's disk reads no longer name a 0 KB/s "peak" (rchar too).
+- 1.133.0-test.3 (owner, 13 Dec): firewall agent 1.0.2 self-updates and stays on HTTPS, checking Rollcall's RSA key
+  with openssl (RC_KEY PEM; /agent/router-update serves it too; tls-state fmt=lines); its HTTPS port regex fixed.

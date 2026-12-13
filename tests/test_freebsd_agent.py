@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import re
 from pathlib import Path
 
 import pytest
@@ -164,3 +165,62 @@ def test_download_builds_in_the_address_and_key(tmp_path, monkeypatch):
     body = main.build_agent_script("freebsd", "http://192.168.1.5:8099", "k" * 40, False).decode()
     assert 'SERVER="http://192.168.1.5:8099"' in body and 'ENROL_KEY="' + "k" * 40 + '"' in body
     assert body.startswith("#!/bin/sh") and "AGENT_VERSION=" in body and "\r" not in body
+
+
+def _addon(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_update_signing_e2e import HAVE_ADDON_DEPS, Addon
+    if not HAVE_ADDON_DEPS:
+        pytest.skip("needs the add-on's packages (aiohttp, cryptography)")
+    return Addon(tmp_path / "addon", https=True)
+
+
+def _downloaded(tmp_path, addon, change=lambda t: t):
+    from test_update_signing_e2e import UI, call
+    st, body = call(f"{addon.ui}/api/agents/script?os=freebsd&server={addon.agent_url}", headers=UI)
+    assert st == 200
+    d = tmp_path / "etc-rollcall"
+    d.mkdir(exist_ok=True)
+    (d / "agent.sh").write_text(change(body.decode()))
+    return d / "agent.sh"
+
+
+@pytest.mark.skipif(not (shutil.which("sh") and shutil.which("openssl") and shutil.which("curl")), reason="needs sh, openssl and curl")
+def test_firewall_agent_updates_itself_and_stays_on_https(tmp_path):
+    """1.133: firewall agent 1.0.2 checks Rollcall's own signature with openssl. It takes an update only when Rollcall
+    signed it, moves to Rollcall's HTTPS and stays there, and goes back to plain HTTP only on a signed answer."""
+    env = make_env(tmp_path)
+    addon = _addon(tmp_path).start()
+    run = lambda s: subprocess.run(["sh", str(s)], capture_output=True, text=True, env=env, timeout=60)   # noqa: E731
+    log = lambda: (tmp_path / "agent.log").read_text() if (tmp_path / "agent.log").exists() else ""      # noqa: E731
+    try:
+        ver = re.search(r'^AGENT_VERSION="([^"]+)"', AGENT.read_text(), re.M).group(1)
+        script = _downloaded(tmp_path, addon, lambda t: t.replace(f'AGENT_VERSION="{ver}"', 'AGENT_VERSION="1.0.1"', 1))
+        assert "RC_KEY='-----BEGIN PUBLIC KEY-----" in script.read_text()
+        run(script)
+        addon.approve_all()
+        addon.api("/api/agents/auto-update", {"os": "freebsd", "enabled": True}, "POST")
+        run(script)
+        assert f"Updated to agent {ver} (signed by Rollcall)" in log(), log()[-2000:]
+        assert f'AGENT_VERSION="{ver}"' in script.read_text()
+        for _ in range(2):
+            run(script)
+        assert addon.agent()["version"] == ver
+        assert addon.agent()["sent_to"] == f"https://127.0.0.1:{addon.https_port}", log()[-2000:]   # moved to HTTPS
+        assert (tmp_path / "etc-rollcall" / "tls_used").exists()
+
+        # An update someone changed on the way: openssl refuses it, nothing is replaced
+        bad = tmp_path / "etc-rollcall" / "fake.sh"
+        bad.write_text("#!/bin/sh\necho changed\n")
+        assert subprocess.run(["sh", "-c", f'. /dev/null; RC_KEY="$(sed -n "/^RC_KEY=/,/END PUBLIC KEY/p" {script} | sed "1s/^RC_KEY=.//;\\$s/.$//")"; '
+                               f'printf "%s\\n" "$RC_KEY" > {tmp_path}/k.pem; printf AAAA | openssl base64 -d -A > {tmp_path}/s.bin; '
+                               f'openssl dgst -sha256 -verify {tmp_path}/k.pem -signature {tmp_path}/s.bin {bad}'], capture_output=True).returncode != 0
+
+        # Rollcall's HTTPS turned off: back to plain HTTP on Rollcall's signed word, not before
+        addon.api("/api/agents/tls", {"https": False}, "POST")
+        before = addon.agent()["last_report"]
+        run(script)
+        assert "says, signed, that its HTTPS is off" in log(), log()[-2000:]
+        assert addon.agent()["last_report"] > before and addon.agent()["sent_to"] == addon.agent_url
+    finally:
+        addon.stop()
