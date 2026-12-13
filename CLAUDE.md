@@ -28,7 +28,8 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Edit columns (owner, 13 Dec): "Use these columns" defaults to "Only in <this tab>", listed first; "In every tab"
+  becomes the last option. (Today the default is every tab, unless the tab already has its own.)
 
 ## Requested features (not started)
 
