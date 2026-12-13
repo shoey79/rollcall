@@ -66,3 +66,20 @@ def test_live_view_keeps_two_hours_of_readings():
     assert s["cpu"][0][0] >= now - 7200
     rec = L.add_recent(rec, {"cpu": None, "mem": 41}, now + 30)
     assert L.live_series(rec, now + 30)["mem"][-1][1] == 41.0 and L.live_series(rec, now + 30)["cpu"][-1][0] == now
+
+
+def test_agents_that_update_themselves_and_off_by_default_features():
+    """1.133 (owner, 13 Dec): Agents that update themselves, by the kinds of agent in use (router and firewall agents
+    once they can check an update), and the features that are off until an admin turns them on."""
+    agents = [{"id": "a1", "os_family": "windows"}, {"id": "r1", "os_family": "linux", "agent_kind": "sh", "usign": True},
+              {"id": "f1", "os_family": "linux", "agent_kind": "sh"}]       # a firewall agent without the key yet
+    m = monitor({}, agents, [host("SRV01", agent_id="a1")])
+    m.agent_settings = {"auto_update": {"windows": True}}
+    got = ids(C.view(m, [], "1.133.0"))
+    assert got["autoupdate"]["why"] == "Off for OpenWrt" and not got["autoupdate"]["done"] and got["autoupdate"]["new"]
+    m.agent_settings["auto_update"]["openwrt"] = True
+    assert ids(C.view(m, [], "1.133.0"))["autoupdate"]["done"]
+    assert {"actions", "messages", "badlists"} <= set(got) and not got["actions"]["done"]
+    m.opts = {"agent_actions": True, "messages": True, "threatfox_api_key": "made-up"}
+    got = ids(C.view(m, [], "1.133.0"))
+    assert got["actions"]["done"] and got["messages"]["done"] and got["badlists"]["done"]

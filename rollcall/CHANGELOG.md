@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Edit columns: a long list of columns now works.** With many columns, the end of the list was cut off and its sideways scroll bar sat below the last device, so with a lot of devices you had to scroll right down to reach it. When the columns don't fit, the list now scrolls in its own box sized to the window, so the scroll bar is always on screen; the heading stays at the top, and Status and Name stay at the left while you scroll across. Rows with many columns are shorter too, and the newer columns wrap long text rather than stretching.
+
+- **Get more from Rollcall: more to try.** New items, each showing only where it applies: **Agents that update themselves** (which kinds of agent here have it on: Windows, Linux, and router and firewall agents once they can check an update), **Updates and restarts from Rollcall**, **Messages to signed-in users** (both off until an admin turns them on, since they act on the devices), and **Known-bad lists for the compromise check** (with a free abuse.ch key).
+
 - **Firewall agents update themselves too.** pfSense, OPNsense and FreeBSD agent 1.0.2 checks Rollcall's own signature (the key the Windows and Linux agents use) with the `openssl` command, which all three have, so nothing needs installing. It updates itself when **Update pfSense / FreeBSD agents automatically** is ticked under Agents, taking only an update Rollcall signed, through the same staged rollout. Once it has reported over Rollcall's HTTPS it uses only that, and goes back to plain HTTP only when Rollcall says, signed, that HTTPS is off (or has moved). Download each firewall agent once more to build in the key; from then on it keeps itself up to date.
   - It also actually moves to Rollcall's HTTPS now. Before 1.0.2 it looked for the HTTPS port in Rollcall's reply without allowing for the space after each colon, never found it, and stayed on plain HTTP.
 

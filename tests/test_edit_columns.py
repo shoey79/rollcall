@@ -39,3 +39,10 @@ def test_choices_are_kept_per_person_and_per_tab(tmp_path):
 def test_nonsense_is_refused(tmp_path, bad):
     with pytest.raises(ValueError):
         uiprefs.UiPrefs(tmp_path / "ui.json").set("u1", bad)
+
+
+def test_a_wide_list_scrolls_in_its_own_box():
+    """Owner, 13 Dec: with many columns the end was cut off and the sideways scroll bar sat below the last device."""
+    fit = PAGE.split("function fitTable() {", 1)[1].split("\nfunction ", 1)[0]
+    assert 'classList.add("wide")' in fit and "maxHeight" in fit and "--c1w" in fit
+    assert ".wrap.wide{overflow:auto" in PAGE and ".wrap.wide thead th{position:sticky;top:0" in PAGE

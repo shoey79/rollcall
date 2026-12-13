@@ -10,7 +10,8 @@ from __future__ import annotations
 import time
 
 # id -> the version it arrived in: shown as New when it's in the release an admin has just updated to
-NEW_IN = {"service": "1.119", "relays": "1.118", "digest": "1.120"}
+NEW_IN = {"service": "1.119", "relays": "1.118", "digest": "1.120", "autoupdate": "1.133", "actions": "1.130", "messages": "1.127",
+          "badlists": "1.131"}
 
 
 def items(m) -> list[dict]:
@@ -70,6 +71,32 @@ def items(m) -> list[dict]:
             "files. Only redacted details ever leave the device.",
             "Off on every device" if str(o.get("agent_secret_scan") or "off") == "off" else "In use",
             str(o.get("agent_secret_scan") or "off") != "off", jump="agent_secret_scan")
+    # Agents that update themselves (owner, 13 Dec): per kind of agent in use, which have it on. Router agents count
+    # once they can check an update (usign), firewall agents once they have Rollcall's key (1.0.2)
+    au = (m.agent_settings.get("auto_update") or {}) if getattr(m, "agent_settings", None) else {}
+    kinds = [(k, n) for k, n, have in (("windows", "Windows", win), ("linux", "Linux", lin),
+                                        ("openwrt", "OpenWrt", [a for a in agents if a.get("agent_kind") == "sh" and a.get("usign")]),
+                                        ("freebsd", "pfSense / FreeBSD", [a for a in agents if a.get("agent_kind") == "sh" and a.get("sigcheck")]))
+             if have]
+    if kinds:
+        off = [n for k, n in kinds if not au.get(k)]
+        add("autoupdate", "Agents", "Agents that update themselves", "Each new agent version installs itself on every "
+            "device, one device first and the rest once it has reported on it. Every update is signed by Rollcall and "
+            "checked by the agent; never a downgrade.",
+            "On for every kind of agent here" if not off else ("Off for " + ", ".join(off)), not off, open_="agents")
+    if agents:
+        add("actions", "Agents", "Updates and restarts from Rollcall", "Install updates, or restart when one's waiting, on "
+            "one device or many at once, from Rollcall, with a warning to signed-in users first. Off until an admin "
+            "turns it on, since it changes things on the devices.",
+            "In use" if o.get("agent_actions") else "Off", o.get("agent_actions"), jump="agent_actions")
+        add("messages", "Agents", "Messages to signed-in users", "Send a short message to the people signed in to a "
+            "computer, e.g. before a restart. Off until an admin turns it on.",
+            "In use" if o.get("messages") else "Off", o.get("messages"), jump="messages")
+        if o.get("compromise_check", True):
+            add("badlists", "Agents", "Known-bad lists for the compromise check", "With a free abuse.ch key, the "
+                "compromise check also compares connections and files against ThreatFox's and MalwareBazaar's lists "
+                "of known-bad addresses and files.",
+                "In use" if o.get("threatfox_api_key") else "No abuse.ch key", o.get("threatfox_api_key"), jump="threatfox_api_key")
     if win:
         add("sfc", "Agents", "System file check", "A weekly read-only check that Windows' own files are intact, taking "
             "turns so devices don't all load their disks at once.",

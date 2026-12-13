@@ -32,6 +32,14 @@ tr:last-child td{border-bottom:none}
 th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
 th.sortable{cursor:pointer;user-select:none}
 th.colsth{text-align:right;white-space:nowrap}
+.wrap.wide{overflow:auto;overscroll-behavior:contain}
+.wrap.wide thead th{position:sticky;top:0;z-index:2;background:var(--card);box-shadow:0 1px 0 var(--line)}
+.wrap.wide #rows td:first-child,.wrap.wide thead th:first-child{position:sticky;left:0;z-index:1;background:var(--card)}
+.wrap.wide #rows td:nth-child(2),.wrap.wide thead th:nth-child(2){position:sticky;left:var(--c1w,0);z-index:1;background:var(--card);box-shadow:1px 0 0 var(--line)}
+.wrap.wide thead th:first-child,.wrap.wide thead th:nth-child(2){z-index:3}
+.wrap.wide #rows tr.othersep td,.wrap.wide #rows tr.othergrp td{position:static}
+#rows td.xcol{max-width:220px;white-space:normal;font-size:13px}
+@media (max-width:760px){.wrap.wide{max-height:none;overflow:visible}.wrap.wide thead th,.wrap.wide #rows td:first-child,.wrap.wide #rows td:nth-child(2){position:static}}
 .collist .colitem{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:3px 0;border-bottom:1px solid var(--line)}
 .collist .colmove{display:flex;gap:4px}
 .colfor{border:0;padding:0;margin:12px 0 4px}
@@ -1803,7 +1811,7 @@ function rowHtml(h, now) {
           since: () => `<td data-label="Since">${ago(h.last_change, now)}</td>`}[k];
         if (cell) return cell();
         const c = EXTRA_COLUMNS.find(x => x.key === k);
-        return c ? `<td data-label="${esc(c.label)}">${c.cell(h, now)}</td>` : "";
+        return c ? `<td data-label="${esc(c.label)}" class="xcol">${c.cell(h, now)}</td>` : "";
       }).join("")}
       <td data-label=""><div class="actions">
         <button data-key="${esc(h.key)}" ${isChecking(h) ? "disabled" : ""}>${checkLabel(h)}</button>
@@ -1821,8 +1829,22 @@ function rowHtml(h, now) {
 function fitTable() {
   const rows = document.getElementById("rows"), wrap = rows && rows.closest(".wrap");
   if (!wrap || !wrap.offsetWidth) return;
-  wrap.classList.remove("tight");
-  if (rows.closest("table").scrollWidth > wrap.clientWidth + 1) wrap.classList.add("tight");
+  wrap.classList.remove("tight", "wide");
+  const table = rows.closest("table");
+  if (table.scrollWidth > wrap.clientWidth + 1) wrap.classList.add("tight");
+  // Still too wide (Edit columns, owner 13 Dec): the list scrolls in its own box, no taller than the window, with its
+  // heading kept in view, so the sideways scroll bar is always on screen rather than below the last device
+  wrap.style.maxHeight = "";
+  if (table.scrollWidth > wrap.clientWidth + 1) {
+    wrap.classList.remove("tight");   // scrolling sideways: the buttons can stay on one row (shorter rows)
+    wrap.classList.add("wide");
+    if (innerWidth > 760) {   // its bottom (and scroll bar) at the bottom of the window, with the page scrolled to the top
+      const top = wrap.getBoundingClientRect().top + scrollY;
+      const th = table.tHead && table.tHead.rows[0] && table.tHead.rows[0].cells[0];   // Name stays put next to Status
+      wrap.style.setProperty("--c1w", (th ? th.offsetWidth : 0) + "px");
+      wrap.style.maxHeight = Math.max(320, innerHeight - top - 12) + "px";
+    }
+  }
 }
 let fitWidth = 0;
 try { new ResizeObserver(es => { const w = Math.round(es[0].contentRect.width); if (w !== fitWidth) { fitWidth = w; fitTable(); } }).observe(document.querySelector("#rows").closest(".wrap")); } catch (e) { window.addEventListener("resize", fitTable); }

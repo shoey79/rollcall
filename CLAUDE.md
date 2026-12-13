@@ -88,3 +88,5 @@ agents (staged rollout as usual). So:
   load after start (load_vulns), and the Rollcall card's disk reads no longer name a 0 KB/s "peak" (rchar too).
 - 1.133.0-test.3 (owner, 13 Dec): firewall agent 1.0.2 self-updates and stays on HTTPS, checking Rollcall's RSA key
   with openssl (RC_KEY PEM; /agent/router-update serves it too; tls-state fmt=lines); its HTTPS port regex fixed.
+- 1.133.0-test.4 (owner, 13 Dec): device list with many columns scrolls in a window-sized box (sticky heading,
+  Status and Name); Get more from Rollcall gains autoupdate, actions, messages and badlists.
