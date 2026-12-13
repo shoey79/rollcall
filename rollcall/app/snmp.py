@@ -528,6 +528,17 @@ def _cols(walked: dict[str, object]) -> dict[str, dict[str, object]]:
 # What Rollcall reads
 # --------------------------------------------------------------------------
 SYS = "1.3.6.1.2.1.1"
+def _mac_text(v) -> str:
+    """ifPhysAddress as aa:bb:cc:dd:ee:ff. Octet strings arrive decoded as text when they happen to be valid UTF-8,
+    otherwise as hex with colons; either way six bytes."""
+    if not isinstance(v, str) or not v:
+        return ""
+    if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", v):
+        return v
+    b = v.encode("utf-8")
+    return b.hex(":") if len(b) == 6 else ""
+
+
 IF_TYPES_PHYSICAL = {6, 62, 69, 117}           # ethernetCsmacd, fastEther, fastEtherFX, gigabitEthernet
 PSE_DETECT = {1: "disabled", 2: "searching", 3: "delivering power", 4: "fault", 5: "test", 6: "other fault"}
 PSE_MAIN = {1: "on", 2: "off", 3: "faulty"}
@@ -1072,11 +1083,14 @@ async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161,
             phys = [i for i, t in types.items() if t in IF_TYPES_PHYSICAL and opers.get(i) != 6]  # 6 = notPresent
             names = await timed("port names", get_many(s, [f"{IFX}.1.{i}" for i in phys] + [f"{IF}.2.{i}" for i in phys]))
             alias = await timed("port descriptions", get_many(s, [f"{IFX}.18.{i}" for i in phys]))
+            # MAC addresses (1.133): to match a port to the same card in the device's agent report
+            macs = await timed("port addresses", get_many(s, [f"{IF}.6.{i}" for i in phys]))
             poe_idx = list(await timed("PoE", s.walk(f"{PSE}.6", limit=200)))
             groups = sorted({i.split(".")[0] for i in poe_idx if "." in i}) or (["1"] if poe_idx else [])
             disc = {"at": time.time(), "poe": poe_idx, "poe_groups": groups,
                     "ports": {i: {"name": str(names.get(f"{IFX}.1.{i}") or names.get(f"{IF}.2.{i}") or i),
-                                  "descr": str(names.get(f"{IF}.2.{i}") or ""), "alias": str(alias.get(f"{IFX}.18.{i}") or "")}
+                                  "descr": str(names.get(f"{IF}.2.{i}") or ""), "alias": str(alias.get(f"{IFX}.18.{i}") or ""),
+                                  "mac": _mac_text(macs.get(f"{IF}.6.{i}"))}
                               for i in phys}}
             if "port names" in missing or "port descriptions" in missing:
                 disc["at"] = time.time() - 6 * 3600 + 600  # try again in 10 minutes rather than 6 hours
@@ -1092,7 +1106,7 @@ async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161,
             raise SnmpError("no SNMP reply for the port states")
         for i, meta in disc["ports"].items():
             out["ports"].append({
-                "index": int(i), "name": meta["name"], "descr": meta["descr"], "alias": meta["alias"],
+                "index": int(i), "name": meta["name"], "descr": meta["descr"], "alias": meta["alias"], "mac": meta.get("mac") or "",
                 "admin_up": live.get(f"{IF}.7.{i}") == 1, "up": live.get(f"{IF}.8.{i}") == 1,
                 "speed_mbps": live.get(f"{IFX}.15.{i}"),
                 "in_errors": live.get(f"{IF}.14.{i}"), "out_errors": live.get(f"{IF}.20.{i}"),

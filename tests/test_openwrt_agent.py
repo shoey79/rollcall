@@ -11,6 +11,7 @@ answers from OpenWrt's real jsonfilter as from the stand-in.
 
 Run from the repository root:  python3 -m pytest tests/test_openwrt_agent.py
 """
+import base64
 import http.server
 import json
 import os
@@ -131,7 +132,7 @@ def test_report(openwrt):
     assert p.returncode == 0, p.stderr
     r = json.loads(p.stdout)
     assert "agent_token" not in r                                     # --report never shows the token
-    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == "1.0.6" and r["tls_capable"] is False
+    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == "1.0.7" and r["tls_capable"] is False and r["usign"] is False
     assert r["hostname"] == "Lab-Router" and r["os"].startswith("OpenWrt 23.05.5 r24106") and r["os_id"] == "openwrt"
     assert r["hw_model"] == "Test Router Model X" and r["roles"] == ["Router (OpenWrt)"] and r["errors"] == []
     assert isinstance(r["cpu_pct"], float) and r["mem_total_mb"] > 0 and len(r["load"]) == 3 and r["uptime_s"] > 0
@@ -510,3 +511,125 @@ def test_router_without_tls_stays_on_http_and_holds_plain_http_on(openwrt):
         assert st == 409 and json.loads(body)["readiness"]["no_tls"], body[:300]
     finally:
         addon.stop()
+
+
+USIGN_SHIM = '''#!/usr/bin/env python3
+# Stands in for OpenWrt's usign -V: the same file formats and the same Ed25519 check (routersign.verify)
+import sys
+sys.path.insert(0, "%s")
+import routersign
+a = sys.argv[1:]
+if "-V" not in a:
+    sys.exit(2)
+m, x, p = (a[a.index(f) + 1] for f in ("-m", "-x", "-p"))
+pub = open(p).read().strip().splitlines()[-1]
+sys.exit(0 if routersign.verify(pub, open(m, "rb").read(), open(x).read()) else 1)
+''' % (Path(__file__).resolve().parents[1] / "rollcall" / "app")
+
+
+def _with_usign(env, tmp):
+    shim = tmp / "shims" / "usign"
+    shim.write_text(USIGN_SHIM.replace("/usr/bin/env python3", sys.executable + " -I"))
+    shim.chmod(0o755)
+
+
+def _installed(tmp, addon, script_text=None):
+    """The router agent as downloaded from this add-on, installed in /etc/rollcall."""
+    st, body = __import__("test_update_signing_e2e").call(
+        f"{addon.ui}/api/agents/script?os=openwrt&server={addon.agent_url}", headers=__import__("test_update_signing_e2e").UI)
+    assert st == 200
+    d = tmp / "rollcall"
+    d.mkdir(exist_ok=True)
+    (d / "agent.sh").write_bytes(script_text(body.decode()).encode() if script_text else body)
+    return d / "agent.sh"
+
+
+def test_router_updates_itself_only_with_rollcalls_signature(openwrt):
+    """1.133: a router agent with usign takes an update when Rollcall offers one, and only if Rollcall's router key
+    signed it; without usign it isn't offered one and stays as it is."""
+    env, tmp = openwrt
+    pytest.importorskip("cryptography")
+    _with_usign(env, tmp)
+    addon = _addon(tmp).start()
+    try:
+        older = lambda t: t.replace('AGENT_VERSION="1.0.7"', 'AGENT_VERSION="1.0.6"', 1)   # noqa: E731
+        script = _installed(tmp, addon, older)
+        assert "USIGN_KEY='RW" in script.read_text()                  # the router key, built in
+        run(env, script=script)
+        addon.approve_all()
+        addon.api("/api/agents/auto-update", {"os": "openwrt", "enabled": True}, "POST")
+        run(env, script=script)                                        # reports 1.0.6 with usign: offered 1.0.7
+        log = (tmp / "agent.log").read_text()
+        assert "Updated to agent 1.0.7 (signed by Rollcall)" in log, log[-2000:]
+        assert 'AGENT_VERSION="1.0.7"' in script.read_text() and "USIGN_KEY='RW" in script.read_text()
+        run(env, script=script)
+        assert addon.agent()["version"] == "1.0.7"
+
+        # Someone on the way swapping the update: usign refuses it and the agent stays as it is
+        script.write_text(older(script.read_text()))
+        (tmp / "rollcall" / "agent.sh.bak").write_text(script.read_text())
+        shim = tmp / "shims" / "usign"
+        shim.write_text("#!/bin/sh\nexit 1\n")                         # what usign says to a bad signature
+        run(env, script=script)
+        assert "didn't have Rollcall's signature; not installed" in (tmp / "agent.log").read_text()
+        assert 'AGENT_VERSION="1.0.6"' in script.read_text()
+
+        # No usign at all: not offered, and the version check says how to fix it
+        shim.unlink()
+        run(env, script=script)
+        assert addon.agent().get("usign") is False
+        h = next(x for x in addon.api("/api/status")["hosts"] if x.get("agent"))
+        svc = next(s for s in h["services"] if s.get("key") == "agent_version")
+        assert svc["status"] == "amber" and "install the usign package" in svc["detail"], svc
+    finally:
+        addon.stop()
+
+
+def test_router_with_usign_stays_on_https_until_rollcall_says_otherwise(openwrt):
+    """1.133: once it has reported over HTTPS, a router agent with usign doesn't fall back to plain HTTP; when HTTPS
+    is turned off it asks Rollcall, and goes back to plain HTTP on a signed answer for its own number."""
+    env, tmp = openwrt
+    pytest.importorskip("cryptography")
+    curl = shutil.which("curl")
+    if not curl:
+        pytest.skip("needs curl")
+    (tmp / "shims" / "curl").symlink_to(curl)
+    _with_usign(env, tmp)
+    addon = _addon(tmp).start()
+    try:
+        script = _installed(tmp, addon)
+        run(env, script=script)
+        addon.approve_all()
+        run(env, script=script)
+        run(env, script=script)
+        assert addon.agent()["sent_to"] == f"https://127.0.0.1:{addon.https_port}", (tmp / "agent.log").read_text()[-2000:]
+        assert (tmp / "rollcall" / "tls_used").exists()
+        addon.api("/api/agents/tls", {"https": False}, "POST")
+        before = addon.agent()["last_report"]
+        run(env, script=script)
+        log = (tmp / "agent.log").read_text()
+        assert "says, signed, that its HTTPS is off" in log, log[-2000:]
+        assert addon.agent()["last_report"] > before and addon.agent()["sent_to"] == addon.agent_url
+        assert not (tmp / "rollcall" / "tls_used").exists()
+    finally:
+        addon.stop()
+
+
+@needs_openwrt
+def test_real_usign_checks_rollcalls_signatures(tmp_path):
+    """1.133: OpenWrt's own usign accepts what Rollcall's router key signs (the stand-in above does the same check),
+    rejects it changed, and the stand-in agrees with it on both."""
+    pytest.importorskip("cryptography")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rollcall" / "app"))
+    import routersign
+    key = routersign.RouterKey(tmp_path / "k.json")
+    msg = b"#!/bin/sh\necho made-up update\n"
+    sig = key.sign(msg)
+    script = (f"command -v usign || {{ echo NO-USIGN; exit 0; }}; cd /tmp; printf 'untrusted comment: Rollcall\\n%s\\n' '{key.public()}' > p; "
+              f"printf '%s' '{base64.b64encode(msg).decode()}' | base64 -d > m 2>/dev/null || printf '#!/bin/sh\\necho made-up update\\n' > m; "
+              f"printf '%s' '{sig}' > x; usign -V -q -m m -x x -p p; echo \"good=$?\"; echo changed >> m; usign -V -q -m m -x x -p p; echo \"bad=$?\"")
+    out = owrt("-s", stdin=script).stdout
+    if "NO-USIGN" in out:
+        pytest.skip("this OpenWrt image has no usign")
+    assert "good=0" in out and "bad=1" in out, out
+    assert routersign.verify(key.public(), msg, sig) and not routersign.verify(key.public(), msg + b"changed\n", sig)

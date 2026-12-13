@@ -14,13 +14,17 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.0.6"
+AGENT_VERSION="1.0.7"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
 # Rollcall's own HTTPS certificate authority, built in when the script is downloaded with HTTPS on. Only this is
 # trusted; a certificate in a reply never replaces it (replies aren't signed, and this agent can't check them).
 TLS_CA='__PM_TLS_CA__'
+# Rollcall's key for routers (1.0.7), in the format OpenWrt's own usign checks: with usign on the router, this agent
+# takes an update, or word that Rollcall's HTTPS is off or has moved, only when Rollcall signed it. Without usign
+# it does neither, as before.
+USIGN_KEY='__PM_USIGN_KEY__'
 umask 077   # everything this agent writes (its token, the report it sends) is root's only
 
 R="${RC_ROOT:-}"   # tests only: a folder standing in for / (OpenWrt's files under it)
@@ -53,6 +57,14 @@ tls_ok() {
     have uclient-fetch || return 1
     for f in /lib/libustream-ssl*.so* /usr/lib/libustream-ssl*.so*; do [ -e "$f" ] && return 0; done   # each on its own
     return 1
+}
+
+# usign there and Rollcall's key built in: this agent can check what Rollcall signs (1.0.7)
+usign_ok() { have usign && case "$USIGN_KEY" in RW*) return 0 ;; *) return 1 ;; esac; }
+signed() {   # signed FILE SIGFILE: Rollcall signed FILE
+    usign_ok || return 1
+    printf 'untrusted comment: Rollcall\n%s\n' "$USIGN_KEY" > "$TMP.pub"
+    usign -V -q -m "$1" -x "$2" -p "$TMP.pub" >/dev/null 2>&1
 }
 
 # A JSON string: backslashes, quotes and control characters escaped, at most $2 characters.
@@ -203,8 +215,9 @@ build_report() {
     started=$(date +%s)
     tls=false; tls_ok && tls=true
     ca=false; case "$TLS_CA" in *"BEGIN CERTIFICATE"*) ca=true ;; *) [ -s "$PEM" ] && ca=true ;; esac   # (1.0.6) for Rollcall's Agent version check
-    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","ps_version":%s,"collected":"%s","tls_capable":%s,"tls_ca":%s,' \
-        "$AGENT_VERSION" "$(js "$(bbver)" 60)" "$(utc)" "$tls" "$ca"
+    us=false; usign_ok && us=true   # (1.0.7) Rollcall offers updates only to routers that can check them
+    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","ps_version":%s,"collected":"%s","tls_capable":%s,"tls_ca":%s,"usign":%s,' \
+        "$AGENT_VERSION" "$(js "$(bbver)" 60)" "$(utc)" "$tls" "$ca" "$us"
     system_info || err "system info failed"
     printf '"disks":[%s],' "$(disks)"
     sv=$(services) || err "services failed"
@@ -247,12 +260,26 @@ post() {
     fi
 }
 
+# get URL OUT: a plain GET (no token), for asking whether HTTPS is off. Prints the HTTP code, 000 if no answer.
+get() {
+    rm -f "$2"
+    if have curl; then
+        set -- -sS -o "$2" -w '%{http_code}' -m 30 "$1"
+        code=$(curl "$@" 2>"$TMP.err"); echo "${code:-000}" | tail -c 4 | head -c 3; echo; return
+    fi
+    w=wget; have uclient-fetch && w=uclient-fetch
+    "$w" -T 30 -O "$2" "$1" 2>"$TMP.err" && echo 200 || echo 000
+}
+
 # Rollcall's own HTTPS. The certificate authority built into this script is the one trusted. A reply only says which
 # port: someone on the network could change that, but without Rollcall's key they can't answer on it. A copy of
 # the script without it built in (downloaded with HTTPS off) stays on plain HTTP: before 1.0.6 it trusted the first
 # certificate a reply sent, which someone on the way could swap for their own (security review F-04); one it saved
-# then is kept. This agent can't check Rollcall's signatures, so nothing in a reply turns HTTPS off, and if Rollcall
-# stops answering on its port plain HTTP is next: turning plain HTTP off in Rollcall is what closes that.
+# then is kept. With usign (1.0.7), once it has reported over HTTPS it doesn't fall back to plain HTTP: if HTTPS
+# stops answering it asks Rollcall, over plain HTTP and without its token, whether HTTPS is off or has moved, and
+# believes only an answer signed with Rollcall's router key for a number it has just made up. Without usign nothing
+# in a reply turns HTTPS off, and if Rollcall stops answering on its port plain HTTP is next: turning plain HTTP off
+# in Rollcall is what closes that.
 tls_builtin() {
     case "$TLS_CA" in *"BEGIN CERTIFICATE"*) ;; *) return 1 ;; esac
     mkdir -p "$DIR"
@@ -270,26 +297,26 @@ tls_reply() {
     [ "$(cat "$TLSPORT" 2>/dev/null)" = "$port" ] || echo "$port" > "$TLSPORT"
 }
 
-send() {
-    tls_builtin
-    [ -s "$STATE" ] || { mkdir -p "$DIR"; tr -dc 'a-f0-9' < /dev/urandom | head -c 64 > "$STATE"; chmod 600 "$STATE"; }
-    token=$(cat "$STATE")
-    build_report > "$TMP.body"   # not in a pipe: it sets HOSTNAME
-    { printf '{"agent_token":"%s",' "$token"; tail -c +2 "$TMP.body"; } > "$TMP.json"
-    # With Rollcall's own HTTPS on, each http:// address's HTTPS twin (same address, its port) is tried first,
-    # trusting only Rollcall's certificate; the http:// address stays as the fallback.
-    list=""
+# The addresses to try, in order. With Rollcall's own HTTPS on, each http:// address's HTTPS twin (same address,
+# its port) comes first, trusting only Rollcall's certificate. The http:// one is the fallback, except once this
+# agent has reported over HTTPS and can check Rollcall's signatures (1.0.7): then HTTPS only.
+addresses() {
     for SRV in $(echo "$SERVER" | tr ',;' '  '); do
         SRV=${SRV%/}
         case "$SRV" in http://*)
             if [ -s "$PEM" ] && [ -s "$TLSPORT" ] && tls_ok; then
                 h=${SRV#http://}; h=${h%%/*}; case "$h" in \[*) h=${h%%]*}]; ;; *) h=${h%%:*} ;; esac
-                list="$list https://$h:$(cat "$TLSPORT")"
+                echo "https://$h:$(cat "$TLSPORT")"
+                [ -f "$DIR/tls_used" ] && usign_ok && continue
             fi ;;
         esac
-        list="$list $SRV"
+        echo "$SRV"
     done
-    for SRV in $list; do
+}
+
+deliver() {   # sends $TMP.json to the first address that answers; sets SRV, CA and code
+    code=000
+    for SRV in $(addresses); do
         CA=""; case "$SRV" in https://*:"$(cat "$TLSPORT" 2>/dev/null)") CA="$PEM" ;; esac
         # which address this went to, as the other agents say (Rollcall shows it, and lists it in its certificate)
         { printf '{"sent_to":%s,' "$(js "$SRV" 200)"; tail -c +2 "$TMP.json"; } > "$TMP.send"
@@ -297,9 +324,73 @@ send() {
         [ "$code" = 000 ] && { log "WARN $SRV didn't answer: $(head -c 200 "$TMP.err" 2>/dev/null)"; continue; }
         break
     done   # CA stays set for the enrolment below, which goes to the same address
+}
+
+# HTTPS didn't answer and this agent doesn't fall back to plain HTTP: ask Rollcall, over plain HTTP, without the
+# token, whether its HTTPS is off or on another port. Only an answer signed with Rollcall's router key, for the
+# number made up here, counts. Returns 0 if there's something new to try.
+https_state() {
+    nonce=$(tr -dc 'a-f0-9' < /dev/urandom | head -c 32)
+    for s in $(echo "$SERVER" | tr ',;' '  '); do
+        s=${s%/}; case "$s" in http://*) ;; *) continue ;; esac
+        [ "$(get "$s/agent/tls-state?nonce=$nonce&fmt=usign" "$TMP.st")" = 200 ] || continue
+        jsonfilter -i "$TMP.st" -e '@.text' > "$TMP.stt" 2>/dev/null || continue
+        jsonfilter -i "$TMP.st" -e '@.usig' > "$TMP.sts" 2>/dev/null || continue
+        printf '%s\n' "$(cat "$TMP.stt")" > "$TMP.stm"   # the text exactly as signed: it ends in one newline
+        signed "$TMP.stm" "$TMP.sts" || { log "WARN $s answered whether HTTPS is on without Rollcall's signature; ignored"; continue; }
+        grep -qx "nonce=$nonce" "$TMP.stm" || continue
+        if grep -qx 'https=off' "$TMP.stm"; then
+            log "Rollcall says, signed, that its HTTPS is off: reports go over plain HTTP"
+            rm -f "$DIR/tls_used" "$TLSPORT"; return 0
+        fi
+        port=$(sed -n 's/^port=\([0-9]*\)$/\1/p' "$TMP.stm")
+        if [ -n "$port" ] && [ "$port" != "$(cat "$TLSPORT" 2>/dev/null)" ]; then
+            log "Rollcall says, signed, that its HTTPS is now on port $port"; echo "$port" > "$TLSPORT"; return 0
+        fi
+        return 1
+    done
+    return 1
+}
+
+# A newer agent, when Rollcall offers one (1.0.7): only with usign, and only if Rollcall's router key signed it
+self_update() {
+    want=$(jsonfilter -i "$TMP.reply" -e '@.agent_update.version' 2>/dev/null)
+    [ -n "$want" ] && usign_ok || return 0
+    printf '{"agent_token":"%s","server":%s,"ignore_cert":%s,"part":"script"}' "$token" "$(js "$SERVER" 400)" "$IGNORE_CERT" > "$TMP.ur"
+    cp "$TMP.reply" "$TMP.keep"
+    # (with wget, post says 202 for any answer with "pending" in it, which this script has: so 200 or 202, not empty)
+    case "$(post /agent/router-update "$TMP.ur")" in 200|202) [ -s "$TMP.reply" ] && mv "$TMP.reply" "$TMP.new" ;; esac
+    [ -s "$TMP.new" ] || { log "WARN Couldn't fetch agent $want"; mv "$TMP.keep" "$TMP.reply"; return 0; }
+    sed 's/"part":"script"/"part":"sig"/' "$TMP.ur" > "$TMP.us"
+    case "$(post /agent/router-update "$TMP.us")" in 200|202) [ -s "$TMP.reply" ] && mv "$TMP.reply" "$TMP.sig" ;; esac
+    [ -s "$TMP.sig" ] || { log "WARN Couldn't fetch agent $want's signature"; mv "$TMP.keep" "$TMP.reply"; return 0; }
+    mv "$TMP.keep" "$TMP.reply"
+    if ! signed "$TMP.new" "$TMP.sig"; then
+        log "WARN Agent $want from Rollcall didn't have Rollcall's signature; not installed"; return 0
+    fi
+    head -1 "$TMP.new" | grep -q '^#!/bin/sh' && grep -qx "AGENT_VERSION=\"$want\"" "$TMP.new" || { log "WARN Agent $want isn't what was offered; not installed"; return 0; }
+    cat "$TMP.new" > "$DIR/agent.sh.new" && chmod 700 "$DIR/agent.sh.new" && mv "$DIR/agent.sh.new" "$DIR/agent.sh" \
+        && log "Updated to agent $want (signed by Rollcall); it runs from the next report"
+}
+
+send() {
+    tls_builtin
+    [ -s "$STATE" ] || { mkdir -p "$DIR"; tr -dc 'a-f0-9' < /dev/urandom | head -c 64 > "$STATE"; chmod 600 "$STATE"; }
+    token=$(cat "$STATE")
+    build_report > "$TMP.body"   # not in a pipe: it sets HOSTNAME
+    { printf '{"agent_token":"%s",' "$token"; tail -c +2 "$TMP.body"; } > "$TMP.json"
+    deliver
+    if [ "$code" = 000 ] && [ -f "$DIR/tls_used" ] && usign_ok && have jsonfilter; then
+        https_state && deliver
+    fi
     case "$code" in
         200) log "Report sent to $SRV"
+             if [ -n "$CA" ] && usign_ok && [ ! -f "$DIR/tls_used" ]; then
+                 echo 1 > "$DIR/tls_used"
+                 log "Reported over Rollcall's HTTPS: from now on this agent uses only that (plain HTTP only if Rollcall says, signed, that HTTPS is off)"
+             fi
              tls_reply
+             have jsonfilter && self_update
              last=$("$LOGREAD" -t 2>/dev/null | tail -1 | stamp); [ "${last:-0}" -gt 0 ] && [ "$last" != "$(cat "$SINCE" 2>/dev/null)" ] && echo "$last" > "$SINCE" ;;
         202) log "Waiting for approval in the Rollcall dashboard" ;;
         401) log "Not enrolled yet: asking to join"

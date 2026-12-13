@@ -19,6 +19,17 @@ STYLES = ("classic", "new")
 THEMES = ("auto", "light", "dark")
 _TAB = re.compile(r"^[a-z0-9]{1,16}$")   # a tab's id (main.clean_views), or "" for the Overview
 MAX_USERS = 500
+# The device list's columns a person can choose (index.html COLUMNS / EXTRA_COLUMNS; owner, 12 Dec). Status and Name
+# are always there, first; these are the rest, in the order the person put them.
+COLUMN_KEYS = ("ip", "uptime", "latency", "check", "since", "agent_version", "service_version", "os", "agent_report", "group",
+               "model", "user", "cpu", "memory", "disk", "updates", "restart", "compromise", "boot")
+MAX_TABS = 100
+
+
+def _columns(v, what: str) -> list:
+    if not isinstance(v, list) or len(v) > len(COLUMN_KEYS) or any(c not in COLUMN_KEYS for c in v) or len(set(v)) != len(v):
+        raise ValueError(f"{what} is a list of columns from {', '.join(COLUMN_KEYS)}")
+    return list(v)
 
 
 def clean(changes) -> dict:
@@ -39,6 +50,12 @@ def clean(changes) -> dict:
         elif k == "uptime_range":   # the Overview's uptime box (10 Dec)
             if v not in ("24h", "7d", "30d"):
                 raise ValueError("uptime_range is 24h, 7d or 30d")
+        elif k == "columns":   # the device list's columns, everywhere (1.133)
+            v = None if v is None else _columns(v, "columns")
+        elif k == "tab_columns":   # ...or for one tab: {tab id: [columns] or null to use the person's usual ones}
+            if not isinstance(v, dict) or len(v) > MAX_TABS or any(not (t == "home" or t == "all" or _TAB.match(str(t))) for t in v):
+                raise ValueError("tab_columns is {tab: [columns]}")
+            v = {str(t): (None if c is None else _columns(c, "a tab's columns")) for t, c in v.items()}
         elif k == "start":
             v = str(v or "")
             if v and v != "home" and not _TAB.match(v):
@@ -78,6 +95,8 @@ class UiPrefs:
                 "start": str(mine.get("start") or ""), "fold_tabs": mine.get("fold_tabs") is True,
                 "eol_open": mine.get("eol_open") is True,
                 "uptime_range": mine.get("uptime_range") if mine.get("uptime_range") in ("24h", "7d", "30d") else "7d",
+                "columns": mine.get("columns") if isinstance(mine.get("columns"), list) else None,
+                "tab_columns": {t: c for t, c in (mine.get("tab_columns") or {}).items() if isinstance(c, list)},
                 "chosen": "style" in mine,
                 "default_style": default_style}
 
@@ -88,7 +107,13 @@ class UiPrefs:
             key = uid or "local"
             if key not in self.users and len(self.users) >= MAX_USERS:
                 raise ValueError("too many people")
-            self.users[key] = {**(self.users.get(key) or {}), **changes}
+            mine = {**(self.users.get(key) or {})}
+            if "tab_columns" in changes:   # merged tab by tab; null takes a tab back to the person's usual columns
+                tc = {**(mine.get("tab_columns") or {}), **changes.pop("tab_columns")}
+                mine["tab_columns"] = {t: c for t, c in tc.items() if c is not None}
+                if len(mine["tab_columns"]) > MAX_TABS:
+                    raise ValueError("too many tabs")
+            self.users[key] = {**mine, **changes}
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"users": self.users}, indent=1))
             tmp.replace(self.path)

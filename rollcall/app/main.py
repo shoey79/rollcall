@@ -51,6 +51,7 @@ import actions as actlib
 import compromise as ioclib
 import badlist as badlib
 import agenttls
+import routersign
 import wingetidx
 import browserver
 import snmp as snmplib
@@ -190,6 +191,9 @@ AGENT_SETTINGS = Path(os.environ.get("PM_AGENT_SETTINGS", str(DB_PATH.parent / "
 # Rollcall's own key for signing agent updates and the addresses agents report to (private: never leaves it)
 UPDATE_KEY_PATH = Path(os.environ.get("PM_UPDATE_KEY", str(DB_PATH.parent / "update_key.pem")))
 SIGNER = updatesign.SigningKey(UPDATE_KEY_PATH)
+# Rollcall's key for router agents, in usign's format, which OpenWrt checks itself (1.133)
+ROUTER_KEY_PATH = Path(os.environ.get("PM_ROUTER_KEY", str(DB_PATH.parent / "router_key.json")))
+ROUTER_KEY = routersign.RouterKey(ROUTER_KEY_PATH)
 SSL_DIR = Path(os.environ.get("PM_SSL_DIR", "/ssl"))
 DAY = 86400
 SECURITY_HIDDEN = "Security details are visible to Home Assistant admins"
@@ -2131,15 +2135,10 @@ class Monitor:
         self.want_elog_list: set = set()  # host keys asked for their list of event logs
         self.vulnfeeds = vulnlib.Feeds(VULN_DIR, log)  # known vulnerabilities: Microsoft, OSV.dev, CISA (vulns.py)
         self.io = rcio.DiskIO()   # Rollcall's own disk reads and writes, a minute at a time (owner, 12 Dec)
-        try:
-            t0, r0 = time.monotonic(), rcio.read_proc()
-            with self.io.doing("loading the vulnerability lists"):
-                self.vulnfeeds.load()
-            r1 = rcio.read_proc()
-            log.info("Loaded the vulnerability lists in %.1f s%s", time.monotonic() - t0,
-                     f" ({(r1[0] - r0[0]) / 1048576:.0f} MB read from disk)" if r0 and r1 else "")
-        except Exception as err:  # noqa: BLE001 - a damaged cache is downloaded again
-            log.warning("Couldn't read the saved vulnerability data (%s); it will be downloaded again", err)
+        # The vulnerability lists load after start, in the background (1.133, owner 13 Dec), not before the dashboard
+        # can open: until they have, each device's Vulnerabilities check keeps what it said before
+        self.vuln_loading = False   # set while load_vulns runs (tests that build a Monitor never start it)
+
         self._vf: dict = {}          # agent id -> (what it was worked out from, findings)
         self._wp: dict = {}          # agent id -> its WordPress sites as last sent (wordpress.py)
         self._hw: dict = {}          # agent id -> its hardware specs as last sent
@@ -3557,12 +3556,66 @@ class Monitor:
         detail = "; ".join(f"{i['what']}: {i['detail']}" if i["detail"] else i["what"] for i in d["items"] if i["level"] == worst)
         return (False, None, detail[:240]) + (("warn",) if worst == "warn" else ())
 
+    # -- one set of network alerts for a device with both an agent and SNMP (1.133, owner 13 Dec) ---------------
+    @staticmethod
+    def _mac(v) -> str:
+        t = re.sub(r"[^0-9a-f]", "", str(v or "").lower())
+        return t if len(t) == 12 and t != "0" * 12 else ""
+
+    def port_links(self, h: Host) -> dict[int, str]:
+        """SNMP port (ifIndex) -> the agent's adapter (nic_key) for the same network card: by MAC address first,
+        then by name, then by the port's description against the adapter's name or description. Each once."""
+        ports = (h.snmp_data or {}).get("ports") or []
+        ads = (((h.agent_report or {}).get("checks") or {}).get("nics") or {}).get("adapters") or []
+        if not ports or not ads:
+            return {}
+        out, used = {}, set()
+        def take(match):
+            for p in ports:
+                if p.get("index") in out or p.get("red"):
+                    continue
+                for a in ads:
+                    k = agentlib.nic_key(a.get("name"))
+                    if k not in used and match(p, a):
+                        out[p["index"]], _ = k, used.add(k)
+                        break
+        take(lambda p, a: self._mac(p.get("mac")) and self._mac(p.get("mac")) == self._mac(a.get("mac")))
+        take(lambda p, a: agentlib.nic_key(p.get("name")) == agentlib.nic_key(a.get("name")))
+        low = lambda v: str(v or "").strip().lower()  # noqa: E731
+        take(lambda p, a: bool(low(p.get("alias"))) and low(p.get("alias")) in (low(a.get("name")), low(a.get("desc"))))
+        return out
+
+    def agent_fresh(self, h: Host) -> bool:
+        """Its agent has reported lately, so its adapters are the ones to alert on."""
+        last = float(getattr(h, "agent_received", 0) or 0) or float(((self.agents.agents.get(h.agent_id or "") or {}) if getattr(self, "agents", None) else {}).get("last_report") or 0)
+        return bool(h.agent_report) and time.time() - last < max(float(self.opts.get("agent_stale_minutes", 15)), 12) * 60
+
+    def snmp_port_watch(self, h: Host) -> set:
+        """The ports SNMP alerts on: ticked ones, less those that are one of the agent's adapters while the agent is
+        reporting (the adapter alerts instead); while it isn't, also the ports of adapters ticked there."""
+        watch, links = set(h.snmp_watch), self.port_links(h)
+        if not links:
+            return watch
+        if self.agent_fresh(h):
+            return watch - set(links)
+        nw = (self.agent_settings["hosts"].get(h.key) or {}).get("nic_watch") or {}
+        return watch | {i for i, k in links.items() if k in nw}
+
+    def nic_watch_merged(self, h: Host) -> dict:
+        """The adapters the agent's check alerts on: ticked ones, and those whose SNMP port was ticked."""
+        nw = dict((self.agent_settings["hosts"].get(h.key) or {}).get("nic_watch") or {})
+        ads = {agentlib.nic_key(a.get("name")): a for a in (((h.agent_report or {}).get("checks") or {}).get("nics") or {}).get("adapters") or []}
+        for i, k in self.port_links(h).items():
+            if i in h.snmp_watch and k not in nw:
+                nw[k] = {"name": (ads.get(k) or {}).get("name") or k}
+        return nw
+
     def snmp_eval(self, h: Host, d: dict, prev: dict | None, watch: set | None = None, prune: bool = False) -> tuple:
         """snmplib.evaluate, then the problems someone acknowledged: marked acked and left out of the
         worst level while they're there and no worse (its figures may change, e.g. a UPS's runtime). If
         one gets worse (amber to red, e.g. non-critical to critical) it shows again. prune (after a real
         poll): forget acknowledgements of problems that have cleared, so they alert if they come back."""
-        worst, items = snmplib.evaluate(d, set(h.snmp_watch) if watch is None else watch, prev, self.ups_limits(h),
+        worst, items = snmplib.evaluate(d, self.snmp_port_watch(h) if watch is None else watch, prev, self.ups_limits(h),
                                         h.snmp_restart_ack, vpn_ignore=set(h.snmp_vpn_ignore))
         if d.get("dell") and h.key in self.mgmt_pairs().values():
             # Paired with its server: the server's own state says it's off (and alerts, unless it's meant to be)
@@ -4853,6 +4906,8 @@ class Monitor:
                      os=str(report.get("os") or "")[:120], os_family=report.get("os_family"), agent_kind=report.get("agent_kind"),
                      ips=[str(i) for i in (report.get("ips") or [])][:8] or agent.get("ips"),
                      roles=[str(r) for r in (report.get("roles") or [])][:30])
+        if report.get("agent_kind") == "sh":
+            agent["usign"] = report.get("usign") is True   # router agent 1.0.7 on: can check an update itself
         apps, ahash = report.pop("apps", None), str(report.pop("apps_hash", "") or "")[:64]
         sec = report.get("secrets") if isinstance(report.get("secrets"), dict) else None
         if sec is not None:
@@ -6567,16 +6622,22 @@ class Monitor:
         running = str(report.get("agent_version") or "")
         problems, now = [], time.time()
         behind = bool(latest and running and _vt(latest) > _vt(running))
-        auto = not sh and bool((self.agent_settings.get("auto_update") or {}).get(os_name))
+        can_update = not sh or (os_name == "openwrt" and report.get("usign") is True)   # router agents with usign (1.133)
+        auto = can_update and bool((self.agent_settings.get("auto_update") or {}).get(os_name))
         if behind:
-            if sh:
-                problems.append(f"agent {running}; Rollcall has {latest}. "
-                                f"{'Router' if os_name == 'openwrt' else 'Firewall'} agents don't update themselves: download it again from Agents")
+            if os_name == "freebsd":
+                problems.append(f"agent {running}; Rollcall has {latest}. Firewall agents don't update themselves: "
+                                "download it again from Agents")
+            elif not can_update:
+                problems.append(f"agent {running}; Rollcall has {latest}. This router agent can't update itself"
+                                + (" (it has no usign: install the usign package and it can)" if "usign" in report else "")
+                                + ": download it again from Agents")
             else:
                 if auto:
                     problems.append(f"agent {running}; Rollcall has {latest}, and it hasn't updated itself: check its staged update on Agents")
                 else:
-                    problems.append(f"agent {running}; Rollcall has {latest}. Updates are off for {os_name.title()} agents: "
+                    label = {"openwrt": "router"}.get(os_name, os_name.title())
+                    problems.append(f"agent {running}; Rollcall has {latest}. Updates are off for {label} agents: "
                                     "turn them on in Agents, or press Update by this one")
         svc = report.get("service") if isinstance(report.get("service"), dict) else {}
         want_svc = _service_version() if os_name == "windows" else None
@@ -6604,6 +6665,12 @@ class Monitor:
             return None
         if r.get("agent_kind") == "sh":
             return None  # OpenWrt: no installed-package list or vulnerability data for it
+        if getattr(self, "vuln_loading", False):   # still loading after a start: what it said before, unchanged
+            prev = next((sv for sv in h.agent_checks or [] if sv.key == "agent_vulns"), None)
+            if not prev or prev.status not in (GREEN, AMBER, RED):
+                return None
+            level = {GREEN: agentlib.OK, AMBER: agentlib.WARN, RED: agentlib.CRIT}[prev.status]
+            return {"key": "vulns", "label": prev.label, "level": level, "detail": prev.detail or ""}
         found, extra = self.vuln_findings(h), self.extra_findings(h)
         if found is None and not extra:
             return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "detail": self._vuln_why_not(h), "ids": []}
@@ -6796,10 +6863,30 @@ class Monitor:
             log.warning("Vulnerabilities: %d packages to ask OSV about; only the first 50,000 are checked", len(queries))
         return wanted, sorted(queries)[:50000]
 
+    async def load_vulns(self) -> None:
+        self.vuln_loading = True
+        try:
+            t0, r0 = time.monotonic(), rcio.read_proc()
+            with self.io.doing("loading the vulnerability lists"):
+                await asyncio.to_thread(self.vulnfeeds.load)
+            r1 = rcio.read_proc()
+            log.info("Loaded the vulnerability lists in %.1f s%s, after start", time.monotonic() - t0,
+                     f" ({(r1[2] - r0[2]) / 1048576:.0f} MB read, {(r1[0] - r0[0]) / 1048576:.0f} MB of it from the disk itself;"
+                     " the rest was already in memory)" if r0 and r1 else "")
+        except Exception as err:  # noqa: BLE001 - a damaged cache is downloaded again
+            log.warning("Couldn't read the saved vulnerability data (%s); it will be downloaded again", err)
+        self.vuln_loading = False
+        self._vf.clear()
+        for h in list(self.hosts.values()):
+            if h.agent_id and h.agent_report:
+                await self.reevaluate(h)
+
     async def vulns_loop(self, first_wait: float = 40, reeval: bool = False) -> None:
         """Keep the vulnerability data about a day old (each source is only fetched when it's due),
         and work every device out again when it changes."""
         await asyncio.sleep(first_wait)
+        while self.vuln_loading:   # loaded from disk first (load_vulns)
+            await asyncio.sleep(1)
         while True:
             try:
                 if self.opts.get("vuln_checks", True) and self.offline():
@@ -6937,13 +7024,15 @@ class Monitor:
     def agent_update_offer(self, agent: dict, report: dict) -> dict | None:
         """Offer the agent the version in this add-on if updates are on for its OS (or an
         admin asked for this one) and it's older. Agents never update otherwise."""
-        if (report.get("agent_kind") or agent.get("agent_kind")) == "sh":
-            return None  # the OpenWrt shell agent is updated by downloading it again, never with the Python one
-        os_name = "linux" if report.get("os_family") == "linux" else "windows"
-        latest = _linux_script_version() if os_name == "linux" else _script_version()
+        os_name = agent_os_key(agent, report)
+        if os_name == "freebsd":
+            return None  # the firewall agent can't check a signature: updated by downloading it again
+        if os_name == "openwrt" and not (report.get("usign") if "usign" in report else agent.get("usign")):
+            return None  # a router agent updates itself only where usign can check Rollcall's signature (1.133)
+        latest = {"linux": _linux_script_version, "openwrt": _sh_script_version}.get(os_name, _script_version)()
         running = report.get("agent_version") or agent.get("agent_version")
         now = set(self.agent_settings.get("update_now") or [])
-        legacy = _vt(running or "0") < _vt("1.0.21" if os_name == "linux" else "1.0.53")
+        legacy = os_name in ("windows", "linux") and _vt(running or "0") < _vt("1.0.21" if os_name == "linux" else "1.0.53")
         if legacy and agent.get("via") == "http" and time.time() > float(AGENT_TLS.state.get("legacy_until") or 0):
             return None  # it would be refused over plain HTTP (review F5): not offered until an admin allows it
         if not latest or not running or _vt(latest) <= _vt(running):
@@ -6997,29 +7086,29 @@ class Monitor:
                 return False
             r.update(state="testing", pilot=agent["id"], pilot_name=agent.get("hostname"), chosen=now, sent=None)
             self._save_agent_settings()
-            log.info("%s agent %s: trying it on %s first", os_name.capitalize(), latest, agent.get("hostname"))
+            log.info("%s agent %s: trying it on %s first", os_title(os_name), latest, agent.get("hostname"))
             return True
         return r["pilot"] == agent["id"]
 
     def rollout_seen(self, agent: dict, report: dict) -> None:
         """A report arrived: if it's the pilot running the new version, roll it out to everyone."""
-        os_name = "linux" if report.get("os_family") == "linux" else "windows"
+        os_name = agent_os_key(agent, report)
         r = (self.agent_settings.get("rollout") or {}).get(os_name)
         if (r and r.get("state") in ("testing", "failed") and r.get("pilot") == agent["id"]
                 and report.get("agent_version") == r.get("version")):
             r.update(state="ok", done=time.time())
             self._save_agent_settings()
-            log.info("%s agent %s works on %s: updating the other %s agents", os_name.capitalize(), r["version"],
-                     agent.get("hostname"), os_name.capitalize())
+            log.info("%s agent %s works on %s: updating the other %s agents", os_title(os_name), r["version"],
+                     agent.get("hostname"), os_title(os_name))
 
     def _rollout_failed(self, os_name: str, r: dict) -> None:
         r["state"] = "failed"
         self._save_agent_settings()
-        msg = (f"{r.get('pilot_name') or 'The first device'} hasn't reported since updating to {os_name.capitalize()} agent "
+        msg = (f"{r.get('pilot_name') or 'The first device'} hasn't reported since updating to {os_title(os_name)} agent "
                f"{r['version']}, so the update has been stopped for the other agents. Check its agent log, then choose "
                f"Retry or Update the rest under Manage > Agents.")
-        log.warning("%s agent %s update stopped: %s", os_name.capitalize(), r["version"], msg)
-        asyncio.get_event_loop().create_task(self.notify(f"⚠️ {os_name.capitalize()} agent update stopped", msg,
+        log.warning("%s agent %s update stopped: %s", os_title(os_name), r["version"], msg)
+        asyncio.get_event_loop().create_task(self.notify(f"⚠️ {os_title(os_name)} agent update stopped", msg,
                                                          f"ping_monitor_rollout_{os_name}", cat="updates"))
 
     async def email_summary_tick(self, now: float) -> None:
@@ -7607,7 +7696,7 @@ class Monitor:
         hs = self.agent_settings["hosts"].get(h.key) or {}
         return {"ignore": list(self.agent_settings.get("global_ignore") or []) + list(hs.get("ignore") or []),
                 "disks": dict(hs.get("disks") or {}), "domain_changes": list(hs.get("domain_changes") or []),
-                "nic_watch": dict(hs.get("nic_watch") or {}), "backup_forgot": dict(hs.get("backup_forgot") or {}),
+                "nic_watch": self.nic_watch_merged(h), "backup_forgot": dict(hs.get("backup_forgot") or {}),
                 "backup_ack": dict(hs.get("backup_ack") or {}), "backup_manual": dict(hs.get("backup_manual") or {}),
                 "sfc_ignore": list((hs.get("sfc") or {}).get("ignore") or []),
                 "weak_tls_ok": h.weak_tls_ok,
@@ -8081,6 +8170,11 @@ class Monitor:
             nw[key] = {"name": a["name"] if a else name, "speed": (a or {}).get("speed_mbps") or 0}
         else:
             nw.pop(key, None)
+            # The same card's SNMP port, if it was ticked there: one tick for both (1.133), so unticking stops both
+            ports = {i for i, k in self.port_links(h).items() if k == key}
+            if ports & set(h.snmp_watch):
+                h.snmp_watch = sorted(set(h.snmp_watch) - ports)
+                self._save_hosts()
         if not nw:
             hs.pop("nic_watch", None)
         self._save_agent_settings()
@@ -8434,6 +8528,7 @@ class Monitor:
             mem = round(100 * (1 - (r.get("mem_free_mb") or 0) / r["mem_total_mb"]), 1)
         rec = (self.agents.agents.get(h.agent_id) if self.agents else None) or {}
         return {"id": h.agent_id, "last_seen": h.agent_seen, "version": r.get("agent_version"),
+                "service_version": (r.get("service") or {}).get("version") if isinstance(r.get("service"), dict) and (r.get("service") or {}).get("on") else None,
                 "live": self.live_view(h),
                 "ip_change": self.ip_change(h),
                 "sent_to": rec.get("sent_to"), "source_ip": rec.get("source_ip"), "forwarded_for": rec.get("forwarded_for"),
@@ -8572,7 +8667,9 @@ class Monitor:
                     "sec_filters": (hs.get("sec_filters") or []) if include_security else [],
                     "global_sec_filters": (self.agent_settings.get("global_sec_filters") or []) if include_security else [],
                     "config_ignore": list(self.opts.get("agent_ignore") or []), "disks": hs.get("disks") or {},
-                    "nic_watch": hs.get("nic_watch") or {}, "nic_rates": h.nic_rates, "backup_forgot": hs.get("backup_forgot") or {},
+                    "nic_watch": self.nic_watch_merged(h), "nic_rates": h.nic_rates,
+                    "port_links": {str(i): k for i, k in self.port_links(h).items()},  # SNMP port -> adapter (1.133)
+                    "backup_forgot": hs.get("backup_forgot") or {},
                     "defaults": {"warn": self.opts.get("agent_disk_warn", 15), "crit": self.opts.get("agent_disk_crit", 5)},
                     "resources": hs.get("resources") or {}, "res_limits": agentlib.resource_limits(self.opts, {"resources": hs.get("resources") or {}})}
         if (self.agents.agents.get(h.agent_id) or {}).get("os_family") != "linux":
@@ -10329,6 +10426,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 "host_key": h.key if h else None, "host_name": h.name if h else None,
                 **monitor.agent_side(a),
                 "update_queued": a["id"] in (monitor.agent_settings.get("update_now") or []),
+                "usign": bool(a.get("usign")),   # a router agent that can update itself (1.133)
                 # too old to check updates with Rollcall's key (review F5): only updated over HTTPS, or when allowed
                 "legacy_update": _legacy_agent(a)}
 
@@ -10350,7 +10448,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "latest_version": _script_version(),
             "legacy_until": float(AGENT_TLS.state.get("legacy_until") or 0),
             "latest_linux_version": _linux_script_version(), "latest_sh_version": _sh_script_version(), "latest_bsd_version": _sh_script_version(BSD_AGENT_SCRIPT),
-            "auto_update": {k: bool((monitor.agent_settings.get("auto_update") or {}).get(k)) for k in ("windows", "linux")},
+            "auto_update": {k: bool((monitor.agent_settings.get("auto_update") or {}).get(k)) for k in ("windows", "linux", "openwrt")},
             "rollout": {k: v for k, v in (monitor.agent_settings.get("rollout") or {}).items()
                         if v.get("version") == (_linux_script_version() if k == "linux" else _script_version())},
             "servers": monitor.agent_settings.get("servers") or {},
@@ -10550,12 +10648,12 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def agents_auto_update(req):
         body = await req.json()
         os_name = body.get("os")
-        if os_name not in ("windows", "linux"):
-            return web.json_response({"error": "os must be windows or linux"}, status=400)
+        if os_name not in ("windows", "linux", "openwrt"):
+            return web.json_response({"error": "os must be windows, linux or openwrt"}, status=400)
         au = monitor.agent_settings.setdefault("auto_update", {})
         au[os_name] = bool(body.get("enabled"))
         monitor._save_agent_settings()
-        log.info("Automatic %s agent updates %s", os_name.capitalize(), "on" if au[os_name] else "off")
+        log.info("Automatic %s agent updates %s", os_title(os_name), "on" if au[os_name] else "off")
         return web.json_response({"auto_update": au})
 
     async def agents_rollout(req):
@@ -10873,7 +10971,17 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                   "data": h.snmp_data, "items": h.snmp_items, "watch": h.snmp_watch,
                                   "vpn_ignore": h.snmp_vpn_ignore, "ignore": h.snmp_ignore, "ups_limits": monitor.ups_limits(h),
                                   "ups_defaults": monitor.ups_defaults(), "ups_custom": h.ups_limits,
-                                  "status": svc.status if svc else None, "detail": svc.detail if svc else None})
+                                  "status": svc.status if svc else None, "detail": svc.detail if svc else None,
+                                  "links": snmp_links(h)})
+
+    def snmp_links(h: Host) -> dict:
+        """Ports that are also the agent's network adapters (1.133): their one Alert tick is the adapter's."""
+        links = monitor.port_links(h)
+        if not links:
+            return {}
+        names = {agentlib.nic_key(a["name"]): a["name"] for a in (((h.agent_report or {}).get("checks") or {}).get("nics") or {}).get("adapters") or []}
+        nw, fresh = monitor.nic_watch_merged(h), monitor.agent_fresh(h)
+        return {str(i): {"adapter": names.get(k, k), "watched": k in nw, "agent": fresh} for i, k in links.items()}
 
     async def host_ups_limits(req):
         """Set this UPS's own runtime and load limits; a blank value goes back to the add-on's."""
@@ -10908,6 +11016,12 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             idx = int(body.get("index"))
         except (TypeError, ValueError):
             raise web.HTTPBadRequest(text="index must be a port number")
+        linked = monitor.port_links(h).get(idx)
+        if linked:   # one of the agent's adapters too: its one Alert tick is the adapter's (1.133)
+            ad = next((a["name"] for a in (((h.agent_report or {}).get("checks") or {}).get("nics") or {}).get("adapters") or []
+                       if agentlib.nic_key(a["name"]) == linked), linked)
+            await monitor.set_nic_watch(h, ad, bool(body.get("watch")))
+            return web.json_response({"watch": h.snmp_watch, "adapter": ad})
         watch = set(h.snmp_watch)
         (watch.add if body.get("watch") else watch.discard)(idx)
         h.snmp_watch = sorted(watch)
@@ -10915,7 +11029,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("%s: port %s %s", h.name, idx, "watched" if body.get("watch") else "no longer watched")
         if h.snmp_data:  # re-evaluate straight away
             svc = next((s for s in h.services if s.kind == "snmp"), None)
-            worst, items = monitor.snmp_eval(h, h.snmp_data, None, watch=watch)
+            worst, items = monitor.snmp_eval(h, h.snmp_data, None)
             h.snmp_items = items
             if svc and svc.status != UNKNOWN:
                 h.next_due = 0
@@ -11934,7 +12048,7 @@ def backup_files() -> dict[str, Path]:
     return {"hosts.json": HOSTS_PATH, "maintenance.json": MAINT_PATH, "agents.json": AGENTS_PATH,
             "agent_settings.json": AGENT_SETTINGS, "views.json": VIEWS_PATH, "ui_prefs.json": UI_PREFS_PATH, "imported_options.json": IMPORT_MARK,
             # the key that signs agent updates: restored with everything else, agents keep trusting updates
-            "update_key.pem": UPDATE_KEY_PATH,
+            "update_key.pem": UPDATE_KEY_PATH, "router_key.json": ROUTER_KEY_PATH,
             # built-in HTTPS: the same key, so agents keep trusting it after a restore
             "agent_tls_key.pem": AGENT_TLS.key_path, "agent_tls_cert.pem": AGENT_TLS.cert_path, "agent_tls.json": AGENT_TLS.state_path,
             "agent_tls_ca.pem": AGENT_TLS.ca_path,
@@ -11983,7 +12097,7 @@ def open_secrets(blob: bytes, passphrase: str) -> dict:
 # Private keys and device passwords (1.132, security review R1/F-02): never in an export in the clear. With a
 # passphrase they go in sealed.json with the Configuration tab's ones; without one they're left out, and an import
 # keeps the install's own (the same keys, if it's the same install; agents need downloading again on a new one).
-KEY_FILES = ("update_key.pem", "agent_tls_key.pem", "firetv_adbkey")
+KEY_FILES = ("update_key.pem", "router_key.json", "agent_tls_key.pem", "firetv_adbkey")
 HOST_SECRETS = ("ilo_pass", "snmp_community", "opnsense_key", "opnsense_secret", "vmware_pass", "jellyfin_key", "plex_token",
                 "starlink_cookie")
 V3_SECRETS = ("auth_pass", "priv_pass")
@@ -12294,6 +12408,11 @@ def build_agent_script(os_name: str, server: str, enrol_key: str, ignore_cert: b
         ca = AGENT_TLS.cert_pem().strip() if AGENT_TLS.on else ""
         if "BEGIN CERTIFICATE" in ca and "'" not in ca:  # the one certificate it trusts, built in (review F1)
             text = text.replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1)
+        if os_name == "openwrt":   # the router key, for updates and signed HTTPS answers it checks with usign (1.133)
+            try:
+                text = text.replace("USIGN_KEY='__PM_USIGN_KEY__'", f"USIGN_KEY='{ROUTER_KEY.public()}'", 1)
+            except Exception as err:  # noqa: BLE001
+                log.warning("Couldn't read the router signing key: %s", err)
         if ignore_cert:
             text = text.replace("IGNORE_CERT=0", "IGNORE_CERT=1", 1)
         return text.replace("\r\n", "\n").encode("utf-8")
@@ -12337,6 +12456,20 @@ def _sh_script_version(path: Path | None = None) -> str | None:
         return m.group(1) if m else None
     except OSError:
         return None
+
+
+def os_title(os_name: str) -> str:
+    return {"openwrt": "Router (OpenWrt)", "freebsd": "Firewall (FreeBSD)"}.get(os_name, os_name.capitalize())
+
+
+def agent_os_key(agent: dict, report: dict | None = None) -> str:
+    """windows, linux, openwrt (the router agent) or freebsd (the firewall agent): what updates are set for."""
+    r = report or {}
+    if (r.get("agent_kind") or agent.get("agent_kind")) == "sh":
+        if r.get("platform") == "freebsd" or re.search(r"pfSense|OPNsense|FreeBSD", str(r.get("os") or agent.get("os") or "")):
+            return "freebsd"
+        return "openwrt"
+    return "linux" if (r.get("os_family") or agent.get("os_family")) == "linux" else "windows"
 
 
 def _service_version() -> str | None:
@@ -12571,6 +12704,35 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         sig = hmac.new(key, body, hashlib.sha256).hexdigest()
         return web.Response(body=body, content_type="application/octet-stream", headers={"X-Rollcall-Signature": sig})
 
+    async def router_update(req):
+        """A newer router agent, for a router agent offered one (1.133). It sends its token in the body (OpenWrt's
+        uclient-fetch can't add headers) and asks twice: part=script for the script, part=sig for Rollcall's router
+        key's usign signature of it, which it checks with usign before putting it in place."""
+        try:
+            body = await req.json()
+        except ValueError:
+            return web.json_response({"error": "bad request"}, status=400)
+        state, agent = store.lookup(str(body.get("agent_token") or ""))
+        if state != "approved" or agent_os_key(agent) != "openwrt":
+            return web.json_response({"error": "unknown agent"}, status=401)
+        if not monitor.agent_update_offer(agent, {"agent_kind": "sh", "usign": agent.get("usign"), "os": agent.get("os"),
+                                                  "agent_version": agent.get("agent_version")}):
+            return web.json_response({"error": "no update offered"}, status=404)
+        server = clean_servers(str(body.get("server") or ""))
+        if not server:
+            raise web.HTTPBadRequest(text="invalid server address")
+        server = ",".join(monitor.agent_servers()) or server
+        script = build_agent_script("openwrt", server, store.enrol_key, str(body.get("ignore_cert")) == "1")
+        if body.get("part") == "sig":
+            try:
+                return web.Response(text=await asyncio.to_thread(ROUTER_KEY.sign, script), content_type="text/plain")
+            except Exception as err:  # noqa: BLE001
+                log.warning("Couldn't sign the router agent update: %s", err)
+                return web.json_response({"error": "no signing key"}, status=503)
+        log.info("Sending the router agent update to %s", agent.get("hostname"))
+        monitor.rollout_sent(agent, "openwrt")
+        return web.Response(body=script, content_type="text/plain")
+
     async def ping_view(_req):
         return web.json_response({"ok": True, "service": "ping-monitor-agent-api"})
 
@@ -12600,7 +12762,15 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             sig = await asyncio.to_thread(SIGNER.sign, agenttls.tls_state_text(nonce, on, port, pin))
         except Exception:  # noqa: BLE001
             return web.json_response({"error": "can't sign"}, status=503)
-        return web.json_response({"https": "on", "port": port, "pin": pin, "sig": sig} if on else {"https": "off", "sig": sig})
+        out = {"https": "on", "port": port, "pin": pin, "sig": sig} if on else {"https": "off", "sig": sig}
+        if req.query.get("fmt") == "usign":
+            # The router agent checks with usign (1.133): the text as signed, and Rollcall's router key's signature of it
+            text = agenttls.tls_state_text(nonce, on, port, pin)
+            try:
+                out.update(text=text.decode(), usig=await asyncio.to_thread(ROUTER_KEY.sign, text))
+            except Exception:  # noqa: BLE001
+                return web.json_response({"error": "can't sign"}, status=503)
+        return web.json_response(out)
 
     async def live(req):
         """The agent service's connection (agentlive.py): a WebSocket kept open, or, where something in between won't
@@ -12640,6 +12810,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     app.router.add_post("/agent/report", report)
     app.router.add_get("/agent/ping", ping_view)
     app.router.add_get("/agent/tls-state", tls_state)
+    app.router.add_post("/agent/router-update", router_update)
     app.router.add_get("/agent/update", update)
     app.router.add_get("/agent/live", live)
     app.router.add_post("/agent/live", live)
@@ -12942,6 +13113,7 @@ async def main() -> None:
         monitor._browser_task = asyncio.create_task(monitor.browser_feed_loop())
         monitor._bad_task = asyncio.create_task(monitor.badlist_loop())
         monitor._io_task = asyncio.create_task(monitor.io_loop())
+        monitor._vload_task = asyncio.create_task(monitor.load_vulns())
         monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
         monitor._a1_task = asyncio.create_task(monitor.a1_loop())

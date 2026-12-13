@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Edit columns on the device list.** An **Edit columns** button at the end of the list's heading lets each person add, remove and reorder its columns, for every tab or just the one they're in. Status and Name stay first. New columns: agent version, agent service version, OS, last agent report, group, make and model, who's signed in, CPU, memory, disk, updates, restart waiting, compromise check and time since boot. Each sorts like the others, and the choice is kept for that person on any computer or phone, like the new or classic look.
+
+- **One set of network alerts for a device with both an agent and SNMP.** The same network card showed twice, as an SNMP port and as the agent's network adapter, each with its own Alert tick, so one link could be ticked and alert twice. Rollcall now matches them (by MAC address, then name, then the port's description), marks each pair (**adapter** on the port, **+ SNMP** on the adapter) and gives them one Alert tick: ticking or unticking either is the same tick. The link alerts once, from the agent while it's reporting and from SNMP when it isn't. Ticks you'd already set on either side carry over. SNMP now reads each port's MAC address too.
+
+- **Router agents update themselves.** Router agent 1.0.7 updates itself, as the Windows and Linux agents do, where the router has `usign` (OpenWrt's own signature checker, built into most OpenWrt; otherwise `apk add usign` or `opkg install usign`). Rollcall keeps a separate key, in usign's format, just for routers, and the agent installs only an update that key signed. Tick **Update OpenWrt agents automatically** under Agents; the staged rollout works as for the others. Routers without usign carry on as before, and the Agent version check says how to let them update. This takes one more download of each router agent, to build in the key.
+  - With usign, a router agent that has reported over Rollcall's HTTPS also no longer falls back to plain HTTP. If HTTPS stops answering, it asks Rollcall over plain HTTP, without its token, whether HTTPS is off or has moved, and believes only an answer signed for a random number it has just made up.
+  - The router key goes into a passphrase-locked export with the others, never into a plain one.
+
+- **Rollcall starts sooner.** The vulnerability lists now load in the background after Rollcall starts, rather than before the dashboard can open. Until they have, each device's Vulnerabilities check keeps what it said before the restart.
+
+- **Rollcall's own disk reads: no more "0 KB/s" peak.** On a day when Rollcall read nothing from the disk itself, the Rollcall card still named a "most in the last day" of 0 KB/s. Rollcall counts only what the disk actually had to fetch, and files Linux already holds in memory cost the disk nothing. The card now says nothing was read from the disk, and also shows what Rollcall read in all (mostly from memory). The start-up log line for the vulnerability lists gives both figures.
+
 - **Red alerts that are over count as cleared.** The Overview's "Red alerts, last 24 hours" could say "14 still red" with nothing red on the dashboard. A red alert only counted as cleared when a 🟢 "back up" notification went out for it, and many never get one. Now it's cleared when what it was about is over, whichever way that happens:
   - the device or check is back, including with "back up" notifications turned off, or red going to amber;
   - a syslog alert's check going green again (it only ever took the notification away);

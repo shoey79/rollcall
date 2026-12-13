@@ -60,7 +60,7 @@ def test_a_new_install_gets_everything(tmp_path):
         assert "secrets.json" not in z.namelist() and "sealed.json" not in z.namelist() and b"wf-made-up-key" not in z.read("options.json")
         for n in ("software/abc123.json", "secrets/abc123.json", "messages.json", "agent_tls.json"):
             assert n in z.namelist(), n
-        for n in ("firetv_adbkey", "update_key.pem", "agent_tls_key.pem"):   # private keys: never in the clear (1.132, review R1)
+        for n in ("firetv_adbkey", "update_key.pem", "router_key.json", "agent_tls_key.pem"):   # private keys: never in the clear (1.132, review R1)
             assert n not in z.namelist(), n
         assert json.loads(z.read("manifest.json"))["left_out"]
         # A short passphrase is refused; a good one seals them

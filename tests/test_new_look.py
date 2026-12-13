@@ -23,11 +23,11 @@ HTML = (APP / "web" / "index.html").read_text()
 # -- each person's choices ---------------------------------------------------------------------------------------
 def test_choices_are_checked_and_kept_per_person(tmp_path):
     p = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")
-    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "eol_open": False, "uptime_range": "7d", "chosen": False, "default_style": "classic"}
+    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "eol_open": False, "uptime_range": "7d", "columns": None, "tab_columns": {}, "chosen": False, "default_style": "classic"}
     assert p.get("u1", "new")["style"] == "new"                       # nobody chose: the Settings default
     p.set("u1", {"style": "new", "theme": "dark"})
     p.set("u1", {"start": "ab12cd34", "fold_tabs": True})
-    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "eol_open": False, "uptime_range": "7d", "chosen": True, "default_style": "classic"}
+    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "eol_open": False, "uptime_range": "7d", "columns": None, "tab_columns": {}, "chosen": True, "default_style": "classic"}
     assert p.get("u2", "classic")["style"] == "classic"                # someone else is untouched
     again = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")                 # kept across restarts
     assert again.get("u1", "classic")["theme"] == "dark"

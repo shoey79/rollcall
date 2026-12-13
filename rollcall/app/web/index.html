@@ -31,6 +31,10 @@ th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);whit
 tr:last-child td{border-bottom:none}
 th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
 th.sortable{cursor:pointer;user-select:none}
+th.colsth{text-align:right;white-space:nowrap}
+.collist .colitem{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:3px 0;border-bottom:1px solid var(--line)}
+.collist .colmove{display:flex;gap:4px}
+.colfor{border:0;padding:0;margin:12px 0 4px}
 th.sortable:hover{color:var(--text)}
 th.sortable .arrow{display:inline-block;width:10px;margin-left:4px;opacity:.35}
 th.sortable.sorted{color:var(--accent)}
@@ -1074,6 +1078,18 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 
+<dialog id="colDlg">
+  <form method="dialog">
+    <div class="dlg-head"><h2>Edit columns</h2><div class="sub">Status and Name always come first. Tick the columns you want, and use the arrows to order them.</div></div>
+    <div class="dlg-body"><ul class="plain collist" id="colList"></ul>
+      <fieldset class="colfor"><legend>Use these columns</legend>
+        <label class="row-inline"><input type="radio" name="colFor" value="all" checked> In every tab</label>
+        <label class="row-inline"><input type="radio" name="colFor" value="tab"> Only in <b id="colTabName"></b></label></fieldset>
+      <p class="hint">Kept for you, on any computer or phone. On a phone the list shows each device as a card instead.</p></div>
+    <div class="dlg-foot"><div class="actions"><button type="button" id="colReset">Back to the standard columns</button></div><div><button type="button" id="colCancel">Cancel</button> <button type="button" class="primary" id="colSave">Save</button></div></div>
+  </form>
+</dialog>
+
 <dialog id="wnDlg" class="wide">
   <form method="dialog">
     <div class="dlg-head"><h2 id="wnTitle">What's new</h2><div class="sub" id="wnSub"></div></div>
@@ -1510,9 +1526,37 @@ const COLUMNS = [
   {key: "check",   label: "Last check",   val: h => h.last_check == null ? null : -h.last_check},
   {key: "since",   label: "Since",        val: h => h.last_change == null ? null : -h.last_change},
 ];
+// More columns a person can add with Edit columns (1.133, owner 12 Dec), kept for them by Rollcall (uiprefs.py), for
+// every tab or just one. Status and Name always come first; the rest are theirs to choose and order.
+const svcOf = (h, k) => (h.services || []).find(s => s.key === "agent_" + k);
+const chkCell = (h, k) => { const s = svcOf(h, k); return s ? `<span class="dot ${esc(s.status)}"></span> <small>${esc((s.detail || "").slice(0, 60))}</small>` : `<span class="muted">—</span>`; };
+const chkVal = (h, k) => { const s = svcOf(h, k); return s ? ORDER[s.status] : null; };
+const ag = h => h.agent || {};
+const EXTRA_COLUMNS = [
+  {key: "agent_version", label: "Agent version", val: h => ag(h).version || null, ver: true, cell: h => esc(ag(h).version || "—")},
+  {key: "service_version", label: "Agent service", val: h => ag(h).service_version || null, ver: true, cell: h => esc(ag(h).service_version || "—")},
+  {key: "os", label: "OS", val: h => ag(h).os || null, text: true, cell: h => `<small>${esc(ag(h).os || "—")}</small>`},
+  {key: "agent_report", label: "Agent report", val: h => ag(h).last_seen ? -ag(h).last_seen : null, cell: (h, now) => ag(h).last_seen ? ago(ag(h).last_seen, now) : "—"},
+  {key: "group", label: "Group", val: h => groupOf(h), text: true, cell: h => esc(groupOf(h))},
+  {key: "model", label: "Make and model", val: h => [ag(h).hw_vendor, ag(h).hw_model].filter(Boolean).join(" ") || null, text: true,
+   cell: h => `<small>${esc([ag(h).hw_vendor, ag(h).hw_model].filter(Boolean).join(" ") || "—")}</small>`},
+  {key: "user", label: "Signed in", val: h => (ag(h).users || [])[0] || null, text: true, cell: h => `<small>${esc((ag(h).users || []).join(", ") || "—")}</small>`},
+  {key: "cpu", label: "CPU", val: h => ag(h).cpu_pct ?? null, cell: h => ag(h).cpu_pct == null ? "—" : Math.round(ag(h).cpu_pct) + "%"},
+  {key: "memory", label: "Memory", val: h => ag(h).mem_used_pct ?? null, cell: h => ag(h).mem_used_pct == null ? "—" : Math.round(ag(h).mem_used_pct) + "%"},
+  {key: "disk", label: "Disk", val: h => chkVal(h, "disk"), cell: h => chkCell(h, "disk")},
+  {key: "updates", label: "Updates", val: h => chkVal(h, svcOf(h, "updates") ? "updates" : "mecm"), cell: h => chkCell(h, svcOf(h, "updates") ? "updates" : "mecm")},
+  {key: "restart", label: "Restart waiting", val: h => ag(h).pending_reboot ? 0 : ag(h).pending_reboot === false ? 1 : null,
+   cell: h => ag(h).pending_reboot ? `<span class="old">Yes</span>` : ag(h).pending_reboot === false ? "No" : "—"},
+  {key: "compromise", label: "Compromise check", val: h => chkVal(h, "compromise"), cell: h => chkCell(h, "compromise")},
+  {key: "boot", label: "Since boot", val: h => ag(h).uptime_s ?? null, cell: h => ag(h).uptime_s == null ? "—" : dur(ag(h).uptime_s)},
+];
+const ALL_COLUMNS = COLUMNS.concat(EXTRA_COLUMNS);
+const DEFAULT_COLS = ["ip", "uptime", "latency", "check", "since"];
+const colKeysFor = id => { const t = (UIP.tab_columns || {})[id]; return Array.isArray(t) ? t : Array.isArray(UIP.columns) ? UIP.columns : DEFAULT_COLS; };
+const shownColumns = () => ["status", "name"].concat(colKeysFor(tabId)).map(k => ALL_COLUMNS.find(c => c.key === k)).filter(Boolean);
 const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
 let sort = {key: "status", dir: 1};
-try { const s = JSON.parse(localStorage.getItem("pm_sort")); if (s && COLUMNS.some(c => c.key === s.key)) sort = s; } catch (e) {}
+try { const s = JSON.parse(localStorage.getItem("pm_sort")); if (s && ALL_COLUMNS.some(c => c.key === s.key)) sort = s; } catch (e) {}
 
 function setSort(key, dir) {
   sort = {key, dir: dir ?? (sort.key === key ? -sort.dir : 1)};
@@ -1521,24 +1565,25 @@ function setSort(key, dir) {
 }
 
 function compare(a, b) {
-  const col = COLUMNS.find(c => c.key === sort.key);
+  const col = ALL_COLUMNS.find(c => c.key === sort.key) || COLUMNS[0];
   const va = col.val(a), vb = col.val(b);
   if (va == null && vb == null) return collator.compare(a.name, b.name);
   if (va == null) return 1;
   if (vb == null) return -1;
-  const r = col.text ? collator.compare(va, vb) : va - vb;
+  const r = col.ver ? cmpVer(va, vb) : col.text ? collator.compare(va, vb) : va - vb;
   return r ? r * sort.dir : collator.compare(a.name, b.name);
 }
 
 function renderHead() {
-  document.getElementById("head").innerHTML = COLUMNS.map(c => {
+  const cols = shownColumns();
+  document.getElementById("head").innerHTML = cols.map(c => {
     const on = c.key === sort.key;
     const aria = on ? (sort.dir === 1 ? "ascending" : "descending") : "none";
     return `<th class="sortable${on ? " sorted" : ""}" data-sort="${c.key}" aria-sort="${aria}" title="Sort by ${c.label}">` +
       `${c.label}<span class="arrow">${on ? (sort.dir === 1 ? "▲" : "▼") : "↕"}</span></th>`;
-  }).join("") + "<th></th>";
+  }).join("") + `<th class="colsth"><button type="button" class="mini" id="editCols" title="Choose, add and order this list's columns">Edit columns</button></th>`;
   const sel = document.getElementById("sortMobile");
-  sel.innerHTML = COLUMNS.flatMap(c => [1, -1].map(d =>
+  sel.innerHTML = cols.flatMap(c => [1, -1].map(d =>
     `<option value="${c.key}:${d}"${c.key === sort.key && d === sort.dir ? " selected" : ""}>Sort: ${c.label} ${d === 1 ? "▲" : "▼"}</option>`)).join("");
 }
 
@@ -1709,7 +1754,7 @@ function render() {
   // Each row's HTML is kept with what it was built from: a search (same data) reuses every row, and a refresh
   // rebuilds only the rows whose device changed. The table is only replaced if something in it did.
   const row = h => {
-    const sig = JSON.stringify(h) + "|" + now + "|" + (data.name_line || "");
+    const sig = JSON.stringify(h) + "|" + now + "|" + (data.name_line || "") + "|" + colKeysFor(tabId).join(",");
     const c = rowCache.get(h.key);
     if (c && c.sig === sig) return c.html;
     const out = rowHtml(h, now);
@@ -1748,12 +1793,18 @@ function rowHtml(h, now) {
     return `<tr class="${h.unreachable && !h.maint_until ? "unreach" : h.status}">
       <td class="first"><div><span class="status" title="${esc(dotTip(h))}"><span class="dot ${dotClass(h)}"></span>${statusLabel(h)}</span>${maintNote(h)}${schedNote(h)}${upstreamNote(h)}${degradedNote(h)}</div></td>
       <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
-      <td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>
-      <td data-label="Uptime (24h)"><div><span class="num ${upClass(up)}">${up == null ? "—" : up.toFixed(up === 100 ? 0 : 2) + "%"}</span>
-        <div class="strip" title="Last 24 hours, 30 min per bar">${strip}</div></div></td>
-      <td data-label="Latency" class="num">${h.check_by === "agent" || h.via_agent ? `<span class="muted" title="${h.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${h.agent && h.agent.last_seen ? "report " + ago(h.agent.last_seen, data.now) : "agent"}</span>` : h.latency_ms == null ? "—" : h.latency_ms + " ms"}</td>
-      <td data-label="Last check">${isChecking(h) ? "checking…" : ago(h.last_check, now)}</td>
-      <td data-label="Since">${ago(h.last_change, now)}</td>
+      ${colKeysFor(tabId).map(k => {
+        const cell = {
+          ip: () => `<td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>`,
+          uptime: () => `<td data-label="Uptime (24h)"><div><span class="num ${upClass(up)}">${up == null ? "—" : up.toFixed(up === 100 ? 0 : 2) + "%"}</span>
+        <div class="strip" title="Last 24 hours, 30 min per bar">${strip}</div></div></td>`,
+          latency: () => `<td data-label="Latency" class="num">${h.check_by === "agent" || h.via_agent ? `<span class="muted" title="${h.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${h.agent && h.agent.last_seen ? "report " + ago(h.agent.last_seen, data.now) : "agent"}</span>` : h.latency_ms == null ? "—" : h.latency_ms + " ms"}</td>`,
+          check: () => `<td data-label="Last check">${isChecking(h) ? "checking…" : ago(h.last_check, now)}</td>`,
+          since: () => `<td data-label="Since">${ago(h.last_change, now)}</td>`}[k];
+        if (cell) return cell();
+        const c = EXTRA_COLUMNS.find(x => x.key === k);
+        return c ? `<td data-label="${esc(c.label)}">${c.cell(h, now)}</td>` : "";
+      }).join("")}
       <td data-label=""><div class="actions">
         <button data-key="${esc(h.key)}" ${isChecking(h) ? "disabled" : ""}>${checkLabel(h)}</button>
         <button data-device="${esc(h.key)}" title="${esc(["overview", h.agent && "agent details", h.snmp && "SNMP", h.syslog && "logs"].filter(Boolean).join(", ").replace(/^./, c => c.toUpperCase()))}">Details</button>
@@ -4128,7 +4179,8 @@ function renderDetails(d) {
       const dot = a.status === "up" ? (slow ? "degraded" : "green") : bad ? "red" : warn ? "degraded" : "unknown";
       const err = (a.rx_errors ?? null) === null ? "—" : `${a.rx_errors} / ${a.tx_errors}${rt.new_errors ? ` <b class="old">+${rt.new_errors}</b>` : ""}`;
       const gid = "nic:" + k, gp = mPanel(gid);
-      return `<tr class="${bad ? "bad" : warn ? "warn" : ""}"><td><b>${esc(a.name)}</b>${a.virtual ? ` <small class="pill">virtual</small>` : ""} ${mBtn(gid, mNic(k, a.name, a.speed_mbps))}<br><small class="muted">${esc(a.desc || "")}${a.mac ? " · " + esc(a.mac) : ""}</small></td>
+      const viaSnmp = Object.values(st.port_links || {}).includes(k);
+      return `<tr class="${bad ? "bad" : warn ? "warn" : ""}"><td><b>${esc(a.name)}</b>${a.virtual ? ` <small class="pill">virtual</small>` : ""}${viaSnmp ? ` <small class="pill" title="Also an SNMP port on this device: one Alert tick for both, and one alert">+ SNMP</small>` : ""} ${mBtn(gid, mNic(k, a.name, a.speed_mbps))}<br><small class="muted">${esc(a.desc || "")}${a.mac ? " · " + esc(a.mac) : ""}</small></td>
         <td><span class="dot ${dot}"></span> ${stTxt}${a.status === "up" && a.speed_mbps ? ` · ${spd(a.speed_mbps)}` : ""}${slow ? `<br><small class="old">was ${spd(w.speed)} when ticked</small>` : ""}</td>
         <td>${(a.ips || []).map(esc).join("<br>") || `<span class="muted">—</span>`}</td>
         <td class="num">${a.status === "up" ? `↓ ${fmtBps(rt.rx_bps)}<br>↑ ${fmtBps(rt.tx_bps)}` : "—"}</td><td class="num">${err}</td>
@@ -6414,10 +6466,13 @@ function renderSnmp(x) {
           <td>${v.active ? `<input type="checkbox" data-vpn="${esc(v.name)}" ${alertOn ? "checked" : ""} ${canEdit ? "" : "disabled"} aria-label="Alert when VPN ${esc(v.name)} goes down">` : ""}</td></tr>`;
       })));
   }
-  const ports = d.ports || [], watch = new Set(x.watch || []);
+  const ports = d.ports || [], links = x.links || {};
+  // A port that's also one of the agent's network adapters has one Alert tick, the adapter's (1.133, owner 13 Dec)
+  const watch = new Set((x.watch || []).filter(i => !links[i]).concat(Object.keys(links).filter(i => links[i].watched).map(Number)));
   if (ports.length) {
     const upN = ports.filter(p => p.red ? p.admin_up && p.rx_idle !== true : p.up).length;
-    html += sect(`Ports (${upN} of ${ports.length} up)`, `<p class="hint" style="margin:0 0 6px">Tick <b>Alert</b> for ports that should always be up, such as uplinks, servers and access points: they go red if they drop. Other ports are just shown.</p>` +
+    const nLinked = ports.filter(p => links[p.index]).length;
+    html += sect(`Ports (${upN} of ${ports.length} up)`, `<p class="hint" style="margin:0 0 6px">Tick <b>Alert</b> for ports that should always be up, such as uplinks, servers and access points: they go red if they drop. Other ports are just shown.${nLinked ? ` ${nLinked === 1 ? "One port is" : nLinked + " ports are"} also this device's network adapter${nLinked === 1 ? "" : "s"} on the Agent tab (marked <small class="pill">adapter</small>): one tick covers both, and it alerts once, from the agent while it's reporting and from SNMP when it isn't.` : ""}</p>` +
       tbl(["Port", "Description", "Status", "Errors in / out", "Alert"], ports.map(p => {
         const w = watch.has(p.index);
         if (p.red) {  // Sophos RED: always "up", so judged by whether anything arrived since the last check
@@ -6429,7 +6484,8 @@ function renderSnmp(x) {
         }
         const st = !p.admin_up ? "Disabled" : p.up ? `Up${p.speed_mbps ? " · " + (p.speed_mbps >= 1000 ? p.speed_mbps / 1000 + " Gb/s" : p.speed_mbps + " Mb/s") : ""}` : "Down";
         const bad = w && p.admin_up && !p.up;
-        return `<tr class="${bad ? "bad" : ""}"><td><b>${esc(p.name)}</b></td><td>${esc(p.alias || "")}</td><td><span class="dot ${!p.admin_up ? "unknown" : p.up ? "green" : w ? "red" : "unknown"}"></span> ${st}</td>
+        const lk = links[p.index];
+        return `<tr class="${bad ? "bad" : ""}"><td><b>${esc(p.name)}</b>${lk ? ` <small class="pill" title="${esc("Also the agent's adapter " + lk.adapter + ": one Alert tick for both")}">adapter</small>` : ""}</td><td>${esc(p.alias || "")}</td><td><span class="dot ${!p.admin_up ? "unknown" : p.up ? "green" : w ? "red" : "unknown"}"></span> ${st}</td>
           <td class="num">${p.in_errors ?? "—"} / ${p.out_errors ?? "—"}</td>
           <td><input type="checkbox" data-watch="${p.index}" ${w ? "checked" : ""} ${canEdit ? "" : "disabled"} aria-label="Alert when port ${esc(p.name)} goes down"></td></tr>`;
       })));
@@ -7317,7 +7373,7 @@ function renderAgents() {
       <h5>Remove</h5><p>${o.remove}</p>
       <h5>Troubleshoot</h5><p>${o.trouble}</p>
     </div>`;
-  const updWarn = !a.ssl && (a.auto_update?.windows || a.auto_update?.linux)
+  const updWarn = !a.ssl && (a.auto_update?.windows || a.auto_update?.linux || a.auto_update?.openwrt)
     ? `<p class="hint">⚠ Agents report over plain HTTP. Updates are signed with each server's own token, but turning on <b>Agent port uses HTTPS</b> under Manage &rsaquo; Settings &rsaquo; Agent port is still recommended.</p>` : "";
   const kindOf = x => x.agent_kind === "sh" ? (/pfSense|OPNsense|FreeBSD/.test(x.os || "") ? "freebsd" : "openwrt") : x.os_family === "linux" ? "linux" : "windows";
   const osTab = (os, label) => {
@@ -7349,13 +7405,13 @@ function renderAgents() {
       remove: "<code>sudo python3 /usr/local/lib/rollcall/rollcall-agent.py --uninstall</code>, then <b>Revoke</b> below.",
       trouble: "<code>--report</code> prints what it would send. Log: <code>/var/lib/rollcall/agent.log</code>; <code>systemctl status rollcall-agent</code> (<code>pingmonitor-agent</code> before 1.0.25, which moves itself)."
     })}${card({
-      title: "OpenWrt", os: "openwrt", version: a.latest_sh_version, btn: "agDownloadSh", file: "rollcall-agent.sh", noAuto: true,
+      title: "OpenWrt", os: "openwrt", version: a.latest_sh_version, btn: "agDownloadSh", file: "rollcall-agent.sh",
       req: "OpenWrt routers, or other small Linux with BusyBox: a shell script using only what's built in (no Python, nothing to install). Sends uptime, CPU, memory, storage, interfaces and traffic, internet (WAN) connections, OpenWrt's services and failed SSH and LuCI sign-ins.",
       install: [
         "Copy the file to the router, e.g. <code>scp -O rollcall-agent.sh root@192.168.1.1:/tmp/</code> (<code>-O</code> for routers without SFTP)",
         "On the router run <code>sh /tmp/rollcall-agent.sh --install</code>.",
         "It copies itself to <code>/etc/rollcall</code>, which is kept through firmware upgrades, adds a cron job that runs every 5 minutes, and the router appears below for approval."],
-      update: "Download it again and run <code>--install</code> again; approval is kept. It doesn't update itself.",
+      update: "From 1.0.7, on a router with <code>usign</code> (OpenWrt's own signature checker, there on most routers; otherwise <code>apk add usign</code> or <code>opkg install usign</code>), it updates itself as the others do when the box below is ticked, taking only an update Rollcall signed. Otherwise download it again and run <code>--install</code> again; approval is kept.",
       remove: "<code>sh /etc/rollcall/agent.sh --uninstall</code>, then <b>Revoke</b> below.",
       trouble: "<code>sh /etc/rollcall/agent.sh --report</code> prints what it would send. Log: <code>/tmp/rollcall-agent.log</code> (in memory: cleared on restart). For HTTPS to Home Assistant the router needs <code>ca-bundle</code> and an SSL library for <code>uclient-fetch</code>, which recent OpenWrt includes."
     })}${card({
@@ -7392,14 +7448,15 @@ function renderAgents() {
     const kind = kindOf(x), sh = kind === "openwrt" || kind === "freebsd";
     const latest = kind === "freebsd" ? a.latest_bsd_version : sh ? a.latest_sh_version : kind === "linux" ? a.latest_linux_version : a.latest_version;
     const old = latest && x.version && cmpVer(latest, x.version) > 0;
-    const auto = !sh && a.auto_update && a.auto_update[kind];
+    const selfUpd = !sh || (kind === "openwrt" && x.usign);   // router agents with usign update themselves (1.133)
+    const auto = selfUpd && a.auto_update && a.auto_update[kind];
     const from = x.forwarded_for ? `${x.forwarded_for} (through ${x.source_ip || "a proxy"})` : x.source_ip;
     return `<tr><td><b>${esc(x.hostname)}</b><br><small class="muted">${esc((x.ips || []).join(", "))}</small></td>
       <td>${x.host_name ? esc(x.host_name) : `<span class="muted">Not on the dashboard</span>`}</td>
       <td class="${stale ? "stale" : ""}">${x.last_report ? ago(x.last_report, now) : "Waiting for first report"}${x.sent_to ? `<br><small class="muted" title="${esc("Sent to " + x.sent_to + (from ? ", from " + from : ""))}">to ${esc(x.sent_to.replace(/^https?:\/\//, ""))}${viaTag(x)}${from ? `<br>from ${esc(from)}` : ""}</small>` : ""}</td>
       <td class="${old ? "old" : ""}" title="${old ? "Newer version " + esc(latest) + " available: " + (kind === "windows" ? "update the script on the share" : "download it and run --install again") : ""}">${esc(x.version || "?")} <small class="muted">${{windows: "Windows", linux: "Linux", openwrt: "OpenWrt", freebsd: "FreeBSD"}[kind]}</small></td>
       <td><small>${esc((x.roles || []).join(", "))}</small></td>
-      <td><div class="actions">${old && sh ? `<small class="muted">Download it again to update</small>` : old ? (x.update_queued || auto ? `<small class="muted">Updates at next report</small>`
+      <td><div class="actions">${old && !selfUpd ? `<small class="muted">Download it again to update</small>` : old ? (x.update_queued || auto ? `<small class="muted">Updates at next report</small>`
         : `<button type="button" data-updatenow="${esc(x.id)}">Update</button>`) : ""}<button type="button" class="danger" data-revoke="${esc(x.id)}" data-name="${esc(x.hostname)}">Revoke</button></div></td></tr>`;
   })) : `<p class="empty-note">No servers yet.</p>`);
   html += sect("Enrolment key", `<div class="row-inline"><span class="mono">${esc(a.key_hint)}</span>
@@ -7697,9 +7754,11 @@ function ioSect() {
   const p = io.peak || {};
   const at = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   return sect("Rollcall's own disk reads", `<div class="kv"><div><span>Now</span>reading ${fmtRate(io.read)}, writing ${fmtRate(io.write)}${(io.busy || []).length ? ` <small class="muted">(${esc(io.busy.join(", "))})</small>` : ""}</div>
-      ${p.at ? `<div><span>Most in the last day</span>${fmtRate(p.read)} at ${at(p.at)} <small class="muted">${(p.what || []).length ? "while " + esc(p.what.join(", ")) : "ordinary work"}</small></div>` : ""}</div>
+      ${p.at ? `<div><span>Most in the last day</span>${fmtRate(p.read)} at ${at(p.at)} <small class="muted">${(p.what || []).length ? "while " + esc(p.what.join(", ")) : "ordinary work"}</small></div>`
+        : io.quiet ? `<div><span>Most in the last day</span>Nothing read from the disk itself</div>` : ""}
+      ${io.all_peak ? `<div><span>Read in all, at most</span>${fmtRate(io.all_peak.read)} at ${at(io.all_peak.at)} <small class="muted">${(io.all_peak.what || []).length ? "while " + esc(io.all_peak.what.join(", ")) : "ordinary work"}; mostly from memory (Linux's cache), which doesn't touch the disk</small></div>` : ""}</div>
     <div class="ov-bars" role="img" aria-label="Rollcall's disk reads, highest each half hour, last 24 hours" style="margin-top:8px">${bins.map(v => `<span class="${v >= 52428800 ? "r" : ""}" style="height:${4 + Math.round(v / max * 46)}px" title="${fmtRate(v)}"></span>`).join("")}</div>
-    <p class="hint">The most it read in each half hour of the last day (red: over 50 MB/s, which is also written to Rollcall's log with what it was doing). This is Rollcall alone; Home Assistant and its other add-ons share the same disk.</p>`);
+    <p class="hint">The most it read from the disk in each half hour of the last day (red: over 50 MB/s, which is also written to Rollcall's log with what it was doing). Only what the disk actually had to fetch counts: a file Linux already holds in memory, such as one read again soon after, costs the disk nothing. This is Rollcall alone; Home Assistant and its other add-ons share the same disk.</p>`);
 }
 function dbTile(tile) {
   const h = data.db_health;
@@ -9558,7 +9617,8 @@ function applyUiLook() {
 applyUiLook();  // straight away, from this browser's last copy, so the other style doesn't flash up first
 function uiFromServer(u) {
   if (!u || uiSaving) return;
-  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, uptime_range: u.uptime_range || "7d", default_style: u.default_style});
+  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, uptime_range: u.uptime_range || "7d", default_style: u.default_style,
+    columns: Array.isArray(u.columns) ? u.columns : null, tab_columns: u.tab_columns || {}});
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
   if (!uiStarted) {   // the tab this person chose to open on, once (Rollcall otherwise opens on the Overview)
@@ -9566,8 +9626,57 @@ function uiFromServer(u) {
     if (UIP.start && UIP.start !== "home" && allTabs().some(t => t.id === UIP.start)) tabId = UIP.start;
   }
 }
+// ---- Edit columns (1.133, owner 12 Dec) ----
+let colDraft = [];
+function colListHtml() {
+  const on = new Set(colDraft), off = ALL_COLUMNS.filter(c => c.key !== "status" && c.key !== "name" && !on.has(c.key));
+  const item = (c, i, ticked) => `<li class="colitem"><label class="row-inline"><input type="checkbox" data-colkey="${c.key}" ${ticked ? "checked" : ""}> ${esc(c.label)}</label>
+    ${ticked ? `<span class="colmove"><button type="button" class="mini" data-colup="${i}" ${i ? "" : "disabled"} aria-label="Move ${esc(c.label)} left">↑</button><button type="button" class="mini" data-coldown="${i}" ${i < colDraft.length - 1 ? "" : "disabled"} aria-label="Move ${esc(c.label)} right">↓</button></span>` : ""}</li>`;
+  document.getElementById("colList").innerHTML = colDraft.map((k, i) => item(ALL_COLUMNS.find(c => c.key === k), i, true)).join("") + off.map(c => item(c, -1, false)).join("");
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("#editCols")) {
+    e.stopPropagation();
+    colDraft = colKeysFor(tabId).slice();
+    const t = currentTab();
+    document.getElementById("colTabName").textContent = t ? t.name || "this tab" : "this tab";
+    document.querySelector('input[name="colFor"][value="' + (Array.isArray((UIP.tab_columns || {})[tabId]) ? "tab" : "all") + '"]').checked = true;
+    colListHtml();
+    document.getElementById("colDlg").showModal();
+    return;
+  }
+  const up = e.target.closest("[data-colup]"), down = e.target.closest("[data-coldown]");
+  if (up || down) {
+    const i = +(up ? up.dataset.colup : down.dataset.coldown), j = up ? i - 1 : i + 1;
+    [colDraft[i], colDraft[j]] = [colDraft[j], colDraft[i]];
+    colListHtml();
+  }
+});
+document.getElementById("colList").addEventListener("change", e => {
+  const c = e.target.closest("[data-colkey]");
+  if (!c) return;
+  colDraft = c.checked ? colDraft.concat(c.dataset.colkey) : colDraft.filter(k => k !== c.dataset.colkey);
+  colListHtml();
+});
+document.getElementById("colCancel").addEventListener("click", () => document.getElementById("colDlg").close());
+document.getElementById("colReset").addEventListener("click", () => { colDraft = DEFAULT_COLS.slice(); colListHtml(); });
+document.getElementById("colSave").addEventListener("click", () => {
+  const forTab = document.querySelector('input[name="colFor"]:checked').value === "tab";
+  const cols = colDraft.slice();
+  if (forTab) setUi({tab_columns: {...(UIP.tab_columns || {}), [tabId]: cols}});
+  else {   // every tab: this tab follows them too, if it had its own
+    const tc = {...(UIP.tab_columns || {})}, had = Array.isArray(tc[tabId]);
+    delete tc[tabId];
+    UIP.tab_columns = tc;
+    setUi(had ? {columns: cols, tab_columns: {[tabId]: null}} : {columns: cols});
+  }
+  document.getElementById("colDlg").close();
+});
+
 async function setUi(changes, quiet) {
+  const tc = changes.tab_columns ? Object.fromEntries(Object.entries({...(UIP.tab_columns || {}), ...changes.tab_columns}).filter(([, v]) => v != null)) : null;
   Object.assign(UIP, changes);
+  if (tc) UIP.tab_columns = tc;   // merged tab by tab, as Rollcall keeps them
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
   if (!quiet) {

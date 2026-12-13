@@ -55,26 +55,6 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-- Choose the device list's columns (owner, 12 Dec): an "Edit columns" control on the list (the table with Status, Name,
-  IP address, Uptime (24h), Latency, Last check, Since): add, remove and reorder columns, kept per person (UI_PREFS, like
-  the new/classic look) and optionally per tab. New columns to offer, e.g. agent version (his example: without going into
-  Agents), agent service version, OS, last agent report, group, make/model, signed-in user, CPU/memory now, disk free,
-  pending updates/restart, compromise check, uptime since boot. Sortable like the rest; hidden on phones as now.
-
-- Router agents that update themselves (owner, 13 Dec, option 2): sign router updates (and "HTTPS is off") with a
-  usign/ed25519 key that OpenWrt's own `usign` can check, so router agents can self-update and drop the plain-HTTP
-  fallback. First confirm usign is still on current OpenWrt (the move from opkg to apk); firewall agents need their own way.
-
-- One set of network alerts when a device has both an agent and SNMP (owner, 13 Dec): today the device page shows the
-  same NICs twice, SNMP "Ports" and the agent's "Network adapters", each with its own Alert tick, so one link can be
-  ticked (and alert) twice. Match them up (MAC first: SNMP ifPhysAddress vs the adapter's MAC; then name/alias vs
-  description), show one table with one Alert tick per port, take the agent's detail (addresses, traffic) and use SNMP
-  where the agent has nothing (switch-only ports, agent down). Existing ticks on either side carry over; one alert per
-  port, not two. Unmatched rows stay as they are.
-
-- Load the vulnerability lists lazily at start (owner, 12 Dec): not done yet, on purpose. 1.131.0-test.8 measures it
-  (start-up logs seconds and MB read; rcio on the Rollcall card). Only if that shows it's heavy.
-
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -101,3 +81,8 @@ agents (staged rollout as usual). So:
 
 - Red alerts that are over count as cleared (Overview "still red"), and an acknowledged compromise check remembers
   its findings and shows them as Acknowledged (owner, 13 Dec): 1.133.0-test.1.
+
+- 1.133.0-test.2 (owner, 13 Dec: "the router agent (3) and the others 1,2,4"): Edit columns (uiprefs columns /
+  tab_columns), one Alert tick per port for agent+SNMP (port_links, MAC from SNMP), router agent 1.0.7 self-updates
+  with usign (routersign.py key, /agent/router-update, signed tls-state fmt=usign, strict HTTPS), vulnerability lists
+  load after start (load_vulns), and the Rollcall card's disk reads no longer name a 0 KB/s "peak" (rchar too).

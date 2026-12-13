@@ -344,3 +344,22 @@ def test_summary_names_the_version_that_fixes_them_all():
     # 9 beats 10 as text, not as a version
     f2 = [dict(f[0], fixed="9.10.2"), dict(f[1], fixed="9.9.8")]
     assert "fixed in 9.10.2" in vulns.summarise(f2, 9.0)[1]
+
+
+def test_lists_load_after_start_and_checks_wait(tmp_path):
+    """1.133 (owner, 13 Dec): the vulnerability lists load in the background after start, not before the dashboard can
+    open. While they load, a device's Vulnerabilities check keeps what it said before rather than "waiting for data"."""
+    m, main = _mon(tmp_path)
+    h = main.Host(key="srv01", name="SRV01", host="192.168.1.10", agent_id="a1",
+                  agent_report={"os_build": "10.0.17763.6293", "os": "Windows Server 2019"})
+    h.agent_checks = [main.Service(key="agent_vulns", label="Vulnerabilities", kind="agent", port=None, url=None, desc="",
+                                   status=main.RED, detail="1 known-exploited, 2 CVEs")]
+    m.vuln_loading = True
+    c = m.vuln_check(h)
+    assert c["level"] == main.agentlib.CRIT and c["detail"] == "1 known-exploited, 2 CVEs"   # as before the restart
+    m.vuln_loading = False
+    assert m.vuln_check(h)["detail"] == "Waiting for Microsoft's update data to download"   # loaded: worked out again
+    src = (Path(main.__file__)).read_text()
+    init = src[src.index("class Monitor"):src.index("    async def load_vulns")]
+    assert "self.vulnfeeds.load()" not in init.split("def __init__", 1)[1].split("\n    def ", 1)[0]   # not in __init__
+    assert "asyncio.create_task(monitor.load_vulns())" in src

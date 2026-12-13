@@ -248,7 +248,7 @@ def test_idrac6_over_snmp_v1():
 # --- acknowledging SNMP problems --------------------------------------------------------------------
 
 def test_acknowledged_snmp_problem_stops_counting_until_it_gets_worse_or_clears():
-    m = types.SimpleNamespace(ups_limits=lambda h: {}, _save_hosts=lambda: None, mgmt_pairs=lambda: {})
+    m = types.SimpleNamespace(ups_limits=lambda h: {}, _save_hosts=lambda: None, mgmt_pairs=lambda: {}, snmp_port_watch=lambda h: set(h.snmp_watch))
     ev = lambda h, d, prune=True: main.Monitor.snmp_eval(m, h, d, None, prune=prune)  # noqa: E731
     h = _host()
     dell = lambda st, power="on": {"uptime_s": 99999, "uptime_source": "system", "ports": [],  # noqa: E731

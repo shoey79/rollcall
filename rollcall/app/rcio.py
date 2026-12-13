@@ -13,12 +13,14 @@ WARN_BPS = 50 * 1024 * 1024     # 50 MB/s over a minute: worth a line in the log
 KEEP = 1440                     # a day of minutes
 
 
-def read_proc(path: str = "/proc/self/io") -> tuple[int, int] | None:
-    """(bytes read from disk, bytes written to disk) by this process so far, or None where it can't be read."""
+def read_proc(path: str = "/proc/self/io") -> tuple[int, int, int] | None:
+    """(bytes read from disk, bytes written to disk, bytes read in all) by this process so far, or None where it can't
+    be read. Reads from disk are only what the disk actually had to fetch: a file Linux already holds in memory (its
+    page cache, e.g. read again soon after) costs the disk nothing and counts 0 there, but is in "read in all"."""
     try:
         with open(path) as f:
             d = dict(line.strip().split(": ", 1) for line in f if ": " in line)
-        return int(d["read_bytes"]), int(d["write_bytes"])
+        return int(d["read_bytes"]), int(d["write_bytes"]), int(d.get("rchar") or 0)
     except (OSError, KeyError, ValueError):
         return None
 
@@ -49,14 +51,16 @@ class DiskIO:
         cur = self.reader()
         if cur is None:
             return None
-        prev, self.last = self.last, (now, cur[0], cur[1])
+        cur = tuple(cur) + (0,) * (3 - len(cur))
+        prev, self.last = self.last, (now, cur[0], cur[1], cur[2])
         if prev is None or now <= prev[0]:
             return None
         secs = now - prev[0]
         what = sorted(self.seen | set(self.busy))
         self.seen = set(self.busy)
-        row = {"at": now, "read": max(0, cur[0] - prev[1]) / secs, "write": max(0, cur[1] - prev[2]) / secs, "what": what}
-        self.minutes.append((row["at"], row["read"], row["write"], what))
+        row = {"at": now, "read": max(0, cur[0] - prev[1]) / secs, "write": max(0, cur[1] - prev[2]) / secs, "what": what,
+               "all": max(0, cur[2] - prev[3]) / secs}
+        self.minutes.append((row["at"], row["read"], row["write"], what, row["all"]))
         return row
 
     def summary(self, now: float | None = None) -> dict:
@@ -66,13 +70,18 @@ class DiskIO:
         if not rows:
             return {"read": None, "write": None, "peak": None, "bins": []}
         peak = max(rows, key=lambda r: r[1])
+        most = max(rows, key=lambda r: r[4] if len(r) > 4 else 0)
+        # Nothing read from disk all day: no "peak" to name (1.133: it named the first minute, at 0 KB/s)
+        peak_out = {"at": peak[0], "read": peak[1], "what": peak[3]} if peak[1] > 0 else None
         half = 1800
         top = int(now // half) * half
         bins = [0.0] * 48
-        for at, rd, _wr, _w in rows:
+        for at, rd, *_ in rows:
             i = 47 - int((top - int(at // half) * half) // half)
             if 0 <= i < 48:
                 bins[i] = max(bins[i], rd)
         last = rows[-1]
-        return {"read": last[1], "write": last[2], "peak": {"at": peak[0], "read": peak[1], "what": peak[3]},
+        return {"read": last[1], "write": last[2], "peak": peak_out, "quiet": peak_out is None,
+                "all": last[4] if len(last) > 4 else None,
+                "all_peak": {"at": most[0], "read": most[4], "what": most[3]} if len(most) > 4 and most[4] > 0 else None,
                 "bins": [round(b) for b in bins], "busy": sorted(self.busy)}
