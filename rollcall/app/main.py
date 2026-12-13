@@ -3983,6 +3983,9 @@ class Monitor:
 
     # -- notifications ----------------------------------------------------
     async def dismiss(self, notification_id: str) -> None:
+        # Taken away because it's over (back up, acknowledged, paused, deleted): so is its red alert on the Overview,
+        # with or without a 🟢 notification (owner, 13 Dec)
+        self.note_red("ok", notification_id)
         if self.opts["persistent_notification"]:
             await self.ha.service("persistent_notification", "dismiss",
                                   {"notification_id": notification_id})
@@ -4226,19 +4229,53 @@ class Monitor:
         if level == "red":
             log_.append({"t": round(now), "tag": tag})
         else:
-            for r in reversed(log_):
-                if r.get("tag") == tag and not r.get("cleared"):
-                    r["cleared"] = round(now)
-                    break
-            else:
+            # Every open one for it (owner, 13 Dec: a syslog or acknowledged check could be red twice, unclosed)
+            hit = [r for r in log_ if r.get("tag") == tag and not r.get("cleared")]
+            if not hit:
                 return
+            for r in hit:
+                r["cleared"] = round(now)
         self.agent_settings["red_log"] = log_[-self.RED_LOG_MAX:]
         self._save_agent_settings()
 
+    def _red_settled(self, tag: str) -> bool:
+        """A red alert in the log that's over without a 🟢 for it (owner, 13 Dec: "14 still red" with nothing red):
+        its device deleted, paused, off its schedule or set never to alert; its check no longer red, acknowledged or
+        gone; a firewall's other VPN tunnel once the firewall's check is back; a one-off notice (a Defender threat
+        not removed) once nothing on the device is red. Unknown (just started) is never taken as over. A failed
+        backup job is over at its next good run (_backup_alerts), not because its server is off for the day."""
+        if not tag.startswith("ping_monitor_"):
+            return False
+        rest = tag[len("ping_monitor_"):]
+        h = self.hosts.get(rest.split("__")[0])
+        if h is None or h.removed or h.maint_until or h.no_alerts:
+            return True
+        if "__backup_" in rest:
+            return False
+        if h.off_schedule:
+            return True
+        if rest == h.key:
+            return h.status not in (RED, UNKNOWN)
+        svcs = list(h.services) + list(h.agent_checks)
+        if "__note" in rest:
+            return not any(s.status == RED and not s.acked for s in svcs) and h.status != RED
+        for s in svcs:
+            k = svc_key(h, s)
+            if rest == k or rest.startswith(k + "__"):
+                return s.acked or s.status not in (RED, UNKNOWN)
+        return not (h.agent_id and h.agent_report is None)  # its check is gone (an agent's are back at its first report)
+
     def reds_24h(self, now: float | None = None) -> list[list]:
         now = now or time.time()
-        return [[r["t"], r.get("cleared")] for r in (self.agent_settings.get("red_log") or [])
-                if isinstance(r, dict) and r.get("t", 0) > now - DAY]
+        log_ = [r for r in (self.agent_settings.get("red_log") or []) if isinstance(r, dict) and r.get("t", 0) > now - DAY]
+        if getattr(self, "hosts", None) is not None:
+            changed = False
+            for r in log_:
+                if not r.get("cleared") and self._red_settled(str(r.get("tag") or "")):
+                    r["cleared"], changed = round(now), True
+            if changed:
+                self._save_agent_settings()
+        return [[r["t"], r.get("cleared")] for r in log_]
 
     WEEK_CACHE = 900
 
@@ -4313,10 +4350,12 @@ class Monitor:
         phone (a device marked Critical, for problems only, never "back up").
         level, for email: red (emailed now), ok (back up), amber or event (in the daily summary), info.
         Left out, it's ok for a 🟢 title, info for ⬆️, else red."""
-        if self._quiet(tag):
-            return
         if level is None:
             level = "ok" if title.startswith("🟢") else "info" if title.startswith("⬆") else "red"
+        if self._quiet(tag):
+            if level == "ok":
+                self.note_red(level, tag)  # set never to alert since it went red: it's still over
+            return
         self.note_red(level, tag)
         self.email.alert(title, message, level, cat, tag)
         for svc in self.opts.get("notify_services") or []:
@@ -6350,8 +6389,15 @@ class Monitor:
         d = self.ioc.get(h.agent_id)
         if not d.get("baseline_at"):
             return {"on": bool(self.opts.get("compromise_check", True)), "learning": True}
+        sv = next((s for s in h.agent_checks if s.key == "agent_compromise"), None)
+        ack = ((self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}).get("compromise") if sv and sv.acked else None
+        found = ioclib.findings(d, self.ioc_everywhere())
+        for f in found:  # acknowledged, still listed until marked Expected (owner, 13 Dec: they showed as red still)
+            if ack and f["key"] in (ack.get("ids") or []):
+                f["acked"] = True
         return {"on": bool(self.opts.get("compromise_check", True)), "baseline_at": d["baseline_at"], "at": d.get("at"),
-                "counts": d.get("counts") or {}, "findings": ioclib.findings(d, self.ioc_everywhere()), "everywhere": self.ioc_everywhere(),
+                "acked": {"at": ack.get("at"), "by": ack.get("by")} if ack else None,
+                "counts": d.get("counts") or {}, "findings": found, "everywhere": self.ioc_everywhere(),
                 "states": d.get("states") or {}, "web": d.get("web"), "web_updates": (d.get("web_updates") or [])[-10:]}
 
     def exchange_installed(self, h: Host) -> tuple[str, str] | None:
@@ -7387,9 +7433,13 @@ class Monitor:
         now, changed = time.time(), False
         for j in agentlib.backup_jobs_view(jobs, hs.get("backup_forgot"), hs.get("backup_ack"), hs.get("backup_manual"), self.unscheduled_policies()):
             if ign.has("backup", j.get("name")):
+                self.note_red("ok", f"ping_monitor_{h.key}__backup_{slugify(str(j.get('name')))}")  # ignored now
                 continue
             level, why = agentlib.backup_job_state(j, now)
-            if level == agentlib.OK or (level == agentlib.WARN and "no successful run" not in why and "missed" not in why):
+            if level == agentlib.OK:
+                self.note_red("ok", f"ping_monitor_{h.key}__backup_{slugify(str(j.get('name')))}")  # its failure is over
+                continue
+            if level == agentlib.WARN and "no successful run" not in why and "missed" not in why:
                 continue
             # A failure is new per run; being overdue is new per last success.
             token = f"{j.get('id')}|{j.get('session') or j.get('finished')}" if level == agentlib.CRIT else f"{j.get('id')}|overdue|{j.get('last_success') or j.get('finished')}"
@@ -7515,6 +7565,8 @@ class Monitor:
                 acks[check]["ids"] = list((self.action1_check(h) or {}).get("ids") or [])
             elif check == "tls":  # something else weak turned on alerts again
                 acks[check]["ids"] = list((agentlib.tls_check(((h.agent_report or {}).get("checks") or {}).get("tls"), "show" if h.weak_tls_ok else str(self.opts.get("agent_weak_tls", "warn"))) or {}).get("ids") or [])
+            elif check == "compromise":  # a finding after the acknowledgement alerts again (owner, 13 Dec)
+                acks[check]["ids"] = list((self.compromise_check(h) or {}).get("ids") or [])
             elif check == "mecm":  # another failed or overdue update alerts again
                 acks[check]["ids"] = list((agentlib.mecm_check(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) or {}).get("ids") or [])
         self._save_agent_settings()
@@ -8219,8 +8271,9 @@ class Monitor:
             ack = (self.agent_settings["hosts"].get(h.key) or {}).get("check_acks", {}).get(c["key"])
             # A check that lists what it's about (vulnerabilities; WordPress's updates and closed plugins): something
             # new since it was acknowledged and it alerts again, though it's no worse (#WordPress ack, 2 Dec). A
-            # WordPress acknowledgement from before it remembered them goes too, so it's made again knowing them.
-            if ack and c.get("ids") is not None and (set(c["ids"]) - set(ack.get("ids") or []) if "ids" in ack else c["key"] == "wordpress"):
+            # WordPress acknowledgement from before it remembered them goes too, so it's made again knowing them; so
+            # does a compromise check's (owner, 13 Dec: one acknowledged then hid anything found after it).
+            if ack and c.get("ids") is not None and (set(c["ids"]) - set(ack.get("ids") or []) if "ids" in ack else c["key"] in ("wordpress", "compromise")):
                 ack = None
                 if not restoring:
                     self.agent_settings["hosts"][h.key]["check_acks"].pop(c["key"], None)

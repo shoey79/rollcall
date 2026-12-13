@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Red alerts that are over count as cleared.** The Overview's "Red alerts, last 24 hours" could say "14 still red" with nothing red on the dashboard. A red alert only counted as cleared when a 🟢 "back up" notification went out for it, and many never get one. Now it's cleared when what it was about is over, whichever way that happens:
+  - the device or check is back, including with "back up" notifications turned off, or red going to amber;
+  - a syslog alert's check going green again (it only ever took the notification away);
+  - the check is acknowledged, or the device is paused, off its schedule, set never to alert, or deleted;
+  - another VPN tunnel on a firewall, once the firewall's check is back;
+  - a failed backup job, at its next good run or once the job is ignored (not just because its server is off for the day);
+  - a one-off notice (a Defender threat not removed), once nothing on the device is red.
+
+  Ones already stuck clear by themselves after the update.
+
+- **An acknowledged compromise check alerts again on something new.** Acknowledging it covered the whole check, so anything found afterwards stayed green and quiet while the acknowledgement stood. It now remembers what it was acknowledged for, as vulnerabilities and WordPress already do: anything new alerts again. On the device's Security tab, acknowledged findings now say Acknowledged instead of Red or Amber; they stay listed until marked Expected. A compromise check acknowledged before this update alerts once more, so it can be acknowledged again knowing what it covers.
+
 ## 1.132.0 - 2026-12-13
 
 - **Agent version: a check on every agent.** Each device with an agent now has an Agent version item. It turns amber when the agent is older than the one in Rollcall, whatever the reason, and says what to do:

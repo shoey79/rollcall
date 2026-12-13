@@ -588,11 +588,13 @@ def check(d: dict, everywhere=()) -> dict | None:
     n = sum((d.get("counts") or {}).values())
     if not f:
         when = time.strftime("%d %b", time.gmtime(d["baseline_at"]))
-        return {"key": "compromise", "label": "Compromise check", "level": OK, "detail": f"Nothing new since this device's normal ({when}): {n} things compared"}
+        return {"key": "compromise", "label": "Compromise check", "level": OK, "detail": f"Nothing new since this device's normal ({when}): {n} things compared", "ids": []}
     lvl = CRIT if any(x["level"] == CRIT for x in f) else WARN
     head = f[0]
+    # ids: what an acknowledgement covers, so anything found after it alerts again (owner, 13 Dec)
     return {"key": "compromise", "label": "Compromise check", "level": lvl,
-            "detail": (f"{head['title']}: {head['detail']}")[:240] + (f"; {len(f) - 1} more" if len(f) > 1 else "")}
+            "detail": (f"{head['title']}: {head['detail']}")[:240] + (f"; {len(f) - 1} more" if len(f) > 1 else ""),
+            "ids": sorted(x["key"] for x in f)}
 
 
 TOGETHER_S = 86400   # "seen together": the same thing turning up on several devices within a day

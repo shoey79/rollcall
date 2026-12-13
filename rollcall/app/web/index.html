@@ -490,7 +490,7 @@ table.small tr.acked td:first-child{box-shadow:inset 3px 0 0 var(--grey)}
 .cprow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
 .cprow:first-child{border-top:0}.cprow > div:nth-child(2){flex:1}.cprow .why{font-size:13px;margin-top:2px;word-break:break-word}
 .cprow .sev{font-size:11px;font-weight:700;padding:2px 7px;border-radius:9px;white-space:nowrap}
-.cprow .sev.r{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}.cprow .sev.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
+.cprow .sev.r{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}.cprow .sev.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}.cprow .sev.k{background:color-mix(in srgb,var(--blue) 18%,transparent);color:var(--blue)}
 .cpbtns{white-space:nowrap}
 .tchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
 .tchip{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:12px;padding:1px 4px 1px 9px;font-size:12px}
@@ -4409,7 +4409,8 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     else {
       const f = cp.findings || [];
       inner = !f.length ? `<p class="empty-note">✓ Nothing new since this device's normal (${esc(day(cp.baseline_at))}).</p>`
-        : f.map(x => `<div class="cprow"><span class="sev ${x.level === "crit" ? "r" : "a"}">${x.level === "crit" ? "Red" : "Amber"}</span><div><b>${esc(x.title)}</b>${x.gone ? ` <small class="muted">(gone again)</small>` : ""}
+        : (cp.acked ? `<p class="hint">Acknowledged${cp.acked.by ? " by " + esc(cp.acked.by) : ""}${cp.acked.at ? ", " + esc(day(cp.acked.at)) : ""}: listed until marked Expected, and anything found after it alerts again.</p>` : "")
+          + f.map(x => `<div class="cprow">${x.acked ? `<span class="sev k" title="Acknowledged: counts as OK until something else is found">Acknowledged</span>` : `<span class="sev ${x.level === "crit" ? "r" : "a"}">${x.level === "crit" ? "Red" : "Amber"}</span>`}<div><b>${esc(x.title)}</b>${x.gone ? ` <small class="muted">(gone again)</small>` : ""}
             <div class="why">${esc(x.detail)}</div><small class="muted">Found ${esc(day(x.first))}</small></div>
             <div class="cpbtns"><button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" title="Part of this device's normal from now on">Expected</button>${["wdigest", "access", "state", "web", "ps"].includes(x.kind) ? "" : ` <button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" data-cpall="1" title="Expected on every device: ${esc(x.kind + ":" + x.name)}">Expected everywhere</button>`}</div></div>`).join("")
           + (f.length > 1 ? `<p style="margin:8px 0 0"><button type="button" class="mini edit-only" data-cpexpect="*">All expected</button></p>` : "");
