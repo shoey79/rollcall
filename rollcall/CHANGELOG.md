@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Where the agents report to: the two easy mistakes are caught.** The addresses stay editable (Home Assistant's address can change), but:
+  - Typing Rollcall's own HTTPS address (`https://...` on its HTTPS port) is refused with the reason, and a button puts back the `http://` form. Agents turn each `http://` address into Rollcall's HTTPS themselves, trusting only Rollcall's own key; given `https://` they'd check the certificate against the usual authorities instead, and Rollcall's isn't one of them.
+  - A new address is tried from Rollcall itself before it's saved. If nothing answers there as Rollcall, it says so and saves only on **Save anyway** (an outside address often can't be reached from inside), since every agent picks the addresses up at its next report.
+  - While HTTPS is on, a line under the boxes says what agents actually use, e.g. "Agents use `https://server.example.local:8101` from this, trusting only Rollcall's own key", and that the box stays `http://`.
+
+- **A failed agent download says what refused it.** "Download failed (403)" with nothing else usually meant something between the browser and Rollcall, such as a web filter blocking script files. The message now says that what answered wasn't Rollcall, and quotes the start of what it said.
+
 - **Edit columns: a long list of columns now works.** With many columns, the end of the list was cut off and its sideways scroll bar sat below the last device, so with a lot of devices you had to scroll right down to reach it. When the columns don't fit, the list now scrolls in its own box sized to the window, so the scroll bar is always on screen; the heading stays at the top, and Status and Name stay at the left while you scroll across. Rows with many columns are shorter too, and the newer columns wrap long text rather than stretching.
 
 - **Get more from Rollcall: more to try.** New items, each showing only where it applies: **Agents that update themselves** (which kinds of agent here have it on: Windows, Linux, and router and firewall agents once they can check an update), **Updates and restarts from Rollcall**, **Messages to signed-in users** (both off until an admin turns them on, since they act on the devices), and **Known-bad lists for the compromise check** (with a free abuse.ch key).

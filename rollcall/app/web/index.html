@@ -7232,20 +7232,47 @@ function defaultServer() {
   return saved || `${agInfo.ssl ? "https" : "http"}://${location.hostname}:${agInfo.port}`;
 }
 // Saved in the add-on: agents pick up changes at their next report, without a new download.
-async function saveServers() {
+async function saveServers(confirm) {
   const inside = document.getElementById("agServer").value.trim().replace(/\/+$/, "");
   const outside = document.getElementById("agServerExt").value.trim().replace(/\/+$/, "");
   const note = document.getElementById("agSaved");
   for (const v of [inside, outside].filter(Boolean)) if (!/^https?:\/\/[^\s'",;/]+$/.test(v)) { note.textContent = `"${v}" isn't an address like http://host:port`; note.className = "hint bad"; return false; }
   if (!inside && !outside) return false;
-  const r = await fetch("api/agents/servers", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({inside, outside})});
+  note.textContent = "Checking Rollcall can be reached there…"; note.className = "hint";
+  const r = await fetch("api/agents/servers", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({inside, outside, confirm: !!confirm})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { note.textContent = j.error || "Couldn't save (" + r.status + ")"; note.className = "hint bad"; return false; }
+  if (r.status === 409 && j.warn) {   // a new address Rollcall can't reach itself at: saved only if they say so
+    note.innerHTML = `${esc(j.warn)} <button type="button" class="mini" id="agSaveAnyway">Save anyway</button>`; note.className = "hint bad";
+    return false;
+  }
+  if (!r.ok) {
+    const fix = j.suggest && Object.entries(j.suggest)[0];
+    note.innerHTML = esc(j.error || "Couldn't save (" + r.status + ")") + (fix ? ` <button type="button" class="mini" data-agfix="${esc(fix[0])}" data-agval="${esc(fix[1])}">Use ${esc(fix[1])}</button>` : "");
+    note.className = "hint bad"; return false;
+  }
   agInfo.servers = j.servers;
+  agDerived();
   note.textContent = "✓ Saved. Agents (Windows 1.0.15, Linux 1.0.9 and later) switch to these at their next report."; note.className = "hint ok";
   return true;
 }
 document.addEventListener("change", e => { if (e.target && (e.target.id === "agServer" || e.target.id === "agServerExt")) saveServers(); });
+document.addEventListener("click", e => {
+  if (e.target && e.target.id === "agSaveAnyway") saveServers(true);
+  const f = e.target && e.target.closest && e.target.closest("[data-agfix]");
+  if (f) { document.getElementById(f.dataset.agfix === "outside" ? "agServerExt" : "agServer").value = f.dataset.agval; saveServers(); }
+});
+// What agents actually use, under the boxes, while Rollcall's own HTTPS is on (owner, 13 Dec): the http:// address is
+// where they start, not what they end up on
+function agDerived() {
+  const el = document.getElementById("agDerived"), t = (agInfo && agInfo.tls) || {};
+  if (!el) return;
+  const on = t.on && t.port && !t.port_off;
+  const hosts = ["agServer", "agServerExt"].map(id => (document.getElementById(id) || {}).value || "").map(v => v.trim())
+    .filter(v => /^http:\/\//.test(v)).map(v => { try { return new URL(v).hostname; } catch (x) { return ""; } }).filter(Boolean);
+  el.hidden = !on || !hosts.length;
+  if (!el.hidden) el.innerHTML = `🔒 Agents use ${hosts.map(h => `<code>https://${esc(h.includes(":") ? "[" + h + "]" : h)}:${t.port}</code>`).join(" or ")} from ${hosts.length > 1 ? "these" : "this"}, trusting only Rollcall's own key. Leave ${hosts.length > 1 ? "them" : "it"} as <code>http://</code>: that's where they start, and they move to HTTPS by themselves.`;
+}
+document.addEventListener("input", e => { if (e.target && (e.target.id === "agServer" || e.target.id === "agServerExt")) agDerived(); });
 async function saveNets(value) {
   const note = document.getElementById("agSaved");
   const r = await fetch("api/agents/networks", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({networks: value})});
@@ -7378,6 +7405,7 @@ function renderAgents() {
     <p class="hint">With internal networks listed, each agent chooses at every report: on one of those networks, the inside address first; anywhere else, the outside one first. If the first doesn't answer it uses the other, and goes back to its usual one at the next report.
     Without them, agents try the inside address first and then remember whichever worked last, so one failed attempt can leave an agent on the outside address.
     Use the IP if servers can't resolve the name. Changes are saved here and sent to agents with their next report, so installed agents follow them without a new download.</p>
+    <p class="hint" id="agDerived" hidden></p>
     <p class="hint" id="agSaved"></p>
     <p class="hint" id="agExtWarn" hidden></p>
     <div id="agTls">${tlsHtml(a.tls || {})}</div>`);
@@ -7485,6 +7513,7 @@ function renderAgents() {
     <button type="button" class="danger" id="agRotate">Rotate key</button></div>
     <p class="hint">Built into downloaded scripts, and only lets a server <i>ask</i> to join. Approved servers keep working after a rotation; download the script again for new ones.</p>`);
   document.getElementById("agBody").innerHTML = html;
+  agDerived();
   document.querySelectorAll("#agBody [data-agtab]").forEach(b => b.addEventListener("click", () => {
     agOsTab = b.dataset.agtab;
     try { localStorage.setItem("rollcall.agOsTab", agOsTab); } catch (e) { /* not kept: fine */ }
@@ -7546,7 +7575,16 @@ document.getElementById("agBody").addEventListener("click", async e => {
     t.disabled = true;
     try {
       const r = await fetch(url);
-      if (!r.ok) { let m = "Download failed (" + r.status + ")"; try { m = (await r.json()).error || m; } catch (x) {} return alert(m); }
+      if (!r.ok) {
+        // Not Rollcall's own refusal (no JSON): say what did answer, e.g. a web filter's block page (owner, 13 Dec)
+        const txt = await r.text().catch(() => "");
+        let m = "Download failed (" + r.status + ")";
+        try { m = JSON.parse(txt).error || m; } catch (x) {
+          const plain = txt.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+          if (plain) m += ". What answered wasn't Rollcall: something in between (a web filter or proxy, say) may have blocked the file. It said: " + plain;
+        }
+        return alert(m);
+      }
       const blob = await r.blob();
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);

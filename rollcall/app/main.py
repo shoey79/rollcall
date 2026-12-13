@@ -40,7 +40,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, unquote, urlparse, urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
@@ -10644,6 +10644,39 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             out[k] = v
         if not out["inside"] and not out["outside"]:
             return web.json_response({"error": "Enter at least one address"}, status=400)
+        # Two easy mistakes, caught before every agent is told (owner, 13 Dec)
+        https_port = int(getattr(monitor, "tls_public_port", AGENT_HTTPS_PORT) or 0)
+        saved = monitor.agent_settings.get("servers") or {}
+        for k, v in out.items():
+            u = urlsplit(v) if v else None
+            if u and u.scheme == "https" and monitor.tls_builtin() and https_port and (u.port or 443) == https_port:
+                # Rollcall's own HTTPS typed in: agents would check it against the usual authorities, not Rollcall's key
+                plain = next((urlsplit(x).port for x in saved.values() if x and x.startswith("http://")), None) or AGENT_PORT
+                host = f"[{u.hostname}]" if ":" in (u.hostname or "") else u.hostname
+                return web.json_response({
+                    "error": f"Leave this as http://, not Rollcall's own HTTPS: agents use https://{host}:{https_port} from the "
+                             f"http:// address by themselves, trusting only Rollcall's own key. Given https:// here they'd check "
+                             f"its certificate against the usual authorities instead, and Rollcall's isn't one of them.",
+                    "suggest": {k: f"http://{host}:{plain}"}}, status=400)
+        if not body.get("confirm"):
+            # A new address is tried from Rollcall itself first: one that doesn't lead back here would leave every agent
+            # unable to report once they've picked it up
+            new = [v for k, v in out.items() if v and v != saved.get(k)]
+            bad = []
+            async with ClientSession(timeout=ClientTimeout(total=6)) as session:
+                for v in new:
+                    try:
+                        async with session.get(v + "/agent/ping", ssl=False) as r:
+                            ok = r.status == 200 and (await r.json(content_type=None)).get("service") == "ping-monitor-agent-api"
+                    except Exception:  # noqa: BLE001
+                        ok = False
+                    if not ok:
+                        bad.append(v)
+            if bad:
+                return web.json_response({"unreached": bad, "warn": (
+                    f"Rollcall couldn't reach itself at {' or '.join(bad)}. Agents pick saved addresses up at their next "
+                    "report, so if they can't reach it either they'll stop reporting. An outside address often can't be "
+                    "reached from inside (no hairpin NAT): if that's why, save it anyway.")}, status=409)
         monitor.agent_settings["servers"] = out
         monitor._save_agent_settings()
         log.info("Agents will report to %s", " then ".join(v for v in (out["inside"], out["outside"]) if v))

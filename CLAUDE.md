@@ -90,3 +90,5 @@ agents (staged rollout as usual). So:
   with openssl (RC_KEY PEM; /agent/router-update serves it too; tls-state fmt=lines); its HTTPS port regex fixed.
 - 1.133.0-test.4 (owner, 13 Dec): device list with many columns scrolls in a window-sized box (sticky heading,
   Status and Name); Get more from Rollcall gains autoupdate, actions, messages and badlists.
+- 1.133.0-test.5 (owner, 13 Dec): agent addresses: https:// to Rollcall's own HTTPS refused with a fix, new addresses
+  tried from Rollcall first (409 + Save anyway), derived HTTPS line; download errors quote what answered.
