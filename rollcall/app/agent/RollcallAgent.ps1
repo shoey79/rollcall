@@ -251,7 +251,10 @@ function Read-State {
             if ($raw.service) { $state.service = [ordered]@{ on = [bool]$raw.service.on; running = [bool]$raw.service.running; version = [string]$raw.service.version }
                 if ($raw.service.error) { $state.service.error = [string]$raw.service.error }
                 if ($null -ne $raw.service.restarts_24h) { $state.service.restarts_24h = [int]$raw.service.restarts_24h }
-                if ($raw.service.asr) { $state.service.asr = [ordered]@{ at = [string]$raw.service.asr.at; rule = [string]$raw.service.asr.rule; path = [string]$raw.service.asr.path } } }
+                if ($raw.service.asr) { $state.service.asr = [ordered]@{ at = [string]$raw.service.asr.at; rule = [string]$raw.service.asr.rule; path = [string]$raw.service.asr.path } }
+                if ($raw.service.state) { $state.service.state = [string]$raw.service.state }
+                if ($raw.service.stuck -and $raw.service.stuck.at) { $state.service.stuck = [ordered]@{ at = [string]$raw.service.stuck.at; note = [string]$raw.service.stuck.note } } }
+            if ($raw.svc_stuck -and $raw.svc_stuck.at) { $state.svc_stuck = [ordered]@{ at = [string]$raw.svc_stuck.at; note = [string]$raw.svc_stuck.note } }
             if ($raw.svc_starts) { $state.svc_starts = @($raw.svc_starts | ForEach-Object { [string]$_ }) }
             if ($raw.tls) { $state.tls = @{ port = [int]$raw.tls.port; pin = [string]$raw.tls.pin; off = [bool]$raw.tls.off; ok = [string]$raw.tls.ok } }
             if ($raw.messages_log) { $state.messages_log = @($raw.messages_log | Where-Object { $_ -and $_.id } | Select-Object -Last 20 | ForEach-Object {
