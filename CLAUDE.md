@@ -92,6 +92,12 @@ Remove each line once it's released.
   (that's for Rollcall itself). To do: out of the add-on log (DEBUG at most); on the firewall's page instead: blocked
   ones counted ("Known-bad addresses blocked coming in, last 24 h: 37 lines from 12 addresses; none reached a
   device"); allowed/seen with no known device shown there as a finding (amber), naming the inside address.
+  Owner approved the mock-up (14 Dec): a "Known-bad addresses" box on the firewall's page, last 24 h / 7 days; amber
+  finding at the top for allowed ones (Add <address> as a device, Show the log lines, Acknowledge); three counts
+  (blocked coming in, from N addresses, reached a device: None); table Address / Listed as / Lines / Last seen /
+  Result, top few then "and N more"; a line saying these are counted, not alerted on. Every firewall that sends
+  syslog to Rollcall, not just the UTM: Sophos XG/Firewall (log_subtype Denied/Allowed), UTM (action drop/accept),
+  pfSense/OPNsense filterlog (block/pass) - _bad_in_syslog already sees all of them; check each one's verdict words.
 
 ## Built, waiting for release
 
