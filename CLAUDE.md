@@ -106,6 +106,14 @@ Remove each line once it's released.
   To do: one short line each, the rest moved unchanged into the existing `.tip` i-button (button.tip > span.tiptext);
   warnings keep a short visible line. Don't reword (his wording sheet covers these strings); move only.
 
+- Wake button in a device's details doesn't say what sent it (owner, 14 Dec): after pressing it the button just reads
+  "Sent"; where it went (since 1.134 "Sent through Rollcall and PC02", any that couldn't) is only in the button's
+  title, so a hover on a PC and nothing on a phone. Otherwise only Rollcall's own log, and exc_note("wake|key") keeps
+  who and when, nothing else. To do: a visible line beside/under the button after it's pressed ("Sent through
+  Rollcall and PC02 at 17:13. Couldn't send it from SRV01."), errors shown there too instead of alert(); and the
+  last wake kept on the device (who, when, sent from) and shown in its details, e.g. "Last woken 17:13 by Lee,
+  through Rollcall and PC02", so it's still there after a reload. Same wording as the Tools page result.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
