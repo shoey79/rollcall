@@ -73,7 +73,8 @@ Remove each line once it's released.
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
 - Slow loading (owner, 14 Dec; noted only, no action yet): loading Rollcall sometimes takes 10-15 seconds while the
-  main disk is practically idle, so probably not disk. When asked: time each step (page and script download through
+  main disk is practically idle, so probably not disk. It's the dashboard opening in the browser (mobile and
+  desktop), not the add-on starting; owner will send a Network tab capture from a PC. When asked: time each step (page and script download through
   Home Assistant's ingress, first state/API calls and their sizes, CPU on the event loop, vulnerability lists still
   loading) before changing anything.
 
