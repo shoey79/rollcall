@@ -88,10 +88,10 @@ Remove each line once it's released.
   line naming a known-bad address with no inside device, e.g. "UTM01's log names 192.0.2.125, a known-bad address, for
   a device Rollcall doesn't know: ... packetfilter name="Packet dropped" action="drop" initf="ppp0" srcip=192.0.2.125
   dstip=<public address>". That's internet noise already blocked at the WAN. _bad_in_syslog warns whenever
-  badlib.inside() finds no known device, whatever the verdict. To do: blocked with no inside device: no per-line
-  warning; count them and log one summary an hour at INFO ("UTM01 blocked 37 lines from 12 known-bad addresses
-  coming in; none reached a device"), maybe shown on the firewall's page. Keep the WARNING for allowed/seen lines
-  with no known device (worth a look). Unknown inside address that's allowed: say which inside address.
+  badlib.inside() finds no known device, whatever the verdict. Owner agreed it doesn't belong in Rollcall's own log
+  (that's for Rollcall itself). To do: out of the add-on log (DEBUG at most); on the firewall's page instead: blocked
+  ones counted ("Known-bad addresses blocked coming in, last 24 h: 37 lines from 12 addresses; none reached a
+  device"); allowed/seen with no known device shown there as a finding (amber), naming the inside address.
 
 ## Built, waiting for release
 
