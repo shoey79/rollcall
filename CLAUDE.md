@@ -71,6 +71,15 @@ Remove each line once it's released.
   privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
+- Remote Desktop links (owner, 14 Dec): "Can systems with agents, such as Windows ones have links to launch RDP
+  sessions?" A browser can't start mstsc itself, so: a "Remote Desktop" button on the device (and in its row menu)
+  that downloads a small .rdp file made by Rollcall (full address = the device's name or address, optionally
+  gatewayhostname for an RD Gateway set once in Settings, nothing else: no username, no password), which Windows opens
+  in mstsc; on Mac/iPhone/Android also an rdp://full%20address=s:<host> link for Microsoft's Windows App. Shown only
+  when the agent says Remote Desktop is on (the compromise check already reads fDenyTSConnections = 0, `rdp`), or
+  port 3389 is checked and up; editors only; a per-device off switch, and a Settings option to hide it everywhere.
+  Optional later: the RDP port if not 3389 (read PortNumber from RDP-Tcp).
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
