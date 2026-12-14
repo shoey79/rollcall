@@ -288,6 +288,9 @@ def service_check(sv: dict | None, now: float) -> dict | None:
                       f"Defender it's always new and unknown. Add an ASR exclusion for {SERVICE_EXE}: Group Policy, "
                       "Intune, or Add-MpPreference -AttackSurfaceReductionOnlyExclusions. The checks still run every "
                       "5 minutes; only the live connection is missing.")
+    if sv.get("state") == "StopPending":   # owner, 14 Dec: one sat like this and every run failed to stop it
+        return _check("agentsvc", "Agent service", WARN, "Stuck stopping: Windows couldn't stop it. The agent ends it and "
+                      "starts it again at its next run, within 5 minutes" + (f" ({sv['error']})" if sv.get("error") else ""))
     n = sv.get("restarts_24h")
     if isinstance(n, int) and n >= 3:
         return _check("agentsvc", "Agent service", WARN, f"Stopped and was restarted {n} times in the last day; see "
@@ -494,6 +497,12 @@ def normalize_report(r) -> dict:
         n = g.get("restarts")       # Linux 1.0.32: systemd's restarts of it since it was last started
         if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 100000:
             r["service"]["restarts"] = n
+        st = str(g.get("state") or "")   # Windows 1.0.96: Windows' own state for it (Running, StopPending, ...)
+        if re.fullmatch(r"[A-Za-z]{1,20}", st):
+            r["service"]["state"] = st
+        k = _as_dict(g.get("stuck"))     # Windows 1.0.96: it was stuck stopping and the agent ended it, in the last day
+        if k.get("at"):
+            r["service"]["stuck"] = {"at": str(k.get("at"))[:40], "note": str(k.get("note") or "")[:200]}
         a = _as_dict(g.get("asr"))  # Windows 1.0.82: Defender's attack surface reduction blocked it
         if a.get("at"):
             r["service"]["asr"] = {"at": str(a.get("at"))[:30], "rule": str(a.get("rule") or "")[:60].lower(),

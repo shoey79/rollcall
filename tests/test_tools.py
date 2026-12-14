@@ -307,6 +307,10 @@ def test_wake_goes_from_rollcall_and_computers_on_the_same_network(tmp_path):
     assert code == 200, body
     assert sorted(n for n, _m in sent) == ["PC02", "Rollcall", "SRV01"]
     assert body["via"] == "Rollcall and PC02" and body["failed"] == ["SRV01"]
+    # Kept on the device, and in its status, so its details say what woke it after a reload too (owner, 14 Dec)
+    last = m.agent_settings["hosts"]["pc01"]["last_wake"]
+    assert last["sent"] == ["Rollcall", "PC02"] and last["failed"] == ["SRV01"] and last["ok"] and body["last_wake"] == last
+    assert m.snapshot()["hosts"][[x["key"] for x in m.snapshot()["hosts"]].index("pc01")]["last_wake"] == last
     mp.undo()
 
 def test_whois_goes_to_the_registry():

@@ -151,3 +151,21 @@ def test_in_a_browser(tmp_path):
             b.close()
     finally:
         addon.stop()
+
+
+def test_agent_service_stuck_stopping():
+    """Owner, 14 Dec: the service sat in Stop Pending, and every run then failed to stop it to update it."""
+    import agents
+    now = time.time()
+    r = agents.normalize_report({"hostname": "PC01", "service": {"on": True, "running": False, "state": "StopPending",
+                                 "stuck": {"at": "2026-12-14T17:00:00Z", "note": "It didn't stop within 20 seconds"}}})
+    assert r["service"]["state"] == "StopPending" and r["service"]["stuck"]["note"].startswith("It didn't stop")
+    assert "state" not in agents.normalize_report({"hostname": "PC01", "service": {"on": True, "state": "<b>x</b>"}})["service"]
+    c = agents.service_check(r["service"], now)
+    assert c["level"] == agents.WARN and c["detail"].startswith("Stuck stopping")
+    ps = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    assert "function Stop-AgentService" in ps and "Stop-Process -Id $procId -Force" in ps
+    assert ps.count("Stop-Service -Name $ServiceName") == 1                   # only inside Stop-AgentService
+    assert "$note = Stop-AgentService 'to update it'" in ps and "Stop-AgentService 'found stuck stopping'" in ps
+    assert "protected override void OnStop() { StopWithin(\"stopped\"); }" in ps and "t.Join(10000)" in ps
+    assert "Stuck stopping" in HTML and 'rep.state === "StopPending"' in HTML

@@ -71,49 +71,6 @@ Remove each line once it's released.
   privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
-- Agent service stuck stopping (owner, 14 Dec): on one computer the RollcallAgent service sat in "Stop Pending"; the
-  agent's run then failed ("Service 'Rollcall Agent service (RollcallAgent)' cannot be stopped ... Cannot stop
-  RollcallAgent service on computer '.'"), shown as Last run in orange, while Connection said "Not connected yet ...
-  installs it at its next report" (wrong: it's installed but hung). Version 1.7.0. Sync-AgentService (rebuild on a new
-  service version) and Remove-AgentService use Stop-Service -Force and Wait-ServiceStatus 20 s, nothing after.
-  To do: (1) agent: if the service is still StopPending/not Stopped after the wait, end its process (Win32_Service
-  ProcessId, Stop-Process -Force), wait, carry on, and log it; also start it again when found StopPending/Stopped with
-  no rebuild due. (2) Find why OnStop hangs: Goodbye (Send/Close have 5 s/2 s timeouts, under byeLock/sendLock) then
-  StopWatchers (EventLogWatcher.Enabled=false/Dispose can wait for an OnEvent callback in progress, which may be
-  waiting on runLock) - ask the owner for the service log from that computer (DataPath service log) first. Maybe
-  stop watchers on a worker thread with a time limit and RequestAdditionalTime. (3) Rollcall: show "stuck stopping"
-  (state from the agent's report) instead of "Not connected yet", with what the agent did about it.
-
-- Known-bad addresses in firewall logs flood Rollcall's own log (owner, 14 Dec): a WARNING for every firewall syslog
-  line naming a known-bad address with no inside device, e.g. "UTM01's log names 192.0.2.125, a known-bad address, for
-  a device Rollcall doesn't know: ... packetfilter name="Packet dropped" action="drop" initf="ppp0" srcip=192.0.2.125
-  dstip=<public address>". That's internet noise already blocked at the WAN. _bad_in_syslog warns whenever
-  badlib.inside() finds no known device, whatever the verdict. Owner asked whether it belongs in Rollcall's own log at all; suggested not
-  (that's for Rollcall itself). To do: out of the add-on log (DEBUG at most); on the firewall's page instead: blocked
-  ones counted ("Known-bad addresses blocked coming in, last 24 h: 37 lines from 12 addresses; none reached a
-  device"); allowed/seen with no known device shown there as a finding (amber), naming the inside address.
-  Owner approved the mock-up (14 Dec): a "Known-bad addresses" box on the firewall's page, last 24 h / 7 days; amber
-  finding at the top for allowed ones (Add <address> as a device, Show the log lines, Acknowledge); three counts
-  (blocked coming in, from N addresses, reached a device: None); table Address / Listed as / Lines / Last seen /
-  Result, top few then "and N more"; a line saying these are counted, not alerted on. Every firewall that sends
-  syslog to Rollcall, not just the UTM: Sophos XG/Firewall (log_subtype Denied/Allowed), UTM (action drop/accept),
-  pfSense/OPNsense filterlog (block/pass) - _bad_in_syslog already sees all of them; check each one's verdict words.
-
-- Agents page too wordy (owner, 14 Dec, Manage > Agents): "the wording is too much again, probably needs adding to an
-  'I' button too". Long hints there (renderAgents, index.html ~7389-7500): internal networks (~250 chars), auto-update
-  (~250), plain-HTTP warning, per-kind install text (Windows .msi ~500, Group Policy ~340, MECM, Immich options,
-  OpenWrt requirements/update/trouble ~250-330, pfSense/OPNsense ~240-420), legacy/drift/out-of-date warnings (~200-360).
-  To do: one short line each, the rest moved unchanged into the existing `.tip` i-button (button.tip > span.tiptext);
-  warnings keep a short visible line. Don't reword (his wording sheet covers these strings); move only.
-
-- Wake button in a device's details doesn't say what sent it (owner, 14 Dec): after pressing it the button just reads
-  "Sent"; where it went (since 1.134 "Sent through Rollcall and PC02", any that couldn't) is only in the button's
-  title, so a hover on a PC and nothing on a phone. Otherwise only Rollcall's own log, and exc_note("wake|key") keeps
-  who and when, nothing else. To do: a visible line beside/under the button after it's pressed ("Sent through
-  Rollcall and PC02 at 17:13. Couldn't send it from SRV01."), errors shown there too instead of alert(); and the
-  last wake kept on the device (who, when, sent from) and shown in its details, e.g. "Last woken 17:13 by Lee,
-  through Rollcall and PC02", so it's still there after a reload. Same wording as the Tools page result.
-
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -143,3 +100,11 @@ agents (staged rollout as usual). So:
   lock so dashboards share one calculation, uptime_loop keeps it ready); Wake-on-LAN sent from Rollcall and up to two
   computers on the same network running Tools (wake_routes, never the target; reply says which sent/failed); Edit
   columns defaults to "Only in <tab>" (listed first), "In every tab" last.
+- 1.134.0-test.2 (owner, 14 Dec: "#1, #2, #3, #4"): Manage > Agents long text moved behind `i` buttons (`more()`
+  helper; stale "router/firewall agents only update when downloaded again" corrected); Wake line by the buttons and
+  last wake kept per device (agent_settings hosts[key].last_wake, status last_wake); known-bad addresses in firewall
+  logs: knownbad.py (FwBad: hourly counts for a week, findings for got-through, known_bad_seen.json), not in
+  Rollcall's own log, box on the device overview (/api/hosts/{key}/known-bad, /ack), verdict words for XG/UTM/pfSense
+  (",pass," now allowed); stuck agent service: Stop-AgentService ends a hung RollcallAgent process, service 1.7.1
+  StopWithin (OnStop/OnShutdown max 10 s), report service.state/stuck, amber "Stuck stopping". Windows agent 1.0.96.
+  Still wanted: the service.log from the computer it happened on, to confirm the cause.

@@ -6,6 +6,14 @@
 
 - **Wake-on-LAN is also sent from a computer on the same network.** A wake from Rollcall doesn't always reach a computer, even when Home Assistant is on that network. Rollcall now sends it from itself and from up to two computers on that network that run Tools (never the one being woken), and says where it was sent from, e.g. "Sent through Rollcall and PC02".
 
+- **Known-bad addresses in a firewall's log go on its page, not in Rollcall's own log.** Every line naming a known-bad address used to be a warning in Rollcall's log, even when the firewall had dropped it. Now each firewall that sends its log to Rollcall (Sophos Firewall/XG, Sophos UTM, pfSense, OPNsense) gets a Known-bad addresses box on its page: how many lines were blocked coming in and from how many addresses, the top addresses with what they're listed as, and the last 24 hours or 7 days. One that got through to an address on your side shows amber at the top, with Add as a device, Show the log lines and Acknowledge, and under Needs attention. A device with an agent still gets its red finding, as before. pfSense and OPNsense's "pass" now counts as allowed.
+
+- **Wake says where it was sent from, and keeps it.** After Wake on a device's page, a line by the buttons says when, who and where it was sent from, e.g. "Wake sent at 17:13 by admin, through Rollcall and PC02. Couldn't send it from SRV01." It stays for a day, after a reload and on a phone. Errors show there too, instead of a pop-up.
+
+- **Manage › Agents says less at once.** The longer explanations (internal networks, automatic updates, the installer, HTTPS, each agent's requirements and update notes, and the warnings) are behind "i" buttons, with a short line left showing. The out-of-date warning no longer says router and firewall agents only update when downloaded again: since 1.133 they update themselves.
+
+- **The Windows agent service can't get stuck stopping.** One sat in "Stop Pending", and every run after that failed with "cannot be stopped". The service now finishes stopping within 10 seconds whatever it's waiting on, and if Windows still can't stop it, the agent ends the service's process and starts it again. Its page says "Stuck stopping" (amber) instead of "Not connected yet", and when the agent last had to end it. Windows agent 1.0.96, agent service 1.7.1.
+
 - **Edit columns applies to the tab you're in, unless you choose every tab.** "Only in <tab>" is now the default and listed first; "In every tab" is the last option.
 
 ## 1.133.0 - 2026-12-14

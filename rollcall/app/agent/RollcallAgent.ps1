@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.95'
+$AgentVersion = '1.0.96'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5696,7 +5696,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.7.0'
+$ServiceVersion = '1.7.1'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -5762,7 +5762,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.7.0";
+        public const string Version = "1.7.1";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -5844,8 +5844,18 @@ namespace Rollcall
             worker.Start();
         }
 
-        protected override void OnStop() { Goodbye("stopped", true); StopWatchers(); }
-        protected override void OnShutdown() { Goodbye("shutdown", true); StopWatchers(); }
+        protected override void OnStop() { StopWithin("stopped"); }
+        protected override void OnShutdown() { StopWithin("shutdown"); }
+
+        // Telling Rollcall and closing the event log watchers, but never holding up Windows' stop for more than
+        // 10 seconds (1.7.1, owner 14 Dec: one sat in Stop Pending; a watcher's close waits for an event being handled)
+        void StopWithin(string reason)
+        {
+            Thread t = new Thread(delegate () { try { Goodbye(reason, true); } catch { } try { StopWatchers(); } catch { } });
+            t.IsBackground = true;
+            t.Start();
+            if (!t.Join(10000)) Log("Stopping took over 10 seconds: stopped without waiting any longer");
+        }
 
         protected override bool OnPowerEvent(PowerBroadcastStatus status)
         {
@@ -6887,11 +6897,40 @@ function Set-RelayFirewall([bool]$On, [string]$Exe) {
     }
 }
 
+function Stop-AgentService([string]$Why) {
+    # Stops the service and waits for it. One stuck stopping (Stop Pending: owner, 14 Dec, the run then failed with
+    # "cannot be stopped" every time) has its own process ended, so the agent can carry on. Only ever this agent's own
+    # service program. Returns what it had to do, or $null; throws if even that didn't stop it.
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc -or [string]$svc.Status -eq 'Stopped') { return $null }
+    if ([string]$svc.Status -ne 'StopPending') { try { Stop-Service -Name $ServiceName -Force -ErrorAction Stop } catch { } }
+    Wait-ServiceStatus 'Stopped' 20
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc -or [string]$svc.Status -eq 'Stopped') { return $null }
+    $procId = 0
+    try { $procId = [int](Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction Stop).ProcessId } catch { }
+    $p = $null; if ($procId -gt 0) { $p = Get-Process -Id $procId -ErrorAction SilentlyContinue }
+    $mine = $false
+    if ($p) {
+        $exePath = ''; try { $exePath = [string]$p.Path } catch { }
+        $mine = ($exePath -and $exePath -eq (Join-Path $DataPath $ServiceExe)) -or (-not $exePath -and $p.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($ServiceExe))
+    }
+    if ($mine) {
+        try { Stop-Process -Id $procId -Force -ErrorAction Stop } catch { }
+        Wait-ServiceStatus 'Stopped' 15
+    }
+    $now = [string](Get-Service -Name $ServiceName -ErrorAction SilentlyContinue).Status
+    if ($now -and $now -ne 'Stopped') { throw "the agent service is stuck stopping ($now) and ending its process didn't stop it; restart the computer" }
+    $note = "It didn't stop within 20 seconds$(if ($Why) { " ($Why)" }), so the agent ended its process"
+    Write-AgentLog "WARN Agent service: $note"
+    return $note
+}
+
 function Remove-AgentService {
     $ErrorActionPreference = 'Continue'
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($svc) {
-        if ([string]$svc.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue; Wait-ServiceStatus 'Stopped' }
+        try { $null = Stop-AgentService 'removing it' } catch { Write-AgentLog "WARN $($_.Exception.Message)" }
         $null = & sc.exe delete $ServiceName 2>&1
     }
     foreach ($f in $ServiceExe, "$ServiceExe.new", 'service.json') { Remove-Item -Path (Join-Path $DataPath $f) -Force -ErrorAction SilentlyContinue }
@@ -6917,7 +6956,8 @@ function Sync-AgentService($State, $Conf) {
         $hash = Get-TextHash $src
         if (-not (Test-Path $exe) -or $State.svc_hash -ne $hash) {
             $new = -not (Test-Path $exe)
-            if ($svc -and [string]$svc.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force -ErrorAction Stop; Wait-ServiceStatus 'Stopped' }
+            $note = Stop-AgentService 'to update it'
+            if ($note) { $State.svc_stuck = [ordered]@{ at = [DateTime]::UtcNow.ToString('o'); note = $note } }
             Build-AgentService $src $exe
             $State.svc_hash = $hash
             Write-AgentLog $(if ($new) { "Built the agent service $ServiceVersion" } else { "Rebuilt the agent service ($ServiceVersion)" })
@@ -6937,6 +6977,12 @@ function Sync-AgentService($State, $Conf) {
         }
         Set-ServiceRecovery
         $svc = Get-Service -Name $ServiceName -ErrorAction Stop
+        if ([string]$svc.Status -eq 'StopPending') {
+            # Found stuck stopping: ended, then started again below
+            $note = Stop-AgentService 'found stuck stopping'
+            if ($note) { $State.svc_stuck = [ordered]@{ at = [DateTime]::UtcNow.ToString('o'); note = $note } }
+            $svc = Get-Service -Name $ServiceName -ErrorAction Stop
+        }
         if ([string]$svc.Status -ne 'Running') {
             if (-not $installed) { $State.svc_starts = @(@($State.svc_starts) + @([DateTime]::UtcNow.ToString('o'))) }
             Start-Service -Name $ServiceName -ErrorAction Stop
@@ -6951,6 +6997,13 @@ function Sync-AgentService($State, $Conf) {
     }
     try { $st.restarts_24h = Get-ServiceRestarts $State } catch { }
     try { $asr = Get-AsrBlock; if ($asr) { $st.asr = $asr } } catch { }
+    try { $st.state = [string](Get-Service -Name $ServiceName -ErrorAction Stop).Status } catch { }
+    # The last time it was stuck stopping and had to be ended, for a day (Rollcall shows it)
+    if ($State.svc_stuck -and $State.svc_stuck.at) {
+        $t = [DateTime]::MinValue
+        if ([DateTime]::TryParse([string]$State.svc_stuck.at, [ref]$t) -and $t.ToUniversalTime() -gt [DateTime]::UtcNow.AddDays(-1)) { $st.stuck = $State.svc_stuck }
+        else { $State.svc_stuck = $null }
+    }
     $State.service = $st
 }
 

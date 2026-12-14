@@ -37,6 +37,7 @@ ADMIN_ONLY_PREFIX = ("/api/messages", "/api/actions")  # actions from Rollcall (
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
                "/api/ha/devices", "/api/ha/entities", "/api/settings",
                "/api/hosts/{key}/firewall-events",  # Sophos mail details are personal data
+               "/api/hosts/{key}/known-bad",  # which inside addresses talked to known-bad ones (1.134)
                "/api/hosts/{key}/event-logs",  # event text can name users, files and commands
                "/api/logs/search", "/api/logs/setup",
                "/api/tools"}  # Tools (1.131): its sources; running most of them is checked in the handler (admins)  # every device's logs, saved searches and hide rules

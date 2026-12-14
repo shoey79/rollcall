@@ -50,6 +50,7 @@ import messages as msglib
 import actions as actlib
 import compromise as ioclib
 import badlist as badlib
+import knownbad
 import agenttls
 import routersign
 import wingetidx
@@ -2159,6 +2160,7 @@ class Monitor:
         self.want_apps: set = set()  # agents whose software list Rollcall is missing
         self.want_ioc: set = set()  # agents whose compromise-check list Rollcall is missing
         self.ioc = ioclib.Store(IOC_DIR)
+        self.fwbad = knownbad.FwBad(DB_PATH.parent / "known_bad_seen.json")   # firewalls' logs naming known-bad addresses (1.134)
         self.want_elog_list: set = set()  # host keys asked for their list of event logs
         self.vulnfeeds = vulnlib.Feeds(VULN_DIR, log)  # known vulnerabilities: Microsoft, OSV.dev, CISA (vulns.py)
         self.io = rcio.DiskIO()   # Rollcall's own disk reads and writes, a minute at a time (owner, 12 Dec)
@@ -2720,6 +2722,7 @@ class Monitor:
         h.removed = True
         if self.agent_settings["hosts"].pop(h.key, None) is not None:
             self._save_agent_settings()
+        self.fwbad.forget(h.key)
         self.hosts.pop(h.key, None)
         for c in self.hosts.values():  # devices that were behind it: no upstream device any more
             if c.parent == h.key:
@@ -6309,19 +6312,32 @@ class Monitor:
             log.warning("%s: talking to %s, a known-bad address (%s, %s): %s (no agent here, so it's only in the log)", h.name, ip, info.get("what"), info.get("src"), how)
 
     def _bad_in_syslog(self, fw: Host, ts: float, msg: str) -> None:
-        """A firewall's log line naming a known-bad address: the device on your side of it, by its address."""
-        hits = badlib.in_line(msg, self.__dict__.get("badlist") or {})
+        """A firewall's log line naming a known-bad address. A device on your side of it with an agent: a red finding on
+        it, as before. Otherwise it's counted on the firewall's page, and anything that got through to an address on
+        your side is a finding there (1.134, owner 14 Dec: one warning in Rollcall's own log for every scanner the
+        firewall dropped was noise, and Rollcall's log is for Rollcall)."""
+        bad = self.__dict__.get("badlist") or {}
+        hits = badlib.in_line(msg, bad)
         if not hits:
             return
-        verdict = "allowed" if re.search(r"(?i)log_subtype=\"?allowed|\baccept|\ballow", msg) else "blocked" if re.search(r"(?i)denied|drop|block|reject", msg) else "seen"
+        how = knownbad.verdict(msg)
         when = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        for local in badlib.inside(msg):
-            dev = next((o for o in self.hosts.values() if local in (o.ip, o.host)), None)
+        inside = badlib.inside(msg)
+        dev, local = None, inside[0] if inside else None
+        for addr in inside:
+            dev = next((o for o in self.hosts.values() if addr in (o.ip, o.host) and o is not fw), None)
             if dev:
-                for ip in hits:
-                    self.bad_seen(dev, ip, f"in {fw.name}'s log ({verdict})", when)
-                return
-        log.warning("%s's log names %s, a known-bad address, for a device Rollcall doesn't know: %s", fw.name, ", ".join(hits), msg[:200])
+                local = addr
+                break
+        if dev and dev.agent_id and self.ioc.get(dev.agent_id).get("baseline_at"):
+            for ip in hits:
+                self.bad_seen(dev, ip, f"in {fw.name}'s log ({how})", when)
+        for ip in hits:
+            x = self.fwbad.add(fw.key, ts, ip, bad[ip], how, inside=local, device=dev.name if dev else None)
+            if x and x["lines"] == 1:
+                log.debug("%s's log: %s (%s) %s %s", fw.name, ip, bad[ip].get("what"), how, local)
+                self.publish_soon(fw)
+        self.fwbad.save()
 
     async def browser_feed_loop(self) -> None:
         """Every 6 hours when online: the newest stable Chrome and Edge for Windows from Google and Microsoft."""
@@ -8947,6 +8963,10 @@ class Monitor:
                 "any_addr": h.any_addr, "via_addr": h.via_addr,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "wakeable": bool(self.wake_macs(h)) and not self.is_vm(h),   # a MAC Rollcall can wake it with (Tools, 1.131)
+                "last_wake": (self.agent_settings["hosts"].get(h.key) or {}).get("last_wake"),   # who, when, sent from (1.134)
+                # Its log names known-bad addresses: the box on its page, and how many got through not yet acknowledged
+                "known_bad": ({"got_through": sum(1 for x in self.fwbad.fws[h.key].get("found", {}).values() if not x.get("acked"))}
+                              if h.key in self.fwbad.fws else None),
                 "starting_up": bool(h.schedule and not h.off_schedule and h.status == MAINT and not h.maint_until)
                 or bool(startup_until(h, time.time()) and h.status in (GREEN, DEGRADED)),
                 "starting_until": startup_until(h, time.time()),
@@ -9846,8 +9866,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         detail = "; ".join(f"{n}: {d}" if len(routes) > 1 else d for n, d in sent + failed if d)
         log.info("%s woke %s (%s) through %s: %s", user["display"] or "someone", h.name, ", ".join(macs), via, detail)
         monitor.exc_note(f"wake|{h.key}", user["display"], True)
+        # Kept on the device, so its details still say who woke it, when and from where after a reload (1.134)
+        last = {"at": int(time.time()), "by": (user["display"] or "")[:100], "ok": ok,
+                "sent": [n for n, _d in sent][:5], "failed": [n for n, _d in failed][:5]}
+        monitor.agent_settings["hosts"].setdefault(h.key, {})["last_wake"] = last
+        monitor._save_agent_settings()
         return web.json_response({"ok": ok, "via": via, "sent": [n for n, _d in sent], "failed": [n for n, _d in failed],
-                                  "macs": macs, "detail": detail}, status=200 if ok else 502)
+                                  "macs": macs, "detail": detail, "last_wake": last}, status=200 if ok else 502)
 
     async def host_wake_mac(req):
         """Remember the MAC to wake a device with (blank: back to what its agent reports)."""
@@ -11490,6 +11515,29 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                   "ack": h.syslog_ack, "status": svc.status if svc else None,
                                   "detail": svc.detail if svc else None, "port": monitor.syslog_port, "now": now})
 
+    async def host_known_bad(req):
+        """The firewall's log lines naming known-bad addresses, last day or week (?days=1|7): editors and admins."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        days = 7 if req.query.get("days") == "7" else 1
+        return web.json_response(monitor.fwbad.view(h.key, days))
+
+    async def host_known_bad_ack(req):
+        """Acknowledge one known-bad address that got through (it stays listed, no longer amber)."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        try:
+            body = await req.json()
+        except (json.JSONDecodeError, ValueError):
+            body = {}
+        user = await access.who(req)
+        if not monitor.fwbad.ack(h.key, str(body.get("id") or ""), user.get("display")):
+            raise web.HTTPNotFound()
+        monitor.publish_soon(h)
+        return web.json_response({"ok": True})
+
     async def host_fw_events(req):
         """Sophos firewall mail or attack events from its syslog (?kind=mail|attack&q=&days=). Admins and editors
         only: mail details (sender, recipient, subject) are personal data."""
@@ -11930,6 +11978,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/icons/{file}", icon_file)
     app.router.add_get("/api/hosts/{key}/syslog", host_syslog)
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
+    app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
+    app.router.add_post("/api/hosts/{key}/known-bad/ack", editor_only(host_known_bad_ack))
     app.router.add_get("/api/hosts/{key}/event-logs", editor_only(host_event_logs))
     app.router.add_get("/api/logs/search", editor_only(logs_search))
     app.router.add_get("/api/logs/setup", editor_only(logs_setup))
