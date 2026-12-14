@@ -74,9 +74,13 @@ Remove each line once it's released.
 
 - Slow loading (owner, 14 Dec; noted only, no action yet): loading Rollcall sometimes takes 10-15 seconds while the
   main disk is practically idle, so probably not disk. It's the dashboard opening in the browser (mobile and
-  desktop), not the add-on starting; owner will send a Network tab capture from a PC. When asked: time each step (page and script download through
-  Home Assistant's ingress, first state/API calls and their sizes, CPU on the event loop, vulnerability lists still
-  loading) before changing anything.
+  desktop), not the add-on starting. His Network tab (14 Dec): everything fast except /api/status, 72 kB but 14.3 s
+  and 14.1 s (two at once), then 4.1 s, then ~0.3 s. Likely cause (not yet measured): the Overview's uptime line,
+  uptime_all -> uptime_range for 24h/7d/30d: for every device it reads all history rows from SQLite and runs
+  coverage() over all of them once per hour/day bucket (24 or 30 passes), cached only 5 min (24h) / 15 min (7d/30d)
+  and with no lock, so requests at once each work it out again. Plan when asked: time it on a large history first;
+  one pass over the rows per device; past days kept (they don't change), only today/this hour worked out again; one
+  calculation shared by requests at once; status not waiting for it (send the last line, refresh behind).
 
 ## Built, waiting for release
 
