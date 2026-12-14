@@ -72,6 +72,11 @@ Remove each line once it's released.
   privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
+- Slow loading (owner, 14 Dec; noted only, no action yet): loading Rollcall sometimes takes 10-15 seconds while the
+  main disk is practically idle, so probably not disk. When asked: time each step (page and script download through
+  Home Assistant's ingress, first state/API calls and their sizes, CPU on the event loop, vulnerability lists still
+  loading) before changing anything.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
