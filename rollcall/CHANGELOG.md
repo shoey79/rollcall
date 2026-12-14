@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.133.0 - 2026-12-14
 
 - **Where the agents report to: the two easy mistakes are caught.** The addresses stay editable (Home Assistant's address can change), but:
   - Typing Rollcall's own HTTPS address (`https://...` on its HTTPS port) is refused with the reason, and a button puts back the `http://` form. Agents turn each `http://` address into Rollcall's HTTPS themselves, trusting only Rollcall's own key; given `https://` they'd check the certificate against the usual authorities instead, and Rollcall's isn't one of them.

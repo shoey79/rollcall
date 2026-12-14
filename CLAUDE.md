@@ -106,16 +106,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Red alerts that are over count as cleared (Overview "still red"), and an acknowledged compromise check remembers
-  its findings and shows them as Acknowledged (owner, 13 Dec): 1.133.0-test.1.
-
-- 1.133.0-test.2 (owner, 13 Dec: "the router agent (3) and the others 1,2,4"): Edit columns (uiprefs columns /
-  tab_columns), one Alert tick per port for agent+SNMP (port_links, MAC from SNMP), router agent 1.0.7 self-updates
-  with usign (routersign.py key, /agent/router-update, signed tls-state fmt=usign, strict HTTPS), vulnerability lists
-  load after start (load_vulns), and the Rollcall card's disk reads no longer name a 0 KB/s "peak" (rchar too).
-- 1.133.0-test.3 (owner, 13 Dec): firewall agent 1.0.2 self-updates and stays on HTTPS, checking Rollcall's RSA key
-  with openssl (RC_KEY PEM; /agent/router-update serves it too; tls-state fmt=lines); its HTTPS port regex fixed.
-- 1.133.0-test.4 (owner, 13 Dec): device list with many columns scrolls in a window-sized box (sticky heading,
-  Status and Name); Get more from Rollcall gains autoupdate, actions, messages and badlists.
-- 1.133.0-test.5 (owner, 13 Dec): agent addresses: https:// to Rollcall's own HTTPS refused with a fix, new addresses
-  tried from Rollcall first (409 + Save anyway), derived HTTPS line; download errors quote what answered.
+(none)
