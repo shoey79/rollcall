@@ -61,6 +61,17 @@ Remove each line once it's released.
   (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
   (see his own commits); keep strings easy to find (no wording built from fragments).
 
+- Patch follow-up steps (owner, 14 Dec): some Windows fixes do nothing until a registry value or other step is done
+  after the KB is installed. Flag "KB installed, fix not turned on" on the device, and count those devices as still
+  exposed in the vulnerability view. Microsoft publishes no machine-readable list, so keep a short hand-maintained
+  list shipped and signed like the vulnerability lists. Each entry: KB/CVE; which machines (OS; roles such as DC,
+  Hyper-V host, CA); what the Windows agent reads (registry value, Secure Boot/firmware state or event ID); Microsoft's
+  phases (opt-in, audit, enforced by default) with dates, so Rollcall stops flagging once Windows enforces it itself.
+  Start with about 10 well-known cases, e.g. EnableCertPaddingCheck (CVE-2013-3900), Spectre/Meltdown
+  FeatureSettingsOverride, BlackLotus (CVE-2023-24932) and the Secure Boot 2023 certificates, Print Spooler RPC
+  privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
+  setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
