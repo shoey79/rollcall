@@ -72,6 +72,12 @@ Remove each line once it's released.
   privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
+- Wake on LAN from a computer on the same LAN (owner, 14 Dec): a wake from Rollcall didn't wake one computer, but sending
+  it from another computer on the same LAN did. Today wake_route picks one sender: Rollcall itself whenever Home
+  Assistant has an address on that network, and only otherwise the agent (Tools on, or a relay) with the closest
+  network. Change: always also send from a live agent with Tools on in the target's network (not the target itself),
+  as well as from Rollcall; a few senders if there are several, and say which sent it ("Sent from Rollcall and PC01").
+
 - Slow loading (owner, 14 Dec; noted only, no action yet): loading Rollcall sometimes takes 10-15 seconds while the
   main disk is practically idle, so probably not disk. It's the dashboard opening in the browser (mobile and
   desktop), not the add-on starting. His Network tab (14 Dec): everything fast except /api/status, 72 kB but 14.3 s
