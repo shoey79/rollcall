@@ -28,8 +28,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Edit columns (owner, 13 Dec): "Use these columns" defaults to "Only in <this tab>", listed first; "In every tab"
-  becomes the last option. (Today the default is every tab, unless the tab already has its own.)
+(none)
 
 ## Requested features (not started)
 
@@ -72,22 +71,6 @@ Remove each line once it's released.
   privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
-- Wake on LAN from a computer on the same LAN (owner, 14 Dec): a wake from Rollcall didn't wake one computer, but sending
-  it from another computer on the same LAN did. Today wake_route picks one sender: Rollcall itself whenever Home
-  Assistant has an address on that network, and only otherwise the agent (Tools on, or a relay) with the closest
-  network. Change: always also send from a live agent with Tools on in the target's network (not the target itself),
-  as well as from Rollcall; a few senders if there are several, and say which sent it ("Sent from Rollcall and PC01").
-
-- Slow loading (owner, 14 Dec; noted only, no action yet): loading Rollcall sometimes takes 10-15 seconds while the
-  main disk is practically idle, so probably not disk. It's the dashboard opening in the browser (mobile and
-  desktop), not the add-on starting. His Network tab (14 Dec): everything fast except /api/status, 72 kB but 14.3 s
-  and 14.1 s (two at once), then 4.1 s, then ~0.3 s. Likely cause (not yet measured): the Overview's uptime line,
-  uptime_all -> uptime_range for 24h/7d/30d: for every device it reads all history rows from SQLite and runs
-  coverage() over all of them once per hour/day bucket (24 or 30 passes), cached only 5 min (24h) / 15 min (7d/30d)
-  and with no lock, so requests at once each work it out again. Plan when asked: time it on a large history first;
-  one pass over the rows per device; past days kept (they don't change), only today/this hour worked out again; one
-  calculation shared by requests at once; status not waiting for it (send the last line, refresh behind).
-
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -112,4 +95,8 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- 1.134.0-test.1 (owner, 14 Dec): the dashboard opens quickly (/api/status took 10-15 s on the Overview's uptime
+  line: bucket_coverage one pass, finished hours/days kept per device until History is cleared (Store.cleared), a
+  lock so dashboards share one calculation, uptime_loop keeps it ready); Wake-on-LAN sent from Rollcall and up to two
+  computers on the same network running Tools (wake_routes, never the target; reply says which sent/failed); Edit
+  columns defaults to "Only in <tab>" (listed first), "In every tab" last.
