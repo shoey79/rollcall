@@ -1091,8 +1091,8 @@ body.home-on #qf{display:none!important}
     <div class="dlg-head"><h2>Edit columns</h2><div class="sub">Status and Name always come first. Tick the columns you want, and use the arrows to order them.</div></div>
     <div class="dlg-body"><ul class="plain collist" id="colList"></ul>
       <fieldset class="colfor"><legend>Use these columns</legend>
-        <label class="row-inline"><input type="radio" name="colFor" value="all" checked> In every tab</label>
-        <label class="row-inline"><input type="radio" name="colFor" value="tab"> Only in <b id="colTabName"></b></label></fieldset>
+        <label class="row-inline"><input type="radio" name="colFor" value="tab" checked> Only in <b id="colTabName"></b></label>
+        <label class="row-inline"><input type="radio" name="colFor" value="all"> In every tab</label></fieldset>
       <p class="hint">Kept for you, on any computer or phone. On a phone the list shows each device as a card instead.</p></div>
     <div class="dlg-foot"><div class="actions"><button type="button" id="colReset">Back to the standard columns</button></div><div><button type="button" id="colCancel">Cancel</button> <button type="button" class="primary" id="colSave">Save</button></div></div>
   </form>
@@ -3730,7 +3730,8 @@ document.getElementById("detActions").addEventListener("click", async e => {
     const r = await fetch(`api/hosts/${encodeURIComponent(h.key)}/wake`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
     const j = await r.json().catch(() => ({}));
     b.textContent = r.ok ? "Sent" : "Wake"; b.disabled = false;
-    b.title = r.ok ? `Sent through ${j.via}. It can take a minute or two to start; Rollcall notices on its next check.` : (j.error || j.detail || noAnswer(r));
+    const notSent = (j.failed || []).length ? ` Couldn't send it from ${j.failed.join(", ")}.` : "";
+    b.title = r.ok ? `Sent through ${j.via}.${notSent} It can take a minute or two to start; Rollcall notices on its next check.` : (j.error || j.detail || noAnswer(r));
     if (!r.ok) alert(b.title);
     return;
   }
@@ -9700,7 +9701,7 @@ document.addEventListener("click", e => {
     colDraft = colKeysFor(tabId).slice();
     const t = currentTab();
     document.getElementById("colTabName").textContent = t ? t.name || "this tab" : "this tab";
-    document.querySelector('input[name="colFor"][value="' + (Array.isArray((UIP.tab_columns || {})[tabId]) ? "tab" : "all") + '"]').checked = true;
+    document.querySelector('input[name="colFor"][value="tab"]').checked = true;   // this tab unless every tab is chosen (owner, 13 Dec)
     colListHtml();
     document.getElementById("colDlg").showModal();
     return;

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import types
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -289,3 +290,66 @@ def test_every_jump_has_a_section_to_land_on():
     missing = [(k, sec) for k, tab, sec in re.findall(r'(\w+): \["(\w+)"(?:, "([^"]+)")?\]', jump)
                if sec and not re.search(r'(sect\(|<h3>|>)["`]?' + re.escape(sec), page)]
     assert not missing, missing
+
+
+# -- the uptime line quickly (1.134, owner 14 Dec: the dashboard took 10-15 s to open) -----------------------------
+def test_one_pass_gives_the_same_as_each_range_on_its_own():
+    import random
+    import main
+    rnd = random.Random(7)
+    for _ in range(200):
+        t, rows = 0.0, []
+        for _r in range(rnd.randint(0, 60)):
+            t += rnd.choice([5, 30, 60, 400, 2000])
+            rows.append((t, rnd.choice([0, 1, 1, 1, main.MAINT_OK])))
+        edges = sorted({0.0, t + rnd.choice([0, 100, 5000])} | {rnd.uniform(0, t + 1) for _e in range(rnd.randint(1, 8))})
+        bounds = list(zip(edges, edges[1:]))
+        got = main.bucket_coverage(rows, bounds, 900)
+        for (a, b), (u, dn) in zip(bounds, got):
+            want = main.coverage(rows, a, b, 900)
+            assert abs(u - want[0]) < 1e-6 and abs(dn - want[1]) < 1e-6
+
+
+def test_days_that_are_over_are_kept_and_history_cleared_starts_again(tmp_path, monkeypatch):
+    import main
+    store = main.Store(tmp_path / "h.db")
+    now = time.time()
+    for t in range(int(now - 10 * 86400), int(now), 300):
+        store.add("srv01", t, True, 1.0)
+    store.flush()
+    m = types.SimpleNamespace(store=store, hosts={"srv01": 1}, max_gap=900, WEEK_CACHE=900)
+    monkeypatch.setattr(main, "TZ", main.ZoneInfo("UTC"))
+    first = main.Monitor.uptime_range(m, "7d", now)
+    asked = []
+    real = store.rows
+    monkeypatch.setattr(store, "rows", lambda key, since: asked.append(since) or real(key, since))
+    m._uptime_cache = {}                                    # as when the 15 minutes are up
+    assert main.Monitor.uptime_range(m, "7d", now + 60) == first
+    today = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    assert asked == [today - 900]                           # only today read again, not the week
+    store.clear("srv01")
+    m._uptime_cache = {}
+    assert all(d["pct"] is None for d in main.Monitor.uptime_range(m, "7d", now + 120))   # cleared: worked out again
+    store.close()
+
+
+def test_dashboards_opening_together_share_one_calculation(tmp_path, monkeypatch):
+    import threading
+    import main
+    store = main.Store(tmp_path / "h.db")
+    now = time.time()
+    for t in range(int(now - 3 * 86400), int(now), 300):
+        store.add("srv01", t, True, 1.0)
+    store.flush()
+    m = types.SimpleNamespace(store=store, hosts={"srv01": 1}, max_gap=900, WEEK_CACHE=900)
+    monkeypatch.setattr(main, "TZ", main.ZoneInfo("UTC"))
+    calls = []
+    real = main.bucket_coverage
+    monkeypatch.setattr(main, "bucket_coverage", lambda *a: calls.append(1) or (time.sleep(0.2), real(*a))[1])
+    ts = [threading.Thread(target=main.Monitor.uptime_range, args=(m, "7d", now)) for _ in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(calls) == 1
+    store.close()

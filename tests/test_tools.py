@@ -264,6 +264,51 @@ def test_wake_a_device_from_its_page(tmp_path):
     assert r["via"] == "srv01" and r["broadcast"] == "10.0.1.255", r
 
 
+
+def test_wake_goes_from_rollcall_and_computers_on_the_same_network(tmp_path):
+    """Owner, 14 Dec: a wake from Rollcall didn't wake one computer, but sent from another computer on the same LAN it
+    did. So it goes from Rollcall and from up to two computers there running Tools, never the one being woken."""
+    import main
+    from aiohttp.test_utils import TestClient, TestServer
+    from test_exceptions_report import monitor
+    mp = pytest.MonkeyPatch()
+    m, _ = monitor(tmp_path, mp, [{"id": k, "name": k.upper(), "host": f"10.0.1.{n}", "checks": []}
+                                  for k, n in (("pc01", 20), ("pc02", 21), ("pc03", 22), ("srv01", 5))])
+    for k, n in (("pc01", 20), ("pc02", 21), ("pc03", 22), ("srv01", 5)):
+        h = m.hosts[k]
+        h.agent_id = "a-" + k
+        h.agent_report = {"checks": {"nics": {"adapters": [{"name": "Ethernet", "mac": f"00:11:22:33:44:{n:02d}",
+                                                            "ips": [f"10.0.1.{n}/{16 if k == 'pc03' else 24}"]}]}}}
+        m.agent_settings["hosts"].setdefault(k, {})["tools"] = True
+    m.live_ws_for = lambda h: object()
+
+    async def ifs():
+        return [{"name": "eth0", "addresses": ["10.0.1.2/24"]}]
+    m.interfaces = ifs
+    r = asyncio.run(m.wake_routes("10.0.1.20", skip="pc01"))
+    assert [x["via"] for x in r] == ["rollcall", "pc02", "srv01"]              # closest networks first, not PC01 itself
+    assert {x["broadcast"] for x in r} == {"10.0.1.255"}
+    assert asyncio.run(m.wake_route("10.0.1.20"))["via"] == "rollcall"
+
+    sent = []
+
+    async def wake(mac, route):
+        sent.append((route["name"], mac))
+        return {"ok": route["via"] != "srv01", "detail": "sent" if route["via"] != "srv01" else "SRV01 didn't answer"}
+    m.wake = wake
+    mp.setattr(main, "SUPERVISOR_TOKEN", "")                                  # outside Home Assistant: allowed
+    app = main.build_app(m, main.Access({**main.DEFAULTS, "admin_only_changes": False}, m.ha), None)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/hosts/pc01/wake", json={})
+            return r.status, await r.json()
+    code, body = asyncio.run(go())
+    assert code == 200, body
+    assert sorted(n for n, _m in sent) == ["PC02", "Rollcall", "SRV01"]
+    assert body["via"] == "Rollcall and PC02" and body["failed"] == ["SRV01"]
+    mp.undo()
+
 def test_whois_goes_to_the_registry():
     """Owner, 12 Dec: rdap.org answered 403. IANA's list says which registry holds a domain or range; Rollcall asks it
     directly (rdap.org only if that list can't be had), with a proper User-Agent."""

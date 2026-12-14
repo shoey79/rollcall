@@ -46,3 +46,12 @@ def test_a_wide_list_scrolls_in_its_own_box():
     fit = PAGE.split("function fitTable() {", 1)[1].split("\nfunction ", 1)[0]
     assert 'classList.add("wide")' in fit and "maxHeight" in fit and "--c1w" in fit
     assert ".wrap.wide{overflow:auto" in PAGE and ".wrap.wide thead th{position:sticky;top:0" in PAGE
+
+
+def test_this_tab_is_the_default_and_every_tab_comes_last():
+    """Owner, 13 Dec: changing columns applies to the tab in view unless every tab is chosen, listed last."""
+    dlg = PAGE.split('<dialog id="colDlg">', 1)[1].split("</dialog>", 1)[0]
+    assert dlg.index('value="tab" checked') < dlg.index('value="all"')
+    assert 'value="all" checked' not in dlg
+    opener = PAGE.split('if (e.target.closest("#editCols")) {', 1)[1].split("return;", 1)[0]
+    assert "input[name=\"colFor\"][value=\"tab\"]').checked = true" in opener

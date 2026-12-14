@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **The dashboard opens quickly again.** It could take 10-15 seconds to open, while Rollcall worked out the uptime line on the Overview. That now takes a fraction of a second: past days and hours are worked out once and kept, the line is kept up to date in the background, and dashboards opening at the same time share the work. (Measured with 40 devices checked every minute: the 30-day line took 7.4 seconds, now 0.03.)
+
+- **Wake-on-LAN is also sent from a computer on the same network.** A wake from Rollcall doesn't always reach a computer, even when Home Assistant is on that network. Rollcall now sends it from itself and from up to two computers on that network that run Tools (never the one being woken), and says where it was sent from, e.g. "Sent through Rollcall and PC02".
+
+- **Edit columns applies to the tab you're in, unless you choose every tab.** "Only in <tab>" is now the default and listed first; "In every tab" is the last option.
+
 ## 1.133.0 - 2026-12-14
 
 - **Where the agents report to: the two easy mistakes are caught.** The addresses stay editable (Home Assistant's address can change), but:

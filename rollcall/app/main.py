@@ -145,6 +145,7 @@ SVC_ICONS = {
     UNKNOWN: "mdi:minus-network",
 }
 MAINT_OK = 2  # value stored in checks.ok for checks made during maintenance
+_UPTIME_LOCK = threading.Lock()  # the Overview's uptime line, worked out one at a time (Monitor.uptime_range)
 MAINT_PATH = Path(os.environ.get("PM_MAINT", str(DB_PATH.parent / "maintenance.json")))
 HOSTS_PATH = Path(os.environ.get("PM_HOSTS", str(DB_PATH.parent / "hosts.json")))
 WHATS_NEW_PATH = Path(os.environ.get("PM_WHATS_NEW", str(DB_PATH.parent / "whats_new.json")))
@@ -1260,6 +1261,7 @@ class Store:
     def clear(self, host: str | None = None) -> int:
         """Delete history for one host (and its services), or everything."""
         self.flush()
+        self.cleared = getattr(self, "cleared", 0) + 1   # worked-out uptime kept elsewhere is out of date now
         if host is None:
             cur = self.db.execute("DELETE FROM checks")
         else:
@@ -1314,6 +1316,31 @@ def coverage(rows, start: float, end: float, max_gap: float) -> tuple[float, flo
         else:
             down += d
     return up, down, maint
+
+
+def bucket_coverage(rows, bounds, max_gap: float) -> list[list[float]]:
+    """[up, down] seconds in each (start, end, ...) of bounds, which follow on in time order, in one pass over the
+    rows: the same as coverage() for each bound, without going through every row once per bound (1.134: the
+    Overview's 30 days took 7 s for 40 devices checked every minute)."""
+    out = [[0.0, 0.0] for _ in bounds]
+    if not bounds:
+        return out
+    last, j, n = bounds[-1][1], 0, len(bounds)
+    for i, (ts, ok) in enumerate(rows):
+        if ok == MAINT_OK:
+            continue
+        seg_end = min(rows[i + 1][0] if i + 1 < len(rows) else last, ts + max_gap)
+        while j < n and bounds[j][1] <= ts:
+            j += 1
+        k, side = j, 0 if ok else 1
+        while k < n and bounds[k][0] < seg_end:
+            a, b = max(ts, bounds[k][0]), min(seg_end, bounds[k][1])
+            if b > a:
+                out[k][side] += b - a
+            if bounds[k][1] >= seg_end:
+                break
+            k += 1
+    return out
 
 
 def day_summary(rows, first: float, now: float, size: float, n: int, max_gap: float) -> tuple[float | None, list[str]]:
@@ -4339,6 +4366,11 @@ class Monitor:
         return Monitor.uptime_range(self, "7d", now)
 
     def uptime_range(self, rng: str, now: float | None = None) -> list[dict]:
+        """See _uptime_range: one at a time, so dashboards opening together share the work instead of each doing it."""
+        with _UPTIME_LOCK:
+            return Monitor._uptime_range(self, rng, now)
+
+    def _uptime_range(self, rng: str, now: float | None = None) -> list[dict]:
         """Every device's uptime together, as the Overview's line: hour by hour for "24h" (this hour so far last), day
         by day for "7d" and "30d" (today so far last). Time up over time up or down, so a device that's often off
         doesn't count for more. Worked out at most every WEEK_CACHE seconds (5 minutes for 24 hours), from the same
@@ -4364,16 +4396,49 @@ class Monitor:
             bounds = [(d.timestamp(), min(now, (d + timedelta(days=1)).timestamp()), d.strftime("%Y-%m-%d")) for d in days]
         up = [0.0] * len(bounds)
         down = [0.0] * len(bounds)
+        # Hours and days that are over don't change, so each device's are kept and only the rest worked out again
+        # (1.134, owner 14 Dec: the dashboard took 10-15 s to open while this ran). Kept until History is cleared.
+        done = getattr(self, "_uptime_done", None)
+        gen = getattr(self.store, "cleared", 0)
+        if done is None or getattr(self, "_uptime_gen", 0) != gen:
+            done = self._uptime_done = {}
+            self._uptime_gen = gen
         for key in list(self.hosts):
-            rows = self.store.rows(key, bounds[0][0] - self.max_gap)
+            kept = done.setdefault(key, {})
+            first = next((i for i, (a, b, _d) in enumerate(bounds) if (a, b) not in kept), len(bounds))
+            fresh = {}
+            if first < len(bounds):
+                rows = self.store.rows(key, bounds[first][0] - self.max_gap)
+                for (a, b, _d), got in zip(bounds[first:], bucket_coverage(rows, bounds[first:], self.max_gap)):
+                    fresh[(a, b)] = tuple(got)
+                    if b <= now - 60:   # over (a minute's grace for the last checks to be saved): kept
+                        kept[(a, b)] = tuple(got)
             for i, (a, b, _d) in enumerate(bounds):
-                u, dn, _m = coverage(rows, a, b, self.max_gap)
+                u, dn = kept.get((a, b)) or fresh.get((a, b)) or (0.0, 0.0)
                 up[i] += u
                 down[i] += dn
+        oldest = now - 32 * 86400
+        for key in list(done):
+            if key not in self.hosts:
+                del done[key]
+            else:
+                for k in [k for k in done[key] if k[1] < oldest]:
+                    del done[key][k]
         out = [{"day": d, "pct": round(100.0 * up[i] / (up[i] + down[i]), 2) if up[i] + down[i] > 0 else None}
                for i, (_a, _b, d) in enumerate(bounds)]
         caches[rng] = (now, out)
         return out
+
+    async def uptime_loop(self) -> None:
+        """The Overview's uptime line worked out just after start and every few minutes after, so a dashboard opening
+        finds it ready instead of waiting for it (1.134)."""
+        await asyncio.sleep(20)
+        while True:
+            try:
+                await asyncio.to_thread(self.uptime_all)
+            except Exception as e:  # noqa: BLE001  (tried again next time)
+                log.debug("Overview uptime: %s", e)
+            await asyncio.sleep(240)
 
     def uptime_all(self, now: float | None = None) -> dict:
         """The Overview's uptime box: each range History keeps enough for (24 hours always), and its line."""
@@ -5501,33 +5566,47 @@ class Monitor:
             (first if ip in ips else rest).append(mac)
         return list(dict.fromkeys(first + rest))[:4]
 
-    async def wake_route(self, ip: str) -> dict:
-        """How a magic packet reaches ip's network: from Rollcall when Home Assistant is on it, else from a device
-        whose agent service is live there. {"via": "rollcall"|key, "name", "broadcast"} or {"error": why}."""
+    WAKE_AGENTS = 2   # computers on the target's network a wake is also sent from, besides Rollcall
+
+    async def wake_routes(self, ip: str, skip: str | None = None) -> list[dict] | dict:
+        """Every way a magic packet reaches ip's network: from Rollcall when Home Assistant is on it, and from up to
+        WAKE_AGENTS devices there whose agent service is live and runs Tools (or is a relay), the closest network
+        first, never the device being woken (skip). 1.134, owner 14 Dec: a wake from Rollcall didn't wake one
+        computer but the same from another computer on that network did, so both are sent.
+        [{"via": "rollcall"|key, "name", "broadcast"}, ...] or {"error": why}."""
         try:
             a = ipaddress.ip_address(ip)
         except ValueError:
             return {"error": "it has no address Rollcall can work out a network from"}
+        out: list[dict] = []
         for i in await self.interfaces():
             for cidr in i.get("addresses") or []:
                 try:
                     n = ipaddress.ip_interface(cidr).network
                 except ValueError:
                     continue
-                if n.version == 4 and a in n:
-                    return {"via": "rollcall", "name": "Rollcall (Home Assistant)", "broadcast": str(n.broadcast_address)}
-        best = None
+                if n.version == 4 and a in n and not out:
+                    out.append({"via": "rollcall", "name": "Rollcall", "broadcast": str(n.broadcast_address)})
+        found = []
         for h in self.hosts.values():
-            if h.removed or not h.agent_id or self.live_ws_for(h) is None or not self.answers_probes(h):
+            if h.key == skip or h.removed or not h.agent_id or self.live_ws_for(h) is None or not self.answers_probes(h):
                 continue
-            for net in self.agent_networks(h):
-                n = ipaddress.ip_network(net)
-                if a in n and (best is None or n.prefixlen > best[1].prefixlen):
-                    best = (h, n)
-        if best:
-            return {"via": best[0].key, "name": best[0].name, "broadcast": str(best[1].broadcast_address)}
+            nets = [ipaddress.ip_network(net) for net in self.agent_networks(h)]
+            nets = [n for n in nets if a in n]
+            if nets:
+                n = max(nets, key=lambda x: x.prefixlen)
+                found.append((-n.prefixlen, h.name.lower(), h, n))
+        for _p, _n, h, n in sorted(found, key=lambda x: x[:2])[:self.WAKE_AGENTS]:
+            out.append({"via": h.key, "name": h.name, "broadcast": str(n.broadcast_address)})
+        if out:
+            return out
         return {"error": "neither Home Assistant nor a device whose agent service runs Tools (or is a relay) is on its network; "
                          "allow Tools on one there, under Manage → Tools"}
+
+    async def wake_route(self, ip: str) -> dict:
+        """The first of wake_routes: one way a magic packet reaches ip's network, or {"error": why}."""
+        r = await self.wake_routes(ip)
+        return r[0] if isinstance(r, list) else r
 
     async def wake(self, mac: str, route: dict) -> dict:
         if route.get("via") == "rollcall":
@@ -9750,17 +9829,25 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         macs = monitor.wake_macs(h)
         if not macs:
             return web.json_response({"error": f"Rollcall doesn't know {h.name}'s MAC address. Set it in Manage → Tools → Wake-on-LAN."}, status=400)
-        route = await monitor.wake_route(h.ip or h.host)
-        if route.get("error"):
-            return web.json_response({"error": f"Can't reach {h.name}'s network: {route['error']}"}, status=400)
+        routes = await monitor.wake_routes(h.ip or h.host, skip=h.key)
+        if isinstance(routes, dict):
+            return web.json_response({"error": f"Can't reach {h.name}'s network: {routes['error']}"}, status=400)
         user = await access.who(req)
-        res = [await monitor.wake(m, route) for m in macs]
-        ok = any(r.get("ok") for r in res)
-        log.info("%s woke %s (%s) through %s: %s", user["display"] or "someone", h.name, ", ".join(macs), route["name"],
-                 "; ".join(str(r.get("detail") or "") for r in res))
+        # From Rollcall and from computers on the same network at once (1.134): one may get through where another doesn't
+        got = await asyncio.gather(*(monitor.wake(m, rt) for rt in routes for m in macs))
+        sent, failed = [], []
+        for i, rt in enumerate(routes):
+            res = got[i * len(macs):(i + 1) * len(macs)]
+            (sent if any(r.get("ok") for r in res) else failed).append(
+                (rt["name"], "; ".join(str(r.get("detail") or "") for r in res)))
+        ok = bool(sent)
+        names = [n for n, _d in sent] or [n for n, _d in failed]
+        via = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        detail = "; ".join(f"{n}: {d}" if len(routes) > 1 else d for n, d in sent + failed if d)
+        log.info("%s woke %s (%s) through %s: %s", user["display"] or "someone", h.name, ", ".join(macs), via, detail)
         monitor.exc_note(f"wake|{h.key}", user["display"], True)
-        return web.json_response({"ok": ok, "via": route["name"], "macs": macs, "detail": "; ".join(str(r.get("detail") or "") for r in res)},
-                                 status=200 if ok else 502)
+        return web.json_response({"ok": ok, "via": via, "sent": [n for n, _d in sent], "failed": [n for n, _d in failed],
+                                  "macs": macs, "detail": detail}, status=200 if ok else 502)
 
     async def host_wake_mac(req):
         """Remember the MAC to wake a device with (blank: back to what its agent reports)."""
@@ -13161,6 +13248,7 @@ async def main() -> None:
         monitor._bad_task = asyncio.create_task(monitor.badlist_loop())
         monitor._io_task = asyncio.create_task(monitor.io_loop())
         monitor._vload_task = asyncio.create_task(monitor.load_vulns())
+        monitor._uptime_task = asyncio.create_task(monitor.uptime_loop())
         monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
         monitor._a1_task = asyncio.create_task(monitor.a1_loop())
