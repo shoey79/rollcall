@@ -84,6 +84,15 @@ Remove each line once it's released.
   stop watchers on a worker thread with a time limit and RequestAdditionalTime. (3) Rollcall: show "stuck stopping"
   (state from the agent's report) instead of "Not connected yet", with what the agent did about it.
 
+- Known-bad addresses in firewall logs flood Rollcall's own log (owner, 14 Dec): a WARNING for every firewall syslog
+  line naming a known-bad address with no inside device, e.g. "UTM01's log names 192.0.2.125, a known-bad address, for
+  a device Rollcall doesn't know: ... packetfilter name="Packet dropped" action="drop" initf="ppp0" srcip=192.0.2.125
+  dstip=<public address>". That's internet noise already blocked at the WAN. _bad_in_syslog warns whenever
+  badlib.inside() finds no known device, whatever the verdict. To do: blocked with no inside device: no per-line
+  warning; count them and log one summary an hour at INFO ("UTM01 blocked 37 lines from 12 known-bad addresses
+  coming in; none reached a device"), maybe shown on the firewall's page. Keep the WARNING for allowed/seen lines
+  with no known device (worth a look). Unknown inside address that's allowed: say which inside address.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
