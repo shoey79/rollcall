@@ -99,6 +99,13 @@ Remove each line once it's released.
   syslog to Rollcall, not just the UTM: Sophos XG/Firewall (log_subtype Denied/Allowed), UTM (action drop/accept),
   pfSense/OPNsense filterlog (block/pass) - _bad_in_syslog already sees all of them; check each one's verdict words.
 
+- Agents page too wordy (owner, 14 Dec, Manage > Agents): "the wording is too much again, probably needs adding to an
+  'I' button too". Long hints there (renderAgents, index.html ~7389-7500): internal networks (~250 chars), auto-update
+  (~250), plain-HTTP warning, per-kind install text (Windows .msi ~500, Group Policy ~340, MECM, Immich options,
+  OpenWrt requirements/update/trouble ~250-330, pfSense/OPNsense ~240-420), legacy/drift/out-of-date warnings (~200-360).
+  To do: one short line each, the rest moved unchanged into the existing `.tip` i-button (button.tip > span.tiptext);
+  warnings keep a short visible line. Don't reword (his wording sheet covers these strings); move only.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
