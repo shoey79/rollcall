@@ -71,6 +71,19 @@ Remove each line once it's released.
   privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
+- Agent service stuck stopping (owner, 14 Dec): on one computer the RollcallAgent service sat in "Stop Pending"; the
+  agent's run then failed ("Service 'Rollcall Agent service (RollcallAgent)' cannot be stopped ... Cannot stop
+  RollcallAgent service on computer '.'"), shown as Last run in orange, while Connection said "Not connected yet ...
+  installs it at its next report" (wrong: it's installed but hung). Version 1.7.0. Sync-AgentService (rebuild on a new
+  service version) and Remove-AgentService use Stop-Service -Force and Wait-ServiceStatus 20 s, nothing after.
+  To do: (1) agent: if the service is still StopPending/not Stopped after the wait, end its process (Win32_Service
+  ProcessId, Stop-Process -Force), wait, carry on, and log it; also start it again when found StopPending/Stopped with
+  no rebuild due. (2) Find why OnStop hangs: Goodbye (Send/Close have 5 s/2 s timeouts, under byeLock/sendLock) then
+  StopWatchers (EventLogWatcher.Enabled=false/Dispose can wait for an OnEvent callback in progress, which may be
+  waiting on runLock) - ask the owner for the service log from that computer (DataPath service log) first. Maybe
+  stop watchers on a worker thread with a time limit and RequestAdditionalTime. (3) Rollcall: show "stuck stopping"
+  (state from the agent's report) instead of "Not connected yet", with what the agent did about it.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
