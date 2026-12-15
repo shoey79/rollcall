@@ -87,6 +87,22 @@ Remove each line once it's released.
   that was pressed (its own id, e.g. "tempRow:" + label, or remember which button opened it), the tile's Graph under
   the tiles; check CPU rows and iLO's own Temperatures table (~6180) the same way, and other tables with mBtn.
 
+- Open a device's web page through an agent (owner, 15 Dec): devices he looks after on a customer's network (e.g. HP
+  printers) whose web pages he can only reach by remoting into one of their computers. Wanted: Rollcall shows the
+  printer's own web page, fetched by an agent service on that network. Plan: a web proxy over the agent service's
+  existing connection (the relay already checks devices on its network): Rollcall serves /api/hosts/{key}/web/...,
+  each request goes over the WebSocket to the relay's service, which fetches it from the device and sends it back.
+  - Rewriting: links, forms, CSS url() and redirects to Rollcall's path (pages use absolute paths, and Home Assistant
+    adds its own ingress prefix); a small script in the page for fetch/XHR. Opens in a new tab. Most simple device
+    pages (HP EWS, switches, UPS cards) should work; complex single-page apps may not; say so plainly.
+  - The device's HTTPS certificate is usually self-signed: the agent accepts it but remembers it, and warns if it
+    changes. Cookies kept per person per device in Rollcall, never passed to anything else.
+  - Safety (it lets a browser reach inside a customer's network): admins only; off by default, on per device; the
+    agent only fetches that device's own address and the ports allowed for it, from a list signed by Rollcall (like
+    relay_sig), never anywhere else; size and time limits per request; every page opened logged ("admin opened
+    PRN01's web page through PC07"); sessions end after e.g. 30 minutes idle. No passwords stored by Rollcall.
+  - Windows service first (C#, HttpWebRequest), then the Linux agent's Live service.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
