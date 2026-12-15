@@ -130,6 +130,25 @@ Remove each line once it's released.
   GoogleUpdate (updater leftovers to delete) don't count as files waiting to be replaced. (3) Display bug: strip the
   "*1" (and "*N") prefix as well as "!" and "\??\" from PendingFileRenameOperations paths.
 
+- Update out-of-date apps from Rollcall (owner, 15 Dec): e.g. VLC found out of date on a computer: be able to ask
+  for it to be updated, or update it silently to the latest version. Builds on what's there: the software list
+  already matches apps against the winget catalogue (WINGET_PATH, browserver/winget), and signed actions
+  (actions.py ACTIONS, modes later/idle/warn/now, one device or many) already run on Windows agents.
+  - New action "app_update" with the app: Rollcall looks up the winget manifest for the latest version and sends the
+    agent the installer URL, its SHA-256, installer type and silent switches from the manifest, all inside the
+    signed text (so the agent runs only exactly that file). The agent downloads it, checks the hash (and the
+    publisher's signature where the manifest names one), runs it silently, then reports the new version.
+  - Not winget.exe itself: it isn't on Server 2019 and is awkward as SYSTEM; the manifest route works everywhere.
+  - Modes: "idle" (wait until the app isn't open), "warn" (tell whoever's signed in, then close it), "now". Results in
+    the actions list like the others; many devices at once ("update VLC on all 12 out-of-date computers").
+  - Apps installed per user (in the user's profile) can't be updated as SYSTEM: say so instead of offering it.
+  - Managed by MECM/Intune (or its own updater turned on): say "IT deploys this" and prefer that, as in the
+    self-service notes; an admin can still choose to update it.
+  - "Ask the user to update": a Rollcall message to whoever's signed in (messages already exist), for apps that
+    can't be updated silently.
+  - Off by default; admins only; an allow-list of apps that may be updated this way (start with common ones: VLC,
+    7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java).
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
