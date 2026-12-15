@@ -113,6 +113,12 @@ Remove each line once it's released.
   and the agent's own checks. Also make sure a device going off doesn't race: if ping says down and it's expect_off,
   the agent going quiet at the same time isn't a warning.
 
+- Subtle shading to tell sections apart (owner, 15 Dec): in Settings (and the other Manage pages/menus), each section
+  is a box, but they all look the same, so it isn't easy on the eye. Give sections a slight difference in background
+  so each one stands out at a glance: e.g. alternate two close shades, or a light tint per group (Checks, Alerts,
+  Agents, Access...) with a matching left edge. Both looks (new and classic), light and dark mode; keep contrast
+  for text; subtle, not colourful. Show the owner a picture before building.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
