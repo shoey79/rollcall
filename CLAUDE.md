@@ -119,6 +119,17 @@ Remove each line once it's released.
   Agents, Access...) with a matching left edge. Both looks (new and classic), light and dark mode; keep contrast
   for text; subtle, not colourful. Show the owner a picture before building.
 
+- Short-lived "Reboot pending" for Microsoft Edge (owner, 15 Dec; seen several times): "Reboot pending: Yes. Asked
+  for by: Windows component servicing; Files waiting to be replaced in *1\??\C:\Program Files (x86)\Microsoft\
+  EdgeUpdate (1). Nothing installed since the last restart was found in Windows Update history or the Setup log."
+  Left alone it clears by itself shortly after. Get-SystemInfo (RollcallAgent.ps1 ~646): the CBS RebootPending key
+  appears for a while during servicing (here around Edge's own update) and goes again; EdgeUpdate queues deleting its
+  own leftover file at restart, which isn't a reason to restart. To do: (1) a restart asked for only by component
+  servicing, with nothing installed found, counts only once it has stayed for e.g. an hour (or two runs in a row
+  with TrustedInstaller idle); until then quiet, "Windows is finishing an update". (2) Files under EdgeUpdate /
+  GoogleUpdate (updater leftovers to delete) don't count as files waiting to be replaced. (3) Display bug: strip the
+  "*1" (and "*N") prefix as well as "!" and "\??\" from PendingFileRenameOperations paths.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
