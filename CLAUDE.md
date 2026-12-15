@@ -103,6 +103,16 @@ Remove each line once it's released.
     PRN01's web page through PC07"); sessions end after e.g. 30 minutes idle. No passwords stored by Rollcall.
   - Windows service first (C#, HttpWebRequest), then the Linux agent's Live service.
 
+- Agent warning on a computer that's off as expected (owner, 15 Dec; seen several times): a device "Off, as expected ·
+  checked whenever it's on" (expect_off, now off_schedule) still shows an amber Agent badge, "Agent: No report for
+  24m". Likely: check_stale_agents (main.py ~8589) skips devices that are paused or off_schedule, but only skips; a
+  chip already turned red ("No report for ...") before Rollcall saw the device go off stays red, and the badge counts
+  it. To do: when a device is off as expected (or off schedule, or paused), set its agent chip to a quiet grey state
+  ("Not expected while it's off") and leave it out of the badge's colour and of alerts; the stale clock starts again
+  when it comes back on (sched_started / startup_grace, as now). Check the same for the Windows/Linux service chip
+  and the agent's own checks. Also make sure a device going off doesn't race: if ping says down and it's expect_off,
+  the agent going quiet at the same time isn't a warning.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
