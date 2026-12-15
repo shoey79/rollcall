@@ -80,6 +80,13 @@ Remove each line once it's released.
   port 3389 is checked and up; editors only; a per-device off switch, and a Settings option to hide it everywhere.
   Optional later: the RDP port if not 3389 (read PortNumber from RDP-Tcp).
 
+- iDRAC temperature graphs open in the wrong place (owner, 15 Dec): Graph on a row of the Temperatures table opens the
+  graph further up, in the Server (iDRAC) box at the top. Cause: the Inlet and Exhaust rows share their graph id
+  ("temp:" + label) with the Inlet/Exhaust tiles, and the table leaves those two rows' panel out
+  (`t !== inlet && t !== exhaust`, index.html ~6615), so it draws under the tiles. To do: open the graph under the row
+  that was pressed (its own id, e.g. "tempRow:" + label, or remember which button opened it), the tile's Graph under
+  the tiles; check CPU rows and iLO's own Temperatures table (~6180) the same way, and other tables with mBtn.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
