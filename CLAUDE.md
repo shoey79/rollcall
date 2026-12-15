@@ -137,16 +137,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- 1.134.0-test.1 (owner, 14 Dec): the dashboard opens quickly (/api/status took 10-15 s on the Overview's uptime
-  line: bucket_coverage one pass, finished hours/days kept per device until History is cleared (Store.cleared), a
-  lock so dashboards share one calculation, uptime_loop keeps it ready); Wake-on-LAN sent from Rollcall and up to two
-  computers on the same network running Tools (wake_routes, never the target; reply says which sent/failed); Edit
-  columns defaults to "Only in <tab>" (listed first), "In every tab" last.
-- 1.134.0-test.2 (owner, 14 Dec: "#1, #2, #3, #4"): Manage > Agents long text moved behind `i` buttons (`more()`
-  helper; stale "router/firewall agents only update when downloaded again" corrected); Wake line by the buttons and
-  last wake kept per device (agent_settings hosts[key].last_wake, status last_wake); known-bad addresses in firewall
-  logs: knownbad.py (FwBad: hourly counts for a week, findings for got-through, known_bad_seen.json), not in
-  Rollcall's own log, box on the device overview (/api/hosts/{key}/known-bad, /ack), verdict words for XG/UTM/pfSense
-  (",pass," now allowed); stuck agent service: Stop-AgentService ends a hung RollcallAgent process, service 1.7.1
-  StopWithin (OnStop/OnShutdown max 10 s), report service.state/stuck, amber "Stuck stopping". Windows agent 1.0.96.
-  Still wanted: the service.log from the computer it happened on, to confirm the cause.
+(none)

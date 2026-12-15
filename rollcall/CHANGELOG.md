@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.134.0 - 2026-12-15
 
 - **The dashboard opens quickly again.** It could take 10-15 seconds to open, while Rollcall worked out the uptime line on the Overview. That now takes a fraction of a second: past days and hours are worked out once and kept, the line is kept up to date in the background, and dashboards opening at the same time share the work. (Measured with 40 devices checked every minute: the 30-day line took 7.4 seconds, now 0.03.)
 
