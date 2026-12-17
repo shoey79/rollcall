@@ -71,22 +71,6 @@ Remove each line once it's released.
   privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
   setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
 
-- Remote Desktop links (owner, 14 Dec): "Can systems with agents, such as Windows ones have links to launch RDP
-  sessions?" A browser can't start mstsc itself, so: a "Remote Desktop" button on the device (and in its row menu)
-  that downloads a small .rdp file made by Rollcall (full address = the device's name or address, optionally
-  gatewayhostname for an RD Gateway set once in Settings, nothing else: no username, no password), which Windows opens
-  in mstsc; on Mac/iPhone/Android also an rdp://full%20address=s:<host> link for Microsoft's Windows App. Shown only
-  when the agent says Remote Desktop is on (the compromise check already reads fDenyTSConnections = 0, `rdp`), or
-  port 3389 is checked and up; editors only; a per-device off switch, and a Settings option to hide it everywhere.
-  Optional later: the RDP port if not 3389 (read PortNumber from RDP-Tcp).
-
-- iDRAC temperature graphs open in the wrong place (owner, 15 Dec): Graph on a row of the Temperatures table opens the
-  graph further up, in the Server (iDRAC) box at the top. Cause: the Inlet and Exhaust rows share their graph id
-  ("temp:" + label) with the Inlet/Exhaust tiles, and the table leaves those two rows' panel out
-  (`t !== inlet && t !== exhaust`, index.html ~6615), so it draws under the tiles. To do: open the graph under the row
-  that was pressed (its own id, e.g. "tempRow:" + label, or remember which button opened it), the tile's Graph under
-  the tiles; check CPU rows and iLO's own Temperatures table (~6180) the same way, and other tables with mBtn.
-
 - Open a device's web page through an agent (owner, 15 Dec): devices he looks after on a customer's network (e.g. HP
   printers) whose web pages he can only reach by remoting into one of their computers. Wanted: Rollcall shows the
   printer's own web page, fetched by an agent service on that network. Plan: a web proxy over the agent service's
@@ -102,33 +86,6 @@ Remove each line once it's released.
     relay_sig), never anywhere else; size and time limits per request; every page opened logged ("admin opened
     PRN01's web page through PC07"); sessions end after e.g. 30 minutes idle. No passwords stored by Rollcall.
   - Windows service first (C#, HttpWebRequest), then the Linux agent's Live service.
-
-- Agent warning on a computer that's off as expected (owner, 15 Dec; seen several times): a device "Off, as expected ·
-  checked whenever it's on" (expect_off, now off_schedule) still shows an amber Agent badge, "Agent: No report for
-  24m". Likely: check_stale_agents (main.py ~8589) skips devices that are paused or off_schedule, but only skips; a
-  chip already turned red ("No report for ...") before Rollcall saw the device go off stays red, and the badge counts
-  it. To do: when a device is off as expected (or off schedule, or paused), set its agent chip to a quiet grey state
-  ("Not expected while it's off") and leave it out of the badge's colour and of alerts; the stale clock starts again
-  when it comes back on (sched_started / startup_grace, as now). Check the same for the Windows/Linux service chip
-  and the agent's own checks. Also make sure a device going off doesn't race: if ping says down and it's expect_off,
-  the agent going quiet at the same time isn't a warning.
-
-- Subtle shading to tell sections apart (owner, 15 Dec): in Settings (and the other Manage pages/menus), each section
-  is a box, but they all look the same, so it isn't easy on the eye. Give sections a slight difference in background
-  so each one stands out at a glance: e.g. alternate two close shades, or a light tint per group (Checks, Alerts,
-  Agents, Access...) with a matching left edge. Both looks (new and classic), light and dark mode; keep contrast
-  for text; subtle, not colourful. Show the owner a picture before building.
-
-- Short-lived "Reboot pending" for Microsoft Edge (owner, 15 Dec; seen several times): "Reboot pending: Yes. Asked
-  for by: Windows component servicing; Files waiting to be replaced in *1\??\C:\Program Files (x86)\Microsoft\
-  EdgeUpdate (1). Nothing installed since the last restart was found in Windows Update history or the Setup log."
-  Left alone it clears by itself shortly after. Get-SystemInfo (RollcallAgent.ps1 ~646): the CBS RebootPending key
-  appears for a while during servicing (here around Edge's own update) and goes again; EdgeUpdate queues deleting its
-  own leftover file at restart, which isn't a reason to restart. To do: (1) a restart asked for only by component
-  servicing, with nothing installed found, counts only once it has stayed for e.g. an hour (or two runs in a row
-  with TrustedInstaller idle); until then quiet, "Windows is finishing an update". (2) Files under EdgeUpdate /
-  GoogleUpdate (updater leftovers to delete) don't count as files waiting to be replaced. (3) Display bug: strip the
-  "*1" (and "*N") prefix as well as "!" and "\??\" from PendingFileRenameOperations paths.
 
 - Update out-of-date apps from Rollcall (owner, 15 Dec): e.g. VLC found out of date on a computer: be able to ask
   for it to be updated, or update it silently to the latest version. Builds on what's there: the software list
@@ -165,28 +122,6 @@ Remove each line once it's released.
   through Home Assistant's ingress; OpenAPI description and a Swagger page bundled in Rollcall (nothing from a CDN).
   Never passwords, tokens or keys; rate-limited. Changelog: link #25 and thank Tom.
 
-- Exchange and cluster on the preferred side (owner, 17 Dec): check that Exchange's active database copies are on
-  their preferred server (ActivationPreference 1), and that the Windows failover cluster (WSFC) that the DAG runs on
-  has its core cluster group on the same node as the active databases ("paired with the active DB"). The agent
-  already reads Get-MailboxDatabaseCopyStatus every 15 min (Get-ExDatabaseCopies, RollcallAgent.ps1 ~2452: name,
-  status, active); add ActivationPreference (Get-MailboxDatabase -Status / DatabaseCopies) and, where the
-  FailoverClusters module is there, Get-ClusterGroup "Cluster Group" owner node. Rollcall puts the servers'
-  reports together: amber "DB01 is active on EX02, its preferred server is EX01" and "cluster core group on EX01,
-  databases active on EX02". Detect only; maybe later a signed action to move them back (Move-ActiveMailboxDatabase,
-  Move-ClusterGroup), admins only.
-
-- Compromise check noise from signed updaters (owner, 17 Dec): e.g. a new RunOnce
-  "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce\msedge_cleanup_{GUID}" = "C:\Program Files (x86)\
-  Microsoft\EdgeWebView\Application\<version>\Installer\setup.exe --delete-old-versions ..." shows as found every
-  time Edge/WebView updates. Run keys are listed by the compromise check (RollcallAgent.ps1 ~1848) and compared with
-  the baseline. To do: (1) the agent notes the signer of the program a Run/RunOnce/startup entry starts
-  (Test-SignedBy / Authenticode) and whether it's under Program Files; Rollcall treats "in Program Files and signed
-  by Microsoft (or another publisher on a known-good list: Google, Mozilla, Adobe...)" as known good, listed quietly,
-  not a finding. (2) Version numbers and GUIDs in names/paths compared loosely, so an update to the same thing isn't
-  new. (3) "Always trust this" on a finding: a rule by key and program path pattern (e.g. msedge_cleanup_* starting
-  Microsoft-signed EdgeWebView setup.exe), for every device, listed in Settings to remove. Never trust unsigned, or
-  anything outside Program Files/Windows, automatically.
-
 - Release quarantined spam on Sophos Firewall (XG) from Rollcall (owner, 17 Dec): asked whether, with SNMP v3 and its
   credentials, Rollcall could release held emails. Not with SNMP: it's read-only and the XG's MIB has nothing on the
   mail quarantine. Possible route: the XG's own XML API (https://<xg>:4444/webconsole/APIController, an API admin
@@ -194,12 +129,6 @@ Remove each line once it's released.
   only the user portal does). If it can: a Quarantine list on the XG's page (from, to, subject, reason, time) with
   Release / Delete, admins only, every release logged; the API password kept sealed like other passwords.
   Investigate before promising anything.
-
-- Filter devices by OS version, not just Windows/Linux (owner, 17 Dec, screenshot of a tab's "Operating system is
-  Windows (agent)" condition): add conditions like "OS version" is / is not / contains / older than, with values from
-  what agents report (e.g. Windows Server 2019, Windows Server 2022, Windows 11 24H2, Ubuntu 22.04, Debian 12), and
-  "Windows build" older than. TAB_FIELDS os (index.html ~2539) and the rule matcher (~2685); a list of the versions
-  actually seen to pick from. Also sortable as a column (Edit columns already offers OS).
 
 ## Built, waiting for release
 
@@ -225,4 +154,11 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- 1.135.0-test.1 (owner, 17 Dec: "work on 1 to 13", first 8): agent chip grey while off as expected
+  (check_stale_agents); CBS-only reboot pending waits an hour (reboot_since, "Windows is finishing an update"),
+  EdgeUpdate/GoogleUpdate PFRO skipped, *N prefix stripped; compromise.signed_known_good (Program Files/Windows +
+  TRUSTED_SIGNERS) and loose_pattern for Expected everywhere; table graphs "tempRow:" ids; Remote Desktop button
+  (rdp_target, /api/hosts/{key}/rdp, rdp_links/rdp_gateway settings, no_rdp per device, agent rdp_on from the
+  compromise check); OS version / OS build tab conditions and OS build column; Settings sections with shaded heading
+  bars (owner chose B); Exchange preferred server and cluster core group (pref, active_on, cluster_owner). Windows
+  agent 1.0.97. Also: test_backup_windows time pinned (failed between 00:00 and ~06:00).
