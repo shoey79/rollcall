@@ -210,6 +210,12 @@ def clean_probe(msg: dict) -> dict:
                 row["ms"] = _num(h.get("ms"), 0, 600000)
             clean.append(row)
         out["hops"] = clean
+    # A device's web page fetched through the relay (agent service 1.8.0): status and the headers Rollcall uses
+    if isinstance(msg.get("status"), int) and 100 <= msg["status"] <= 599:
+        out["status"] = msg["status"]
+        for k, n in (("ctype", 200), ("location", 4000), ("setcookie", 8000), ("thumb", 64)):
+            if isinstance(msg.get(k), str):
+                out[k] = msg[k][:n]
     cert = msg.get("cert")
     if isinstance(cert, str) and len(cert) <= 64 * 1024:          # the certificate a TLS service presented, base64 DER
         out["cert"] = cert

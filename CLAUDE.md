@@ -60,32 +60,6 @@ Remove each line once it's released.
   (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
   (see his own commits); keep strings easy to find (no wording built from fragments).
 
-- Open a device's web page through an agent (owner, 15 Dec): devices he looks after on a customer's network (e.g. HP
-  printers) whose web pages he can only reach by remoting into one of their computers. Wanted: Rollcall shows the
-  printer's own web page, fetched by an agent service on that network. Plan: a web proxy over the agent service's
-  existing connection (the relay already checks devices on its network): Rollcall serves /api/hosts/{key}/web/...,
-  each request goes over the WebSocket to the relay's service, which fetches it from the device and sends it back.
-  - Rewriting: links, forms, CSS url() and redirects to Rollcall's path (pages use absolute paths, and Home Assistant
-    adds its own ingress prefix); a small script in the page for fetch/XHR. Opens in a new tab. Most simple device
-    pages (HP EWS, switches, UPS cards) should work; complex single-page apps may not; say so plainly.
-  - The device's HTTPS certificate is usually self-signed: the agent accepts it but remembers it, and warns if it
-    changes. Cookies kept per person per device in Rollcall, never passed to anything else.
-  - Safety (it lets a browser reach inside a customer's network): admins only; off by default, on per device; the
-    agent only fetches that device's own address and the ports allowed for it, from a list signed by Rollcall (like
-    relay_sig), never anywhere else; size and time limits per request; every page opened logged ("admin opened
-    PRN01's web page through PC07"); sessions end after e.g. 30 minutes idle. No passwords stored by Rollcall.
-  - Windows service first (C#, HttpWebRequest), then the Linux agent's Live service.
-
-- WireGuard for agents on computers you don't control ([#24](https://github.com/shoey79/rollcall/issues/24), Tom /
-  tomvining, 16 Dec; replied 17 Dec with the owner's approval): friends' and family's PCs without opening the agent
-  port. Owner (17 Dec): no WireGuard driver in the agent (signing, antivirus); go straight to Rollcall making it easy:
-  for each new PC, Rollcall makes a WireGuard key pair (and preshared key) and config, and builds an installer that
-  installs the official WireGuard for Windows app with that tunnel plus the agent pointed at Rollcall's tunnel
-  address. Server: Home Assistant's WireGuard add-on; Rollcall adds each peer to it through the Supervisor API if
-  allowed (check hassio_role needed to change another add-on's options), else shows the peer lines to paste. Each
-  PC's key removable from Rollcall (removes the peer). Private keys never kept after the installer is built (or
-  kept sealed like other secrets). Changelog: link #24 and thank Tom.
-
 - Release quarantined spam on Sophos Firewall (XG) from Rollcall (owner, 17 Dec): asked whether, with SNMP v3 and its
   credentials, Rollcall could release held emails. Not with SNMP: it's read-only and the XG's MIB has nothing on the
   mail quarantine. Possible route: the XG's own XML API (https://<xg>:4444/webconsole/APIController, an API admin
@@ -133,3 +107,7 @@ agents (staged rollout as usual). So:
   on" on the Vulnerabilities tab, ignore fix:<key>; not yet counted in the vulnerability view's device totals);
   read-only API #25 (apiv1.py on the agent port, api_enabled, keys in Settings > Dashboard and access > Read-only
   API, Swagger UI 5.36.0 bundled in web/swagger). Windows agent 1.0.98.
+- 1.135.0-test.3 (owner, 17 Dec, items 11, 12): WireGuard PCs #24 (wgremote.py, admin /api/wg, Settings > Agents >
+  WireGuard, Manage > Agents "Remote PCs over WireGuard"; private key and psk only in the zip and peer lines); device
+  web page through its relay (webproxy.py, admin /api/hosts/{key}/web/{s443|p80}/..., per-device web_ports, signed
+  "web" probe, agent service 1.8.0 ProbeWeb; Linux agent not yet). Windows agent 1.0.99.

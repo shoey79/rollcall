@@ -1340,6 +1340,8 @@ body.home-on #qf{display:none!important}
         <summary>Other addresses <span id="addrCount" class="muted"></span><button type="button" class="tip" aria-label="More about this">i<span class="tiptext">For a device with more than one network address, e.g. a firewall's WAN and internal IPs. Each one is pinged while the main address answers, and goes red if it stops answering. Add ports to check those too. Syslog from any of these addresses counts as this device's.</span></button></summary>
         <div id="addrList"></div>
         <button type="button" id="addAddr">+ Add address</button>
+        <label style="margin-top:10px">Web page through its agent <button type="button" class="tip" aria-label="More about this">i<span class="tiptext">For a device you can only reach on its own network, such as a customer's printer. Its agent fetches the page and Rollcall shows it in a new tab. Enter the ports allowed, e.g. 443 or 80,443. Blank is off. Administrators only. Simple device pages work; some large script-heavy ones may not.</span></button>
+          <input id="fWebPorts" placeholder="Off" inputmode="numeric" style="max-width:12em"></label>
         <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fNoRdp"> <span><b>No Remote Desktop button</b>: hide it for this device, even when Remote Desktop is on</span></label>
         <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fAnyAddr"> <span><b>Up if any address answers</b>: for a laptop or phone that's on the network one moment and on the VPN the next. It's up while any of its addresses replies, its checks go to the one that does, and it's red only when none do. Addresses not answering are shown greyed, not red</span></label>
       </details>
@@ -3747,7 +3749,7 @@ function renderDetActions() {
     // Wake (1.131): while it's off, down or paused, and Rollcall knows a MAC to wake it with
     (h.wakeable && (h.status === "red" || h.status === "unknown" || h.maint_until || h.off_schedule)
       ? `<button type="button" class="edit-only" data-dwake title="Send a Wake-on-LAN packet, from Rollcall or an agent service on its network">Wake</button>` : "") +
-    rdpBtn(h) +
+    rdpBtn(h) + webBtns(h) +
     wakeLine(h);
 }
 async function loadApiKeys(made) {
@@ -3790,6 +3792,40 @@ document.addEventListener("click", async e => {
   b.textContent = r.ok ? "Sent" : "Update"; b.disabled = r.ok;
   if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
 });
+// Remote PCs over WireGuard (#24, 1.135): an installer zip per PC; its keys are shown and downloaded once only
+async function loadWg(made) {
+  const box = document.getElementById("wgBox");
+  if (!box) return;
+  const r = await fetch("api/wg", {cache: "no-store"});
+  if (!r.ok) { box.innerHTML = `<p class="hint">Only Home Assistant administrators can make these.</p>`; return; }
+  const j = await r.json();
+  box.innerHTML = (made ? `<div class="kbgot"><b>Made: ${esc(made.pc.name)} (${esc(made.pc.ip)})</b>
+      <small>The zip has downloaded: run Install.cmd on that PC as an administrator. Add these lines under <code>peers:</code> in the WireGuard add-on's configuration, then restart the add-on. Shown once: its key isn't kept here.</small>
+      <pre style="user-select:all;white-space:pre-wrap">${esc(made.peer)}</pre></div>` : "")
+    + (j.pcs.length ? tbl(["PC", "Tunnel address", "Peer name in the add-on", "Made", ""], j.pcs.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.ip)}</td><td><code>${esc(p.peer)}</code></td>
+        <td>${esc(new Date(p.made * 1000).toLocaleDateString())}${p.by ? ` by ${esc(p.by)}` : ""}</td><td><button type="button" class="mini" data-wgdel="${esc(p.id)}">Remove</button></td></tr>`)) : "")
+    + (j.why_not ? `<p class="hint">${esc(j.why_not)} (Settings › Agents › Remote PCs over WireGuard).</p>`
+      : `<div class="row-inline"><input id="wgName" maxlength="31" placeholder="Whose PC, e.g. Mum laptop" style="max-width:260px"> <button type="button" id="wgMake">Make its installer</button></div>`)
+    + `<p class="hint">For computers away from your network: each gets its own WireGuard key and reports through Home Assistant's WireGuard add-on, so the agent port stays closed to the internet.${more("The zip installs WireGuard for Windows (checked as signed by WireGuard LLC), a tunnel that only carries traffic to Home Assistant, and the agent. Remove a PC here and its peer from the add-on to cut it off.")}</p>`;
+}
+document.addEventListener("click", async e => {
+  if (e.target.id === "wgMake") {
+    e.target.disabled = true;
+    const r = await fetch("api/wg", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: document.getElementById("wgName").value.replace(/'/g, "")})});
+    const j = await r.json().catch(() => ({}));
+    e.target.disabled = false;
+    if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+    const bin = Uint8Array.from(atob(j.zip), c => c.charCodeAt(0)), a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bin], {type: "application/zip"})); a.download = j.file;
+    document.body.appendChild(a); a.click(); a.remove();
+    return loadWg(j);
+  }
+  const d = e.target.closest("[data-wgdel]");
+  if (d && confirm("Remove this PC? Also remove its peer from the WireGuard add-on to cut it off.")) {
+    await fetch("api/wg/" + encodeURIComponent(d.dataset.wgdel), {method: "DELETE"});
+    loadWg();
+  }
+});
 // Remote Desktop (1.135, owner 14 Dec): on Windows a .rdp file Remote Desktop Connection opens; on a Mac, iPhone
 // or Android a link Microsoft's Windows App opens. Only the device's name or address goes in it.
 function rdpBtn(h) {
@@ -3798,7 +3834,17 @@ function rdpBtn(h) {
   return apple ? `<button type="button" class="edit-only" data-rdp="rdp://full%20address=s:${esc(encodeURIComponent(h.rdp))}" title="Opens Microsoft's Windows App">Remote Desktop</button>`
     : `<button type="button" class="edit-only" data-rdp="api/hosts/${esc(encodeURIComponent(h.key))}/rdp" title="Downloads a .rdp file for ${esc(h.rdp)}: open it to connect">Remote Desktop</button>`;
 }
+// A device's own web page through its agent (1.135): admins, where its Web page ports are set
+function webBtns(h) {
+  if (!h.web_ports || !h.relay || !(data && data.can_admin)) return "";
+  return h.web_ports.split(",").map(p => {
+    const s = p === "80" || p === "8080" ? "p" : "s";
+    return `<button type="button" data-web="api/hosts/${esc(encodeURIComponent(h.key))}/web/${s}${esc(p)}/" title="Opens its page in a new tab, fetched by its agent">Web page${h.web_ports.includes(",") ? " (" + esc(p) + ")" : ""}</button>`;
+  }).join("");
+}
 document.getElementById("detActions").addEventListener("click", e => {
+  const w = e.target.closest("[data-web]");
+  if (w) { window.open(w.dataset.web, "_blank", "noopener"); return; }
   const b = e.target.closest("[data-rdp]");
   if (!b) return;
   const a = document.createElement("a");
@@ -7648,6 +7694,7 @@ function renderAgents() {
     const shBehind = behind.filter(x => x.agent_kind === "sh").length;
     if (behind.length) html += `<p class="hint warn" style="margin:0 0 8px">⚠ ${behind.length} agent${behind.length > 1 ? "s are" : " is"} out of date (marked below)${shBehind ? `, ${shBehind} of them router or firewall agent${shBehind > 1 ? "s" : ""}` : ""}. Each shows amber on its device until it's updated.${shBehind ? more("Router agents from 1.0.7 (with usign) and firewall agents from 1.0.2 update themselves when automatic updates are on. Older ones only update when downloaded again.") : ""}</p>`;
   }
+  if (data && data.can_admin !== false) { html += sect("Remote PCs over WireGuard", `<div id="wgBox"><p class="hint">Loading…</p></div>`); setTimeout(loadWg, 0); }
   html += sect(`Approved (${a.agents.length})`, a.agents.length ? tbl(["Server", "On dashboard as", "Last report", "Agent", "Roles", ""], a.agents.map(x => {
     const age = x.last_report ? now - x.last_report : null;
     const stale = age == null || age > staleSec;
@@ -9612,6 +9659,8 @@ async function openDialog(h) {
   document.getElementById("fWeakTls").checked = !!(h && h.weak_tls_ok);
   document.getElementById("fAnyAddr").checked = !!(h && h.any_addr);
   document.getElementById("fNoRdp").checked = !!(h && h.no_rdp);
+  document.getElementById("fWebPorts").value = (h && h.web_ports) || "";
+  document.getElementById("fWebPorts").disabled = !(data && data.can_admin);
   document.getElementById("fCritical").checked = !!(h && h.critical);
   document.getElementById("fVoice").checked = !!(h && h.voice);
   syncCritical();
@@ -9693,7 +9742,7 @@ form.addEventListener("submit", async e => {
     relay: document.getElementById("fRelay").value,
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,
-    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, no_rdp: document.getElementById("fNoRdp").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
+    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, no_rdp: document.getElementById("fNoRdp").checked, web_ports: document.getElementById("fWebPorts").value, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
     voice: document.getElementById("fVoice").checked && !document.getElementById("fNoAlerts").checked};
   body.ha_device = linkedDevs.length ? linkedDevs[0].id : ""; body.ha_device_name = linkedDevs.length ? linkedDevs[0].name : "";
   body.ha_more = linkedDevs.slice(1).map(x => ({id: x.id, name: x.name}));

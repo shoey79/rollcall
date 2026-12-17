@@ -1,0 +1,94 @@
+"""A device's own web page through its relay's agent service (1.135, owner 15 Dec)."""
+import asyncio
+import base64
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "rollcall" / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import webproxy as W  # noqa: E402
+
+PAGE = (Path(__file__).resolve().parents[1] / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+AGENT = (Path(__file__).resolve().parents[1] / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+P = "/api/hosts/prn01/web/s443"
+
+
+def test_rewrite_html_and_css():
+    html = ('<html><head><title>x</title></head><body><a href="/info/config.html">c</a><img src=\'/img/logo.png\'>'
+            '<form action="/hp/device/save" method="post"></form><a href="//cdn.example.com/x">ext</a>'
+            '<a href="rel.html">r</a><a href="https://192.168.1.50/abs">a</a><div style="background:url(/bg.png)"></div>'
+            '<meta http-equiv="refresh" content="0; url=/home"></body></html>')
+    out = W.rewrite_html(html, P, "https://192.168.1.50")
+    assert f'href="{P}/info/config.html"' in out and f"src='{P}/img/logo.png'" in out and f'action="{P}/hp/device/save"' in out
+    assert 'href="//cdn.example.com/x"' in out and 'href="rel.html"' in out and f'href="{P}/abs"' in out
+    assert f"url({P}/bg.png)" in out and f"url={P}/home" in out
+    assert out.index("<script>") > out.index("<head>") and "XMLHttpRequest" in out
+    assert W.rewrite_css("a{background:url('/x.png')}", P, "") == f"a{{background:url('{P}/x.png')}}"
+    assert W.rewrite_location("https://192.168.1.50/login", P, "https://192.168.1.50") == P + "/login"
+    assert W.rewrite_location("https://elsewhere.example/", P, "https://192.168.1.50") == "https://elsewhere.example/"
+
+
+def test_ports_cookies_and_policy():
+    assert W.ports("443, 80; 99999 x 443 1 2 3") == "443,80,1,2" and W.ports("") == ""
+    j = W.Jars()
+    j.store("admin", "prn01", "sid=abc; Path=/; HttpOnly, lang=en; Path=/")
+    assert j.header("admin", "prn01") == "sid=abc; lang=en" and j.header("other", "prn01") == ""
+    j.store("admin", "prn01", "sid=; Max-Age=0")
+    assert j.header("admin", "prn01") == "lang=en"
+    c = W.csp(P, "https://ha.example.local:8123")
+    assert f"connect-src https://ha.example.local:8123{P}/" in c and f"form-action https://ha.example.local:8123{P}/" in c
+    assert "connect-src 'self'" in W.csp(P, "")
+
+
+def test_through_rollcall(tmp_path):
+    import main
+    from aiohttp.test_utils import TestClient, TestServer
+    from test_ip_change_and_acks import monitor
+    mp = pytest.MonkeyPatch()
+    m, _ = monitor(tmp_path, mp, [{"id": "pc07", "name": "PC07", "host": "10.0.1.7", "checks": []},
+                                   {"id": "prn01", "name": "PRN01", "host": "10.0.1.50", "checks": [], "relay": "pc07",
+                                    "web_ports": "443, 80"},
+                                   {"id": "prn02", "name": "PRN02", "host": "10.0.1.51", "checks": [], "relay": "pc07"}])
+    assert m.hosts["prn01"].web_ports == "443,80" and m.hosts["prn02"].web_ports == ""
+    sent = []
+
+    class WS:
+        closed = False
+    mp.setattr(m, "relay_for", lambda h: (m.hosts["pc07"], WS()))
+
+    async def probe_via(rh, ws, msg, timeout):
+        sent.append(msg)
+        if msg["url"].endswith("/moved"):
+            return {"ok": True, "status": 302, "location": "https://10.0.1.50/start", "ctype": "", "data": ""}
+        return {"ok": True, "status": 200, "ctype": "text/html", "setcookie": "sid=1; Path=/",
+                "data": base64.b64encode(b'<head></head><a href="/x">x</a>').decode()}
+    mp.setattr(m, "probe_via", probe_via)
+    mp.setattr(main, "SUPERVISOR_TOKEN", "")
+    app = main.build_app(m, main.Access({**main.DEFAULTS, "admin_only_changes": False}, m.ha), None)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r1 = await c.get("/api/hosts/prn01/web/s443/index.html?a=1")
+            t1 = await r1.text()
+            r2 = await c.get("/api/hosts/prn01/web/s443/next")
+            r3 = await c.get("/api/hosts/prn01/web/p80/moved", allow_redirects=False)
+            r4 = await c.get("/api/hosts/prn01/web/s8443/")
+            r5 = await c.get("/api/hosts/prn02/web/s443/")
+            r6 = await c.post("/api/hosts/prn01/web/s443/save", data=b"a=b", headers={"Content-Type": "application/x-www-form-urlencoded"})
+            return (r1.status, t1, r1.headers), r2.status, (r3.status, r3.headers.get("Location")), r4.status, r5.status, r6.status
+    (s1, t1, h1), s2, (s3, loc), s4, s5, s6 = asyncio.run(go())
+    mp.undo()
+    assert s1 == 200 and 'href="/api/hosts/prn01/web/s443/x"' in t1 and "Content-Security-Policy" in h1
+    assert sent[0]["kind"] == "web" and sent[0]["url"] == "https://10.0.1.50/index.html?a=1" and sent[0]["cookie"] == ""
+    assert s2 == 200 and sent[1]["cookie"] == "sid=1"                     # the device's cookie kept in Rollcall
+    assert s3 == 302 and loc == "/api/hosts/prn01/web/s443/start"          # http to https on the same device stays inside
+    assert sent[2]["url"] == "http://10.0.1.50/moved"
+    assert s4 == 403 and s5 == 403 and len(sent) == 4                     # port not allowed; device not turned on
+    assert s6 == 200 and sent[3]["method"] == "POST" and base64.b64decode(sent[3]["body"]) == b"a=b"
+
+
+def test_agent_and_page():
+    assert 'if (kind == "web")' in AGENT and "static void ProbeWeb(" in AGENT and "5 * 1024 * 1024" in AGENT
+    assert 'id="fWebPorts"' in PAGE and "function webBtns(h)" in PAGE and "data-web=" in PAGE

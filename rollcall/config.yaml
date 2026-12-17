@@ -1,5 +1,5 @@
 name: Rollcall
-version: "1.135.0-test.2"
+version: "1.135.0-test.3"
 slug: ping_monitor
 description: "Who's up, and how are they doing? Server monitoring by ping, service checks, Home Assistant sensors and optional Windows and Linux agents (disk, services, containers, logs, security, updates), with a dashboard and alerts."
 url: https://github.com/shoey79/rollcall
@@ -132,6 +132,10 @@ options:
   api_enabled: false
   app_updates: false
   app_update_allow: []
+  wg_endpoint: ""
+  wg_server_public_key: ""
+  wg_subnet: ""
+  wg_rollcall_addr: ""
   rdp_gateway: ""
   agent_exchange_queue_warn: 250
   agent_time_warn_seconds: 60
@@ -282,6 +286,10 @@ schema:
   app_updates: bool
   app_update_allow:
     - str
+  wg_endpoint: str?
+  wg_server_public_key: str?
+  wg_subnet: str?
+  wg_rollcall_addr: str?
   rdp_gateway: str?
   agent_exchange_queue_warn: int(1,1000000)
   agent_time_warn_seconds: int(5,3600)?

@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.98'
+$AgentVersion = '1.0.99'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5794,7 +5794,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.7.1'
+$ServiceVersion = '1.8.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -5860,7 +5860,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.7.1";
+        public const string Version = "1.8.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -6246,6 +6246,15 @@ namespace Rollcall
                     ProbeHttp(url, timeout, r);
                     return;
                 }
+                if (kind == "web")
+                {
+                    // 1.8.0: a device's own web page, for Rollcall to show (owner, 15 Dec). Only the address Rollcall
+                    // signed for this one computer; the page comes back as it is, for Rollcall to rewrite
+                    string url = m.ContainsKey("url") ? m["url"] as string : null;
+                    if (url == null || url.Length > 4000 || !(url.StartsWith("http://") || url.StartsWith("https://"))) { r["detail"] = "not a web address"; return; }
+                    ProbeWeb(url, m, Math.Max(timeout, 20000), r);
+                    return;
+                }
                 if (kind == "wol")
                 {
                     // 1.6.0: Wake-on-LAN for a device on this network (magic packets don't cross routers): the
@@ -6447,6 +6456,60 @@ namespace Rollcall
                 r["ok"] = code < 500;
                 if (code < 500) r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
                 r["detail"] = "HTTP " + code;
+            }
+        }
+
+        static void ProbeWeb(string url, Dictionary<string, object> m, int timeout, Dictionary<string, object> r)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            string method = m.ContainsKey("method") && (m["method"] as string) == "POST" ? "POST" : "GET";
+            req.Method = method; req.Timeout = timeout; req.ReadWriteTimeout = timeout; req.AllowAutoRedirect = false;
+            req.UserAgent = "Mozilla/5.0 (Rollcall relay)";
+            string thumb = null;
+            req.ServerCertificateValidationCallback = delegate (object s, X509Certificate cert, X509Chain ch, System.Net.Security.SslPolicyErrors e)
+            {
+                try { thumb = new X509Certificate2(cert).Thumbprint; } catch { }
+                return true;   // device pages usually have their own certificate: Rollcall remembers it and warns if it changes
+            };
+            string v = Text(m, "cookie"); if (v.Length > 0 && v.Length < 8000) req.Headers["Cookie"] = v;
+            v = Text(m, "accept"); if (v.Length > 0 && v.Length < 500) req.Accept = v;
+            byte[] body = null;
+            string b64 = Text(m, "body");
+            if (method == "POST")
+            {
+                body = b64.Length > 0 ? Convert.FromBase64String(b64) : new byte[0];
+                if (body.Length > 4 * 1024 * 1024) { r["detail"] = "too much to send"; return; }
+                v = Text(m, "ctype"); if (v.Length > 0 && v.Length < 300) req.ContentType = v;
+                req.ContentLength = body.Length;
+                using (Stream o = req.GetRequestStream()) o.Write(body, 0, body.Length);
+            }
+            HttpWebResponse resp = null;
+            try { resp = (HttpWebResponse)req.GetResponse(); }
+            catch (WebException e)
+            {
+                resp = e.Response as HttpWebResponse;
+                if (resp == null) { r["detail"] = e.Status == WebExceptionStatus.Timeout ? "timed out" : Why(e).ToLowerInvariant(); return; }
+            }
+            using (resp)
+            using (Stream st = resp.GetResponseStream())
+            using (MemoryStream ms = new MemoryStream())
+            {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = st.Read(buf, 0, buf.Length)) > 0)
+                {
+                    ms.Write(buf, 0, n);
+                    if (ms.Length > 5 * 1024 * 1024) { r["detail"] = "the page is over 5 MB"; return; }
+                }
+                r["ok"] = true;
+                r["status"] = (int)resp.StatusCode;
+                r["ctype"] = resp.ContentType ?? "";
+                r["location"] = resp.Headers["Location"] ?? "";
+                string sc = resp.Headers["Set-Cookie"];
+                r["setcookie"] = sc ?? "";
+                if (thumb != null) r["thumb"] = thumb;
+                r["data"] = Convert.ToBase64String(ms.ToArray());
+                r["detail"] = "HTTP " + (int)resp.StatusCode;
             }
         }
 

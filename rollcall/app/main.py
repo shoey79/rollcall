@@ -53,6 +53,8 @@ import badlist as badlib
 import knownbad
 import apiv1
 import appupdate
+import webproxy
+import wgremote
 import agenttls
 import routersign
 import wingetidx
@@ -322,6 +324,10 @@ DEFAULTS = {
     "api_enabled": False,
     "app_updates": False,
     "app_update_allow": [],
+    "wg_endpoint": "",
+    "wg_server_public_key": "",
+    "wg_subnet": "",
+    "wg_rollcall_addr": "",
     "rdp_gateway": "",
     "agent_exchange_queue_warn": 250,
     "agent_time_warn_seconds": 60,
@@ -939,6 +945,9 @@ def validate_entry(raw: dict) -> dict:
         entry["any_addr"] = True      # up while any of its addresses answers (#23, 1.131)
     if raw.get("no_rdp"):
         entry["no_rdp"] = True        # no Remote Desktop button for it (1.135)
+    wp = webproxy.ports(raw.get("web_ports"))
+    if wp:
+        entry["web_ports"] = wp       # its web page can be opened through its relay, on these ports (1.135)
     if raw.get("no_alerts"):
         entry["no_alerts"] = True
     elif raw.get("critical"):
@@ -2036,6 +2045,7 @@ class Host:
     weak_tls_ok: bool = False          # old TLS and weak ciphers here are known and accepted: shown, never amber (1.122)
     any_addr: bool = False             # up while any of its addresses answers, e.g. LAN or VPN (#23, 1.131)
     no_rdp: bool = False               # no Remote Desktop button for it (1.135)
+    web_ports: str = ""                # its web page opened through its relay, these ports; blank: off (1.135)
     via_addr: str = ""                 # with any_addr: the other address it answered on when the main one didn't
     critical: bool = False             # its problem alerts are critical notifications on phones
     voice: bool = False                # its alerts are announced on speakers (Settings, Voice announcements)
@@ -2354,6 +2364,7 @@ class Monitor:
                 **({"weak_tls_ok": True} if h.weak_tls_ok else {}),
                 **({"any_addr": True} if h.any_addr else {}),
                 **({"no_rdp": True} if h.no_rdp else {}),
+                **({"web_ports": h.web_ports} if h.web_ports else {}),
                 **({"critical": True} if h.critical else {}),
                 **({"check_by": h.check_by} if h.check_by != "auto" else {}),
                 **({"relay": h.relay} if h.relay else {}),
@@ -2404,6 +2415,7 @@ class Monitor:
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.any_addr = bool(entry.get("any_addr"))
         h.no_rdp = bool(entry.get("no_rdp"))
+        h.web_ports = webproxy.ports(entry.get("web_ports"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -2487,6 +2499,7 @@ class Monitor:
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.any_addr = bool(entry.get("any_addr"))
         h.no_rdp = bool(entry.get("no_rdp"))
+        h.web_ports = webproxy.ports(entry.get("web_ports"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -9009,7 +9022,7 @@ class Monitor:
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
                 ("Checked whenever it's on" if h.expect_off else None),
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
-                "any_addr": h.any_addr, "via_addr": h.via_addr, "rdp": self.rdp_target(h), "no_rdp": h.no_rdp,
+                "any_addr": h.any_addr, "via_addr": h.via_addr, "rdp": self.rdp_target(h), "no_rdp": h.no_rdp, "web_ports": h.web_ports,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "wakeable": bool(self.wake_macs(h)) and not self.is_vm(h),   # a MAC Rollcall can wake it with (Tools, 1.131)
                 "last_wake": (self.agent_settings["hosts"].get(h.key) or {}).get("last_wake"),   # who, when, sent from (1.134)
@@ -11152,6 +11165,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
 
     async def add_host(req):
         entry = await read_entry(req)
+        if entry.get("web_ports") and not await access.is_admin(req):
+            entry.pop("web_ports")  # only administrators turn on opening a device's web page (1.135)
         check_v3(entry, None)
         check_parent(entry, None)
         h = await monitor.add_host(entry)
@@ -11162,6 +11177,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not h:
             raise web.HTTPNotFound()
         entry = await read_entry(req)
+        if entry.get("web_ports", "") != h.web_ports and not await access.is_admin(req):
+            entry.pop("web_ports", None)  # only administrators change it (1.135): an editor's save keeps it as it was
+            if h.web_ports:
+                entry["web_ports"] = h.web_ports
         check_moved_secrets(entry, h)
         check_v3(entry, h)
         check_parent(entry, h)
@@ -11582,6 +11601,46 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                   "ack": h.syslog_ack, "status": svc.status if svc else None,
                                   "detail": svc.detail if svc else None, "port": monitor.syslog_port, "now": now})
 
+    async def wg_list(req):
+        """Remote PCs over WireGuard (#24, 1.135): admins only."""
+        return web.json_response({"why_not": wgremote.check_settings(monitor.opts),
+                                  "pcs": [{k: x.get(k) for k in ("id", "name", "peer", "ip", "made", "by")} for x in monitor.agent_settings.get("wg_pcs") or []]})
+
+    async def wg_make(req):
+        try:
+            body = await req.json()
+        except (json.JSONDecodeError, ValueError):
+            body = {}
+        if not getattr(monitor, "agents", None):
+            return web.json_response({"error": "Agents are turned off in Rollcall's settings"}, status=409)
+        pcs = monitor.agent_settings.setdefault("wg_pcs", [])
+        port = AGENT_PORT
+        try:
+            server = clean_servers(f"http://{monitor.opts.get('wg_rollcall_addr')}:{port}")
+            script = build_agent_script("windows", server, monitor.agents.enrol_key, False)
+            rec, blob, peer = wgremote.make(str(body.get("name") or "").strip(), monitor.opts, [p["ip"] for p in pcs], script, port)
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        user = await access.who(req)
+        rec["by"] = user["display"] or ""
+        pcs.append(rec)
+        monitor._save_agent_settings()
+        log.info("%s made a WireGuard bundle for %s (%s)", user["display"] or "someone", rec["name"], rec["ip"])
+        return web.json_response({"ok": True, "pc": rec, "peer": peer, "zip": base64.b64encode(blob).decode(),
+                                  "file": f"Rollcall for {re.sub(r'[^A-Za-z0-9 ._-]', '', rec['name'])}.zip"})
+
+    async def wg_remove(req):
+        pcs = monitor.agent_settings.setdefault("wg_pcs", [])
+        left = [x for x in pcs if x.get("id") != req.match_info["id"]]
+        if len(left) == len(pcs):
+            raise web.HTTPNotFound()
+        gone = next(x for x in pcs if x.get("id") == req.match_info["id"])
+        monitor.agent_settings["wg_pcs"] = left
+        monitor._save_agent_settings()
+        user = await access.who(req)
+        log.info("%s removed WireGuard PC %s", user["display"] or "someone", gone["name"])
+        return web.json_response({"ok": True, "peer": gone["peer"]})
+
     async def api_keys_list(req):
         """The read-only API's keys (#25, 1.135): names, made when and by whom, last used. Never the keys."""
         ks = monitor.agent_settings.get("api_keys") or []
@@ -11636,6 +11695,97 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         name = re.sub(r"[^A-Za-z0-9._-]+", "-", h.name).strip("-") or "device"
         return web.Response(body=("\r\n".join(lines) + "\r\n").encode("utf-8"), content_type="application/x-rdp",
                             headers={"Content-Disposition": f'attachment; filename="{name}.rdp"', "Cache-Control": "no-store"})
+
+    web_jars = webproxy.Jars()
+
+    async def host_web(req):
+        """The device's own web page, fetched by its relay's agent service (1.135, owner 15 Dec): admins only, and only
+        where the device's Web page ports are set. Each request is signed for that relay with the exact address."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        if not h.web_ports:
+            return web.Response(status=403, text=f"Opening {h.name}'s web page is off. Turn it on in its settings.")
+        rh, ws = monitor.relay_for(h)
+        if not h.relay:
+            return web.Response(status=409, text=f"{h.name} isn't checked through an agent, so its page can't be opened this way.")
+        if ws is None or rh is None:
+            return web.Response(status=503, text=f"{h.name}'s agent isn't connected just now.")
+        tm = re.fullmatch(r"([sp])(\d{1,5})", req.match_info["target"])   # s443: https on 443, p80: http on 80
+        if not tm:
+            raise web.HTTPNotFound()
+        port = tm.group(2)
+        if port not in h.web_ports.split(","):
+            return web.Response(status=403, text=f"Port {port} isn't allowed for {h.name}.")
+        scheme = "https" if tm.group(1) == "s" else "http"
+        addr = h.ip or h.host
+        if not re.fullmatch(r"[A-Za-z0-9.\-]{1,253}|\[[0-9A-Fa-f:]+\]", addr):
+            return web.Response(status=400, text="Not a device address")
+        default = (scheme == "https" and port == "443") or (scheme == "http" and port == "80")
+        origin = f"{scheme}://{addr}" + ("" if default else f":{port}")
+        path = "/" + req.match_info["path"]
+        if req.query_string:
+            path += "?" + req.query_string
+        if len(path) > 3000 or any(c in path for c in "\r\n"):
+            return web.Response(status=400, text="Address too long")
+        user = await access.who(req)
+        who = user["name"] or user["id"] or "someone"
+        if web_jars.fresh(who, h.key):
+            log.info("%s opened %s's web page through %s", user["display"] or "someone", h.name, rh.name)
+            monitor.exc_note(f"web|{h.key}", user["display"], True)
+        msg = {"kind": "web", "url": origin + path, "method": "POST" if req.method == "POST" else "GET",
+               "cookie": web_jars.header(who, h.key), "accept": req.headers.get("Accept", "")[:400]}
+        if req.method == "POST":
+            body = await req.read()
+            if len(body) > 4 * 1024 * 1024:
+                return web.Response(status=413, text="Too much to send")
+            msg["body"] = base64.b64encode(body).decode()
+            msg["ctype"] = req.headers.get("Content-Type", "")[:200]
+        r = await monitor.probe_via(rh, ws, msg, 25)
+        if r is None:
+            return web.Response(status=504, text=f"{rh.name} didn't answer in time.")
+        if not r.get("status"):
+            why = r.get("detail") or "no answer"
+            if why == "not a host name or address":
+                why = f"{rh.name}'s agent service needs updating (1.8.0 or later)"
+            return web.Response(status=502, text=f"Couldn't open {h.name}'s page: {why}")
+        if r.get("setcookie"):
+            web_jars.store(who, h.key, r["setcookie"])
+        if r.get("thumb"):
+            seen = monitor.agent_settings["hosts"].setdefault(h.key, {})
+            if not seen.get("web_cert"):
+                seen["web_cert"] = r["thumb"]
+                monitor._save_agent_settings()
+            elif seen["web_cert"] != r["thumb"]:
+                log.warning("%s's web page certificate has changed since it was first opened through %s", h.name, rh.name)
+        prefix = req.headers.get("X-Ingress-Path", "") + f"/api/hosts/{h.key}/web/{tm.group(1)}{port}"
+        site_host = req.headers.get("X-Forwarded-Host") or req.headers.get("Host") or ""
+        site = f"{req.headers.get('X-Forwarded-Proto') or req.scheme}://{site_host}" if site_host else ""
+        data = base64.b64decode(r.get("data") or "")
+        ctype = r.get("ctype") or "application/octet-stream"
+        headers = {"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer",
+                   "Content-Security-Policy": webproxy.csp(prefix, site)}
+        if 300 <= r["status"] < 400 and r.get("location"):
+            loc = r["location"]
+            u = urlparse(loc)
+            if u.scheme in ("http", "https") and (u.hostname or "").lower() == addr.strip("[]").lower():
+                p2 = str(u.port or (443 if u.scheme == "https" else 80))
+                if p2 in h.web_ports.split(","):   # e.g. a printer's http page sending you to https: still through Rollcall
+                    base = req.headers.get("X-Ingress-Path", "") + f"/api/hosts/{h.key}/web/{'s' if u.scheme == 'https' else 'p'}{p2}"
+                    loc = base + (u.path or "/") + (("?" + u.query) if u.query else "")
+            headers["Location"] = loc if loc.startswith(req.headers.get("X-Ingress-Path", "") + f"/api/hosts/{h.key}/web/") \
+                else webproxy.rewrite_location(loc, prefix, origin)
+        low = ctype.lower()
+        if "text/html" in low or "text/css" in low:
+            cs = re.search(r"charset=([\w-]+)", low)
+            try:
+                text = data.decode(cs.group(1) if cs else "utf-8", errors="replace")
+            except LookupError:
+                text = data.decode("latin-1")
+            text = webproxy.rewrite_html(text, prefix, origin) if "html" in low else webproxy.rewrite_css(text, prefix, origin)
+            data = text.encode("utf-8")
+            ctype = ("text/html" if "html" in low else "text/css") + "; charset=utf-8"
+        return web.Response(status=r["status"], body=data, headers={**headers, "Content-Type": ctype})
 
     async def host_known_bad(req):
         """The firewall's log lines naming known-bad addresses, last day or week (?days=1|7): editors and admins."""
@@ -12102,7 +12252,12 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
     app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
+    app.router.add_route("GET", "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
+    app.router.add_route("POST", "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
     app.router.add_get("/api/api-keys", admin_only(api_keys_list))
+    app.router.add_get("/api/wg", admin_only(wg_list))
+    app.router.add_post("/api/wg", admin_only(wg_make))
+    app.router.add_delete("/api/wg/{id}", admin_only(wg_remove))
     app.router.add_post("/api/api-keys", admin_only(api_keys_add))
     app.router.add_delete("/api/api-keys/{id}", admin_only(api_keys_remove))
     app.router.add_post("/api/hosts/{key}/known-bad/ack", editor_only(host_known_bad_ack))
