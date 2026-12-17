@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "1.0.35"
+AGENT_VERSION = "1.0.37"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -3294,6 +3294,33 @@ class Live:
                 else:
                     self.probe_http(url, timeout, r)
                 return
+            if kind == "logs":
+                # 1.0.37: this agent's own logs, for Rollcall's Agent tab (owner, 17 Dec): the end of each
+                files = []
+                for n in ("agent.log", "agent.log.old"):
+                    fp = os.path.join(DATA_DIR, n)
+                    if not os.path.exists(fp):
+                        continue
+                    f = {"name": n}
+                    try:
+                        size = os.path.getsize(fp)
+                        with open(fp, "rb") as fh:
+                            fh.seek(max(0, size - 393216))
+                            f.update(size=size, cut=size > 393216, text=fh.read(393216).decode("utf-8", "replace"),
+                                     modified=int(os.path.getmtime(fp)))
+                    except OSError as err:
+                        f["error"] = str(err)
+                    files.append(f)
+                r.update(ok=True, files=files, detail="%d log file(s)" % len(files))
+                return
+            if kind == "web":
+                # 1.0.36: a device's own web page, for Rollcall to show (owner, 17 Dec). Only the address Rollcall signed
+                url = str(m.get("url") or "")
+                if not re.match(r"^https?://", url) or len(url) > 4000:
+                    r["detail"] = "not a web address"
+                else:
+                    self.probe_web(url, m, max(timeout, 20.0), r)
+                return
             if kind == "wol":
                 # 1.0.33: Wake-on-LAN for a device on this network (magic packets don't cross routers)
                 mac = re.sub(r"[:.-]", "", str(m.get("mac") or ""))
@@ -3482,6 +3509,64 @@ class Live:
             r["ms"] = round((time.monotonic() - t) * 1000, 1)
         r["detail"] = "HTTP %d" % code
 
+    @staticmethod
+    def probe_web(url, m, timeout, r):
+        """A device's page as it is (Rollcall rewrites it): GET or POST etc., the page's own headers and the device's
+        cookies as Rollcall passed them on, no redirects followed, any certificate (Rollcall remembers it), 5 MB."""
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        ctx = ssl._create_unverified_context()
+        opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ctx))
+        method = m.get("method") if m.get("method") in ("POST", "PUT", "PATCH", "DELETE") else "GET"
+        hdrs = {"User-Agent": "Mozilla/5.0 (Rollcall relay)"}
+        for k, v in (m.get("headers") or {}).items() if isinstance(m.get("headers"), dict) else []:
+            if isinstance(k, str) and isinstance(v, str) and len(hdrs) < 32 and "\n" not in v and "\r" not in v \
+                    and k.lower() not in ("host", "cookie", "content-length", "connection", "transfer-encoding", "accept-encoding"):
+                hdrs[k] = v
+        for k, name in (("cookie", "Cookie"), ("accept", "Accept"), ("ctype", "Content-Type")):
+            v = m.get(k)
+            if isinstance(v, str) and v and len(v) < 8000 and "\n" not in v:
+                hdrs[name] = v
+        body = None
+        if method != "GET":
+            try:
+                body = base64.b64decode(str(m.get("body") or ""))
+            except ValueError:
+                r["detail"] = "not a body it could read"
+                return
+            if len(body) > 4 * 1024 * 1024:
+                r["detail"] = "too much to send"
+                return
+        req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+        try:
+            resp = opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as err:
+            resp = err
+        except (urllib.error.URLError, OSError) as err:
+            r["detail"] = "timed out" if isinstance(getattr(err, "reason", err), socket.timeout) else limit(str(getattr(err, "reason", err)), 200)
+            return
+        try:
+            data = resp.read(5 * 1024 * 1024 + 1)
+            if len(data) > 5 * 1024 * 1024:
+                r["detail"] = "the page is over 5 MB"
+                return
+            h = resp.headers
+            r.update({"ok": True, "status": int(getattr(resp, "status", None) or resp.code), "ctype": h.get("Content-Type") or "",
+                      "location": h.get("Location") or "", "setcookie": ", ".join(h.get_all("Set-Cookie") or []),
+                      "data": base64.b64encode(data).decode(), "detail": "HTTP %d" % int(getattr(resp, "status", None) or resp.code)})
+            try:   # the device's certificate, so Rollcall can warn if it changes
+                der = resp.fp.raw._sock.getpeercert(True)
+                if der:
+                    r["thumb"] = hashlib.sha1(der).hexdigest().upper()
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            try:
+                resp.close()
+            except Exception:  # noqa: BLE001
+                pass
+
     def sync_syslog(self):
         rl = self.conf.get("relay") or {}
         want = bool(rl.get("on") and rl.get("syslog"))
@@ -3537,12 +3622,14 @@ class Live:
             return
         if m.get("type") == "run":
             self.request_run("Rollcall asked for the checks now", False)
-        elif m.get("type") == "probe" and (self.conf.get("relay") or {}).get("on"):
+        elif m.get("type") == "probe":
+            relay = bool((self.conf.get("relay") or {}).get("on"))
             pm, why = self.signed_probe(m)
             if pm is None:
-                log("WARN A check asked of this relay wasn't done: %s" % why)
-                self.send({"type": "probe_result", "id": m.get("id"), "ok": False, "detail": why})
-            else:
+                if relay:
+                    log("WARN A check asked of this relay wasn't done: %s" % why)
+                    self.send({"type": "probe_result", "id": m.get("id"), "ok": False, "detail": why})
+            elif relay or pm.get("kind") == "logs":   # its own logs (1.0.37): any computer; checks: relays only
                 self.pool.submit(self.probe, pm)
 
     def signed_probe(self, m):

@@ -283,6 +283,7 @@ p.asked{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:color-mix(
 
 .lgrow+.lgrow{border-top:1px dashed var(--line)}
 .lgrow.dim{opacity:.55}
+pre.alog{max-height:60vh;overflow:auto;font-size:12px;line-height:1.45;background:color-mix(in srgb,var(--text) 4%,transparent);padding:10px;border-radius:6px;white-space:pre-wrap;word-break:break-word;margin-top:10px}
 .st-sec{border:1px solid var(--line);border-radius:10px;padding:0 14px 4px;margin:0 0 14px;overflow:hidden;background:color-mix(in srgb,var(--text) 2%,transparent)}
 .st-sec h4{margin:0;font-size:14px}
 /* Each section's heading on a shaded bar, so where one ends and the next starts shows at a glance (owner, 15 Dec: B) */
@@ -1280,6 +1281,27 @@ body.home-on #qf{display:none!important}
       </div>
     </div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
+
+<dialog id="fixDlg">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="fixTitle">Turn on a fix</h2><div class="sub" id="fixSub"></div></div>
+    <div class="dlg-body" id="fixBody"></div>
+    <div class="dlg-foot"><div class="hint" id="fixNote"></div><div><button value="cancel">Cancel</button> <button type="button" class="primary" id="fixGo" disabled>Turn on</button></div></div>
+  </form>
+</dialog>
+
+<dialog id="alogDlg" class="wide">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="alogTitle">Agent logs</h2><div class="sub" id="alogSub"></div></div>
+    <div class="dlg-body">
+      <div class="row-inline" style="gap:8px;flex-wrap:wrap"><span id="alogTabs"></span>
+        <input id="alogQ" placeholder="Show lines with…" style="flex:1;min-width:12em"> <label class="schedopt"><input type="checkbox" id="alogWarn"> Warnings only</label>
+        <button type="button" class="mini" id="alogDl">Download</button> <button type="button" class="mini" id="alogRe">Fetch again</button></div>
+      <pre id="alogText" class="alog"></pre>
+    </div>
+    <div class="dlg-foot"><div class="hint" id="alogNote"></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 
@@ -3835,6 +3857,99 @@ function rdpBtn(h) {
   return apple ? `<button type="button" class="edit-only" data-rdp="rdp://full%20address=s:${esc(encodeURIComponent(h.rdp))}" title="Opens Microsoft's Windows App">Remote Desktop</button>`
     : `<button type="button" class="edit-only" data-rdp="api/hosts/${esc(encodeURIComponent(h.key))}/rdp" title="Downloads a .rdp file for ${esc(h.rdp)}: open it to connect">Remote Desktop</button>`;
 }
+// Turn on a fix the update installed but a setting left off (1.135, owner 17 Dec): confirm, with a tested tick
+let fixPick = null;
+document.addEventListener("click", async e => {
+  const on = e.target.closest("[data-fixon]"), un = e.target.closest("[data-fixundo]");
+  if (!on && !un) return;
+  const d = lastDetails || {}, key = on ? on.dataset.fixon : un.dataset.fixundo;
+  const f = on ? (d.fixes || []).find(x => x.key === key) : (d.fixes_on || []).find(x => x.fix === key);
+  if (!f) return;
+  fixPick = {key, undo: !!un};
+  const name = (d.name || "this computer");
+  document.getElementById("fixTitle").textContent = un ? "Undo a fix" : "Turn on a fix";
+  document.getElementById("fixSub").textContent = `${f.title} on ${name}`;
+  document.getElementById("fixGo").textContent = un ? "Undo" : "Turn on";
+  document.getElementById("fixNote").textContent = "";
+  const full = on ? f : ((d.fixes || []).find(x => x.key === key) || {});
+  document.getElementById("fixBody").innerHTML = un
+    ? `<p>Puts back the values that were there before it was turned on from Rollcall.</p>${full.restart ? "<p>It needs a restart to take effect.</p>" : ""}`
+    : `<p><b>What it does:</b> <code>${esc(f.turn_on)}</code></p>
+       <p><b>Watch out:</b> ${esc(f.risk)}</p>
+       <p>${f.restart ? "It needs a restart to take effect. Use Restart from Actions afterwards." : "No restart needed."}
+         ${f.undo ? "Undo puts back the old values." : "<b>It can't be undone.</b>"}</p>
+       <p><a href="${esc(f.url)}" target="_blank" rel="noopener">Microsoft's article</a></p>
+       <label class="schedopt"><input type="checkbox" id="fixTested"> I've tested this fix on another computer first</label>`;
+  const go = document.getElementById("fixGo");
+  go.disabled = !un;
+  const t = document.getElementById("fixTested");
+  if (t) t.onchange = () => { go.disabled = !t.checked; };
+  document.getElementById("fixDlg").showModal();
+});
+document.getElementById("fixGo").addEventListener("click", async () => {
+  if (!fixPick) return;
+  const go = document.getElementById("fixGo"), note = document.getElementById("fixNote");
+  go.disabled = true; note.textContent = "Sending…";
+  const t = document.getElementById("fixTested");
+  try {
+    const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: detKey, action: fixPick.undo ? "fix_undo" : "fix_on", fix: fixPick.key, mode: "now", hours: 24, tested: !!(t && t.checked)})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { note.textContent = j.error || "Couldn't send it"; go.disabled = false; return; }
+    note.textContent = j.now ? "Sent. It'll show under Actions within a minute." : "Sent with its next report. Follow it under Actions.";
+    setTimeout(() => document.getElementById("fixDlg").close(), 2500);
+  } catch (err) { note.textContent = "Couldn't send it"; go.disabled = false; }
+});
+
+// The agent's own logs, fetched now through its agent service (1.135, owner 17 Dec): admins
+let ALOG = {files: [], pick: 0, name: ""};
+async function loadAgentLogs() {
+  const note = document.getElementById("alogNote"), pre = document.getElementById("alogText");
+  note.textContent = "Fetching…"; pre.textContent = "";
+  try {
+    const r = await fetch(`api/hosts/${encodeURIComponent(detKey)}/agent-logs`, {cache: "no-store"});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { note.textContent = j.error || "Couldn't fetch them"; ALOG.files = []; return showAgentLog(); }
+    ALOG = {files: j.files || [], pick: 0, name: j.name || ""};
+    note.textContent = `Fetched ${new Date(j.at * 1000).toLocaleTimeString()}`;
+    showAgentLog();
+  } catch (e) { note.textContent = "Couldn't fetch them"; }
+}
+function showAgentLog() {
+  const f = ALOG.files[ALOG.pick];
+  document.getElementById("alogTabs").innerHTML = ALOG.files.map((x, i) =>
+    `<button type="button" class="mini${i === ALOG.pick ? " on" : ""}" data-alogpick="${i}">${esc(x.name)}</button>`).join(" ");
+  const pre = document.getElementById("alogText");
+  if (!f) { pre.textContent = ALOG.files.length ? "" : "No log files."; return; }
+  if (f.error) { pre.textContent = "Couldn't read it: " + f.error; return; }
+  const q = document.getElementById("alogQ").value.trim().toLowerCase(), warn = document.getElementById("alogWarn").checked;
+  let lines = (f.text || "").split(/\r?\n/);
+  if (f.cut) lines = lines.slice(1);   // the first line may be cut part way
+  if (warn) lines = lines.filter(l => /\b(WARN|ERROR|FAIL)/i.test(l));
+  if (q) lines = lines.filter(l => l.toLowerCase().includes(q));
+  pre.textContent = (f.cut ? `(the last ${Math.round((f.text || "").length / 1024)} KB of ${Math.round(f.size / 1024)} KB)\n` : "") + lines.join("\n");
+  pre.scrollTop = pre.scrollHeight;
+  document.getElementById("alogSub").textContent = `${ALOG.name} · ${f.name}${f.modified ? `, last written ${new Date(f.modified * 1000).toLocaleString()}` : ""}`;
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-agentlogs]")) {
+    document.getElementById("alogTitle").textContent = "Agent logs";
+    document.getElementById("alogQ").value = ""; document.getElementById("alogWarn").checked = false;
+    document.getElementById("alogDlg").showModal(); loadAgentLogs(); return;
+  }
+  const p = e.target.closest("[data-alogpick]");
+  if (p) { ALOG.pick = +p.dataset.alogpick; showAgentLog(); }
+});
+document.getElementById("alogQ").addEventListener("input", showAgentLog);
+document.getElementById("alogWarn").addEventListener("change", showAgentLog);
+document.getElementById("alogRe").addEventListener("click", loadAgentLogs);
+document.getElementById("alogDl").addEventListener("click", () => {
+  const f = ALOG.files[ALOG.pick]; if (!f) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([f.text || ""], {type: "text/plain"}));
+  a.download = `${ALOG.name || "agent"}-${f.name}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+
 // A device's own web page through its agent (1.135): admins, where its Web page ports are set
 function webBtns(h) {
   if (!h.web_ports || !h.relay || !(data && data.can_admin)) return "";
@@ -5018,10 +5133,19 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     if ((d.fixes || []).length) {
       // Fixes the update installed but a setting hasn't turned on (1.135, owner 14 Dec)
       if (!vu) flush("vulns");
-      html += sect(`Installed but not turned on (${d.fixes.length})`, tbl(["Fix", "Now", "Needs"], d.fixes.map(f =>
+      const fixH = (data && data.hosts || []).find(x => x.key === detKey);
+      const fixOk = actAllowed(fixH) && (fixH.agent || {}).os_family === "windows";
+      html += sect(`Installed but not turned on (${d.fixes.length})`, tbl(["Fix", "Now", "Needs", ""], d.fixes.map(f =>
         `<tr><td><b>${esc(f.title)}</b><br><small class="muted">${f.cves.map(esc).join(", ")}</small></td><td>${esc(f.now)}</td>
-          <td><small><code>${esc(f.setting)}</code></small>${more(esc(f.why))} <a href="${esc(f.url)}" target="_blank" rel="noopener">Microsoft's article</a></td></tr>`))
-        + `<p class="hint">Read only: Rollcall doesn't change these. Check the article first, test on one computer, then roll it out (Group Policy, say).</p>`);
+          <td><small><code>${esc(f.setting)}</code></small>${more(esc(f.why))} <a href="${esc(f.url)}" target="_blank" rel="noopener">Microsoft's article</a></td>
+          <td>${fixOk ? `<button type="button" class="mini" data-fixon="${esc(f.key)}">Turn on</button>` : ""}</td></tr>`))
+        + `<p class="hint">Check the article and test on one computer first. Then use Group Policy, or Turn on for a computer it can't reach.</p>`);
+    }
+    if ((d.fixes_on || []).length) {
+      html += sect(`Turned on from Rollcall (${d.fixes_on.length})`, tbl(["Fix", "When", "By", ""], d.fixes_on.map(f =>
+        `<tr><td><b>${esc(f.title)}</b>${f.detail ? `<br><small class="muted">${esc(f.detail)}</small>` : ""}</td>
+          <td>${esc(new Date(f.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td><td>${esc(f.by)}</td>
+          <td>${f.undo && actAllowed((data && data.hosts || []).find(x => x.key === detKey)) ? `<button type="button" class="mini" data-fixundo="${esc(f.fix)}">Undo</button>` : f.undo ? "" : `<small class="muted">can't be undone</small>`}</td></tr>`)));
     }
     flush("software");
     if ((c.browsers || []).length) {
@@ -6981,13 +7105,14 @@ function serviceSection(cf, rep, ver, linux) {
     }
     if (sx.service || (rep && rep.version)) inner += `<div><span>Version</span>${esc(sx.service || rep.version)}</div>`;
     inner += `</div>`;
+    if (st === "live" && data && data.can_admin) inner += `<p><button type="button" class="mini" data-agentlogs>Show the agent's logs</button></p>`;
   }
   if (data && data.can_edit && !old) inner += `<div class="sfcset svcset"><label>This device <select class="svcmode">
       <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all Windows and Linux devices", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
       <option value="on"${cf.mode === "on" ? " selected" : ""}>On</option><option value="off"${cf.mode === "off" ? " selected" : ""}>Off</option></select></label>
       <button type="button" class="mini" data-svcsave>Save</button></div>`;
-  if (linux) return sect("Agent service", inner + `<p class="hint">A systemd service, <code>rollcall-agent-live</code>, that runs the agent's own script in a second mode, beside its timer: nothing is downloaded. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a shutdown or restart the computer announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also follows the journal for what Rollcall alerts on (failed SSH, sudo and su logins past the threshold, watched services changing state, any service failing, critical kernel messages) and starts the agent's run the moment one is logged. The only thing it accepts from Rollcall is the request to run the checks (and, as a relay, the checks of devices on its network). The checks still run every 5 minutes, as before.</p>`);
-  return sect("Agent service", inner + `<p class="hint">A small Windows service the agent builds from code inside itself and installs, beside its scheduled task. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a restart Windows announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also listens to the event logs for what Rollcall alerts on (security events, failed logons past the threshold, watched System events, Defender finding something, and chosen logs' alerting IDs) and starts the agent's run the moment one is written, so the alert comes within a minute or so. The only thing it accepts from Rollcall is the request to run the checks (and, as a relay, the checks of devices on its network). The checks still run every 5 minutes, as before.</p>`);
+  if (linux) return sect("Agent service", inner + `<p class="hint">A systemd service, <code>rollcall-agent-live</code>, that runs the agent's own script in a second mode, beside its timer: nothing is downloaded. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a shutdown or restart the computer announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also follows the journal for what Rollcall alerts on (failed SSH, sudo and su logins past the threshold, watched services changing state, any service failing, critical kernel messages) and starts the agent's run the moment one is logged. The only things it accepts from Rollcall are the request to run the checks, an admin's request for its own logs, and, as a relay, the checks of devices on its network. The checks still run every 5 minutes, as before.</p>`);
+  return sect("Agent service", inner + `<p class="hint">A small Windows service the agent builds from code inside itself and installs, beside its scheduled task. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a restart Windows announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also listens to the event logs for what Rollcall alerts on (security events, failed logons past the threshold, watched System events, Defender finding something, and chosen logs' alerting IDs) and starts the agent's run the moment one is written, so the alert comes within a minute or so. The only things it accepts from Rollcall are the request to run the checks, an admin's request for its own logs, and, as a relay, the checks of devices on its network. The checks still run every 5 minutes, as before.</p>`);
 }
 document.getElementById("detBody").addEventListener("click", async e => {
   const sv = e.target.closest("[data-svcsave]");

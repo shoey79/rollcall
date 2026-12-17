@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.100'
+$AgentVersion = '1.0.102'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5187,6 +5187,8 @@ $ActionList = @{
     defender_update = @('now')
     defender_scan   = @('now')
     app_update      = @('idle', 'warn', 'now')
+    fix_on          = @('now')
+    fix_undo        = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5206,6 +5208,7 @@ function Get-ActionText($A, [string]$Device) {
     if ([string]$A.action -eq 'app_update') {
         $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`nurl=$([string]$A.url)`nsha256=$([string]$A.sha256)`nitype=$([string]$A.itype)`nargs=$([string]$A.args)`nproc=$([string]$A.proc)`n"
     }
+    if ([string]$A.action -eq 'fix_on' -or [string]$A.action -eq 'fix_undo') { $t += "fix=$([string]$A.fix)`n" }
     return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
@@ -5293,6 +5296,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
             $item = @{ id = $id; action = [string]$a.action; mode = [string]$a.mode; warn = [int]$a.warn; expires = [long]$a.expires
                 sig = [string]$a.sig; state = 'queued'; detail = '' }
             if ([string]$a.action -eq 'app_update') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$f] = [string]$a.$f } }
+            if ([string]$a.action -eq 'fix_on' -or [string]$a.action -eq 'fix_undo') { $item.fix = [string]$a.fix }
             [void]$list.Add($item)
             $null = Get-SeenActions @{ $id = [long]$a.expires }
             Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
@@ -5608,6 +5612,95 @@ function Invoke-ActAppUpdate($A) {
     } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
 }
 
+# Turning on a fix that needs a setting as well as its update (1.0.101, owner 17 Dec). Rollcall sends only the fix's
+# name; what each one writes is this fixed list, here in the agent. null removes a value left over that turned the fix
+# off, so Windows goes back to its enforced default. The values there before are kept in fix-undo.json for Undo.
+$FixTable = @{
+    cert_padding    = @{ applies = 'all'; restart = $false; set = @(
+            @('HKLM:\SOFTWARE\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck', 'String', '1'),
+            @('HKLM:\SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck', 'String', '1')) }
+    spectre         = @{ applies = 'server'; restart = $true; set = @(
+            @('HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management', 'FeatureSettingsOverride', 'DWord', 0),
+            @('HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management', 'FeatureSettingsOverrideMask', 'DWord', 3)) }
+    secure_boot     = @{ applies = 'all'; restart = $true; undo = $false; set = @(
+            @('HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot', 'AvailableUpdates', 'DWord', 0x5944)) }
+    spooler_privacy = @{ applies = 'all'; restart = $true; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Control\Print', 'RpcAuthnLevelPrivacyEnabled', 'DWord', $null)) }
+    netlogon        = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', 'FullSecureChannelProtection', 'DWord', $null)) }
+    cert_binding    = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\Kdc', 'StrongCertificateBindingEnforcement', 'DWord', $null)) }
+    pac_signature   = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\Kdc', 'KrbtgtFullPacSignature', 'DWord', $null)) }
+    ldap_signing    = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LDAPServerIntegrity', 'DWord', 2)) }
+    ldap_binding    = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LdapEnforceChannelBinding', 'DWord', 1)) }
+}
+$FixUndoPath = Join-Path $DataPath 'fix-undo.json'
+
+function Get-FixUndo {
+    $o = @{}
+    try { if (Test-Path -LiteralPath $FixUndoPath) { $j = Get-Content -LiteralPath $FixUndoPath -Raw | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { $o[$p.Name] = @($p.Value) } } } catch { }
+    return $o
+}
+
+function Set-FixValue([string]$Path, [string]$Name, [string]$Kind, $Value) {
+    if ($null -eq $Value) { Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue; return }
+    if (-not (Test-Path -LiteralPath $Path)) { $null = New-Item -Path $Path -Force -ErrorAction Stop }
+    $null = New-ItemProperty -LiteralPath $Path -Name $Name -PropertyType $Kind -Value $Value -Force -ErrorAction Stop
+}
+
+function Invoke-ActFixOn($A) {
+    $key = [string]$A.fix
+    if (-not $FixTable.ContainsKey($key)) { return @{ state = 'failed'; detail = "This agent doesn't know the fix '$(Limit-Text $key 40)'" } }
+    $f = $FixTable[$key]
+    $pt = 1; try { $pt = [int](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).ProductType } catch { }
+    if ($f.applies -eq 'server' -and $pt -eq 1) { return @{ state = 'failed'; detail = 'Not done: this fix is for servers' } }
+    if ($f.applies -eq 'dc' -and $pt -ne 2) { return @{ state = 'failed'; detail = 'Not done: this fix is for domain controllers' } }
+    $was = New-Object System.Collections.Generic.List[object]
+    foreach ($v in $f.set) {
+        if ($key -eq 'cert_padding' -and $v[0] -like '*Wow6432Node*' -and -not [Environment]::Is64BitOperatingSystem) { continue }
+        $old = Get-BrowserRegValue $v[0] $v[1]
+        $kind = ''
+        if ($null -ne $old) { try { $kind = [string](Get-Item -LiteralPath $v[0]).GetValueKind($v[1]) } catch { } }
+        [void]$was.Add(@{ path = $v[0]; name = $v[1]; had = ($null -ne $old); value = $old; kind = $kind })
+    }
+    $undo = Get-FixUndo
+    if (-not $undo.ContainsKey($key)) { $undo[$key] = @($was) }   # keep the values from before the first time
+    $undo | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $FixUndoPath -Encoding UTF8
+    foreach ($v in $f.set) {
+        if ($key -eq 'cert_padding' -and $v[0] -like '*Wow6432Node*' -and -not [Environment]::Is64BitOperatingSystem) { continue }
+        Set-FixValue $v[0] $v[1] $v[2] $v[3]
+    }
+    $more = ''
+    if ($key -eq 'secure_boot') {
+        $ErrorActionPreference = 'Continue'
+        $null = & schtasks.exe /Run /TN '\Microsoft\Windows\PI\Secure-Boot-Update' 2>&1
+        $more = '; Windows will finish it over the next restarts'
+    }
+    $done = ($f.set | ForEach-Object { if ($null -eq $_[3]) { "removed $($_[1])" } else { "$($_[1]) = $($_[3])" } }) -join ', '
+    return @{ state = 'done'; detail = "Turned on: $done$more$(if ($f.restart) { '. It needs a restart to take effect' })" }
+}
+
+function Invoke-ActFixUndo($A) {
+    $key = [string]$A.fix
+    if (-not $FixTable.ContainsKey($key)) { return @{ state = 'failed'; detail = "This agent doesn't know the fix '$(Limit-Text $key 40)'" } }
+    if ($FixTable[$key].undo -eq $false) { return @{ state = 'failed'; detail = "This one can't be undone from Rollcall" } }
+    $undo = Get-FixUndo
+    if (-not $undo.ContainsKey($key)) { return @{ state = 'failed'; detail = 'Nothing to undo: it wasn''t turned on from Rollcall here' } }
+    $back = @()
+    foreach ($v in $undo[$key]) {
+        $path = [string]$v.path; $name = [string]$v.name
+        if (-not ($FixTable[$key].set | Where-Object { $_[0] -eq $path -and $_[1] -eq $name })) { continue }   # only values this fix changes
+        if ($v.had) {
+            $kind = $(if ([string]$v.kind) { [string]$v.kind } else { 'DWord' })
+            Set-FixValue $path $name $kind $v.value
+            $back += "$name = $($v.value)"
+        } else {
+            Set-FixValue $path $name 'DWord' $null
+            $back += "removed $name"
+        }
+    }
+    $undo.Remove($key)
+    $undo | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $FixUndoPath -Encoding UTF8
+    return @{ state = 'done'; detail = "Put back: $($back -join ', ')$(if ($FixTable[$key].restart) { '. It needs a restart to take effect' })" }
+}
+
 function Invoke-ActDefenderUpdate($A) {
     $before = ''; try { $before = [string](Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion } catch { }
     Update-MpSignature -ErrorAction Stop
@@ -5666,6 +5759,8 @@ function Invoke-RollcallActions {
                         'defender_update' { Invoke-ActDefenderUpdate $next }
                         'defender_scan' { Invoke-ActDefenderScan $next }
                         'app_update' { Invoke-ActAppUpdate $next }
+                        'fix_on' { Invoke-ActFixOn $next }
+                        'fix_undo' { Invoke-ActFixUndo $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }
@@ -5794,7 +5889,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.8.1'
+$ServiceVersion = '1.8.2'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -5860,7 +5955,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.8.1";
+        public const string Version = "1.8.2";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -6087,7 +6182,7 @@ namespace Rollcall
             if (m != null && (kind as string) == "probe")
             {
                 LiveConfig c = cfg;
-                if (c == null || !c.Relay) return;   // only a computer Rollcall has made a relay does checks for it
+                if (c == null) return;
                 // Signed by Rollcall for this computer, with an expiry (1.7.0, security review R2): before, anyone who
                 // could change the connection on the way could ask a relay to check any address and port
                 string why;
@@ -6100,6 +6195,8 @@ namespace Rollcall
                     Reply(r);
                     return;
                 }
+                // Only a computer Rollcall has made a relay does checks for it; its own logs, any computer (1.8.2)
+                if (Text(pm, "kind") != "logs" && !c.Relay) return;
                 ThreadPool.QueueUserWorkItem(delegate { Probe(pm); });
             }
         }
@@ -6244,6 +6341,38 @@ namespace Rollcall
                     string url = m.ContainsKey("url") ? m["url"] as string : null;
                     if (url == null || url.Length > 2000 || !(url.StartsWith("http://") || url.StartsWith("https://"))) { r["detail"] = "not a web address"; return; }
                     ProbeHttp(url, timeout, r);
+                    return;
+                }
+                if (kind == "logs")
+                {
+                    // 1.8.2: this agent's own logs, for Rollcall's Agent tab (owner, 17 Dec): the end of each
+                    string dir = Path.GetDirectoryName(logPath);
+                    List<object> files = new List<object>();
+                    foreach (string n in new string[] { "agent.log", "agent.log.old", "service.log", "service.log.old" })
+                    {
+                        string fp = Path.Combine(dir, n);
+                        if (!File.Exists(fp)) continue;
+                        Dictionary<string, object> f = new Dictionary<string, object>();
+                        f["name"] = n;
+                        try
+                        {
+                            using (FileStream fs = new FileStream(fp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                            {
+                                long take = Math.Min(fs.Length, 393216);
+                                fs.Seek(fs.Length - take, SeekOrigin.Begin);
+                                byte[] b = new byte[take];
+                                int got = 0;
+                                while (got < take) { int n2 = fs.Read(b, got, (int)take - got); if (n2 <= 0) break; got += n2; }
+                                f["size"] = fs.Length;
+                                f["cut"] = fs.Length > take;
+                                f["text"] = Encoding.UTF8.GetString(b, 0, got);
+                            }
+                            f["modified"] = (long)(File.GetLastWriteTimeUtc(fp) - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                        }
+                        catch (Exception e) { f["error"] = e.Message; }
+                        files.Add(f);
+                    }
+                    r["ok"] = true; r["files"] = files; r["detail"] = files.Count + " log file(s)";
                     return;
                 }
                 if (kind == "web")

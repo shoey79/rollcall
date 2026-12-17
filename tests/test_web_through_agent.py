@@ -102,3 +102,58 @@ def test_through_rollcall(tmp_path):
 def test_agent_and_page():
     assert 'if (kind == "web")' in AGENT and "static void ProbeWeb(" in AGENT and "5 * 1024 * 1024" in AGENT
     assert 'id="fWebPorts"' in PAGE and "function webBtns(h)" in PAGE and "data-web=" in PAGE
+
+
+def test_linux_agent_fetches_a_device_page():
+    """The Linux agent (1.0.36) does the same: the page as it is, headers and cookies passed on, no redirects."""
+    import http.server
+    import importlib.util
+    import threading
+    spec = importlib.util.spec_from_file_location("lx_web_agent", Path(__file__).resolve().parents[1] / "rollcall" / "app" / "agent" / "rollcall-agent.py")
+    A = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(A)
+    got = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            got["get"] = {k.lower(): v for k, v in self.headers.items()}   # urllib sends X-csrf-token: names are case-blind
+            if self.path == "/moved":
+                self.send_response(302)
+                self.send_header("Location", "/start")
+                self.end_headers()
+                return
+            body = b"<html>hi</html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Set-Cookie", "sid=1; Path=/; HttpOnly")
+            self.send_header("Set-Cookie", "lang=en; Path=/")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            got["post"] = self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        r = {}
+        A.Live.probe_web(base + "/", {"cookie": "sid=0", "headers": {"X-CSRF-Token": "t", "Host": "evil", "Cookie": "x=1"}}, 5, r)
+        assert r["ok"] and r["status"] == 200 and base64.b64decode(r["data"]) == b"<html>hi</html>" and r["ctype"] == "text/html"
+        assert W.split_set_cookie(r["setcookie"]) == ["sid=1; Path=/; HttpOnly", "lang=en; Path=/"]
+        assert got["get"]["x-csrf-token"] == "t" and got["get"]["cookie"] == "sid=0" and got["get"]["host"] != "evil"
+        r = {}
+        A.Live.probe_web(base + "/moved", {}, 5, r)
+        assert r["status"] == 302 and r["location"] == "/start"                 # not followed: Rollcall rewrites it
+        r = {}
+        A.Live.probe_web(base + "/login", {"method": "POST", "body": base64.b64encode(b"u=a").decode(), "ctype": "application/x-www-form-urlencoded"}, 5, r)
+        assert r["status"] == 401 and got["post"] == b"u=a"
+    finally:
+        srv.shutdown()

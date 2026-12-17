@@ -66,7 +66,10 @@ Remove each line once it's released.
   account and allowed source IP) - first check whether it can list and release quarantined mail at all (otherwise
   only the user portal does). If it can: a Quarantine list on the XG's page (from, to, subject, reason, time) with
   Release / Delete, admins only, every release logged; the API password kept sealed like other passwords.
-  Investigate before promising anything.
+  Investigated 17 Dec: the documented XML API only has the quarantine digest settings (SpamDigestSettings), nothing
+  to list or release mail. Sophos Central (Fusion) does release through some internal API (known issue NC-182056),
+  not public. Only unsupported route: the admin console's own internal requests (break with each SFOS version).
+  Told the owner; waiting on his decision (maybe open the XG's web admin through the web page proxy instead).
 
 ## Built, waiting for release
 
@@ -116,3 +119,9 @@ agents (staged rollout as usual). So:
   Device web pages (owner: Xerox login "session expired"): device cookies now kept in the browser as rcw.<name> under
   the device's path (shim's document.cookie shows only those), page headers passed on (webproxy.to_device; never
   HA/Rollcall ones), PUT/PATCH/DELETE too. Agent service 1.8.1, Windows agent 1.0.100.
+- 1.135.0-test.5 (owner 17 Dec): Turn on / Undo for fixes installed but not turned on (actions fix_on / fix_undo,
+  signed fix=<key>, agent $FixTable and fix-undo.json, patchfix.FIX_ON for the confirmation, tested tick checked
+  server-side, one device at a time; secure_boot no undo); fixes counted in the Vulnerabilities check detail
+  (fixes_off, _with_fixes; still alerted by Fix settings only); device web pages through Linux agents (1.0.36
+  probe_web); agent logs (probe kind "logs", allowed without relay; /api/hosts/{key}/agent-logs admin; Agent tab
+  "Show the agent's logs"). Windows agent 1.0.102, service 1.8.2, Linux agent 1.0.37.

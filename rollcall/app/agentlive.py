@@ -210,6 +210,12 @@ def clean_probe(msg: dict) -> dict:
                 row["ms"] = _num(h.get("ms"), 0, 600000)
             clean.append(row)
         out["hops"] = clean
+    files = msg.get("files")   # the agent's own logs (agent service 1.8.2 / Linux agent 1.0.37)
+    if isinstance(files, list):
+        out["files"] = [{"name": str(f.get("name") or "")[:60], "size": int(_num(f.get("size"), 0, 1 << 40) or 0),
+                         "cut": f.get("cut") is True, "modified": int(_num(f.get("modified"), 0, 1 << 34) or 0),
+                         "text": str(f.get("text") or "")[:400000], "error": str(f.get("error") or "")[:200]}
+                        for f in files[:6] if isinstance(f, dict)]
     # A device's web page fetched through the relay (agent service 1.8.0): status and the headers Rollcall uses
     if isinstance(msg.get("status"), int) and 100 <= msg["status"] <= 599:
         out["status"] = msg["status"]

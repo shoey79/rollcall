@@ -31,9 +31,13 @@ ACTIONS = {
     "defender_update": ("Update Defender definitions", ("now",)),
     "defender_scan": ("Defender quick scan", ("now",)),
     "app_update": ("Update an app", ("idle", "warn", "now")),   # 1.135: an installer named and signed by Rollcall
+    "fix_on": ("Turn on a fix", ("now",)),      # 1.135: a fix's setting, from the agent's own fixed list (patchfix.py)
+    "fix_undo": ("Undo a fix", ("now",)),       # puts back the values there before Turn on
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
-ACTION_MIN = {"app_update": "1.0.98"}   # Windows agents that know an action added later
+FIX_ACTIONS = ("fix_on", "fix_undo")
+NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the firmware they stay
+ACTION_MIN = {"app_update": "1.0.98", "fix_on": "1.0.101", "fix_undo": "1.0.101"}   # Windows agents that know an action added later
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -45,7 +49,7 @@ FINAL = ("done", "failed", "expired", "cancelled")
 MIN_AGENT = "1.0.87"     # the first Windows agent that runs them
 MIN_LINUX = "1.0.35"     # Linux 1.0.34 took them but systemd stopped its runner (1.132): 1.0.35 on
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
-OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update"),
+OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
@@ -60,6 +64,8 @@ def signed_text(a: dict, device: str) -> bytes:
          f"warn={int(a.get('warn') or 0)}\nexpires={int(a['expires'])}\n")
     if a["action"] == "app_update":   # exactly which file, its SHA-256 and how it's run
         t += "".join(f"{k}={a.get(k) or ''}\n" for k in APP_FIELDS)
+    if a["action"] in FIX_ACTIONS:     # which fix: the agent knows what each one writes
+        t += f"fix={a.get('fix') or ''}\n"
     return t.encode("utf-8")
 
 
@@ -175,7 +181,7 @@ class Actions:
         return n
 
     def add(self, key: str, action: str, mode: str, warn: int, hours: int, by: str, now: float | None = None,
-            batch: str = "", save: bool = True, app: dict | None = None) -> dict:
+            batch: str = "", save: bool = True, app: dict | None = None, fix: str = "") -> dict:
         now = time.time() if now is None else now
         if action not in ACTIONS:
             raise ValueError("Rollcall can't do that")
@@ -188,7 +194,8 @@ class Actions:
             raise ValueError("Choose how long it may wait")
         self.expire(now)
         live = [a for a in self.items if a["key"] == key and a["state"] not in FINAL]
-        if any(a["action"] == action and (action != "app_update" or a.get("app") == (app or {}).get("app")) for a in live):
+        if any(a["action"] == action and (action != "app_update" or a.get("app") == (app or {}).get("app"))
+               and (action not in FIX_ACTIONS or a.get("fix") == fix) for a in live):
             raise ValueError("That's already on its way to this device")
         if len(live) >= PER_DEVICE:
             raise ValueError(f"This device already has {PER_DEVICE} actions waiting")
@@ -198,6 +205,13 @@ class Actions:
             if not app or not all(app.get(k) for k in ("app", "version", "url", "sha256", "itype")):
                 raise ValueError("Which app, and its installer, are needed")
             a.update({k: str(app.get(k) or "")[:500] for k in APP_FIELDS})
+        if action in FIX_ACTIONS:
+            import patchfix
+            if fix not in patchfix.BY_KEY:
+                raise ValueError("Which fix?")
+            if action == "fix_undo" and fix in NO_UNDO:
+                raise ValueError("That one can't be undone from Rollcall")
+            a["fix"] = fix
         self.items = [x for x in self.items if now - x.get("at", 0) < KEEP_DAYS * 86400 or x["state"] not in FINAL] + [a]
         if save:
             self.save()

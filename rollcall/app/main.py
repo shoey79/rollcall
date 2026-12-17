@@ -54,6 +54,7 @@ import knownbad
 import apiv1
 import appupdate
 import webproxy
+import patchfix
 import wgremote
 import agenttls
 import routersign
@@ -4697,6 +4698,19 @@ class Monitor:
                 log.warning("Couldn't sign a message: %s", err)
         return out[:3]
 
+    def fixes_turned_on(self, key: str) -> list[dict]:
+        """Fixes turned on from Rollcall on this device and not undone since (1.135): for its Undo buttons."""
+        out = {}
+        for a in reversed(self.actions.for_device(key)):     # oldest first
+            if a["action"] in actlib.FIX_ACTIONS and a["state"] == "done" and a.get("fix") in patchfix.BY_KEY:
+                if a["action"] == "fix_on":
+                    out[a["fix"]] = {"fix": a["fix"], "title": patchfix.BY_KEY[a["fix"]]["title"], "by": a.get("by") or "",
+                                     "at": a.get("updated") or a.get("at"), "detail": a.get("detail") or "",
+                                     "undo": a["fix"] not in actlib.NO_UNDO}
+                else:
+                    out.pop(a["fix"], None)
+        return list(out.values())
+
     def actions_for(self, agent: dict) -> dict:
         """For the reply to a report: the actions waiting for this device, each signed and bound to it, and the ids
         of any withdrawn (so an agent holding one it hasn't started drops it). Empty with the option off."""
@@ -4709,7 +4723,8 @@ class Monitor:
             try:
                 out.append({"id": a["id"], "action": a["action"], "mode": a["mode"], "warn": int(a.get("warn") or 0),
                             "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev)),
-                            **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] == "app_update" else {})})
+                            **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] == "app_update" else {}),
+                            **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {})})
             except Exception as err:  # noqa: BLE001
                 log.warning("Couldn't sign an action: %s", err)
         res = {"actions": out} if out else {}
@@ -6797,6 +6812,22 @@ class Monitor:
         return {"key": "version", "label": "Agent version", "level": agentlib.OK if waiting else agentlib.WARN,
                 "detail": ("Updating: " + detail) if waiting else detail[:1].upper() + detail[1:]}
 
+    def fixes_off(self, h: Host) -> list[dict]:
+        """Fixes installed but not turned on here, not ignored (1.135): counted with its vulnerabilities."""
+        if not (h.agent_report or {}).get("fixes"):
+            return []
+        hs = self.agent_settings["hosts"].get(h.key) or {}
+        ign = agentlib.Ignore(list(self.opts.get("agent_ignore") or []) + list(self.agent_settings.get("global_ignore") or [])
+                              + list(hs.get("ignore") or []))
+        return [f for f in agentlib.fix_findings(h.agent_report or {}) if not ign.has("fix", f["key"])]
+
+    @staticmethod
+    def _with_fixes(detail: str, fx: list[dict]) -> str:
+        if not fx:
+            return detail
+        n = len({c for f in fx for c in f["cves"]})
+        return f"{detail}; plus {n} CVE{'' if n == 1 else 's'} whose fix is installed but not turned on (see Fix settings)"[:350]
+
     def vuln_check(self, h: Host) -> dict | None:
         """The Vulnerabilities agent check: amber at or above the score, red if any is known to be exploited."""
         if not self.opts.get("vuln_checks", True):
@@ -6832,15 +6863,17 @@ class Monitor:
                 if found is not None and oslife.ended(rel):
                     # Up to date with the last updates it got, but it won't get any more
                     detail = f"{detail}; but {rel} is out of support (security updates ended {_day(oslife.end(rel))})"
-                return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "detail": detail, "ids": []}
+                # Counted here, alerted by Fix settings (so not twice)
+                return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "detail": self._with_fixes(detail, self.fixes_off(h)), "ids": []}
             return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "ids": [], "excluded": True,
-                    "detail": f"{held} known vulnerabilit{'y' if held == 1 else 'ies'}, not alerted: " + "; ".join(why)}
+                    "detail": self._with_fixes(f"{held} known vulnerabilit{'y' if held == 1 else 'ies'}, not alerted: " + "; ".join(why), self.fixes_off(h))}
         level, detail = vulnlib.summarise(alerting, float(self.opts.get("vuln_min_score", 9)))
         stuck = [n for n in agentlib.browsers_stuck(r, time.time()) if any(f.get("what") == n for f in alerting)]
         if stuck:   # why it's been sitting there (owner, 11 Dec)
             detail = f"{detail[:200]}. {' and '.join(stuck)} can't update {'itself' if len(stuck) == 1 else 'themselves'} here: see Browser updates"
         if held:
             detail = f"{detail[:250]} ({held} more not alerted: {'; '.join(why)})"[:300]
+        detail = self._with_fixes(detail, self.fixes_off(h))
         return {"key": "vulns", "label": "Vulnerabilities", "detail": detail, "ids": sorted({x["cve"] for x in alerting}),
                 "level": {"ok": agentlib.OK, "warn": agentlib.WARN, "crit": agentlib.CRIT}[level]}
 
@@ -8868,6 +8901,7 @@ class Monitor:
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
                 "fixes": agentlib.fix_findings(h.agent_report or {}) if include_security else None,   # 1.135
+                "fixes_on": self.fixes_turned_on(h.key) if include_security else None,
                 "browser_latest": self.browser_latest(),
                 "compromise": self.compromise_view(h) if include_security else None,
                 "wordpress": self.wordpress_view(h),
@@ -9290,7 +9324,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
 
     def _action_row(a: dict) -> dict:
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
-                "label": actlib.ACTIONS[a["action"]][0]}
+                "label": actlib.ACTIONS[a["action"]][0] + (f": {patchfix.BY_KEY[a['fix']]['title']}" if a.get("fix") in patchfix.BY_KEY else ""),
+                **({"fix": a["fix"]} if a.get("fix") else {})}
 
     def _action_why_not(h, a, action: str = "") -> str:
         return actlib.why_not(a, action)
@@ -9330,6 +9365,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not monitor.opts.get("agent_actions"):
             return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
         body = await _json_body(req)
+        if body.get("action") in ("app_update", *actlib.FIX_ACTIONS):
+            return web.json_response({"error": "That's done one device at a time"}, status=400)
         keys = [str(k) for k in body.get("keys") or [] if isinstance(k, str)]
         why = {}
         for k in keys:
@@ -9416,13 +9453,25 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     app = await appupdate.resolve(session, pkg, latest)
             except (ValueError, OSError, asyncio.TimeoutError) as err:
                 return web.json_response({"error": f"Can't update {pkg}: {err}"}, status=400)
+        fix = ""
+        if body.get("action") in actlib.FIX_ACTIONS:
+            # Turn on a fix (1.135, owner 17 Dec): only one listed for this device, and only once it's been tested
+            fix = str(body.get("fix") or "")
+            listed = {f["key"] for f in agentlib.fix_findings(h.agent_report or {})}
+            if body["action"] == "fix_on" and fix not in listed:
+                return web.json_response({"error": "That fix isn't listed as off on this device"}, status=400)
+            if body["action"] == "fix_on" and body.get("tested") is not True:
+                return web.json_response({"error": "Tick that you've tested it on another computer first"}, status=400)
+            if body["action"] == "fix_undo" and not any(x["action"] == "fix_on" and x.get("fix") == fix and x["state"] == "done"
+                                                        for x in monitor.actions.for_device(key)):
+                return web.json_response({"error": "It wasn't turned on from Rollcall here"}, status=400)
         try:
             item = monitor.actions.add(key, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
-                                       int(body.get("hours") or 24), user["display"] or "an admin", app=app)
+                                       int(body.get("hours") or 24), user["display"] or "an admin", app=app, fix=fix)
         except (ValueError, TypeError) as err:
             return web.json_response({"error": str(err)}, status=400)
         log.info("%s asked %s to: %s%s (%s%s)", user["display"] or "an admin", h.name, actlib.ACTIONS[item["action"]][0],
-                 f" {item.get('app')} {item.get('version')}" if item.get("app") else "", item["mode"],
+                 f" {item.get('app')} {item.get('version')}" if item.get("app") else f" {item['fix']}" if item.get("fix") else "", item["mode"],
                  f", {item['warn']} min warning" if item["mode"] == "warn" else "")
         now = await monitor.messages_now([key])  # the agent service runs it within a minute; otherwise the next report
         return web.json_response({"ok": True, "id": item["id"], "now": bool(now), "item": _action_row(item)})
@@ -11696,6 +11745,28 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.Response(body=("\r\n".join(lines) + "\r\n").encode("utf-8"), content_type="application/x-rdp",
                             headers={"Content-Disposition": f'attachment; filename="{name}.rdp"', "Cache-Control": "no-store"})
 
+    async def host_agent_logs(req):
+        """This device's agent logs, fetched now through its agent service (1.135, owner 17 Dec): admins only."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h or not h.agent_id:
+            raise web.HTTPNotFound()
+        ws = monitor.live_ws_for(h)
+        if ws is None:
+            return web.json_response({"error": f"{h.name}'s agent service isn't connected just now, so its logs can't be fetched"}, status=409)
+        svc = str(((monitor.live.get(h.agent_id) or {}).get("status") or {}).get("service") or "")
+        linux = (h.agent_report or {}).get("os_family") == "linux"
+        if _vt(svc) < ((1, 0, 37) if linux else (1, 8, 2)):
+            return web.json_response({"error": f"{h.name}'s agent needs updating first ({'Linux agent 1.0.37' if linux else 'agent service 1.8.2'} "
+                                               f"or later; it has {svc or 'an older one'})"}, status=409)
+        r = await monitor.probe_via(h, ws, {"kind": "logs"}, 20)
+        if r is None:
+            return web.json_response({"error": f"{h.name} didn't answer in time"}, status=504)
+        if "files" not in r:
+            return web.json_response({"error": r.get("detail") or "It sent no logs"}, status=502)
+        user = await access.who(req)
+        log.info("%s read %s's agent logs", user["display"] or "someone", h.name)
+        return web.json_response({"name": h.name, "files": r["files"], "at": time.time()})
+
     web_opened = webproxy.Opened()
 
     async def host_web(req):
@@ -11751,7 +11822,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not r.get("status"):
             why = r.get("detail") or "no answer"
             if why == "not a host name or address":
-                why = f"{rh.name}'s agent service needs updating (1.8.0 or later)"
+                why = f"{rh.name}'s agent needs updating (Windows agent service 1.8.1, Linux agent 1.0.36 or later)"
             return web.Response(status=502, text=f"Couldn't open {h.name}'s page: {why}")
         if r.get("thumb"):
             seen = monitor.agent_settings["hosts"].setdefault(h.key, {})
@@ -12254,6 +12325,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
     app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
+    app.router.add_get("/api/hosts/{key}/agent-logs", admin_only(host_agent_logs))
     app.router.add_route("GET", "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
     for _m in ("POST", "PUT", "PATCH", "DELETE"):
         app.router.add_route(_m, "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))

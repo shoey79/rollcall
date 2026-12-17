@@ -2,8 +2,9 @@
 
 Some of Microsoft's fixes do nothing until a registry value is set after the update is installed, and some are turned
 off again by a value left over from testing. The Windows agent (1.0.98+) reads a fixed list of those values
-(Get-FixSettings); this works out which apply to each computer and whether each fix is on. Detect only: nothing is
-changed on the computer. Kept here, in Rollcall, and updated with it.
+(Get-FixSettings); this works out which apply to each computer and whether each fix is on. Rollcall only reads them,
+unless an admin presses Turn on (1.135, owner 17 Dec): then the agent (1.0.101+) writes the values in its own fixed
+list for that fix (FIX_ON below says what, for the confirmation), and keeps the old ones for Undo.
 """
 from __future__ import annotations
 
@@ -48,6 +49,35 @@ FIXES = [
      "url": "https://msrc.microsoft.com/update-guide/vulnerability/ADV190023", "applies": "dc",
      "why": "0 turns channel binding off, so LDAPS connections can be relayed."},
 ]
+# What Turn on does, for the confirmation: what's written, the warning, and whether it needs a restart. The agent has
+# the same list (its $FixTable); these must match it.
+FIX_ON = {
+    "cert_padding": ("EnableCertPaddingCheck = 1 (and under Wow6432Node)",
+                     "Rarely, an installer with a badly made signature won't run any more.", False),
+    "spectre": ("FeatureSettingsOverride = 0, FeatureSettingsOverrideMask = 3",
+                "Turns on the Spectre variant 2 and Meltdown protections. Can slow some servers down a little.", True),
+    "secure_boot": ("SecureBoot\\AvailableUpdates = 0x5944, then runs Windows' Secure-Boot-Update task",
+                    "Writes the 2023 certificates into the firmware over the next restarts. Some firmware refuses "
+                    "them, and it can't be undone. Check the maker has firmware that supports it, and keep BitLocker "
+                    "recovery keys to hand.", True),
+    "spooler_privacy": ("Removes RpcAuthnLevelPrivacyEnabled (Windows then has it on)",
+                        "Very old print clients may not be able to print to this computer.", True),
+    "netlogon": ("Removes FullSecureChannelProtection (Windows then enforces it)",
+                 "Devices still using the old Netlogon secure channel (some old NAS boxes) stop working with the domain.", False),
+    "cert_binding": ("Removes StrongCertificateBindingEnforcement (Windows then enforces it)",
+                     "Certificate logins that rely on weak mapping stop working. Check the KDC events 39, 40 and 41 first.", False),
+    "pac_signature": ("Removes KrbtgtFullPacSignature (Windows then enforces it)",
+                      "Domain controllers not yet updated may refuse Kerberos tickets from this one.", False),
+    "ldap_signing": ("LDAPServerIntegrity = 2",
+                     "Anything still binding to LDAP without signing stops working. Check the Directory Service log "
+                     "for event 2889 first.", False),
+    "ldap_binding": ("LdapEnforceChannelBinding = 1 (when supported)",
+                     "Old LDAPS clients that can't do channel binding may stop working. Check the Directory Service "
+                     "log for event 3039 first.", False),
+}
+for _f in FIXES:
+    _w = FIX_ON[_f["key"]]
+    _f.update({"turn_on": _w[0], "risk": _w[1], "restart": _w[2], "undo": _f["key"] != "secure_boot"})
 BY_KEY = {f["key"]: f for f in FIXES}
 
 
