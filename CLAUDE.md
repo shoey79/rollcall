@@ -165,6 +165,42 @@ Remove each line once it's released.
   through Home Assistant's ingress; OpenAPI description and a Swagger page bundled in Rollcall (nothing from a CDN).
   Never passwords, tokens or keys; rate-limited. Changelog: link #25 and thank Tom.
 
+- Exchange and cluster on the preferred side (owner, 17 Dec): check that Exchange's active database copies are on
+  their preferred server (ActivationPreference 1), and that the Windows failover cluster (WSFC) that the DAG runs on
+  has its core cluster group on the same node as the active databases ("paired with the active DB"). The agent
+  already reads Get-MailboxDatabaseCopyStatus every 15 min (Get-ExDatabaseCopies, RollcallAgent.ps1 ~2452: name,
+  status, active); add ActivationPreference (Get-MailboxDatabase -Status / DatabaseCopies) and, where the
+  FailoverClusters module is there, Get-ClusterGroup "Cluster Group" owner node. Rollcall puts the servers'
+  reports together: amber "DB01 is active on EX02, its preferred server is EX01" and "cluster core group on EX01,
+  databases active on EX02". Detect only; maybe later a signed action to move them back (Move-ActiveMailboxDatabase,
+  Move-ClusterGroup), admins only.
+
+- Compromise check noise from signed updaters (owner, 17 Dec): e.g. a new RunOnce
+  "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce\msedge_cleanup_{GUID}" = "C:\Program Files (x86)\
+  Microsoft\EdgeWebView\Application\<version>\Installer\setup.exe --delete-old-versions ..." shows as found every
+  time Edge/WebView updates. Run keys are listed by the compromise check (RollcallAgent.ps1 ~1848) and compared with
+  the baseline. To do: (1) the agent notes the signer of the program a Run/RunOnce/startup entry starts
+  (Test-SignedBy / Authenticode) and whether it's under Program Files; Rollcall treats "in Program Files and signed
+  by Microsoft (or another publisher on a known-good list: Google, Mozilla, Adobe...)" as known good, listed quietly,
+  not a finding. (2) Version numbers and GUIDs in names/paths compared loosely, so an update to the same thing isn't
+  new. (3) "Always trust this" on a finding: a rule by key and program path pattern (e.g. msedge_cleanup_* starting
+  Microsoft-signed EdgeWebView setup.exe), for every device, listed in Settings to remove. Never trust unsigned, or
+  anything outside Program Files/Windows, automatically.
+
+- Release quarantined spam on Sophos Firewall (XG) from Rollcall (owner, 17 Dec): asked whether, with SNMP v3 and its
+  credentials, Rollcall could release held emails. Not with SNMP: it's read-only and the XG's MIB has nothing on the
+  mail quarantine. Possible route: the XG's own XML API (https://<xg>:4444/webconsole/APIController, an API admin
+  account and allowed source IP) - first check whether it can list and release quarantined mail at all (otherwise
+  only the user portal does). If it can: a Quarantine list on the XG's page (from, to, subject, reason, time) with
+  Release / Delete, admins only, every release logged; the API password kept sealed like other passwords.
+  Investigate before promising anything.
+
+- Filter devices by OS version, not just Windows/Linux (owner, 17 Dec, screenshot of a tab's "Operating system is
+  Windows (agent)" condition): add conditions like "OS version" is / is not / contains / older than, with values from
+  what agents report (e.g. Windows Server 2019, Windows Server 2022, Windows 11 24H2, Ubuntu 22.04, Debian 12), and
+  "Windows build" older than. TAB_FIELDS os (index.html ~2539) and the rule matcher (~2685); a list of the versions
+  actually seen to pick from. Also sortable as a column (Edit columns already offers OS).
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
