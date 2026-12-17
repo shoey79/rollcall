@@ -5615,6 +5615,7 @@ function Invoke-ActAppUpdate($A) {
 # Turning on a fix that needs a setting as well as its update (1.0.101, owner 17 Dec). Rollcall sends only the fix's
 # name; what each one writes is this fixed list, here in the agent. null removes a value left over that turned the fix
 # off, so Windows goes back to its enforced default. The values there before are kept in fix-undo.json for Undo.
+# A fix with one value is written @(, @(...)): without the comma PowerShell would flatten it into the value's parts.
 $FixTable = @{
     cert_padding    = @{ applies = 'all'; restart = $false; set = @(
             @('HKLM:\SOFTWARE\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck', 'String', '1'),
@@ -5623,13 +5624,13 @@ $FixTable = @{
             @('HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management', 'FeatureSettingsOverride', 'DWord', 0),
             @('HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management', 'FeatureSettingsOverrideMask', 'DWord', 3)) }
     secure_boot     = @{ applies = 'all'; restart = $true; undo = $false; set = @(
-            @('HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot', 'AvailableUpdates', 'DWord', 0x5944)) }
-    spooler_privacy = @{ applies = 'all'; restart = $true; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Control\Print', 'RpcAuthnLevelPrivacyEnabled', 'DWord', $null)) }
-    netlogon        = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', 'FullSecureChannelProtection', 'DWord', $null)) }
-    cert_binding    = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\Kdc', 'StrongCertificateBindingEnforcement', 'DWord', $null)) }
-    pac_signature   = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\Kdc', 'KrbtgtFullPacSignature', 'DWord', $null)) }
-    ldap_signing    = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LDAPServerIntegrity', 'DWord', 2)) }
-    ldap_binding    = @{ applies = 'dc'; restart = $false; set = @(@('HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LdapEnforceChannelBinding', 'DWord', 1)) }
+            , @('HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot', 'AvailableUpdates', 'DWord', 0x5944)) }
+    spooler_privacy = @{ applies = 'all'; restart = $true; set = @(, @('HKLM:\SYSTEM\CurrentControlSet\Control\Print', 'RpcAuthnLevelPrivacyEnabled', 'DWord', $null)) }
+    netlogon        = @{ applies = 'dc'; restart = $false; set = @(, @('HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', 'FullSecureChannelProtection', 'DWord', $null)) }
+    cert_binding    = @{ applies = 'dc'; restart = $false; set = @(, @('HKLM:\SYSTEM\CurrentControlSet\Services\Kdc', 'StrongCertificateBindingEnforcement', 'DWord', $null)) }
+    pac_signature   = @{ applies = 'dc'; restart = $false; set = @(, @('HKLM:\SYSTEM\CurrentControlSet\Services\Kdc', 'KrbtgtFullPacSignature', 'DWord', $null)) }
+    ldap_signing    = @{ applies = 'dc'; restart = $false; set = @(, @('HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LDAPServerIntegrity', 'DWord', 2)) }
+    ldap_binding    = @{ applies = 'dc'; restart = $false; set = @(, @('HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LdapEnforceChannelBinding', 'DWord', 1)) }
 }
 $FixUndoPath = Join-Path $DataPath 'fix-undo.json'
 
