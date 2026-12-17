@@ -47,7 +47,8 @@ $out.first = @($script:sc); $script:sc = @()
 $script:qf = 'FAILURE_ACTIONS : RESTART -- Delay = 60000 milliseconds.'; $script:flag = 'FAILURE_ACTIONS_ON_NONCRASH_FAILURES: TRUE'
 Set-ServiceRecovery
 $out.again = @($script:sc)
-$st = @{ svc_starts = @($now.ToUniversalTime().AddHours(-3).ToString('o'), $now.ToUniversalTime().AddDays(-2).ToString('o')) }
+$AgentVersion = '1.0.103'   # counting under this version already (a new version counts afresh: test_service_restarts)
+$st = @{ svc_starts = @($now.ToUniversalTime().AddHours(-3).ToString('o'), $now.ToUniversalTime().AddDays(-2).ToString('o')); svc_starts_ver = '1.0.103' }
 $out.restarts = Get-ServiceRestarts $st
 $out.kept = @($st.svc_starts).Count
 $out.asr = Get-AsrBlock
