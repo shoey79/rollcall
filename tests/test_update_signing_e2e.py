@@ -391,7 +391,7 @@ def scenario(agent, tmp: Path, made: list):
     # 2. A later release, signed with Rollcall's key (same data folder, so the same key)
     addon.stop()
     made.remove(addon)
-    later = "1.0.99"
+    later = "1.0." + str(int(current_version(agent.kind).split(".")[2]) + 50)   # always above the agent being tested
     nxt = Addon.__new__(Addon)
     nxt.data, nxt.proc, nxt.ui_port, nxt.agent_port, nxt.https_port = data, None, addon.ui_port, addon.agent_port, addon.https_port
     nxt.start(raised_copy(tmp, agent.kind, later))
