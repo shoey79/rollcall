@@ -159,7 +159,7 @@ jobs:
     name: Agent installer on Windows (silent and interactive)
     needs: msi-build
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25  # usually about 13; slow Windows runners have taken over 15 (17 Dec)
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
