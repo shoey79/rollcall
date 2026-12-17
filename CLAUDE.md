@@ -60,17 +60,6 @@ Remove each line once it's released.
   (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
   (see his own commits); keep strings easy to find (no wording built from fragments).
 
-- Patch follow-up steps (owner, 14 Dec): some Windows fixes do nothing until a registry value or other step is done
-  after the KB is installed. Flag "KB installed, fix not turned on" on the device, and count those devices as still
-  exposed in the vulnerability view. Microsoft publishes no machine-readable list, so keep a short hand-maintained
-  list shipped and signed like the vulnerability lists. Each entry: KB/CVE; which machines (OS; roles such as DC,
-  Hyper-V host, CA); what the Windows agent reads (registry value, Secure Boot/firmware state or event ID); Microsoft's
-  phases (opt-in, audit, enforced by default) with dates, so Rollcall stops flagging once Windows enforces it itself.
-  Start with about 10 well-known cases, e.g. EnableCertPaddingCheck (CVE-2013-3900), Spectre/Meltdown
-  FeatureSettingsOverride, BlackLotus (CVE-2023-24932) and the Secure Boot 2023 certificates, Print Spooler RPC
-  privacy, NTLM relay mitigations for AD CS. Show the setting and link Microsoft's article. Detect only at first;
-  setting values as an agent action maybe later (not for Secure Boot, which can stop a machine booting).
-
 - Open a device's web page through an agent (owner, 15 Dec): devices he looks after on a customer's network (e.g. HP
   printers) whose web pages he can only reach by remoting into one of their computers. Wanted: Rollcall shows the
   printer's own web page, fetched by an agent service on that network. Plan: a web proxy over the agent service's
@@ -87,25 +76,6 @@ Remove each line once it's released.
     PRN01's web page through PC07"); sessions end after e.g. 30 minutes idle. No passwords stored by Rollcall.
   - Windows service first (C#, HttpWebRequest), then the Linux agent's Live service.
 
-- Update out-of-date apps from Rollcall (owner, 15 Dec): e.g. VLC found out of date on a computer: be able to ask
-  for it to be updated, or update it silently to the latest version. Builds on what's there: the software list
-  already matches apps against the winget catalogue (WINGET_PATH, browserver/winget), and signed actions
-  (actions.py ACTIONS, modes later/idle/warn/now, one device or many) already run on Windows agents.
-  - New action "app_update" with the app: Rollcall looks up the winget manifest for the latest version and sends the
-    agent the installer URL, its SHA-256, installer type and silent switches from the manifest, all inside the
-    signed text (so the agent runs only exactly that file). The agent downloads it, checks the hash (and the
-    publisher's signature where the manifest names one), runs it silently, then reports the new version.
-  - Not winget.exe itself: it isn't on Server 2019 and is awkward as SYSTEM; the manifest route works everywhere.
-  - Modes: "idle" (wait until the app isn't open), "warn" (tell whoever's signed in, then close it), "now". Results in
-    the actions list like the others; many devices at once ("update VLC on all 12 out-of-date computers").
-  - Apps installed per user (in the user's profile) can't be updated as SYSTEM: say so instead of offering it.
-  - Managed by MECM/Intune (or its own updater turned on): say "IT deploys this" and prefer that, as in the
-    self-service notes; an admin can still choose to update it.
-  - "Ask the user to update": a Rollcall message to whoever's signed in (messages already exist), for apps that
-    can't be updated silently.
-  - Off by default; admins only; an allow-list of apps that may be updated this way (start with common ones: VLC,
-    7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java).
-
 - WireGuard for agents on computers you don't control ([#24](https://github.com/shoey79/rollcall/issues/24), Tom /
   tomvining, 16 Dec; replied 17 Dec with the owner's approval): friends' and family's PCs without opening the agent
   port. Owner (17 Dec): no WireGuard driver in the agent (signing, antivirus); go straight to Rollcall making it easy:
@@ -115,12 +85,6 @@ Remove each line once it's released.
   allowed (check hassio_role needed to change another add-on's options), else shows the peer lines to paste. Each
   PC's key removable from Rollcall (removes the peer). Private keys never kept after the installer is built (or
   kept sealed like other secrets). Changelog: link #24 and thank Tom.
-
-- Read-only API with Swagger ([#25](https://github.com/shoey79/rollcall/issues/25), Tom / tomvining, 16 Dec; replied
-  17 Dec): /api/v1, GET only: devices and status, checks, agents, software, vulnerabilities, alerts, history. API keys
-  made in Settings (read-only, revocable, last used shown, stored hashed); served on the agent port (HTTPS), not
-  through Home Assistant's ingress; OpenAPI description and a Swagger page bundled in Rollcall (nothing from a CDN).
-  Never passwords, tokens or keys; rate-limited. Changelog: link #25 and thank Tom.
 
 - Release quarantined spam on Sophos Firewall (XG) from Rollcall (owner, 17 Dec): asked whether, with SNMP v3 and its
   credentials, Rollcall could release held emails. Not with SNMP: it's read-only and the XG's MIB has nothing on the
@@ -162,3 +126,10 @@ agents (staged rollout as usual). So:
   compromise check); OS version / OS build tab conditions and OS build column; Settings sections with shaded heading
   bars (owner chose B); Exchange preferred server and cluster core group (pref, active_on, cluster_owner). Windows
   agent 1.0.97. Also: test_backup_windows time pinned (failed between 00:00 and ~06:00).
+- 1.135.0-test.2 (owner, 17 Dec, items 9, 10, 13): app updates (appupdate.py: winget-pkgs manifest from GitHub raw,
+  choose installer, action app_update signed with app/version/url/sha256/itype/args/proc, agent Invoke-ActAppUpdate
+  checks SHA-256; settings app_updates + app_update_allow, Update button on the Software tab; py3-yaml in the image);
+  patch follow-ups (patchfix.py, agent Get-FixSettings read-only list, Fix settings check, "Installed but not turned
+  on" on the Vulnerabilities tab, ignore fix:<key>; not yet counted in the vulnerability view's device totals);
+  read-only API #25 (apiv1.py on the agent port, api_enabled, keys in Settings > Dashboard and access > Read-only
+  API, Swagger UI 5.36.0 bundled in web/swagger). Windows agent 1.0.98.
