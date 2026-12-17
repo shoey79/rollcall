@@ -164,7 +164,8 @@ def test_dfsr_interruptions_fold_into_one_line():
 
 
 def test_snapshot_noise_resources_and_checkpoints():
-    now = time.time()
+    # Mid-afternoon yesterday: run in the early hours, "5 hours ago" fell inside last night's backup window
+    now = (time.time() // 86400) * 86400 - 86400 + 15 * 3600
     st = bw.new_store()
     bw.merge(st, "vbr", {"windows": nights(now, start_h=0), "running": [{"job": "File servers", "start": Z(now - 600)}]}, now)
     wins = bw.windows(st, "fs01", now)
