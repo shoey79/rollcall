@@ -373,7 +373,8 @@ def scenario(agent, tmp: Path, made: list):
 
     # ... moves to this version the old way (it only knows the token-keyed signature). Over plain HTTP that's only
     # done when an admin allows it (review F5): first not, then allowed for the week
-    if agent.version() < "1.0.53" if agent.kind == "windows" else agent.version() < "1.0.21":
+    vt = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731  (1.0.100 is above 1.0.99)
+    if vt(agent.version()) < (vt("1.0.53") if agent.kind == "windows" else vt("1.0.21")):
         addon.api(f"/api/agents/{aid}/update-now", {}, "POST")
         run_and_check_report(agent, addon, proxy, "old way, not allowed")
         assert agent.version() == released, "updated the old way over plain HTTP without an admin's go-ahead"

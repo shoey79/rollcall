@@ -96,7 +96,7 @@ def test_the_agent_knows_the_same_list():
     assert agent == {k: v[1] for k, v in A.ACTIONS.items() if k in A.OS_ACTIONS["windows"]}
     warn = tuple(int(x) for x in re.search(r"\$ActionWarnMinutes = @\(([^)]*)\)", src).group(1).split(","))
     assert warn == A.WARN_MINUTES
-    assert re.search(r"\$AgentVersion = '([^']+)'", src).group(1) >= A.MIN_AGENT
+    assert A._ver(re.search(r"\$AgentVersion = '([^']+)'", src).group(1)) >= A._ver(A.MIN_AGENT)
 
 
 PS = r"""
