@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The agent service's restarts don't count the agent's own updates.** Each time the agent rebuilt its service for an update it counted starting it again as a restart, so a day with three agent updates turned devices amber ("3 in the last day"). Now only stops the agent didn't make count, and an agent from this version starts counting afresh. Windows agent 1.0.103.
+
 - **Turn on a fix from Rollcall.** For a computer Group Policy can't reach, each row under Installed but not turned on (the Vulnerabilities tab) has a **Turn on** button, for admins with actions on. It shows exactly what it writes or removes, that fix's warning and whether it needs a restart, and stays greyed out until you tick that you've tested it on another computer. Rollcall sends only the fix's name, signed for that one computer; the agent has its own fixed list of what each writes, and checks again that it applies (domain controller fixes only on a DC, Spectre only on a server). It keeps the values that were there before, and **Undo** (under Turned on from Rollcall) puts them back; the Secure Boot certificates can't be undone. Windows agent 1.0.101.
 
 - **Fixes counted with vulnerabilities.** The Vulnerabilities check now says how many CVEs have their fix installed but not turned on. It still alerts through Fix settings only, so not twice.

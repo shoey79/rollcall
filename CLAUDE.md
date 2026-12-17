@@ -127,3 +127,7 @@ agents (staged rollout as usual). So:
   "Show the agent's logs"). WireGuard away from Home Assistant (owner 17 Dec): wg_rollcall_addr may be outside the
   tunnel (added /32 to the PC's AllowedIPs, wgremote.client_allowed), peer also as a standard [Peer] (peer_conf).
   Windows agent 1.0.102, service 1.8.2, Linux agent 1.0.37.
+- 1.135.0-test.6 (owner 17 Dec: "3 in the last day" amber after agent updates): Get-ServiceRestarts skips the agent's
+  own stops to update the service (svc_own, 7031/7034 within -1..+3 min), no svc_starts entry after a rebuild, and
+  counts afresh from each new agent version (svc_starts_ver, svc_count_from). Windows agent 1.0.103.
+

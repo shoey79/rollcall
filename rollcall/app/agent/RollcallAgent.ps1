@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.102'
+$AgentVersion = '1.0.103'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -256,6 +256,9 @@ function Read-State {
                 if ($raw.service.stuck -and $raw.service.stuck.at) { $state.service.stuck = [ordered]@{ at = [string]$raw.service.stuck.at; note = [string]$raw.service.stuck.note } } }
             if ($raw.svc_stuck -and $raw.svc_stuck.at) { $state.svc_stuck = [ordered]@{ at = [string]$raw.svc_stuck.at; note = [string]$raw.svc_stuck.note } }
             if ($raw.svc_starts) { $state.svc_starts = @($raw.svc_starts | ForEach-Object { [string]$_ }) }
+            if ($raw.svc_own) { $state.svc_own = @($raw.svc_own | ForEach-Object { [string]$_ }) }
+            if ($raw.svc_starts_ver) { $state.svc_starts_ver = [string]$raw.svc_starts_ver }
+            if ($raw.svc_count_from) { $state.svc_count_from = [string]$raw.svc_count_from }
             if ($raw.tls) { $state.tls = @{ port = [int]$raw.tls.port; pin = [string]$raw.tls.pin; off = [bool]$raw.tls.off; ok = [string]$raw.tls.ok } }
             if ($raw.messages_log) { $state.messages_log = @($raw.messages_log | Where-Object { $_ -and $_.id } | Select-Object -Last 20 | ForEach-Object {
                     $e = [ordered]@{ id = [string]$_.id; sessions = [int]$_.sessions }; if ($_.error) { $e.error = [string]$_.error }; $e }) }
@@ -7268,8 +7271,12 @@ function Sync-AgentService($State, $Conf) {
     try {
         $src = Get-ServiceSource
         $hash = Get-TextHash $src
+        $rebuilt = $false
         if (-not (Test-Path $exe) -or $State.svc_hash -ne $hash) {
             $new = -not (Test-Path $exe)
+            $rebuilt = $true
+            # Stopped by the agent itself to update it: not a restart that counts (1.0.103, owner 17 Dec)
+            $State.svc_own = @(@($State.svc_own) + @([DateTime]::UtcNow.ToString('o')))
             $note = Stop-AgentService 'to update it'
             if ($note) { $State.svc_stuck = [ordered]@{ at = [DateTime]::UtcNow.ToString('o'); note = $note } }
             Build-AgentService $src $exe
@@ -7298,10 +7305,10 @@ function Sync-AgentService($State, $Conf) {
             $svc = Get-Service -Name $ServiceName -ErrorAction Stop
         }
         if ([string]$svc.Status -ne 'Running') {
-            if (-not $installed) { $State.svc_starts = @(@($State.svc_starts) + @([DateTime]::UtcNow.ToString('o'))) }
+            if (-not $installed -and -not $rebuilt) { $State.svc_starts = @(@($State.svc_starts) + @([DateTime]::UtcNow.ToString('o'))) }
             Start-Service -Name $ServiceName -ErrorAction Stop
             Wait-ServiceStatus 'Running' 15
-            if (-not $installed) { Write-AgentLog "The agent service wasn't running: started it" }
+            if (-not $installed -and -not $rebuilt) { Write-AgentLog "The agent service wasn't running: started it" }
         }
         $st.running = ([string](Get-Service -Name $ServiceName).Status -eq 'Running')
         if (-not $st.running) { $st.error = 'it was started but stopped again; see service.log in the agent folder' }
@@ -7337,12 +7344,24 @@ function Set-ServiceRecovery {
 function Get-ServiceRestarts($State) {
     # Times in the last day the service stopped when it shouldn't have: Windows' own records of it ending
     # unexpectedly (7031, 7034), plus the times this agent found it stopped and started it
+    # Not the agent's own stops to update it (1.0.103, owner 17 Dec: three updates in a day turned it amber), and
+    # nothing from before this agent version, which counted those too
     $since = [DateTime]::UtcNow.AddDays(-1)
+    if ([string]$State.svc_starts_ver -ne $AgentVersion) {
+        $State.svc_starts = @(); $State.svc_starts_ver = $AgentVersion; $State.svc_count_from = [DateTime]::UtcNow.ToString('o')
+    }
+    if ($State.svc_count_from) { try { $f = [DateTime]::Parse([string]$State.svc_count_from).ToUniversalTime(); if ($f -gt $since) { $since = $f } } catch { } }
     $State.svc_starts = @(@($State.svc_starts) | Where-Object { $_ -and [DateTime]::Parse($_).ToUniversalTime() -gt $since })
+    $State.svc_own = @(@($State.svc_own) | Where-Object { $_ -and [DateTime]::Parse($_).ToUniversalTime() -gt [DateTime]::UtcNow.AddDays(-1) })
+    $own = @($State.svc_own | ForEach-Object { [DateTime]::Parse($_).ToUniversalTime() })
     $n = @($State.svc_starts).Count
     try {
         $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7031, 7034; StartTime = $since.ToLocalTime() } -ErrorAction Stop
-        $n += @($ev | Where-Object { [string]$_.Properties[0].Value -eq 'Rollcall Agent service' }).Count
+        foreach ($e in @($ev | Where-Object { [string]$_.Properties[0].Value -eq 'Rollcall Agent service' })) {
+            $t = $e.TimeCreated.ToUniversalTime()
+            if (@($own | Where-Object { $t -ge $_.AddMinutes(-1) -and $t -le $_.AddMinutes(3) }).Count) { continue }   # ended by the agent to update it
+            $n++
+        }
     } catch { }
     return $n
 }
