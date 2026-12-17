@@ -30,16 +30,25 @@ def test_rewrite_html_and_css():
     assert W.rewrite_location("https://elsewhere.example/", P, "https://192.168.1.50") == "https://elsewhere.example/"
 
 
-def test_ports_cookies_and_policy():
+def test_ports_cookies_headers_and_policy():
     assert W.ports("443, 80; 99999 x 443 1 2 3") == "443,80,1,2" and W.ports("") == ""
-    j = W.Jars()
-    j.store("admin", "prn01", "sid=abc; Path=/; HttpOnly, lang=en; Path=/")
-    assert j.header("admin", "prn01") == "sid=abc; lang=en" and j.header("other", "prn01") == ""
-    j.store("admin", "prn01", "sid=; Max-Age=0")
-    assert j.header("admin", "prn01") == "lang=en"
+    got = W.to_browser("sid=abc; Path=/; Domain=10.0.1.50; HttpOnly; Expires=Thu, 01 Jan 2027 00:00:00 GMT, tok=x; path=/; secure", P, False)
+    assert got == [f"rcw.sid=abc; Path={P}/; HttpOnly; Expires=Thu, 01 Jan 2027 00:00:00 GMT; SameSite=Strict",
+                   f"rcw.tok=x; Path={P}/; SameSite=Strict"]                      # under its path only; no Secure on http
+    assert "Secure" in W.to_browser("a=1; Secure", P, True)[0]
+    assert W.device_cookies("ingress_session=zz; rcw.sid=abc; other=1; rcw.tok=x") == "sid=abc; tok=x"   # never HA's
+    h = W.to_device({"X-CSRF-Token": "t", "X-Requested-With": "XMLHttpRequest", "Referer": "https://ha.example.local/x" + P + "/a.html",
+                     "Origin": "https://ha.example.local", "X-Remote-User-Id": "1", "X-Hass-Source": "x", "X-Forwarded-For": "1.2.3.4",
+                     "Cookie": "a=1", "Authorization": "Bearer z", "Host": "ha"}, "https://10.0.1.50", "https://ha.example.local", "/x" + P)
+    assert h == {"X-CSRF-Token": "t", "X-Requested-With": "XMLHttpRequest", "Referer": "https://10.0.1.50/a.html",
+                 "Origin": "https://10.0.1.50"}
+    assert W.to_device({"Referer": "https://elsewhere.example/"}, "https://10.0.1.50", "https://ha.example.local", P) == {}
+    o = W.Opened()
+    assert o.first("admin", "prn01") and not o.first("admin", "prn01") and o.first("other", "prn01")
     c = W.csp(P, "https://ha.example.local:8123")
     assert f"connect-src https://ha.example.local:8123{P}/" in c and f"form-action https://ha.example.local:8123{P}/" in c
     assert "connect-src 'self'" in W.csp(P, "")
+    assert "document,'cookie'" in W.shim(P) and "'rcw.'" in W.shim(P)
 
 
 def test_through_rollcall(tmp_path):
@@ -62,7 +71,7 @@ def test_through_rollcall(tmp_path):
         sent.append(msg)
         if msg["url"].endswith("/moved"):
             return {"ok": True, "status": 302, "location": "https://10.0.1.50/start", "ctype": "", "data": ""}
-        return {"ok": True, "status": 200, "ctype": "text/html", "setcookie": "sid=1; Path=/",
+        return {"ok": True, "status": 200, "ctype": "text/html", "setcookie": "sid=1; Path=/; HttpOnly",
                 "data": base64.b64encode(b'<head></head><a href="/x">x</a>').decode()}
     mp.setattr(m, "probe_via", probe_via)
     mp.setattr(main, "SUPERVISOR_TOKEN", "")
@@ -72,21 +81,22 @@ def test_through_rollcall(tmp_path):
         async with TestClient(TestServer(app)) as c:
             r1 = await c.get("/api/hosts/prn01/web/s443/index.html?a=1")
             t1 = await r1.text()
-            r2 = await c.get("/api/hosts/prn01/web/s443/next")
+            r2 = await c.get("/api/hosts/prn01/web/s443/next", headers={"Cookie": "rcw.sid=1; ingress_session=zz", "X-CSRF-Token": "t"})
             r3 = await c.get("/api/hosts/prn01/web/p80/moved", allow_redirects=False)
             r4 = await c.get("/api/hosts/prn01/web/s8443/")
             r5 = await c.get("/api/hosts/prn02/web/s443/")
             r6 = await c.post("/api/hosts/prn01/web/s443/save", data=b"a=b", headers={"Content-Type": "application/x-www-form-urlencoded"})
-            return (r1.status, t1, r1.headers), r2.status, (r3.status, r3.headers.get("Location")), r4.status, r5.status, r6.status
-    (s1, t1, h1), s2, (s3, loc), s4, s5, s6 = asyncio.run(go())
+            return (r1.status, t1, r1.headers, r1.headers.getall("Set-Cookie", [])), r2.status, (r3.status, r3.headers.get("Location")), r4.status, r5.status, r6.status
+    (s1, t1, h1, sc1), s2, (s3, loc), s4, s5, s6 = asyncio.run(go())
     mp.undo()
     assert s1 == 200 and 'href="/api/hosts/prn01/web/s443/x"' in t1 and "Content-Security-Policy" in h1
     assert sent[0]["kind"] == "web" and sent[0]["url"] == "https://10.0.1.50/index.html?a=1" and sent[0]["cookie"] == ""
-    assert s2 == 200 and sent[1]["cookie"] == "sid=1"                     # the device's cookie kept in Rollcall
+    assert sc1 == ["rcw.sid=1; Path=/api/hosts/prn01/web/s443/; HttpOnly; SameSite=Strict"]   # kept in the browser
+    assert s2 == 200 and sent[1]["cookie"] == "sid=1" and sent[1]["headers"].get("X-CSRF-Token") == "t"   # HA's cookie not sent
     assert s3 == 302 and loc == "/api/hosts/prn01/web/s443/start"          # http to https on the same device stays inside
     assert sent[2]["url"] == "http://10.0.1.50/moved"
     assert s4 == 403 and s5 == 403 and len(sent) == 4                     # port not allowed; device not turned on
-    assert s6 == 200 and sent[3]["method"] == "POST" and base64.b64decode(sent[3]["body"]) == b"a=b"
+    assert s6 == 200 and sent[3]["method"] == "POST" and "Cookie" not in sent[3]["headers"] and base64.b64decode(sent[3]["body"]) == b"a=b"
 
 
 def test_agent_and_page():

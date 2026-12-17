@@ -11696,7 +11696,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.Response(body=("\r\n".join(lines) + "\r\n").encode("utf-8"), content_type="application/x-rdp",
                             headers={"Content-Disposition": f'attachment; filename="{name}.rdp"', "Cache-Control": "no-store"})
 
-    web_jars = webproxy.Jars()
+    web_opened = webproxy.Opened()
 
     async def host_web(req):
         """The device's own web page, fetched by its relay's agent service (1.135, owner 15 Dec): admins only, and only
@@ -11728,14 +11728,18 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             path += "?" + req.query_string
         if len(path) > 3000 or any(c in path for c in "\r\n"):
             return web.Response(status=400, text="Address too long")
+        prefix = req.headers.get("X-Ingress-Path", "") + f"/api/hosts/{h.key}/web/{tm.group(1)}{port}"
+        site_host = req.headers.get("X-Forwarded-Host") or req.headers.get("Host") or ""
+        site = f"{req.headers.get('X-Forwarded-Proto') or req.scheme}://{site_host}" if site_host else ""
         user = await access.who(req)
         who = user["name"] or user["id"] or "someone"
-        if web_jars.fresh(who, h.key):
+        if web_opened.first(who, h.key):
             log.info("%s opened %s's web page through %s", user["display"] or "someone", h.name, rh.name)
             monitor.exc_note(f"web|{h.key}", user["display"], True)
-        msg = {"kind": "web", "url": origin + path, "method": "POST" if req.method == "POST" else "GET",
-               "cookie": web_jars.header(who, h.key), "accept": req.headers.get("Accept", "")[:400]}
-        if req.method == "POST":
+        msg = {"kind": "web", "url": origin + path, "method": req.method if req.method in ("POST", "PUT", "PATCH", "DELETE") else "GET",
+               "cookie": webproxy.device_cookies(req.headers.get("Cookie", "")), "accept": req.headers.get("Accept", "")[:400],
+               "headers": webproxy.to_device(req.headers, origin, site, prefix)}
+        if req.method != "GET":
             body = await req.read()
             if len(body) > 4 * 1024 * 1024:
                 return web.Response(status=413, text="Too much to send")
@@ -11749,8 +11753,6 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             if why == "not a host name or address":
                 why = f"{rh.name}'s agent service needs updating (1.8.0 or later)"
             return web.Response(status=502, text=f"Couldn't open {h.name}'s page: {why}")
-        if r.get("setcookie"):
-            web_jars.store(who, h.key, r["setcookie"])
         if r.get("thumb"):
             seen = monitor.agent_settings["hosts"].setdefault(h.key, {})
             if not seen.get("web_cert"):
@@ -11758,9 +11760,6 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 monitor._save_agent_settings()
             elif seen["web_cert"] != r["thumb"]:
                 log.warning("%s's web page certificate has changed since it was first opened through %s", h.name, rh.name)
-        prefix = req.headers.get("X-Ingress-Path", "") + f"/api/hosts/{h.key}/web/{tm.group(1)}{port}"
-        site_host = req.headers.get("X-Forwarded-Host") or req.headers.get("Host") or ""
-        site = f"{req.headers.get('X-Forwarded-Proto') or req.scheme}://{site_host}" if site_host else ""
         data = base64.b64decode(r.get("data") or "")
         ctype = r.get("ctype") or "application/octet-stream"
         headers = {"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer",
@@ -11785,7 +11784,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             text = webproxy.rewrite_html(text, prefix, origin) if "html" in low else webproxy.rewrite_css(text, prefix, origin)
             data = text.encode("utf-8")
             ctype = ("text/html" if "html" in low else "text/css") + "; charset=utf-8"
-        return web.Response(status=r["status"], body=data, headers={**headers, "Content-Type": ctype})
+        resp = web.Response(status=r["status"], body=data, headers={**headers, "Content-Type": ctype})
+        for c in webproxy.to_browser(r.get("setcookie") or "", prefix, site.startswith("https:")):
+            resp.headers.add("Set-Cookie", c)   # the device's cookies, kept in this browser under its path only
+        return resp
 
     async def host_known_bad(req):
         """The firewall's log lines naming known-bad addresses, last day or week (?days=1|7): editors and admins."""
@@ -12253,7 +12255,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
     app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
     app.router.add_route("GET", "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
-    app.router.add_route("POST", "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
+    for _m in ("POST", "PUT", "PATCH", "DELETE"):
+        app.router.add_route(_m, "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
     app.router.add_get("/api/api-keys", admin_only(api_keys_list))
     app.router.add_get("/api/wg", admin_only(wg_list))
     app.router.add_post("/api/wg", admin_only(wg_make))

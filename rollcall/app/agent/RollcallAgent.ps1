@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.99'
+$AgentVersion = '1.0.100'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5794,7 +5794,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.8.0'
+$ServiceVersion = '1.8.1'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -5860,7 +5860,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.8.0";
+        public const string Version = "1.8.1";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -6462,7 +6462,8 @@ namespace Rollcall
         static void ProbeWeb(string url, Dictionary<string, object> m, int timeout, Dictionary<string, object> r)
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-            string method = m.ContainsKey("method") && (m["method"] as string) == "POST" ? "POST" : "GET";
+            string method = Text(m, "method");
+            if (method != "POST" && method != "PUT" && method != "PATCH" && method != "DELETE") method = "GET";
             req.Method = method; req.Timeout = timeout; req.ReadWriteTimeout = timeout; req.AllowAutoRedirect = false;
             req.UserAgent = "Mozilla/5.0 (Rollcall relay)";
             string thumb = null;
@@ -6473,9 +6474,31 @@ namespace Rollcall
             };
             string v = Text(m, "cookie"); if (v.Length > 0 && v.Length < 8000) req.Headers["Cookie"] = v;
             v = Text(m, "accept"); if (v.Length > 0 && v.Length < 500) req.Accept = v;
+            // 1.8.1: the page's own headers (its CSRF token, X-Requested-With, Referer and Origin pointed at the
+            // device), as Rollcall passed them on; never its Host, cookies or anything of Rollcall's
+            object ho;
+            Dictionary<string, object> hd = m.TryGetValue("headers", out ho) ? ho as Dictionary<string, object> : null;
+            if (hd != null)
+            {
+                int count = 0;
+                foreach (KeyValuePair<string, object> kv in hd)
+                {
+                    string hv = kv.Value as string;
+                    if (hv == null || ++count > 30 || hv.IndexOf('\r') >= 0 || hv.IndexOf('\n') >= 0) continue;
+                    string hk = kv.Key.ToLowerInvariant();
+                    try
+                    {
+                        if (hk == "user-agent") req.UserAgent = hv;
+                        else if (hk == "referer") req.Referer = hv;
+                        else if (hk == "host" || hk == "cookie" || hk == "content-length" || hk == "connection" || hk == "content-type" || hk == "accept" || hk == "transfer-encoding" || hk == "expect" || hk == "range" || hk == "date" || hk == "if-modified-since") continue;
+                        else req.Headers[kv.Key] = hv;
+                    }
+                    catch { }
+                }
+            }
             byte[] body = null;
             string b64 = Text(m, "body");
-            if (method == "POST")
+            if (method != "GET")
             {
                 body = b64.Length > 0 ? Convert.FromBase64String(b64) : new byte[0];
                 if (body.Length > 4 * 1024 * 1024) { r["detail"] = "too much to send"; return; }

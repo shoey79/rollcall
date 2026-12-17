@@ -2,8 +2,8 @@
 
 Rollcall asks the device's relay (an agent service there) to fetch each request, signed for that relay with the exact
 address, and rewrites the page so its links come back through Rollcall. The page is served sandboxed (its own origin,
-so its scripts can't use Rollcall's own pages or settings), and the device's cookies stay in Rollcall, per person and
-device, never passed on. Most simple device pages (printers, switches, UPS cards) work; ones built as large script
+limited by its Content-Security-Policy). The device's cookies are kept in the person's own browser under that device's
+path only (renamed "rcw.<name>"), so the page's scripts can read them as they expect, and only they are sent to it. Most simple device pages (printers, switches, UPS cards) work; ones built as large script
 apps may not.
 """
 from __future__ import annotations
@@ -36,14 +36,24 @@ def csp(prefix: str, site: str = "") -> str:
             f"form-action {p}; base-uri {p}; worker-src 'none'")
 
 
+CP = "rcw."   # the device's cookies in the browser, under its path only
+
+
 def shim(prefix: str) -> str:
-    """Absolute paths in the page's own scripts (fetch, XHR, window.open, location) go through Rollcall too."""
+    """Absolute paths in the page's own scripts (fetch, XHR, window.open) go through Rollcall too, and document.cookie
+    shows and sets only the device's own cookies (rcw.<name>, under its path)."""
     p = prefix.replace("\\", "\\\\").replace('"', '\\"')
     return ("<script>(function(){var P=\"" + p + "\";function f(u){return typeof u==='string'&&u[0]==='/'&&u[1]!=='/'"
             "&&u.indexOf(P)!==0?P+u:u}var F=window.fetch;if(F)window.fetch=function(u,o){return F.call(this,f(u),o)};"
             "var O=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=f(u);"
             "return O.apply(this,arguments)};var W=window.open;window.open=function(u){arguments[0]=f(u);"
-            "return W.apply(this,arguments)}})();</script>")
+            "return W.apply(this,arguments)};"
+            "var D=Object.getOwnPropertyDescriptor(Document.prototype,'cookie');if(D&&D.configurable)"
+            "Object.defineProperty(document,'cookie',{configurable:true,get:function(){return D.get.call(document)"
+            ".split(/;\\s*/).filter(function(c){return c.indexOf('" + CP + "')===0}).map(function(c){return c.slice("
+            + str(len(CP)) + ")}).join('; ')},set:function(v){var a=String(v).split(';'),o=['" + CP + "'+a[0].trim()];"
+            "for(var i=1;i<a.length;i++){var t=a[i].trim(),k=t.split('=')[0].toLowerCase();if(k!=='path'&&k!=='domain'"
+            "&&k!=='secure')o.push(t)}o.push('path='+P+'/');D.set.call(document,o.join('; '))}})})();</script>")
 
 
 def rewrite_html(text: str, prefix: str, origin: str) -> str:
@@ -70,45 +80,73 @@ def rewrite_location(loc: str, prefix: str, origin: str) -> str:
     return prefix + loc if loc.startswith("/") and not loc.startswith("//") else loc
 
 
-def split_cookies(header: str) -> dict:
-    """name -> value from a Set-Cookie header (several may arrive joined with commas)."""
-    out = {}
-    for part in re.split(r",\s*(?=[^;,=\s]+=)", header or ""):
-        nv = part.split(";", 1)[0].strip()
-        if "=" in nv:
-            n, v = nv.split("=", 1)
-            if n and len(n) < 200:
-                if "max-age=0" in part.lower() or "expires=thu, 01 jan 1970" in part.lower():
-                    out[n] = None
-                else:
-                    out[n] = v[:4000]
+def device_cookies(header: str) -> str:
+    """The Cookie header for the device: only its own cookies (rcw.<name>), renamed back. Home Assistant's and
+    Rollcall's own cookies are never sent to it."""
+    out = []
+    for part in (header or "").split(";"):
+        part = part.strip()
+        if part.startswith(CP) and "=" in part:
+            out.append(part[len(CP):])
+    return "; ".join(out)[:8000]
+
+
+def split_set_cookie(header: str) -> list:
+    """The separate cookies in a Set-Cookie header (several arrive joined with commas; Expires dates have them too)."""
+    return [c.strip() for c in re.split(r",\s*(?=[^;,=\s]+=)", header or "") if "=" in c.split(";", 1)[0]]
+
+
+def to_browser(header: str, prefix: str, https: bool) -> list:
+    """The device's Set-Cookie, as the browser keeps it: renamed rcw.<name>, only under this device's path, no Domain,
+    Secure only when Rollcall itself is on HTTPS. HttpOnly, Expires and Max-Age as the device set them."""
+    out = []
+    for c in split_set_cookie(header)[:30]:
+        bits = [b.strip() for b in c.split(";")]
+        name, value = bits[0].split("=", 1)
+        if not re.fullmatch(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,200}", name.strip()):
+            continue
+        keep = [f"{CP}{name.strip()}={value.strip()[:4000]}", f"Path={prefix.rstrip('/')}/"]
+        for b in bits[1:]:
+            k = b.split("=", 1)[0].strip().lower()
+            if k in ("expires", "max-age", "httponly") or (k == "secure" and https):
+                keep.append(b)
+        keep.append("SameSite=Strict")
+        out.append("; ".join(keep))
     return out
 
 
-class Jars:
-    """The device's cookies, per person and device, forgotten after 30 minutes unused."""
+SKIP_HEADERS = {"host", "cookie", "authorization", "connection", "content-length", "accept-encoding", "upgrade", "te",
+                "transfer-encoding", "keep-alive", "proxy-authorization", "x-ingress-path", "content-type", "accept"}
+
+
+def to_device(headers, origin: str, site: str, prefix: str) -> dict:
+    """The browser's request headers worth passing on (a page's own X-... headers, its CSRF token, Referer and Origin
+    pointed at the device), never Home Assistant's or Rollcall's (X-Remote-User-*, X-Hass-*, X-Forwarded-*, cookies)."""
+    out, site_prefix = {}, site + prefix if site else ""
+    for k, v in headers.items():
+        lk = k.lower()
+        if lk in SKIP_HEADERS or lk.startswith(("x-remote-", "x-hass", "x-forwarded", "x-real-ip", "sec-", "proxy-")):
+            continue
+        if lk in ("referer", "origin"):
+            if lk == "origin" and site and v == site:
+                v = origin
+            elif lk == "referer" and site_prefix and v.startswith(site_prefix + "/"):
+                v = origin + v[len(site_prefix):]
+            else:
+                continue
+        if len(out) < 30 and len(k) < 100 and len(v) < 2000 and "\n" not in v and "\r" not in v:
+            out[k] = v
+    return out
+
+
+class Opened:
+    """Who has a device's page open, so each opening is logged once (again after 30 minutes unused)."""
 
     def __init__(self):
-        self.jars: dict = {}
+        self.seen: dict = {}
 
-    def get(self, who: str, key: str) -> dict:
+    def first(self, who: str, key: str) -> bool:
         now = time.time()
-        for k in [k for k, (t, _j) in self.jars.items() if now - t > IDLE]:
-            del self.jars[k]
-        t, jar = self.jars.get((who, key), (now, {}))
-        self.jars[(who, key)] = (now, jar)
-        return jar
-
-    def fresh(self, who: str, key: str) -> bool:
-        return (who, key) not in self.jars or time.time() - self.jars[(who, key)][0] > IDLE
-
-    def header(self, who: str, key: str) -> str:
-        return "; ".join(f"{n}={v}" for n, v in self.get(who, key).items())
-
-    def store(self, who: str, key: str, set_cookie: str) -> None:
-        jar = self.get(who, key)
-        for n, v in split_cookies(set_cookie).items():
-            if v is None:
-                jar.pop(n, None)
-            else:
-                jar[n] = v
+        new = now - self.seen.get((who, key), 0) > IDLE
+        self.seen[(who, key)] = now
+        return new

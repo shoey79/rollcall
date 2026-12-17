@@ -113,3 +113,6 @@ agents (staged rollout as usual). So:
   "web" probe, agent service 1.8.0 ProbeWeb; Linux agent not yet). Windows agent 1.0.99.
 - 1.135.0-test.4 (owner 17 Dec, couldn't find the WireGuard boxes): Manage > Agents'
   WireGuard note has a button opening Settings at wg_endpoint (the boxes are in the Settings dialog's Agents tab).
+  Device web pages (owner: Xerox login "session expired"): device cookies now kept in the browser as rcw.<name> under
+  the device's path (shim's document.cookie shows only those), page headers passed on (webproxy.to_device; never
+  HA/Rollcall ones), PUT/PATCH/DELETE too. Agent service 1.8.1, Windows agent 1.0.100.
