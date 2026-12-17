@@ -4698,6 +4698,16 @@ class Monitor:
                 log.warning("Couldn't sign a message: %s", err)
         return out[:3]
 
+    def fix_sent(self, key: str) -> dict:
+        """The latest Turn on for each fix on this device (1.135, owner 17 Dec: pressed it and nothing showed), for
+        its row: {fix: {state, at, by, detail}}. Cancelled ones are left out."""
+        out = {}
+        for a in self.actions.for_device(key):              # newest first
+            if a["action"] == "fix_on" and a.get("fix") and a["fix"] not in out and a["state"] != "cancelled":
+                out[a["fix"]] = {"state": a["state"], "at": a.get("updated") or a.get("at"), "by": a.get("by") or "",
+                                 "detail": a.get("detail") or ""}
+        return out
+
     def fixes_turned_on(self, key: str) -> list[dict]:
         """Fixes turned on from Rollcall on this device and not undone since (1.135): for its Undo buttons."""
         out = {}
@@ -8901,7 +8911,9 @@ class Monitor:
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
                 "fixes": [{**f, **({"tested": self.agent_settings.get("fixes_tested", {})[f["key"]]}
-                                    if f["key"] in self.agent_settings.get("fixes_tested", {}) else {})}
+                                    if f["key"] in self.agent_settings.get("fixes_tested", {}) else {}),
+                           **({"sent": sent[f["key"]]} if f["key"] in sent else {})}
+                          for sent in [self.fix_sent(h.key) if include_security else {}]
                           for f in agentlib.fix_findings(h.agent_report or {})] if include_security else None,   # 1.135
                 "fixes_on": self.fixes_turned_on(h.key) if include_security else None,
                 "browser_latest": self.browser_latest(),

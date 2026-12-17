@@ -184,3 +184,35 @@ def test_sending_needs_a_listed_fix_and_the_tested_tick(tmp_path):
     assert out[3][0] == 400 and "wasn't turned on" in out[3][1]
     assert out[4][0] == 400 and "one device at a time" in out[4][1]
     assert out[5][0] == 200 and m.agent_settings["fixes_tested"]["cert_padding"]["by"]
+
+
+def test_the_fix_row_shows_its_last_turn_on(tmp_path):
+    """Owner 17 Dec: pressed Turn on and nothing showed. The row shows the latest request's state."""
+    from test_ip_change_and_acks import monitor
+    mp = pytest.MonkeyPatch()
+    m, _ = monitor(tmp_path, mp, [{"id": "pc01", "name": "PC01", "host": "10.0.1.1", "checks": []}])
+    m.actions = A.Actions(tmp_path / "actions-own.json")
+    acts = m.actions
+    assert m.fix_sent("pc01") == {}
+    a = acts.add("pc01", "fix_on", "now", 0, 24, "admin", fix="cert_padding")
+    assert m.fix_sent("pc01")["cert_padding"]["state"] == "sent"
+    acts.record("pc01", [{"id": a["id"], "state": "running", "detail": ""}])
+    assert m.fix_sent("pc01")["cert_padding"]["state"] == "running"
+    acts.record("pc01", [{"id": a["id"], "state": "failed", "detail": "Access denied"}])
+    s = m.fix_sent("pc01")["cert_padding"]
+    assert s["state"] == "failed" and s["detail"] == "Access denied" and s["by"] == "admin"
+    acts.add("pc01", "fix_on", "now", 0, 24, "admin", fix="cert_padding")    # tried again: the newest counts
+    assert m.fix_sent("pc01")["cert_padding"]["state"] == "sent"
+    h = m.hosts["pc01"]
+    h.agent_report = {"os_family": "windows", "workstation": True, "fixes": {"cert_padding": 0, "wow64": False}}
+    from types import SimpleNamespace
+    if m.agents is None:
+        m.agents = SimpleNamespace(agents={})
+    f = [x for x in m.details(h, True)["fixes"] if x["key"] == "cert_padding"][0]
+    assert f["sent"]["state"] == "sent"
+    mp.undo()
+
+
+def test_page_shows_the_fix_state():
+    html = (Path(__file__).resolve().parents[1] / "rollcall/app/web/index.html").read_text(encoding="utf-8")
+    assert "function fixCell(" in html and "waiting for the agent" in html and "fixPoll(0)" in html

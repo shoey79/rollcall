@@ -284,6 +284,7 @@ p.asked{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:color-mix(
 .lgrow+.lgrow{border-top:1px dashed var(--line)}
 .lgrow.dim{opacity:.55}
 pre.alog{max-height:60vh;overflow:auto;font-size:12px;line-height:1.45;background:color-mix(in srgb,var(--text) 4%,transparent);padding:10px;border-radius:6px;white-space:pre-wrap;word-break:break-word;margin-top:10px}
+.fixst{font-size:12px;line-height:1.4}
 .st-sec{border:1px solid var(--line);border-radius:10px;padding:0 14px 4px;margin:0 0 14px;overflow:hidden;background:color-mix(in srgb,var(--text) 2%,transparent)}
 .st-sec h4{margin:0;font-size:14px}
 /* Each section's heading on a shaded bar, so where one ends and the next starts shows at a glance (owner, 15 Dec: B) */
@@ -3900,10 +3901,41 @@ document.getElementById("fixGo").addEventListener("click", async () => {
       body: JSON.stringify({key: detKey, action: fixPick.undo ? "fix_undo" : "fix_on", fix: fixPick.key, mode: "now", hours: 24, tested: !!(t && t.checked)})});
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { note.textContent = j.error || "Couldn't send it"; go.disabled = false; return; }
-    note.textContent = j.now ? "Sent. It'll show under Actions within a minute." : "Sent with its next report. Follow it under Actions.";
-    setTimeout(() => document.getElementById("fixDlg").close(), 2500);
+    note.textContent = j.now ? "Sent. The fix's row shows how it's going." : "Sent with its next report. The fix's row shows how it's going.";
+    setTimeout(() => document.getElementById("fixDlg").close(), 2000);
+    fixPoll(0);
   } catch (err) { note.textContent = "Couldn't send it"; go.disabled = false; }
 });
+
+// What happened to the last Turn on for a fix (1.135, owner 17 Dec: pressed it and nothing showed)
+function fixCell(f, ok) {
+  const btn = ok ? `<button type="button" class="mini" data-fixon="${esc(f.key)}">Turn on</button>` : "";
+  const s = f.sent;
+  if (!s) return btn;
+  const when = esc(new Date(s.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}));
+  const det = s.detail ? `<br><small class="muted">${esc(s.detail)}</small>` : "";
+  if (s.state === "sent") return `<span class="fixst">⏳ Sent ${when}, waiting for the agent</span>`;
+  if (s.state === "waiting") return `<span class="fixst">⏳ The agent has it, starting soon</span>`;
+  if (s.state === "running") return `<span class="fixst">⏳ Turning on now</span>`;
+  if (s.state === "failed") return `<span class="fixst"><b class="old">✗ Failed ${when}</b>${det}</span><br>${btn}`;
+  if (s.state === "expired") return `<span class="fixst"><b class="old">The agent didn't pick it up in time</b></span><br>${btn}`;
+  if (f.key === "secure_boot") return `<span class="fixst">✓ Turned on ${when}. Windows finishes it over the next restarts, then it leaves this list</span>${det}`;
+  if (f.restart) return `<span class="fixst">✓ Turned on ${when}. Restart to finish, then it leaves this list</span>${det}<br>${actBtn(null, "restart", "Restart…")}`;
+  return `<span class="fixst">✓ Turned on ${when}. It leaves this list at the next report</span>${det}`;
+}
+// Fetch the details again while a Turn on is on its way, so its row changes without pressing refresh
+let fixPollT = null;
+function fixPoll(n) {
+  clearTimeout(fixPollT);
+  if (n > 20) return;
+  fixPollT = setTimeout(async () => {
+    const dlg = document.getElementById("detDlg");
+    if (detMode !== "agent" || !detKey || (dlg && !dlg.open)) return;
+    await openDetails(detKey);
+    const busy = (lastDetails && lastDetails.fixes || []).some(f => f.sent && ["sent", "waiting", "running"].includes(f.sent.state));
+    if (busy) fixPoll(n + 1);
+  }, n ? 15000 : 1000);
+}
 
 // The agent's own logs, fetched now through its agent service (1.135, owner 17 Dec): admins
 let ALOG = {files: [], pick: 0, name: ""};
@@ -5142,7 +5174,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       html += sect(`Installed but not turned on (${d.fixes.length})`, tbl(["Fix", "Now", "Needs", ""], d.fixes.map(f =>
         `<tr><td><b>${esc(f.title)}</b><br><small class="muted">${f.cves.map(esc).join(", ")}</small></td><td>${esc(f.now)}</td>
           <td><small><code>${esc(f.setting)}</code></small>${more(esc(f.why))} <a href="${esc(f.url)}" target="_blank" rel="noopener">Microsoft's article</a></td>
-          <td>${fixOk ? `<button type="button" class="mini" data-fixon="${esc(f.key)}">Turn on</button>` : ""}</td></tr>`))
+          <td>${fixCell(f, fixOk)}</td></tr>`))
         + `<p class="hint">Check the article and test on one computer first. Then use Group Policy, or Turn on for a computer it can't reach.</p>`);
     }
     if ((d.fixes_on || []).length) {

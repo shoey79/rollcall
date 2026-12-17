@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Turn on for a fix shows how it's going.** After you press it, the fix's row shows that it's waiting for the agent, turning on, done or failed, and updates by itself. When it's done it says whether a restart is needed (with a Restart button) or, for Secure Boot certificates, that Windows finishes over the next restarts. Failed or not picked up in time shows Turn on again.
+
 ## 1.135.0 - 2026-12-17
 
 - **The agent service's restarts don't count the agent's own updates.** Each time the agent rebuilt its service for an update it counted starting it again as a restart, so a day with three agent updates turned devices amber ("3 in the last day"). Now only stops the agent didn't make count, and an agent from this version starts counting afresh. Windows agent 1.0.103.
