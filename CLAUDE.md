@@ -149,6 +149,22 @@ Remove each line once it's released.
   - Off by default; admins only; an allow-list of apps that may be updated this way (start with common ones: VLC,
     7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java).
 
+- WireGuard for agents on computers you don't control ([#24](https://github.com/shoey79/rollcall/issues/24), Tom /
+  tomvining, 16 Dec; replied 17 Dec with the owner's approval): friends' and family's PCs without opening the agent
+  port. Owner (17 Dec): no WireGuard driver in the agent (signing, antivirus); go straight to Rollcall making it easy:
+  for each new PC, Rollcall makes a WireGuard key pair (and preshared key) and config, and builds an installer that
+  installs the official WireGuard for Windows app with that tunnel plus the agent pointed at Rollcall's tunnel
+  address. Server: Home Assistant's WireGuard add-on; Rollcall adds each peer to it through the Supervisor API if
+  allowed (check hassio_role needed to change another add-on's options), else shows the peer lines to paste. Each
+  PC's key removable from Rollcall (removes the peer). Private keys never kept after the installer is built (or
+  kept sealed like other secrets). Changelog: link #24 and thank Tom.
+
+- Read-only API with Swagger ([#25](https://github.com/shoey79/rollcall/issues/25), Tom / tomvining, 16 Dec; replied
+  17 Dec): /api/v1, GET only: devices and status, checks, agents, software, vulnerabilities, alerts, history. API keys
+  made in Settings (read-only, revocable, last used shown, stored hashed); served on the agent port (HTTPS), not
+  through Home Assistant's ingress; OpenAPI description and a Swagger page bundled in Rollcall (nothing from a CDN).
+  Never passwords, tokens or keys; rate-limited. Changelog: link #25 and thank Tom.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
