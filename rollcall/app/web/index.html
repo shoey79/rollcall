@@ -3882,9 +3882,10 @@ document.addEventListener("click", async e => {
        <p>${f.restart ? "It needs a restart to take effect. Use Restart from Actions afterwards." : "No restart needed."}
          ${f.undo ? "Undo puts back the old values." : "<b>It can't be undone.</b>"}</p>
        <p><a href="${esc(f.url)}" target="_blank" rel="noopener">Microsoft's article</a></p>
-       <label class="schedopt"><input type="checkbox" id="fixTested"> I've tested this fix on another computer first</label>`;
+       ${f.tested ? `<p class="muted">Tested: ${esc(f.tested.by)} confirmed it on ${esc(new Date(f.tested.at * 1000).toLocaleDateString())}.</p>`
+         : `<label class="schedopt"><input type="checkbox" id="fixTested"> I've tested this fix on another computer first</label>`}`;
   const go = document.getElementById("fixGo");
-  go.disabled = !un;
+  go.disabled = !un && !f.tested;
   const t = document.getElementById("fixTested");
   if (t) t.onchange = () => { go.disabled = !t.checked; };
   document.getElementById("fixDlg").showModal();

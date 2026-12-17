@@ -8900,7 +8900,9 @@ class Monitor:
         return {"key": h.key, "name": h.name, "agent": self._agent_summary(h), "report": r, "history": hist,
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
-                "fixes": agentlib.fix_findings(h.agent_report or {}) if include_security else None,   # 1.135
+                "fixes": [{**f, **({"tested": self.agent_settings.get("fixes_tested", {})[f["key"]]}
+                                    if f["key"] in self.agent_settings.get("fixes_tested", {}) else {})}
+                          for f in agentlib.fix_findings(h.agent_report or {})] if include_security else None,   # 1.135
                 "fixes_on": self.fixes_turned_on(h.key) if include_security else None,
                 "browser_latest": self.browser_latest(),
                 "compromise": self.compromise_view(h) if include_security else None,
@@ -9460,7 +9462,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             listed = {f["key"] for f in agentlib.fix_findings(h.agent_report or {})}
             if body["action"] == "fix_on" and fix not in listed:
                 return web.json_response({"error": "That fix isn't listed as off on this device"}, status=400)
-            if body["action"] == "fix_on" and body.get("tested") is not True:
+            tested = monitor.agent_settings.setdefault("fixes_tested", {})
+            if body["action"] == "fix_on" and body.get("tested") is not True and fix not in tested:
                 return web.json_response({"error": "Tick that you've tested it on another computer first"}, status=400)
             if body["action"] == "fix_undo" and not any(x["action"] == "fix_on" and x.get("fix") == fix and x["state"] == "done"
                                                         for x in monitor.actions.for_device(key)):
@@ -9470,6 +9473,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                        int(body.get("hours") or 24), user["display"] or "an admin", app=app, fix=fix)
         except (ValueError, TypeError) as err:
             return web.json_response({"error": str(err)}, status=400)
+        if item["action"] == "fix_on" and item["fix"] not in monitor.agent_settings.setdefault("fixes_tested", {}):
+            # Ticked as tested once: not asked again for this fix, on any device (owner, 17 Dec)
+            monitor.agent_settings["fixes_tested"][item["fix"]] = {"by": user["display"] or "an admin", "at": int(time.time())}
+            monitor._save_agent_settings()
         log.info("%s asked %s to: %s%s (%s%s)", user["display"] or "an admin", h.name, actlib.ACTIONS[item["action"]][0],
                  f" {item.get('app')} {item.get('version')}" if item.get("app") else f" {item['fix']}" if item.get("fix") else "", item["mode"],
                  f", {item['warn']} min warning" if item["mode"] == "warn" else "")

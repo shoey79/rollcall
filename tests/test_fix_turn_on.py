@@ -173,7 +173,9 @@ def test_sending_needs_a_listed_fix_and_the_tested_tick(tmp_path):
             r3 = await post(action="fix_on", fix="cert_padding", tested=True)
             r4 = await post(action="fix_undo", fix="spooler_privacy")              # never turned on from Rollcall
             r5 = await c.post("/api/actions/many", json={"keys": ["pc01"], "action": "fix_on", "mode": "now", "hours": 24})
-            return [(r.status, (await r.json()).get("error", "")) for r in (r1, r2, r3, r4, r5)]
+            m.actions = A.Actions(tmp_path / "actions-again.json")
+            r6 = await post(action="fix_on", fix="cert_padding")                   # ticked once: not asked again
+            return [(r.status, (await r.json()).get("error", "")) for r in (r1, r2, r3, r4, r5, r6)]
     out = asyncio.run(go())
     mp.undo()
     assert out[0][0] == 400 and "tested" in out[0][1]
@@ -181,3 +183,4 @@ def test_sending_needs_a_listed_fix_and_the_tested_tick(tmp_path):
     assert out[2][0] == 200
     assert out[3][0] == 400 and "wasn't turned on" in out[3][1]
     assert out[4][0] == 400 and "one device at a time" in out[4][1]
+    assert out[5][0] == 200 and m.agent_settings["fixes_tested"]["cert_padding"]["by"]
