@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **No Agent warning on a computer that's off as expected.** A "No report for..." that came up just before Rollcall saw the computer go off stayed amber on its Agent badge the whole time it was off. It now goes grey ("Not expected while it's off") and comes back with the next report.
+
+- **No "Reboot pending" for a moment while Edge updates.** A restart asked for only by Windows' component servicing, with nothing installed found, now counts only once it has stayed an hour; until then the Updates check says "Windows is finishing an update". Files Edge's and Chrome's updaters leave to delete at the next restart aren't listed as files waiting to be replaced, and the odd "*1\??\" no longer shows at the start of those paths. Windows agent 1.0.97.
+
+- **The compromise check stops flagging signed updaters.** Run, RunOnce, startup and task entries that start a program under Program Files or Windows, signed by Microsoft, Google, Mozilla, Adobe, Dell, HP, Intel or Lenovo, count as known good (e.g. Edge WebView's msedge_cleanup_ entry after each update). Anything unsigned, or kept anywhere else, is still a finding. "Expected everywhere" now still matches after an update: IDs and version numbers in the name become *.
+
+- **Graphs open under the row you pressed.** Graph on the Inlet or Exhaust row of an iDRAC's Temperatures table opened the graph up in the tiles; now it opens under that row.
+
+- **Remote Desktop button.** Windows devices with Remote Desktop turned on (from the compromise check), or with a port 3389 check that's up, get a Remote Desktop button by Refresh. On Windows it downloads a .rdp file for the device; on a Mac, iPhone or Android it opens Microsoft's Windows App. Only the device's name goes in it, never a user name or password. Set your RD Gateway under Settings › Dashboard and access › Display; turn the buttons off there, or for one device in its Edit.
+
+- **Tabs can filter by OS version and build.** New conditions: "OS version (agent)" includes / doesn't include / is exactly (e.g. Server 2019, Windows 11, Ubuntu 22.04, picked from the versions your agents report), and "OS build (agent)" is older than / at least (e.g. 17763.6532). There's also an OS build column under Edit columns, which sorts in build order.
+
+- **Settings sections are easier to tell apart.** Each section's heading sits on a shaded bar, in Settings and the Manage pages.
+
+- **Exchange and its cluster on the preferred side.** The Exchange check warns when a database is active on another server than its preferred one ("DB01 is active on EX02, not here, its preferred server"), and when the DAG's cluster core group is on a server whose databases are all active elsewhere. Windows agent 1.0.97.
+
 ## 1.134.0 - 2026-12-15
 
 - **The dashboard opens quickly again.** It could take 10-15 seconds to open, while Rollcall worked out the uptime line on the Overview. That now takes a fraction of a second: past days and hours are worked out once and kept, the line is kept up to date in the background, and dashboards opening at the same time share the work. (Measured with 40 devices checked every minute: the 30-day line took 7.4 seconds, now 0.03.)

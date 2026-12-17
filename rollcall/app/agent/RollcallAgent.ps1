@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.96'
+$AgentVersion = '1.0.97'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -658,11 +658,14 @@ function Get-SystemInfo {
         try {
             # Pairs of entries: the file, then what replaces it (blank = delete it)
             $pfro = @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction Stop).PendingFileRenameOperations |
-                    ForEach-Object { ([string]$_) -replace '^!', '' -replace '^\\\?\?\\', '' })
+                    ForEach-Object { ([string]$_) -replace '^\*\d+', '' -replace '^!', '' -replace '^\\\?\?\\', '' })
             $dirs = @{}
             for ($i = 0; $i -lt $pfro.Count; $i += 2) {
                 if (-not $pfro[$i]) { continue }
                 $d = Split-Path -Path $pfro[$i] -Parent -ErrorAction SilentlyContinue
+                # Edge's and Chrome's updaters leave their own old files to delete at the next restart: tidying up,
+                # not a reason to restart (owner, 15 Dec)
+                if ($d -match '\\(EdgeUpdate|GoogleUpdate|Google\\Update|Microsoft\\EdgeWebView|Microsoft\\Edge\\Application)(\\|$)') { continue }
                 if ($d) { $dirs[$d] = 1 + [int]$dirs[$d] }
             }
             foreach ($kv in @($dirs.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3)) {
@@ -2455,7 +2458,21 @@ function Get-ExDatabaseCopies {
     @(Get-MailboxDatabaseCopyStatus -Server $env:COMPUTERNAME -ErrorAction Stop | ForEach-Object {
         [ordered]@{ name = [string]$_.DatabaseName; status = [string]$_.Status; index = [string]$_.ContentIndexState
             copy_queue = [int]$_.CopyQueueLength; replay_queue = [int]$_.ReplayQueueLength; active = [bool]($_.ActiveCopy)
+            pref = [int]$_.ActivationPreference; active_on = Limit-Text ([string]$_.ActiveDatabaseCopy) 63
             message = Limit-Text ([string]$_.ErrorMessage) 200 } })
+}
+
+function Get-ClusterCoreOwner {
+    # Which node holds the failover cluster's core group (the DAG's cluster), or '' when not clustered (1.0.97)
+    try {
+        Import-Module FailoverClusters -ErrorAction Stop
+        return [string](Get-ClusterGroup -Name 'Cluster Group' -ErrorAction Stop).OwnerNode.Name
+    } catch { }
+    try {
+        $g = Get-CimInstance -Namespace 'root\MSCluster' -ClassName MSCluster_ResourceGroup -Filter "Name='Cluster Group'" -ErrorAction Stop
+        if ($g) { return [string](@(Get-CimAssociatedInstance -InputObject $g -Association MSCluster_NodeToActiveGroup -ErrorAction Stop)[0]).Name }
+    } catch { }
+    return ''
 }
 
 function Get-ExchangeReport($State) {
@@ -2471,14 +2488,14 @@ function Get-ExchangeReport($State) {
     # Database copies: the snap-in takes several seconds to load, so this runs every 15 minutes
     $nowTs = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     if (-not $State.exch_checked -or $nowTs - [int64]$State.exch_checked -ge 900) {
-        try { $State.exch_dbs = (@{ ok = $true; dbs = @(Get-ExDatabaseCopies) } | ConvertTo-Json -Depth 4 -Compress) }
+        try { $State.exch_dbs = (@{ ok = $true; dbs = @(Get-ExDatabaseCopies); cluster_owner = (Get-ClusterCoreOwner) } | ConvertTo-Json -Depth 4 -Compress) }
         catch { $State.exch_dbs = (@{ ok = $false; error = (Limit-Text ([string]$_.Exception.Message) 200) } | ConvertTo-Json -Compress) }
         $State.exch_checked = $nowTs
     }
     if ($State.exch_dbs) {
         try {
             $c = $State.exch_dbs | ConvertFrom-Json
-            if ($c.ok) { $out.databases = @($c.dbs) } else { $out.databases_error = [string]$c.error }
+            if ($c.ok) { $out.databases = @($c.dbs); if ($c.cluster_owner) { $out.cluster_owner = [string]$c.cluster_owner } } else { $out.databases_error = [string]$c.error }
             $out.databases_checked = ConvertTo-UtcString ([DateTimeOffset]::FromUnixTimeSeconds([int64]$State.exch_checked).LocalDateTime)
         } catch { }
     }

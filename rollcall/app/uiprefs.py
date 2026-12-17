@@ -21,7 +21,7 @@ _TAB = re.compile(r"^[a-z0-9]{1,16}$")   # a tab's id (main.clean_views), or "" 
 MAX_USERS = 500
 # The device list's columns a person can choose (index.html COLUMNS / EXTRA_COLUMNS; owner, 12 Dec). Status and Name
 # are always there, first; these are the rest, in the order the person put them.
-COLUMN_KEYS = ("ip", "uptime", "latency", "check", "since", "agent_version", "service_version", "os", "agent_report", "group",
+COLUMN_KEYS = ("ip", "uptime", "latency", "check", "since", "agent_version", "service_version", "os", "os_build", "agent_report", "group",
                "model", "user", "cpu", "memory", "disk", "updates", "restart", "compromise", "boot")
 MAX_TABS = 100
 

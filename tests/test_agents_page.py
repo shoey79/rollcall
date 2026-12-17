@@ -26,6 +26,7 @@ def test_router_and_firewall_agents_no_longer_said_to_update_only_by_hand():
 def test_the_last_wake_shows_by_the_buttons():
     """Owner, 14 Dec: after Wake, the button only said "Sent"; where it went was a hover, nothing on a phone."""
     assert "wakeLine(h);" in PAGE and "function wakeLine(h)" in PAGE
-    line = PAGE[PAGE.index("function wakeLine(h)"):PAGE.index("document.getElementById(\"detActions\").addEventListener")]
+    at = PAGE.index("function wakeLine(h)")
+    line = PAGE[at:PAGE.index("document.getElementById(\"detActions\").addEventListener", at)]
     assert "Wake sent at" in line and "Couldn't send it from" in line and "86400" in line
     assert "if (j.last_wake) h.last_wake = j.last_wake;" in PAGE and "alert(b.title)" not in PAGE

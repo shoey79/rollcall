@@ -316,6 +316,8 @@ DEFAULTS = {
     "name_line": "auto",
     "ui_style": "classic",
     "ip_ranges": [],
+    "rdp_links": True,
+    "rdp_gateway": "",
     "agent_exchange_queue_warn": 250,
     "agent_time_warn_seconds": 60,
     "agent_time_crit_seconds": 240,
@@ -930,6 +932,8 @@ def validate_entry(raw: dict) -> dict:
         entry["weak_tls_ok"] = True   # old TLS and weak ciphers accepted on this device (1.122)
     if raw.get("any_addr"):
         entry["any_addr"] = True      # up while any of its addresses answers (#23, 1.131)
+    if raw.get("no_rdp"):
+        entry["no_rdp"] = True        # no Remote Desktop button for it (1.135)
     if raw.get("no_alerts"):
         entry["no_alerts"] = True
     elif raw.get("critical"):
@@ -2026,6 +2030,7 @@ class Host:
     no_alerts: bool = False            # show its status, never notify
     weak_tls_ok: bool = False          # old TLS and weak ciphers here are known and accepted: shown, never amber (1.122)
     any_addr: bool = False             # up while any of its addresses answers, e.g. LAN or VPN (#23, 1.131)
+    no_rdp: bool = False               # no Remote Desktop button for it (1.135)
     via_addr: str = ""                 # with any_addr: the other address it answered on when the main one didn't
     critical: bool = False             # its problem alerts are critical notifications on phones
     voice: bool = False                # its alerts are announced on speakers (Settings, Voice announcements)
@@ -2343,6 +2348,7 @@ class Monitor:
                 **({"no_alerts": True} if h.no_alerts else {}),
                 **({"weak_tls_ok": True} if h.weak_tls_ok else {}),
                 **({"any_addr": True} if h.any_addr else {}),
+                **({"no_rdp": True} if h.no_rdp else {}),
                 **({"critical": True} if h.critical else {}),
                 **({"check_by": h.check_by} if h.check_by != "auto" else {}),
                 **({"relay": h.relay} if h.relay else {}),
@@ -2392,6 +2398,7 @@ class Monitor:
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.any_addr = bool(entry.get("any_addr"))
+        h.no_rdp = bool(entry.get("no_rdp"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -2474,6 +2481,7 @@ class Monitor:
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.any_addr = bool(entry.get("any_addr"))
+        h.no_rdp = bool(entry.get("no_rdp"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
@@ -4916,6 +4924,8 @@ class Monitor:
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
         ioc_raw = report.pop("ioc", None) if isinstance(report, dict) else None  # compromise check (Windows agent 1.0.89)
+        if isinstance(ioc_raw, dict) and isinstance(ioc_raw.get("rdp"), bool):
+            agent["rdp_on"] = ioc_raw["rdp"]   # Remote Desktop turned on, for its Remote Desktop button (1.135)
         rv = report.pop("ioc_rules_v", None) if isinstance(report, dict) else None  # which rules it has (1.0.92 on)
         if rv is not None:
             agent["ioc_rules_v"] = str(rv)[:20]
@@ -5548,6 +5558,21 @@ class Monitor:
     def is_vm(h: Host) -> bool:
         """A virtual machine (its agent says so, e.g. Hyper-V or VMware): woken by its host, not by Wake-on-LAN."""
         return bool((h.agent_report or {}).get("virtual"))
+
+    def rdp_target(self, h: Host) -> str | None:
+        """Where a Remote Desktop button for it connects (1.135, owner 14 Dec), or None for no button: a Windows
+        device whose agent says Remote Desktop is on, or with a port 3389 check that's up; not turned off for it or
+        everywhere. The name it's known by first (Kerberos wants a name), else its address."""
+        if h.no_rdp or not self.opts.get("rdp_links", True):
+            return None
+        rep_ = h.agent_report or {}
+        ag = (self.agents.agents.get(h.agent_id) if h.agent_id and getattr(self, "agents", None) else None) or {}
+        on = ag.get("rdp_on") is True and rep_.get("os_kind", "windows") != "linux"
+        if not on:
+            on = any(s.kind == "tcp" and str(s.port) == "3389" and s.status == GREEN for s in h.services)
+        if not on:
+            return None
+        return str(rep_.get("fqdn") or h.host or h.ip or "")[:253] or None
 
     def wake_macs(self, h: Host) -> list[str]:
         """h's MAC address(es) to wake it with: one set by hand, else its agent's wired adapters (the one with its
@@ -6504,7 +6529,7 @@ class Monitor:
             for k in keys:
                 e = new.get(k)
                 if e and e["kind"] not in ("wdigest", "access", "state"):
-                    p = f"{e['kind']}:{e['name']}"
+                    p = f"{e['kind']}:{ioclib.loose_pattern(e['name'])}"   # still matches after an update (1.135)
                     if p.lower() not in {x.lower() for x in pats}:
                         pats.append(p)
             self.agent_settings["ioc_everywhere"] = pats[-500:]
@@ -8332,6 +8357,13 @@ class Monitor:
             settings["cpu_recent"] = []
         settings["backup"] = {**self.bw_settings(h, time.time(), report), "at": received}   # when it (or its VMs) was being backed up
         settings["backup_unscheduled"] = self.unscheduled_policies()
+        # Since when a restart has been pending: one asked for only by Windows' component servicing comes and goes
+        # while an update (e.g. Edge's) finishes, so it only counts once it has stayed an hour (owner, 15 Dec)
+        if report.get("pending_reboot"):
+            h.__dict__.setdefault("reboot_since", received)
+            settings["reboot_since"] = h.__dict__["reboot_since"]
+        else:
+            h.__dict__.pop("reboot_since", None)
         bk = (report.get("checks") or {}).get("backups")
         if isinstance(bk, dict) and any(agentlib.is_policy(j) for j in bk.get("jobs") or []):
             # A backup server's agent policies: their computers' backups, from those computers' own agents
@@ -8591,9 +8623,17 @@ class Monitor:
         for h in list(self.hosts.values()):
             if not h.agent_id or not h.agent_seen or not h.agent_checks:
                 continue
-            if h.maint_until or h.off_schedule:
-                continue  # paused or off schedule: the agent may not be running, and that's expected
             chip = h.agent_checks[0]
+            if h.maint_until or h.off_schedule or (h.expect_off and h.status in (RED, UNKNOWN)):
+                # Paused, off schedule, or off as expected: the agent not reporting is expected too. A "No report"
+                # that came up just before Rollcall saw it go off goes quiet (grey) instead of staying amber on the
+                # device's badge the whole time it's off (owner, 15 Dec). The next report sets it again.
+                if chip.status == RED and str(chip.detail or "").startswith("No report for"):
+                    chip.status, chip.last_change = UNKNOWN, now
+                    chip.detail = "Not expected while it's off" if not h.maint_until else "Paused"
+                    await self._recompute(h)
+                    self.publish_soon(h)
+                continue
             # A fresh stale period after an add-on restart or the end of a pause, so a
             # rebooted server's agent has time to run again before it's flagged.
             age = now - max(h.agent_seen, self.started, h.maint_ended or 0, h.sched_started or 0)
@@ -8630,7 +8670,7 @@ class Monitor:
                 "live": self.live_view(h),
                 "ip_change": self.ip_change(h),
                 "sent_to": rec.get("sent_to"), "source_ip": rec.get("source_ip"), "forwarded_for": rec.get("forwarded_for"),
-                "roles": r.get("roles") or [], "os": r.get("os"), "uptime_s": r.get("uptime_s"),
+                "roles": r.get("roles") or [], "os": r.get("os"), "os_build": r.get("os_build") or r.get("os_version_id"), "uptime_s": r.get("uptime_s"),
                 # Before the first report, the OS comes from the enrolment request.
                 "os_family": r.get("os_family") or ((self.agents.agents.get(h.agent_id) if self.agents else None) or {}).get("os_family") or "windows",
                 "load": r.get("load"),
@@ -8960,7 +9000,7 @@ class Monitor:
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
                 ("Checked whenever it's on" if h.expect_off else None),
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
-                "any_addr": h.any_addr, "via_addr": h.via_addr,
+                "any_addr": h.any_addr, "via_addr": h.via_addr, "rdp": self.rdp_target(h), "no_rdp": h.no_rdp,
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "wakeable": bool(self.wake_macs(h)) and not self.is_vm(h),   # a MAC Rollcall can wake it with (Tools, 1.131)
                 "last_wake": (self.agent_settings["hosts"].get(h.key) or {}).get("last_wake"),   # who, when, sent from (1.134)
@@ -11515,6 +11555,27 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                   "ack": h.syslog_ack, "status": svc.status if svc else None,
                                   "detail": svc.detail if svc else None, "port": monitor.syslog_port, "now": now})
 
+    async def host_rdp(req):
+        """A .rdp file for the device (1.135, owner 14 Dec): Windows opens it in Remote Desktop Connection. Only its
+        name or address, and the RD Gateway if one is set: never a user name or password."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        target = monitor.rdp_target(h)
+        if not target or not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]{1,253}", target):
+            return web.json_response({"error": f"{h.name} has no Remote Desktop to connect to"}, status=404)
+        gw = str(monitor.opts.get("rdp_gateway") or "").strip()
+        lines = [f"full address:s:{target}", "prompt for credentials:i:1", "screen mode id:i:2", "use multimon:i:0",
+                 "redirectclipboard:i:1", "authentication level:i:2"]
+        if gw and re.fullmatch(r"[A-Za-z0-9.\-:]{1,253}", gw):
+            lines += [f"gatewayhostname:s:{gw}", "gatewayusagemethod:i:1", "gatewaycredentialssource:i:4",
+                      "gatewayprofileusagemethod:i:1"]
+        user = await access.who(req)
+        log.info("%s opened a Remote Desktop file for %s", user["display"] or "someone", h.name)
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", h.name).strip("-") or "device"
+        return web.Response(body=("\r\n".join(lines) + "\r\n").encode("utf-8"), content_type="application/x-rdp",
+                            headers={"Content-Disposition": f'attachment; filename="{name}.rdp"', "Cache-Control": "no-store"})
+
     async def host_known_bad(req):
         """The firewall's log lines naming known-bad addresses, last day or week (?days=1|7): editors and admins."""
         h = monitor.hosts.get(req.match_info["key"])
@@ -11979,6 +12040,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/syslog", host_syslog)
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
+    app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
     app.router.add_post("/api/hosts/{key}/known-bad/ack", editor_only(host_known_bad_ack))
     app.router.add_get("/api/hosts/{key}/event-logs", editor_only(host_event_logs))
     app.router.add_get("/api/logs/search", editor_only(logs_search))

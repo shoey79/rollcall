@@ -168,6 +168,37 @@ def plain(text: str) -> str:
     return _VER.sub("#", t)
 
 
+def loose_pattern(name: str) -> str:
+    """A name as an "Expected everywhere" pattern, with its IDs, SIDs and version numbers as * so the same thing still
+    matches after an update (1.135, owner 17 Dec: msedge_cleanup_{GUID} with a new version each time)."""
+    t = _GUID.sub("*", name or "")
+    t = _SID.sub("*", t)
+    t = _HEX.sub("*", t)
+    return _VER.sub("*", t)
+
+
+# Programs started at sign-in or by a task, signed by these and kept under Program Files or Windows, are treated as
+# known good: updaters (Edge, Chrome, Office...) add and remove such entries all the time (1.135, owner 17 Dec).
+# Never anything unsigned, or kept anywhere else.
+TRUSTED_SIGNERS = ("microsoft corporation", "microsoft windows", "google llc", "mozilla corporation", "adobe inc.",
+                   "adobe systems incorporated", "dell inc", "hp inc.", "intel corporation", "lenovo")
+_TRUSTED_DIRS = re.compile(r"^[a-z]:\\(program files( \(x86\))?|windows)\\", re.I)
+_EXE = re.compile(r'^\s*"?([a-z]:\\[^"]+?\.exe)"?', re.I)
+
+
+def signed_known_good(e: dict) -> bool:
+    if e.get("kind") not in ("run", "startup", "task"):
+        return False
+    signer = str(e.get("signer") or "").lower()
+    if not signer or not any(signer == t or signer.startswith(t) for t in TRUSTED_SIGNERS):
+        return False
+    path = e.get("path") or ""
+    if not path:
+        m = _EXE.match(e.get("cmd") or "")
+        path = m.group(1) if m else ""
+    return bool(path) and bool(_TRUSTED_DIRS.match(path)) and ".." not in path
+
+
 def nkey(key: str) -> str:
     """A compared item's key, as compared: kind|name|command with versions, IDs and SIDs taken out."""
     kind = key.split("|", 1)[0]
@@ -190,7 +221,8 @@ def entries(ioc: dict) -> dict:
         if i["k"] == "service" and per_user_base(i["n"], services, i["c"]):
             continue  # its template is compared instead
         key = nkey(f"{i['k']}|{i['n']}|{i['c']}".lower() if i["k"] != "startup" else f"startup|{i['n']}".lower())
-        out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": i["s"]} if "s" in i else {})}
+        out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": i["s"]} if "s" in i else {}),
+                    **({"path": i["p"]} if i.get("p") else {})}
     for e in (ioc.get("defender") or {}).get("exclusions") or []:
         if not e["gpo"]:  # set by Group Policy: an admin's choice, not compared
             out[f"defexcl|{e['t']}|{e['v']}".lower()] = {"kind": "defexcl", "name": e["v"], "cmd": "", "extra": e["t"]}
@@ -304,7 +336,8 @@ def pattern_hit(patterns, e: dict) -> bool:
     """Expected everywhere: "kind:name", with * for any characters (e.g. service:Veeam*, task:\\GoogleSystem\\*)."""
     for p in patterns or []:
         kind, _, name = str(p).partition(":")
-        if kind.strip().lower() == e["kind"] and fnmatch.fnmatchcase(e["name"].lower(), name.strip().lower()):
+        if kind.strip().lower() == e["kind"] and (fnmatch.fnmatchcase(e["name"].lower(), name.strip().lower())
+                                                 or fnmatch.fnmatchcase(loose_pattern(e["name"]).lower(), name.strip().lower())):
             return True
     return False
 
@@ -379,12 +412,15 @@ class Store:
                     continue
                 if k in known or k in new:
                     continue
-                if pattern_hit(everywhere, e):
+                if pattern_hit(everywhere, e) or signed_known_good(e):
                     known[k] = now
                     continue
                 parts = k.split("|", 2)
                 changed = len(parts) == 3 and "|".join(parts[:2]) in names_known
                 new[k] = {**e, "first": now, **({"changed": True} if changed else {})}
+        for k in [k for k, e in new.items() if not e.get("resigned") and signed_known_good(e)]:
+            known[k] = now   # already listed before 1.135 knew signed updaters as good
+            del new[k]
         for k, e in cur.items():
             if e.get("signer") and k in known and k not in new:
                 signers[k] = e["signer"]  # who signs it in the normal (an empty one isn't remembered)

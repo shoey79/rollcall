@@ -283,8 +283,11 @@ p.asked{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:color-mix(
 
 .lgrow+.lgrow{border-top:1px dashed var(--line)}
 .lgrow.dim{opacity:.55}
-.st-sec{border:1px solid var(--line);border-radius:10px;padding:12px 14px 4px;margin:0 0 14px}
+.st-sec{border:1px solid var(--line);border-radius:10px;padding:0 14px 4px;margin:0 0 14px;overflow:hidden;background:color-mix(in srgb,var(--text) 2%,transparent)}
 .st-sec h4{margin:0;font-size:14px}
+/* Each section's heading on a shaded bar, so where one ends and the next starts shows at a glance (owner, 15 Dec: B) */
+.st-sec>h4,dialog:not(#detDlg) .sect>h3{background:color-mix(in srgb,var(--accent) 14%,transparent);border-bottom:1px solid var(--line);padding:8px 14px;margin:0 -14px 8px}
+dialog:not(#detDlg) .sect{border:1px solid var(--line);border-radius:10px;padding:0 14px 6px;margin:0 0 14px;overflow:hidden;background:color-mix(in srgb,var(--text) 2%,transparent)}
 .st-sec .st-intro{margin:2px 0 4px;color:var(--muted);font-size:12.5px}
 .st-sec .st-grid{margin:10px 0}
 .st-sub{grid-column:1/-1;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
@@ -1337,6 +1340,7 @@ body.home-on #qf{display:none!important}
         <summary>Other addresses <span id="addrCount" class="muted"></span><button type="button" class="tip" aria-label="More about this">i<span class="tiptext">For a device with more than one network address, e.g. a firewall's WAN and internal IPs. Each one is pinged while the main address answers, and goes red if it stops answering. Add ports to check those too. Syslog from any of these addresses counts as this device's.</span></button></summary>
         <div id="addrList"></div>
         <button type="button" id="addAddr">+ Add address</button>
+        <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fNoRdp"> <span><b>No Remote Desktop button</b>: hide it for this device, even when Remote Desktop is on</span></label>
         <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fAnyAddr"> <span><b>Up if any address answers</b>: for a laptop or phone that's on the network one moment and on the VPN the next. It's up while any of its addresses replies, its checks go to the one that does, and it's red only when none do. Addresses not answering are shown greyed, not red</span></label>
       </details>
       <div class="fields" style="margin:12px 0 0">
@@ -1351,7 +1355,7 @@ body.home-on #qf{display:none!important}
         <input id="downFilter" type="search" placeholder="Filter by name, address or group" autocomplete="off" style="width:100%;margin:6px 0">
         <div id="downList" class="downlist"></div>
       </details>
-      <datalist id="groupList"></datalist>
+      <datalist id="groupList"></datalist><datalist id="osList"></datalist>
       <div class="iconrow">
         <div class="field"><span>Icon</span><button type="button" id="fIconBtn" class="iconbtn" aria-expanded="false"><span id="fIconShow"></span><span id="fIconName">Automatic</span> ▾</button></div>
         <label class="field">Make and model<input id="fModel" maxlength="64" placeholder="Optional, e.g. Dell PowerEdge R720xd" autocomplete="off"></label>
@@ -1546,6 +1550,7 @@ const EXTRA_COLUMNS = [
   {key: "agent_version", label: "Agent version", val: h => ag(h).version || null, ver: true, cell: h => esc(ag(h).version || "—")},
   {key: "service_version", label: "Agent service", val: h => ag(h).service_version || null, ver: true, cell: h => esc(ag(h).service_version || "—")},
   {key: "os", label: "OS", val: h => ag(h).os || null, text: true, cell: h => `<small>${esc(ag(h).os || "—")}</small>`},
+  {key: "os_build", label: "OS build", val: h => ag(h).os_build ? String(ag(h).os_build).split(/[^0-9]+/).filter(Boolean).map(n => n.padStart(6, "0")).join(".") : null, text: true, cell: h => `<small>${esc(ag(h).os_build || "—")}</small>`},
   {key: "agent_report", label: "Agent report", val: h => ag(h).last_seen ? -ag(h).last_seen : null, cell: (h, now) => ag(h).last_seen ? ago(ag(h).last_seen, now) : "—"},
   {key: "group", label: "Group", val: h => groupOf(h), text: true, cell: h => esc(groupOf(h))},
   {key: "model", label: "Make and model", val: h => [ag(h).hw_vendor, ag(h).hw_model].filter(Boolean).join(" ") || null, text: true,
@@ -1951,6 +1956,7 @@ const groupOf = h => h.group || typeGroup(h);
 const GROUP_RENAMED = {"computers and servers": "servers and pcs"};
 const groupAlias = g => GROUP_RENAMED[g] || g;
 function fillGroupList() {
+  document.getElementById("osList").innerHTML = [...new Set((data ? data.hosts : []).map(osVersionOf).filter(Boolean))].sort().map(o => `<option value="${esc(o)}">`).join("");
   document.getElementById("groupList").innerHTML = [...new Set([...(data ? data.hosts : []).map(x => x.group).filter(Boolean), ...ICON_GROUPS.map(g => g[0])])]
     .sort(collator.compare).map(g => `<option value="${esc(g)}">`).join("");
 }
@@ -2545,7 +2551,18 @@ const FIELDS = {
     hyperv: "Hyper-V VM", vmware: "VMware VM", kvm: "KVM / QEMU / Proxmox VM", container: "Container (LXC, Docker)", unknown: "Not known"}},
   group:   {label: "Group", ops: {is: "is", not: "is not"}, ph: "Lighting, Office PCs", list: "groupList"},
   user:    {label: "Signed-in user (agent)", ops: {contains: "includes", notcontains: "doesn't include"}, ph: "jsmith"},
+  // OS version and build, not just Windows or Linux (1.135, owner 17 Dec)
+  osver:   {label: "OS version (agent)", ops: {contains: "includes", notcontains: "doesn't include", is: "is exactly"}, ph: "Server 2019, Windows 11, Ubuntu 22.04", list: "osList"},
+  build:   {label: "OS build (agent)", ops: {below: "is older than", above: "is at least"}, ph: "17763.6532, 26100, 22.04"},
 };
+// The OS name an agent reports, shortened a little: "Microsoft Windows Server 2019 Standard" is "Windows Server 2019 Standard"
+const osVersionOf = h => String((h.agent && h.agent.os) || "").replace(/^Microsoft\s+/i, "").trim();
+// Builds compared part by part: 17763.6532 is older than 17763.6659, which is older than 20348
+function buildCmp(a, b) {
+  const x = String(a).split(/[^0-9]+/).filter(Boolean).map(Number), y = String(b).split(/[^0-9]+/).filter(Boolean).map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
 // Physical or virtual: from the agent's hardware report, a Hyper-V host's VM list, or the make/model typed in.
 function virtOf(h) {
   const a = h.agent;
@@ -2683,6 +2700,11 @@ function ruleMatch(h, r) {
       return r.op === "in" ? hit : !hit;
     }
     case "os": return (osOf(h) === v) === (r.op === "is");
+    case "osver": { const n = osVersionOf(h).toLowerCase(); if (!n) return r.op === "notcontains";
+      if (r.op === "is") return n === v.trim().toLowerCase();
+      const hit = v.split(",").map(x => x.trim().toLowerCase()).filter(Boolean).some(x => n.includes(x)); return r.op === "contains" ? hit : !hit; }
+    case "build": { const b = h.agent && h.agent.os_build; if (!b || !/\d/.test(v)) return false;
+      return r.op === "below" ? buildCmp(b, v) < 0 : buildCmp(b, v) >= 0; }
     case "status": return (v === "problem" ? needsAttention(h) : v === "offschedule" ? !!h.off_schedule : h.status === v) === (r.op === "is");
     case "role": { const roles = ((h.agent && h.agent.roles) || []).join(" | ").toLowerCase();
       const hit = v.split(",").map(x => x.trim().toLowerCase()).filter(Boolean).some(x => roles.includes(x)); return r.op === "contains" ? hit : !hit; }
@@ -3719,8 +3741,25 @@ function renderDetActions() {
     // Wake (1.131): while it's off, down or paused, and Rollcall knows a MAC to wake it with
     (h.wakeable && (h.status === "red" || h.status === "unknown" || h.maint_until || h.off_schedule)
       ? `<button type="button" class="edit-only" data-dwake title="Send a Wake-on-LAN packet, from Rollcall or an agent service on its network">Wake</button>` : "") +
+    rdpBtn(h) +
     wakeLine(h);
 }
+// Remote Desktop (1.135, owner 14 Dec): on Windows a .rdp file Remote Desktop Connection opens; on a Mac, iPhone
+// or Android a link Microsoft's Windows App opens. Only the device's name or address goes in it.
+function rdpBtn(h) {
+  if (!h.rdp || h.status === "red") return "";
+  const apple = /Mac|iPhone|iPad|Android/.test(navigator.userAgent) && !/Windows/.test(navigator.userAgent);
+  return apple ? `<button type="button" class="edit-only" data-rdp="rdp://full%20address=s:${esc(encodeURIComponent(h.rdp))}" title="Opens Microsoft's Windows App">Remote Desktop</button>`
+    : `<button type="button" class="edit-only" data-rdp="api/hosts/${esc(encodeURIComponent(h.key))}/rdp" title="Downloads a .rdp file for ${esc(h.rdp)}: open it to connect">Remote Desktop</button>`;
+}
+document.getElementById("detActions").addEventListener("click", e => {
+  const b = e.target.closest("[data-rdp]");
+  if (!b) return;
+  const a = document.createElement("a");
+  a.href = b.dataset.rdp;
+  if (!a.href.startsWith("rdp:")) a.download = "";
+  document.body.appendChild(a); a.click(); a.remove();
+});
 // What the last Wake did, by the buttons, so it shows on a phone too and after a reload (1.134, owner 14 Dec)
 const wakeErr = {};
 function wakeLine(h) {
@@ -6613,8 +6652,9 @@ function dellHwHtml(hw, now) {
   if (psus.length) out += sect("Power supplies", tbl(["Supply", "Status", "Input"], psus.map(p => `<tr><td>${esc(p.label)}</td><td>${iloSt(p.status)}</td><td>${esc(p.capacity || "")}</td></tr>`)));
   if ((hw.fans || []).length) out += sect("Fans", tbl(["Fan", "Status", "Speed"], hw.fans.map(f => `<tr><td>${esc(f.label)}</td><td>${iloSt(f.status)}</td><td>${f.speed ? esc(f.speed + " RPM") : "—"}</td></tr>`)));
   if ((hw.temps || []).length) out += sect("Temperatures", tbl(["Sensor", "Status", "Reading", "Warning / critical", ""], hw.temps.map(t =>
-    `<tr><td>${esc(t.label)}</td><td>${iloSt(t.status)}</td><td>${t.reading != null ? esc(t.reading + "°C") : "—"}</td><td>${esc([t.caution, t.critical].map(v => v ? v + "°C" : "—").join(" / "))}</td><td>${t.reading != null ? mBtn("temp:" + t.label, mTemp(t.label)) : ""}</td></tr>`
-    + (mOpen[detKey + "|temp:" + t.label] && t !== inlet && t !== exhaust ? `<tr><td colspan="5">${mPanel("temp:" + t.label)}</td></tr>` : ""))));
+    `<tr><td>${esc(t.label)}</td><td>${iloSt(t.status)}</td><td>${t.reading != null ? esc(t.reading + "°C") : "—"}</td><td>${esc([t.caution, t.critical].map(v => v ? v + "°C" : "—").join(" / "))}</td><td>${t.reading != null ? mBtn("tempRow:" + t.label, mTemp(t.label)) : ""}</td></tr>`
+    // Its own graph under its own row, Inlet and Exhaust too (owner, 15 Dec: they opened up in the tiles)
+    + (mOpen[detKey + "|tempRow:" + t.label] ? `<tr><td colspan="5">${mPanel("tempRow:" + t.label)}</td></tr>` : ""))));
   const mem = hw.memory || {};
   if (mem.count) out += sect("Memory", (mem.problems || []).length ? tbl(["Module", "Status"], mem.problems.map(m => `<tr><td>${esc(m.label)}</td><td>${iloSt(m.status)}</td></tr>`))
     : `<p class="empty-note">✓ All ${mem.count} memory slots OK.</p>`);
@@ -9517,6 +9557,7 @@ async function openDialog(h) {
   document.getElementById("fNoAlerts").checked = !!(h && h.no_alerts);
   document.getElementById("fWeakTls").checked = !!(h && h.weak_tls_ok);
   document.getElementById("fAnyAddr").checked = !!(h && h.any_addr);
+  document.getElementById("fNoRdp").checked = !!(h && h.no_rdp);
   document.getElementById("fCritical").checked = !!(h && h.critical);
   document.getElementById("fVoice").checked = !!(h && h.voice);
   syncCritical();
@@ -9598,7 +9639,7 @@ form.addEventListener("submit", async e => {
     relay: document.getElementById("fRelay").value,
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,
-    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
+    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, no_rdp: document.getElementById("fNoRdp").checked, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
     voice: document.getElementById("fVoice").checked && !document.getElementById("fNoAlerts").checked};
   body.ha_device = linkedDevs.length ? linkedDevs[0].id : ""; body.ha_device_name = linkedDevs.length ? linkedDevs[0].name : "";
   body.ha_more = linkedDevs.slice(1).map(x => ({id: x.id, name: x.name}));

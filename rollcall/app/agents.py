@@ -612,9 +612,11 @@ def normalize_report(r) -> dict:
             "back_pressure": [{"id": num(e.get("id")) or 0, "time": str(e.get("time") or "")[:25], "message": str(e.get("message") or "")[:300]}
                               for e in _as_list(x.get("back_pressure")) if isinstance(e, dict)][:10],
             "databases": [{**{k: str(d.get(k) or "")[:200] for k in ("name", "status", "index", "message")}, "active": d.get("active") is True,
-                           "copy_queue": num(d.get("copy_queue")), "replay_queue": num(d.get("replay_queue"))}
+                           "copy_queue": num(d.get("copy_queue")), "replay_queue": num(d.get("replay_queue")),
+                           "pref": num(d.get("pref")), "active_on": str(d.get("active_on") or "")[:63]}
                           for d in _as_list(x.get("databases")) if isinstance(d, dict) and d.get("name")][:50] if "databases" in x else None,
-            "databases_error": str(x.get("databases_error") or "")[:200], "databases_checked": str(x.get("databases_checked") or "")[:25]}
+            "databases_error": str(x.get("databases_error") or "")[:200], "databases_checked": str(x.get("databases_checked") or "")[:25],
+            "cluster_owner": str(x.get("cluster_owner") or "")[:63]}
     if "gpo" in c:
         g = _as_dict(c["gpo"])
         c["gpo"] = {"last_success": str(g.get("last_success") or "")[:25], "last_computer_success": str(g.get("last_computer_success") or "")[:25],
@@ -2125,7 +2127,7 @@ EX_DB_BAD = {"failed", "failedandsuspended", "dismounted", "servicedown"}
 EX_DB_WARN = {"suspended", "disconnected", "initializing", "resynchronizing", "seeding", "seedingsource", "dismounting", "mounting"}
 
 
-def exchange_state(x: dict, now: float, queue_warn: int = 250) -> tuple[str, str] | None:
+def exchange_state(x: dict, now: float, queue_warn: int = 250, hostname: str = "") -> tuple[str, str] | None:
     bad = []  # (level, text)
     comps = x.get("components") or []
     off = [m for m in comps if not m["active"] and m["name"].lower() not in EX_NORMALLY_INACTIVE]
@@ -2161,6 +2163,17 @@ def exchange_state(x: dict, now: float, queue_warn: int = 250) -> tuple[str, str
             bad.append((WARN, f"{d['name']} copy queue {d['copy_queue']}"))
         if d.get("index", "").lower() in ("failed", "failedandsuspended"):
             bad.append((WARN, f"{d['name']} search index {d['index']}"))
+        # Its first choice is this server but it's active elsewhere (after a failover, say): owner, 17 Dec
+        if d.get("pref") == 1 and not d.get("active") and d.get("active_on") and st in ("healthy", "mounted", ""):
+            bad.append((WARN, f"{d['name']} is active on {d['active_on'].split('.')[0]}, not here, its preferred server"))
+    # The cluster's core group should be with the active databases: here, but none of this server's copies are active
+    owner = (x.get("cluster_owner") or "").split(".")[0]
+    here = str(hostname or "").split(".")[0]
+    dbs_ = x.get("databases") or []
+    if owner and here and owner.lower() == here.lower() and dbs_ and not any(d.get("active") for d in dbs_):
+        elsewhere = sorted({d["active_on"].split(".")[0] for d in dbs_ if d.get("active_on")})
+        if elsewhere:
+            bad.append((WARN, f"Cluster core group is on this server, but its databases are active on {', '.join(elsewhere)}"))
     if bad:
         bad.sort(key=lambda b: b[0] != CRIT)
         lvl = CRIT if any(b[0] == CRIT for b in bad) else WARN
@@ -2633,7 +2646,15 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     limit = float(opts.get("agent_patch_days", 60))  # 0 turns the age warning off
     kb = report.get("last_patch_kb")
     bits = []
+    finishing = False
     if report.get("pending_reboot"):
+        # Only Windows' component servicing asking, nothing installed found: it often clears by itself once an update
+        # (Edge's, say) finishes, so not a warning until it has stayed an hour (owner, 15 Dec)
+        asked = [str(x) for x in report.get("reboot_reasons") or [] if not str(x).startswith("Files waiting to be replaced")]
+        since = (settings or {}).get("reboot_since")
+        finishing = (asked == ["Windows component servicing"] and not report.get("reboot_packages")
+                     and isinstance(since, (int, float)) and now - since < 3600)
+    if report.get("pending_reboot") and not finishing:
         pk = report.get("reboot_packages") or []
         kbs = [m for x in pk for m in re.findall(r"KB\d{6,8}", x)] or [x if len(x) <= 60 else x[:57] + "..." for x in pk]
         bits.append("Reboot pending" + (f" ({', '.join(kbs[:2])}{f' and {len(kbs) - 2} more' if len(kbs) > 2 else ''})" if kbs else ""))
@@ -2653,6 +2674,8 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
                 detail += (f"; {pend} update(s) available" + (f" ({sec_upd} security)" if sec_upd else "")) if pend else "; up to date"
         else:
             detail = f"Build {report.get('os_build')}"
+        if finishing and not bits:
+            detail += "; Windows is finishing an update"
         checks.append(_check("updates", "Updates", WARN if bits else OK, detail[0].upper() + detail[1:]))
 
     rc = report.get("checks") or {}
@@ -2884,7 +2907,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
 
     ex = rc.get("exchange")
     if ex and not ign.has("exchange", "exchange"):
-        res = exchange_state(ex, now, int(opts.get("agent_exchange_queue_warn", 250)))
+        res = exchange_state(ex, now, int(opts.get("agent_exchange_queue_warn", 250)), str(report.get("hostname") or ""))
         if res:
             checks.append(_check("exchange", "Exchange", res[0], res[1], confirm=res[0] == CRIT))
 
