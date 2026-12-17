@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.97'
+$AgentVersion = '1.0.98'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1669,6 +1669,35 @@ $BrowserList = @(
 
 function Get-BrowserRegValue([string]$Path, [string]$Name) {
     try { $v = (Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop).$Name; return $v } catch { return $null }
+}
+
+function Get-FixSettings {
+    # Settings some Windows fixes need besides the update itself (1.0.98, owner 14 Dec): read only, a fixed list.
+    # Rollcall works out which apply to this computer and whether each is turned on.
+    $r = 'HKLM:\SYSTEM\CurrentControlSet'
+    $out = [ordered]@{}
+    $read = [ordered]@{
+        cert_padding = @('HKLM:\SOFTWARE\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck')
+        cert_padding_wow = @('HKLM:\SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck')
+        fso = @("$r\Control\Session Manager\Memory Management", 'FeatureSettingsOverride')
+        fso_mask = @("$r\Control\Session Manager\Memory Management", 'FeatureSettingsOverrideMask')
+        sb_on = @("$r\Control\SecureBoot\State", 'UEFISecureBootEnabled')
+        sb_status = @("$r\Control\SecureBoot\Servicing", 'UEFICA2023Status')
+        sb_error = @("$r\Control\SecureBoot\Servicing", 'UEFICA2023Error')
+        sb_updates = @("$r\Control\SecureBoot", 'AvailableUpdates')
+        spooler_privacy = @("$r\Control\Print", 'RpcAuthnLevelPrivacyEnabled')
+        netlogon = @("$r\Services\Netlogon\Parameters", 'FullSecureChannelProtection')
+        cert_binding = @("$r\Services\Kdc", 'StrongCertificateBindingEnforcement')
+        pac_signature = @("$r\Services\Kdc", 'KrbtgtFullPacSignature')
+        ldap_signing = @("$r\Services\NTDS\Parameters", 'LDAPServerIntegrity')
+        ldap_binding = @("$r\Services\NTDS\Parameters", 'LdapEnforceChannelBinding')
+    }
+    foreach ($k in $read.Keys) {
+        $v = Get-BrowserRegValue $read[$k][0] $read[$k][1]
+        if ($null -ne $v) { $out[$k] = $(if ($v -is [int] -or $v -is [long]) { [int64]$v } else { Limit-Text ([string]$v) 60 }) }
+    }
+    $out.wow64 = [Environment]::Is64BitOperatingSystem
+    return $out
 }
 
 function Get-BrowserFile([string[]]$Relative) {
@@ -4586,6 +4615,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     # @() keeps a single disk as a list: PowerShell unwraps one-item arrays returned from functions
     try { $report.disks = @(Measure-Step 'disks' { Get-Disks }) } catch { Add-CollectorError 'disks' $_ }
     try { $report.sessions = @(Measure-Step 'signed-in users' { Get-SignedInUsers }) } catch { Add-CollectorError 'signed-in users' $_ }
+    try { $report.fixes = Measure-Step 'fix settings' { Get-FixSettings } } catch { Add-CollectorError 'fix settings' $_ }
     try { [void](Sync-ProgramsVersion) } catch { }  # before the list below, so it shows the right version too
     try {
         $apps = @(Measure-Step 'installed software' { Get-InstalledApps })
@@ -5156,6 +5186,7 @@ $ActionList = @{
     edge_update     = @('later', 'warn', 'idle')
     defender_update = @('now')
     defender_scan   = @('now')
+    app_update      = @('idle', 'warn', 'now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5169,8 +5200,13 @@ function Get-DeviceTag([string]$Token) {
 }
 
 function Get-ActionText($A, [string]$Device) {
-    # An action as the exact text Rollcall signed (see actions.py in the add-on)
-    return [Text.Encoding]::UTF8.GetBytes("rollcall-action/1`nid=$([string]$A.id)`ndevice=$Device`naction=$([string]$A.action)`nmode=$([string]$A.mode)`nwarn=$([int]$A.warn)`nexpires=$([long]$A.expires)`n")
+    # An action as the exact text Rollcall signed (see actions.py in the add-on). An app update signs exactly which
+    # file to fetch, its SHA-256 and how to run it, so nothing else can be run that way.
+    $t = "rollcall-action/1`nid=$([string]$A.id)`ndevice=$Device`naction=$([string]$A.action)`nmode=$([string]$A.mode)`nwarn=$([int]$A.warn)`nexpires=$([long]$A.expires)`n"
+    if ([string]$A.action -eq 'app_update') {
+        $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`nurl=$([string]$A.url)`nsha256=$([string]$A.sha256)`nitype=$([string]$A.itype)`nargs=$([string]$A.args)`nproc=$([string]$A.proc)`n"
+    }
+    return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
 function Test-ActionGood($A, [string]$Token) {
@@ -5254,8 +5290,10 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
                 if ($id -match '^[0-9a-f]{16}$') { [void]$list.Add(@{ id = $id; action = Limit-Text ([string]$a.action) 40; state = 'failed'; detail = "Not accepted: $why" }) }
                 continue
             }
-            [void]$list.Add(@{ id = $id; action = [string]$a.action; mode = [string]$a.mode; warn = [int]$a.warn; expires = [long]$a.expires
-                sig = [string]$a.sig; state = 'queued'; detail = '' })
+            $item = @{ id = $id; action = [string]$a.action; mode = [string]$a.mode; warn = [int]$a.warn; expires = [long]$a.expires
+                sig = [string]$a.sig; state = 'queued'; detail = '' }
+            if ([string]$a.action -eq 'app_update') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$f] = [string]$a.$f } }
+            [void]$list.Add($item)
             $null = Get-SeenActions @{ $id = [long]$a.expires }
             Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
         }
@@ -5531,6 +5569,45 @@ function Invoke-ActBrowserUpdate($A, [string]$Name) {
     return @{ state = 'failed'; detail = "$short was closed but $next didn't go in; it will at its next start" }
 }
 
+function Invoke-ActAppUpdate($A) {
+    # An app's newer version from its publisher (1.0.98, owner 15 Dec): the installer Rollcall named and signed, only
+    # over https, only if its SHA-256 matches, run silently as SYSTEM. idle: once the app isn't open; warn: tell
+    # whoever is signed in, wait, close it; now: straight away.
+    $name = Limit-Text ([string]$A.app) 60
+    if ([string]$A.url -notmatch '^https://[^\s"]+$') { return @{ state = 'failed'; detail = 'Not an https download' } }
+    if ([string]$A.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return @{ state = 'failed'; detail = 'No SHA-256 to check it against' } }
+    if (@('msi', 'wix', 'nullsoft', 'inno', 'exe', 'burn') -notcontains [string]$A.itype) { return @{ state = 'failed'; detail = "Not an installer type this agent runs ($([string]$A.itype))" } }
+    if ([string]$A.args -notmatch '^[A-Za-z0-9 /\-_=:.]*$') { return @{ state = 'failed'; detail = 'Its install options have characters this agent won''t pass on' } }
+    $proc = [string]$A.proc -replace '\.exe$', ''
+    $open = { $proc -and @(Get-Process -Name $proc -ErrorAction SilentlyContinue).Count -gt 0 }
+    if ($A.mode -eq 'idle' -and (& $open)) { return @{ state = 'waiting'; detail = "Waiting for $name to be closed" } }
+    if ($A.mode -eq 'warn' -and (& $open)) {
+        $mins = [int]$A.warn
+        $sent = Send-ActionNotice ("IT will close $name $(if ($mins) { "in $mins minutes" } else { 'in a minute' }) to update it.`r`n`r`nPlease save anything open in it before then.")
+        Set-ActionProgress $A "Told $sent session(s); closing $name at $((Get-Date).AddMinutes([Math]::Max(1, $mins)).ToString('HH:mm'))"
+        Start-Sleep -Seconds ([Math]::Max(60, $mins * 60))
+        Get-Process -Name $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 3
+    }
+    $ext = $(if (@('msi', 'wix') -contains [string]$A.itype) { '.msi' } else { '.exe' })
+    $file = Join-Path $env:TEMP ("rollcall-app-$([string]$A.id)$ext")
+    Set-ActionProgress $A "Downloading $name $([string]$A.version)"
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        (New-Object Net.WebClient).DownloadFile([string]$A.url, $file)
+        $got = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        if ($got -ne ([string]$A.sha256).ToUpper()) { return @{ state = 'failed'; detail = "The download didn't match its SHA-256, so it wasn't run" } }
+        Set-ActionProgress $A "Installing $name $([string]$A.version)"
+        if ($ext -eq '.msi') { $p = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i `"$file`" /qn /norestart" -PassThru -WindowStyle Hidden }
+        else { $p = Start-Process -FilePath $file -ArgumentList ([string]$A.args) -PassThru -WindowStyle Hidden }
+        if (-not $p.WaitForExit(3600000)) { try { $p.Kill() } catch { }; return @{ state = 'failed'; detail = "The installer didn't finish within an hour" } }
+        $code = $p.ExitCode
+        if ($code -eq 0) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version)" } }
+        if ($code -eq 3010 -or $code -eq 1641) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version); it needs a restart to finish" } }
+        return @{ state = 'failed'; detail = "The installer ended with code $code" }
+    } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
+
 function Invoke-ActDefenderUpdate($A) {
     $before = ''; try { $before = [string](Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion } catch { }
     Update-MpSignature -ErrorAction Stop
@@ -5588,6 +5665,7 @@ function Invoke-RollcallActions {
                         'edge_update' { Invoke-ActBrowserUpdate $next 'Microsoft Edge' }
                         'defender_update' { Invoke-ActDefenderUpdate $next }
                         'defender_scan' { Invoke-ActDefenderScan $next }
+                        'app_update' { Invoke-ActAppUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }

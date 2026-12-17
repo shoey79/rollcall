@@ -55,6 +55,7 @@ SECTIONS = [
     ("display", "access", "Display", "What the dashboard shows under each device's name, and which address ranges are yours."),
     ("logging", "access", "Rollcall's own log and troubleshooting", "How much Rollcall writes to its log, and a test of how it looks names up."),
     ("access", "access", "Who can make changes", "Who can change things in the dashboard, beyond Home Assistant's administrators."),
+    ("api", "access", "Read-only API", "For other programs to read Rollcall's devices, checks, alerts, software and vulnerabilities, with an API key. Read only: nothing can be changed through it."),
 ]
 _TAB = {key: tab for key, tab, _t, _i in SECTIONS}
 
@@ -187,6 +188,9 @@ _SPEC: dict[str, tuple] = {
     "gemini_model": ("hints", "str", 100),
     "gemini_api_key": ("hints", "password", 300),
     "admin_only_changes": ("access", "bool", None),
+    "app_updates": ("programs", "bool", None),
+    "app_update_allow": ("programs", "strs", None),
+    "api_enabled": ("api", "bool", None),
     "editors": ("access", "strs", None),
 }
 
@@ -289,6 +293,9 @@ LABELS: dict[str, tuple[str, str]] = {
     "agent_sfc_ignore": ("System files that don't count", "One file name per line. If the system file check flags one of these, it's still listed, marked ignored, but doesn't turn the device amber or offer Repair. * stands for any part of a name. For files Windows flags that never repair, such as LServer_PKConfig.xml and tls_branding_config.xml on Windows Server. A file can also be ignored on just one device from its details."),
     "agent_sfc_dism": ("Also check the component store (DISM)", "After the system file check, run DISM /ScanHealth (also read only), which checks the store Windows repairs system files from. Takes a few more minutes."),
     "ip_ranges": ("Named IP ranges", "Names for parts of your network, shown next to each device's address, e.g. Servers=10.0.1.0/24 or IoT=192.168.20.10-200. A range can be a subnet, a span (10.0.1.10-50) or end in a wildcard (10.0.1.*); separate several with commas. Where ranges overlap, the smallest one wins."),
+    "app_updates": ("Update apps from Rollcall", "An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only."),
+    "app_update_allow": ("Apps that may be updated", "winget IDs, e.g. VideoLAN.VLC, 7zip.7zip, Notepad++.Notepad++. Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP and PuTTY."),
+    "api_enabled": ("Read-only API", "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below. Off: every API request is refused."),
     "rdp_links": ("Remote Desktop buttons", "A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password."),
     "rdp_gateway": ("Remote Desktop Gateway", "Your RD Gateway's name, e.g. rdgw.example.local, added to the .rdp file so connections go through it. Leave empty to connect directly."),
     "ui_style": ("Dashboard style for new users", "\"classic\" is the dashboard as it has always been; \"new\" has a menu down the side, an Overview with charts, and a page for each device. Everyone can switch for themselves at the top of the dashboard, and their choice is kept; this is only where people start."),

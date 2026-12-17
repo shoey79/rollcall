@@ -23,6 +23,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import patchfix
+
 log = logging.getLogger("ping_monitor")
 
 OK, WARN, CRIT = "ok", "warn", "crit"
@@ -431,9 +433,20 @@ def _veeam_issue(raw) -> dict | None:
     return {"session": t(raw.get("session"), 60), "source": t(raw.get("source"), 30), "objects": objs, "log": log}
 
 
+def fix_findings(report: dict) -> list[dict]:
+    """Windows fixes that need a setting that isn't on here (patchfix, 1.135)."""
+    if report.get("os_family", "windows") != "windows" or not report.get("fixes"):
+        return []
+    server = "server" in str(report.get("os") or "").lower()
+    dc = any("domain controller" in str(x).lower() for x in report.get("roles") or [])
+    return patchfix.findings(report.get("fixes"), server, dc)
+
+
 def normalize_report(r) -> dict:
     """Make an agent report safe to evaluate whatever PowerShell did to its lists."""
     r = _as_dict(r)
+    if "fixes" in r:
+        r["fixes"] = patchfix.clean(r["fixes"])   # Windows 1.0.98: settings some fixes need (1.135)
     for k in ("hw_vendor", "hw_model", "serial"):
         if k in r:
             r[k] = clean_hw(r[k])
@@ -1377,7 +1390,7 @@ def _days_since(iso: str | None, now: float) -> float | None:
 
 
 DAY = 86400
-IGNORE_KINDS = ("service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls")
+IGNORE_KINDS = ("fix", "service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls")
 
 
 def disk_key(name) -> str:
@@ -2677,6 +2690,15 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         if finishing and not bits:
             detail += "; Windows is finishing an update"
         checks.append(_check("updates", "Updates", WARN if bits else OK, detail[0].upper() + detail[1:]))
+    # Fixes that need a setting as well as the update (1.135, owner 14 Dec)
+    if report.get("fixes"):
+        fx = [f for f in fix_findings(report) if not ign.has("fix", f["key"])]
+        if fx:
+            first = fx[0]
+            checks.append(_check("fixes", "Fix settings", WARN, f"{len(fx)} fix(es) installed but not turned on: {first['title']} "
+                                 f"({', '.join(first['cves'])}, {first['now']})" + (f"; {len(fx) - 1} more" if len(fx) > 1 else "")))
+        else:
+            checks.append(_check("fixes", "Fix settings", OK, "Every fix that needs a setting is turned on"))
 
     rc = report.get("checks") or {}
     wn = rc.get("wan")

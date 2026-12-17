@@ -296,6 +296,15 @@ configuration:
   ip_ranges:
     name: Named IP ranges
     description: "Names for parts of your network, shown next to each device's address, e.g. Servers=10.0.1.0/24 or IoT=192.168.20.10-200. A range can be a subnet, a span (10.0.1.10-50) or end in a wildcard (10.0.1.*); separate several with commas. Where ranges overlap, the smallest one wins."
+  app_updates:
+    name: Update apps from Rollcall
+    description: "An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only."
+  app_update_allow:
+    name: Apps that may be updated
+    description: "winget IDs, e.g. VideoLAN.VLC, 7zip.7zip, Notepad++.Notepad++. Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP and PuTTY."
+  api_enabled:
+    name: Read-only API
+    description: "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below. Off: every API request is refused."
   rdp_links:
     name: Remote Desktop buttons
     description: "A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password."

@@ -51,6 +51,8 @@ import actions as actlib
 import compromise as ioclib
 import badlist as badlib
 import knownbad
+import apiv1
+import appupdate
 import agenttls
 import routersign
 import wingetidx
@@ -317,6 +319,9 @@ DEFAULTS = {
     "ui_style": "classic",
     "ip_ranges": [],
     "rdp_links": True,
+    "api_enabled": False,
+    "app_updates": False,
+    "app_update_allow": [],
     "rdp_gateway": "",
     "agent_exchange_queue_warn": 250,
     "agent_time_warn_seconds": 60,
@@ -4690,7 +4695,8 @@ class Monitor:
         for a in self.actions.pending(agent["host_key"]):
             try:
                 out.append({"id": a["id"], "action": a["action"], "mode": a["mode"], "warn": int(a.get("warn") or 0),
-                            "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev))})
+                            "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev)),
+                            **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] == "app_update" else {})})
             except Exception as err:  # noqa: BLE001
                 log.warning("Couldn't sign an action: %s", err)
         res = {"actions": out} if out else {}
@@ -8839,13 +8845,16 @@ class Monitor:
         sw = self.software(h.agent_id)
         if sw:
             newer, vul = self.software_newer(h.agent_id), self.vulns_by_app(h) if include_security else {}
-            sw = {**sw, "apps": [{**a, **({"newer": newer[i]["version"]} if i in newer else {}), **({"vulns": vul[i]} if i in vul else {})}
+            allow = {str(x).casefold() for x in self.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW} if self.opts.get("app_updates") and self.opts.get("agent_actions") else set()
+            sw = {**sw, "apps": [{**a, **({"newer": newer[i]["version"]} if i in newer else {}), **({"vulns": vul[i]} if i in vul else {}),
+                                  **({"pkg": newer[i]["id"]} if i in newer and str(newer[i]["id"]).casefold() in allow else {})}
                                  for i, a in enumerate(sw.get("apps") or [])],
                   "updates_from": "package manager" if (self.agents.agents.get(h.agent_id) or {}).get("os_family") == "linux"
                   else ("winget" if self.winget else None), "winget": self.winget_info}
         return {"key": h.key, "name": h.name, "agent": self._agent_summary(h), "report": r, "history": hist,
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
+                "fixes": agentlib.fix_findings(h.agent_report or {}) if include_security else None,   # 1.135
                 "browser_latest": self.browser_latest(),
                 "compromise": self.compromise_view(h) if include_security else None,
                 "wordpress": self.wordpress_view(h),
@@ -9377,12 +9386,30 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if why:
             return web.json_response({"error": f"This device can't do that: {why}"}, status=400)
         user = await access.who(req)
+        app = None
+        if body.get("action") == "app_update":
+            # An out-of-date app's newest version, from its winget manifest (1.135, owner 15 Dec)
+            pkg = str(body.get("app") or "")
+            allow = {str(x).casefold() for x in monitor.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW}
+            if not monitor.opts.get("app_updates"):
+                return web.json_response({"error": "App updates are off (Settings, Vulnerabilities and software, Other programs)"}, status=400)
+            if pkg.casefold() not in allow:
+                return web.json_response({"error": f"{pkg or 'That app'} isn't on the list of apps Rollcall may update"}, status=400)
+            latest = monitor.winget.latest(pkg) if monitor.winget else None
+            if not latest:
+                return web.json_response({"error": "The winget catalogue doesn't know its newest version yet"}, status=400)
+            try:
+                async with ClientSession() as session:
+                    app = await appupdate.resolve(session, pkg, latest)
+            except (ValueError, OSError, asyncio.TimeoutError) as err:
+                return web.json_response({"error": f"Can't update {pkg}: {err}"}, status=400)
         try:
             item = monitor.actions.add(key, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
-                                       int(body.get("hours") or 24), user["display"] or "an admin")
+                                       int(body.get("hours") or 24), user["display"] or "an admin", app=app)
         except (ValueError, TypeError) as err:
             return web.json_response({"error": str(err)}, status=400)
-        log.info("%s asked %s to: %s (%s%s)", user["display"] or "an admin", h.name, actlib.ACTIONS[item["action"]][0], item["mode"],
+        log.info("%s asked %s to: %s%s (%s%s)", user["display"] or "an admin", h.name, actlib.ACTIONS[item["action"]][0],
+                 f" {item.get('app')} {item.get('version')}" if item.get("app") else "", item["mode"],
                  f", {item['warn']} min warning" if item["mode"] == "warn" else "")
         now = await monitor.messages_now([key])  # the agent service runs it within a minute; otherwise the next report
         return web.json_response({"ok": True, "id": item["id"], "now": bool(now), "item": _action_row(item)})
@@ -11555,6 +11582,40 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                   "ack": h.syslog_ack, "status": svc.status if svc else None,
                                   "detail": svc.detail if svc else None, "port": monitor.syslog_port, "now": now})
 
+    async def api_keys_list(req):
+        """The read-only API's keys (#25, 1.135): names, made when and by whom, last used. Never the keys."""
+        ks = monitor.agent_settings.get("api_keys") or []
+        return web.json_response({"on": bool(monitor.opts.get("api_enabled", False)), "http_port": AGENT_PORT, "https_port": AGENT_HTTPS_PORT,
+                                  "keys": [{k: x.get(k) for k in ("id", "name", "made", "by", "last_used")} for x in ks]})
+
+    async def api_keys_add(req):
+        try:
+            body = await req.json()
+        except (json.JSONDecodeError, ValueError):
+            body = {}
+        name = str(body.get("name") or "").strip()[:60] or "API key"
+        ks = monitor.agent_settings.setdefault("api_keys", [])
+        if len(ks) >= apiv1.MAX_KEYS:
+            return web.json_response({"error": f"At most {apiv1.MAX_KEYS} keys: remove one first"}, status=400)
+        key, digest = apiv1.new_key()
+        user = await access.who(req)
+        ks.append({"id": secrets.token_hex(6), "name": name, "hash": digest, "made": int(time.time()), "by": user["display"] or ""})
+        monitor._save_agent_settings()
+        log.info("%s made API key %r", user["display"] or "someone", name)
+        return web.json_response({"ok": True, "key": key})   # shown once, never again
+
+    async def api_keys_remove(req):
+        ks = monitor.agent_settings.setdefault("api_keys", [])
+        kid = req.match_info["id"]
+        left = [x for x in ks if x.get("id") != kid]
+        if len(left) == len(ks):
+            raise web.HTTPNotFound()
+        monitor.agent_settings["api_keys"] = left
+        monitor._save_agent_settings()
+        user = await access.who(req)
+        log.info("%s removed an API key", user["display"] or "someone")
+        return web.json_response({"ok": True})
+
     async def host_rdp(req):
         """A .rdp file for the device (1.135, owner 14 Dec): Windows opens it in Remote Desktop Connection. Only its
         name or address, and the RD Gateway if one is set: never a user name or password."""
@@ -12041,6 +12102,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
     app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
+    app.router.add_get("/api/api-keys", admin_only(api_keys_list))
+    app.router.add_post("/api/api-keys", admin_only(api_keys_add))
+    app.router.add_delete("/api/api-keys/{id}", admin_only(api_keys_remove))
     app.router.add_post("/api/hosts/{key}/known-bad/ack", editor_only(host_known_bad_ack))
     app.router.add_get("/api/hosts/{key}/event-logs", editor_only(host_event_logs))
     app.router.add_get("/api/logs/search", editor_only(logs_search))
@@ -13065,6 +13129,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         for ws in list(monitor.live_ws.values()):
             await ws.close(code=1001, message=b"Rollcall is stopping")
     app.on_shutdown.append(close_live)
+    apiv1.add_routes(app, monitor)   # the read-only API (#25, 1.135)
     return app
 
 

@@ -3080,6 +3080,12 @@ function stNote(group) {  // a section's own note, under its heading
     return `<p class="st-note">A short sentence on your speakers, instead of the phone notification read out: <i>"Rollcall: SRV01 is down."</i> Several at once are one announcement. Only devices with <b>Announce on speakers</b> ticked (Edit, <b>Schedule and alerts</b>) are announced${n ? ` (${n} now)` : ", and none are yet"}; only problems (red), and recoveries if you choose. Phone and email alerts carry on as before.</p>` +
       `<div class="st-note" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="mini primary" id="stVoiceTest">Announce a test</button><span id="stVoiceTestNote" class="hint" style="margin:0">On the speakers listed here, now, whatever the hours.</span></div>`;
   }
+  if (group === "api") {
+    // API keys for the read-only API (#25, 1.135): admins only; a new key is shown once
+    if (!ST.meta.can_admin) return `<p class="st-note">Only Home Assistant administrators can see and make API keys.</p>`;
+    setTimeout(loadApiKeys, 0);
+    return `<div class="st-note" id="apiKeys"><p class="hint">Loading the keys…</p></div>`;
+  }
   if (group === "access" && !ST.meta.can_admin) return `<p class="st-note">Only Home Assistant administrators can change who can make changes.</p>`;
   if (group === "hints") return `<p class="st-note">Every amber or red check with a well-known error code shows 💡 <b>What this usually means</b>, from a table built into Rollcall: free, and nothing leaves your network.</p>` +
     `<p class="st-note"><b>Hints from AI</b> are optional and off unless turned on here. They add an <b>Ask</b> button for errors the table doesn't cover, answered by the provider you choose: <b>Claude</b> (Anthropic), <b>ChatGPT</b> (OpenAI) or <b>Gemini</b> (Google), with your own API key for it. Only the check and its error are sent, with computer, account and domain names and addresses replaced by stand-ins (each hint shows exactly what was sent). Security events, account lists and anything from password scanning are never sent. It only asks when someone clicks, and the same error is only asked about once.</p>` +
@@ -3744,6 +3750,46 @@ function renderDetActions() {
     rdpBtn(h) +
     wakeLine(h);
 }
+async function loadApiKeys(made) {
+  const box = document.getElementById("apiKeys");
+  if (!box) return;
+  const r = await fetch("api/api-keys", {cache: "no-store"});
+  if (!r.ok) { box.innerHTML = `<p class="hint">Couldn't load the keys (${r.status}).</p>`; return; }
+  const j = await r.json(), when = t => t ? new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "never";
+  const where = `http://&lt;Home Assistant&gt;:${j.http_port}/api/v1/docs` + (j.https_port ? ` (or https on ${j.https_port})` : "");
+  box.innerHTML = (made ? `<p><b>New key, shown once only:</b> <code style="user-select:all">${esc(made)}</code><br><small class="muted">Copy it now. Programs send it as <code>Authorization: Bearer …</code>.</small></p>` : "")
+    + (j.keys.length ? tbl(["Name", "Made", "Last used", ""], j.keys.map(k => `<tr><td>${esc(k.name)}</td><td>${esc(when(k.made))}${k.by ? ` by ${esc(k.by)}` : ""}</td><td>${esc(when(k.last_used))}</td>
+        <td><button type="button" class="mini" data-apidel="${esc(k.id)}">Remove</button></td></tr>`)) : `<p class="hint">No API keys yet.</p>`)
+    + `<div class="row-inline" style="margin-top:8px"><input id="apiKeyName" maxlength="60" placeholder="What it's for, e.g. Grafana" style="max-width:260px"> <button type="button" id="apiKeyAdd">Make a key</button></div>
+      <p class="hint">${j.on ? `The API's page: ${where}` : "The API is off: turn on Read-only API above and save first."}</p>`;
+}
+document.addEventListener("click", async e => {
+  if (e.target.id === "apiKeyAdd") {
+    const r = await fetch("api/api-keys", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: document.getElementById("apiKeyName").value})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+    return loadApiKeys(j.key);
+  }
+  const d = e.target.closest("[data-apidel]");
+  if (d && confirm("Remove this API key? Programs using it stop working straight away.")) {
+    await fetch("api/api-keys/" + encodeURIComponent(d.dataset.apidel), {method: "DELETE"});
+    loadApiKeys();
+  }
+});
+// Update an out-of-date app from its Software list (1.135, owner 15 Dec): once it isn't open, or straight away
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-appupd]");
+  if (!b || !detKey) return;
+  const now = confirm(`Update ${b.dataset.appname} on this device?\n\nOK: straight away (it's closed if open).\nCancel: choose to wait until it isn't open.`);
+  const mode = now ? "now" : (confirm(`Update ${b.dataset.appname} once nobody has it open?`) ? "idle" : "");
+  if (!mode) return;
+  b.disabled = true; b.textContent = "Sending…";
+  const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({key: detKey, action: "app_update", app: b.dataset.appupd, mode, hours: 24})});
+  const j = await r.json().catch(() => ({}));
+  b.textContent = r.ok ? "Sent" : "Update"; b.disabled = r.ok;
+  if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
+});
 // Remote Desktop (1.135, owner 14 Dec): on Windows a .rdp file Remote Desktop Connection opens; on a Mac, iPhone
 // or Android a link Microsoft's Windows App opens. Only the device's name or address goes in it.
 function rdpBtn(h) {
@@ -4922,6 +4968,14 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
           + `<p class="hint">From Wordfence Intelligence; the WordPress tab has every site's plugins and themes. Not affected by the end-of-life settings.</p>`);
       }
     }
+    if ((d.fixes || []).length) {
+      // Fixes the update installed but a setting hasn't turned on (1.135, owner 14 Dec)
+      if (!vu) flush("vulns");
+      html += sect(`Installed but not turned on (${d.fixes.length})`, tbl(["Fix", "Now", "Needs"], d.fixes.map(f =>
+        `<tr><td><b>${esc(f.title)}</b><br><small class="muted">${f.cves.map(esc).join(", ")}</small></td><td>${esc(f.now)}</td>
+          <td><small><code>${esc(f.setting)}</code></small>${more(esc(f.why))} <a href="${esc(f.url)}" target="_blank" rel="noopener">Microsoft's article</a></td></tr>`))
+        + `<p class="hint">Read only: Rollcall doesn't change these. Check the article first, test on one computer, then roll it out (Group Policy, say).</p>`);
+    }
     flush("software");
     if ((c.browsers || []).length) {
       // The newest version from the winget catalogue (owner, 11 Dec), beside what's installed
@@ -4980,7 +5034,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         ${nVul ? `<label class="row-inline swnewonly"><input type="checkbox" class="swvul"> Only the <b>${nVul}</b> with known vulnerabilities</label>` : ""}</div>
         <p class="hint" style="margin:6px 0">${linux ? "Packages from the package manager" : "As listed in Apps &amp; features"}; the list was last updated ${sw.updated ? when(new Date(sw.updated * 1000).toISOString()) : "?"} (the agent sends it when something changes). ${src}</p>` +
         tbl(["Program", "Version", "Publisher", "Installed", "Size", ...(user ? ["For"] : [])], sw.apps.map(a =>
-          `<tr data-sw="${esc((a.name + " " + a.publisher).toLowerCase())}"${a.newer ? " data-newer" : ""}${a.vulns ? " data-vul" : ""}><td>${esc(a.name)}${a.arch === "x86" && !linux ? ` <small class="muted">32-bit</small>` : ""}${a.gone ? ` <span class="vuln" title="${a.orphan ? "An installer (MSI) entry Windows Installer no longer knows about, usually left behind when an upgrade came in under a new product code. Programs and Features hides it." : `Listed in Windows, but ${esc(a.file || "its program")} isn't there any more: left behind when it was removed.`} Not checked for vulnerabilities.">Left over</span>` : a.file_ver && a.file_ver !== a.version && /\d/.test(a.file_ver) ? ` <small class="muted" title="The version of ${esc(a.file || "its program file")}">file ${esc(a.file_ver)}</small>` : ""}</td><td>${esc(a.version)}${a.newer ? `<br><span class="newer" title="A newer version is available">Newer: ${esc(a.newer)}</span>` : ""}${a.vulns ? `<br><span class="vuln${a.vulns.some(v => v.exploited) ? " expl" : ""}" title="${esc(a.vulns.map(v => v.cve + (v.score ? " " + v.score.toFixed(1) : "") + (v.exploited ? " exploited" : "")).join(", "))}; fixed in ${esc(a.vulns[0].fixed)}">${a.vulns.length} CVE${a.vulns.length === 1 ? "" : "s"}</span>` : ""}</td><td>${esc(a.publisher)}</td>
+          `<tr data-sw="${esc((a.name + " " + a.publisher).toLowerCase())}"${a.newer ? " data-newer" : ""}${a.vulns ? " data-vul" : ""}><td>${esc(a.name)}${a.arch === "x86" && !linux ? ` <small class="muted">32-bit</small>` : ""}${a.gone ? ` <span class="vuln" title="${a.orphan ? "An installer (MSI) entry Windows Installer no longer knows about, usually left behind when an upgrade came in under a new product code. Programs and Features hides it." : `Listed in Windows, but ${esc(a.file || "its program")} isn't there any more: left behind when it was removed.`} Not checked for vulnerabilities.">Left over</span>` : a.file_ver && a.file_ver !== a.version && /\d/.test(a.file_ver) ? ` <small class="muted" title="The version of ${esc(a.file || "its program file")}">file ${esc(a.file_ver)}</small>` : ""}</td><td>${esc(a.version)}${a.newer ? `<br><span class="newer" title="A newer version is available">Newer: ${esc(a.newer)}</span>` : ""}${a.pkg && a.scope !== "user" ? ` <button type="button" class="mini edit-only" data-appupd="${esc(a.pkg)}" data-appname="${esc(a.name)}" title="Install ${esc(a.newer)} silently, once ${esc(a.name)} isn't open">Update</button>` : ""}${a.vulns ? `<br><span class="vuln${a.vulns.some(v => v.exploited) ? " expl" : ""}" title="${esc(a.vulns.map(v => v.cve + (v.score ? " " + v.score.toFixed(1) : "") + (v.exploited ? " exploited" : "")).join(", "))}; fixed in ${esc(a.vulns[0].fixed)}">${a.vulns.length} CVE${a.vulns.length === 1 ? "" : "s"}</span>` : ""}</td><td>${esc(a.publisher)}</td>
             <td>${a.installed ? esc(a.installed) : ""}</td><td class="num">${a.size_mb ? (a.size_mb >= 1024 ? (a.size_mb / 1024).toFixed(1) + " GB" : Math.round(a.size_mb) + " MB") : ""}</td>${user ? `<td>${a.scope === "user" ? (a.user ? esc(a.user) : "A user") : "Everyone"}</td>` : ""}</tr>`)));
     }
   }
