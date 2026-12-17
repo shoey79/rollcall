@@ -95,40 +95,6 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- 1.135.0-test.1 (owner, 17 Dec: "work on 1 to 13", first 8): agent chip grey while off as expected
-  (check_stale_agents); CBS-only reboot pending waits an hour (reboot_since, "Windows is finishing an update"),
-  EdgeUpdate/GoogleUpdate PFRO skipped, *N prefix stripped; compromise.signed_known_good (Program Files/Windows +
-  TRUSTED_SIGNERS) and loose_pattern for Expected everywhere; table graphs "tempRow:" ids; Remote Desktop button
-  (rdp_target, /api/hosts/{key}/rdp, rdp_links/rdp_gateway settings, no_rdp per device, agent rdp_on from the
-  compromise check); OS version / OS build tab conditions and OS build column; Settings sections with shaded heading
-  bars (owner chose B); Exchange preferred server and cluster core group (pref, active_on, cluster_owner). Windows
-  agent 1.0.97. Also: test_backup_windows time pinned (failed between 00:00 and ~06:00).
-- 1.135.0-test.2 (owner, 17 Dec, items 9, 10, 13): app updates (appupdate.py: winget-pkgs manifest from GitHub raw,
-  choose installer, action app_update signed with app/version/url/sha256/itype/args/proc, agent Invoke-ActAppUpdate
-  checks SHA-256; settings app_updates + app_update_allow, Update button on the Software tab; py3-yaml in the image);
-  patch follow-ups (patchfix.py, agent Get-FixSettings read-only list, Fix settings check, "Installed but not turned
-  on" on the Vulnerabilities tab, ignore fix:<key>; not yet counted in the vulnerability view's device totals);
-  read-only API #25 (apiv1.py on the agent port, api_enabled, keys in Settings > Dashboard and access > Read-only
-  API, Swagger UI 5.36.0 bundled in web/swagger). Windows agent 1.0.98.
-- 1.135.0-test.3 (owner, 17 Dec, items 11, 12): WireGuard PCs #24 (wgremote.py, admin /api/wg, Settings > Agents >
-  WireGuard, Manage > Agents "Remote PCs over WireGuard"; private key and psk only in the zip and peer lines); device
-  web page through its relay (webproxy.py, admin /api/hosts/{key}/web/{s443|p80}/..., per-device web_ports, signed
-  "web" probe, agent service 1.8.0 ProbeWeb; Linux agent not yet). Windows agent 1.0.99.
-- 1.135.0-test.4 (owner 17 Dec, couldn't find the WireGuard boxes): Manage > Agents'
-  WireGuard note has a button opening Settings at wg_endpoint (the boxes are in the Settings dialog's Agents tab).
-  Device web pages (owner: Xerox login "session expired"): device cookies now kept in the browser as rcw.<name> under
-  the device's path (shim's document.cookie shows only those), page headers passed on (webproxy.to_device; never
-  HA/Rollcall ones), PUT/PATCH/DELETE too. Agent service 1.8.1, Windows agent 1.0.100.
-- 1.135.0-test.5 (owner 17 Dec): Turn on / Undo for fixes installed but not turned on (actions fix_on / fix_undo,
-  signed fix=<key>, agent $FixTable and fix-undo.json, patchfix.FIX_ON for the confirmation, tested tick checked
-  server-side, one device at a time; secure_boot no undo); fixes counted in the Vulnerabilities check detail
-  (fixes_off, _with_fixes; still alerted by Fix settings only); device web pages through Linux agents (1.0.36
-  probe_web); agent logs (probe kind "logs", allowed without relay; /api/hosts/{key}/agent-logs admin; Agent tab
-  "Show the agent's logs"). WireGuard away from Home Assistant (owner 17 Dec): wg_rollcall_addr may be outside the
-  tunnel (added /32 to the PC's AllowedIPs, wgremote.client_allowed), peer also as a standard [Peer] (peer_conf).
-  Windows agent 1.0.102, service 1.8.2, Linux agent 1.0.37.
-- 1.135.0-test.6 (owner 17 Dec: "3 in the last day" amber after agent updates): Get-ServiceRestarts skips the agent's
-  own stops to update the service (svc_own, 7031/7034 within -1..+3 min), no svc_starts entry after a rebuild, and
-  counts afresh from each new agent version (svc_starts_ver, svc_count_from). Windows agent 1.0.103.
-  Also (owner 17 Dec): the tested tick is asked once per fix, then remembered (agent_settings fixes_tested {by, at}).
+(none)
+
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.135.0 - 2026-12-17
 
 - **The agent service's restarts don't count the agent's own updates.** Each time the agent rebuilt its service for an update it counted starting it again as a restart, so a day with three agent updates turned devices amber ("3 in the last day"). Now only stops the agent didn't make count, and an agent from this version starts counting afresh. Windows agent 1.0.103.
 
