@@ -34,18 +34,18 @@ def keypair() -> tuple[str, str]:
 def check_settings(opts: dict) -> str:
     """Why it can't be done yet, or ''."""
     if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}:\d{1,5}", str(opts.get("wg_endpoint") or "")):
-        return "Set WireGuard's address from the internet (e.g. home.example.com:51820) in Settings"
+        return "Set WireGuard's address from the internet (e.g. home.example.com:51820)"
     try:
         if len(base64.b64decode(str(opts.get("wg_server_public_key") or ""), validate=True)) != 32:
             raise ValueError
     except ValueError:
-        return "Set the WireGuard add-on's public key in Settings"
+        return "Set the WireGuard add-on's public key"
     try:
         net = ipaddress.ip_network(str(opts.get("wg_subnet") or ""), strict=False)
         if ipaddress.ip_address(str(opts.get("wg_rollcall_addr") or "")) not in net:
             raise ValueError
     except ValueError:
-        return "Set the tunnel's network and Home Assistant's address in it in Settings"
+        return "Set the tunnel's network and Home Assistant's address in it"
     return ""
 
 
