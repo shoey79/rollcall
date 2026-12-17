@@ -5652,16 +5652,16 @@ function Invoke-ActFixOn($A) {
     $pt = 1; try { $pt = [int](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).ProductType } catch { }
     if ($f.applies -eq 'server' -and $pt -eq 1) { return @{ state = 'failed'; detail = 'Not done: this fix is for servers' } }
     if ($f.applies -eq 'dc' -and $pt -ne 2) { return @{ state = 'failed'; detail = 'Not done: this fix is for domain controllers' } }
-    $was = New-Object System.Collections.Generic.List[object]
+    $was = @()
     foreach ($v in $f.set) {
         if ($key -eq 'cert_padding' -and $v[0] -like '*Wow6432Node*' -and -not [Environment]::Is64BitOperatingSystem) { continue }
         $old = Get-BrowserRegValue $v[0] $v[1]
         $kind = ''
         if ($null -ne $old) { try { $kind = [string](Get-Item -LiteralPath $v[0]).GetValueKind($v[1]) } catch { } }
-        [void]$was.Add(@{ path = $v[0]; name = $v[1]; had = ($null -ne $old); value = $old; kind = $kind })
+        $was += , @{ path = $v[0]; name = $v[1]; had = ($null -ne $old); value = $old; kind = $kind }
     }
     $undo = Get-FixUndo
-    if (-not $undo.ContainsKey($key)) { $undo[$key] = @($was) }   # keep the values from before the first time
+    if (-not $undo.ContainsKey($key)) { $undo[$key] = $was }   # keep the values from before the first time
     $undo | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $FixUndoPath -Encoding UTF8
     foreach ($v in $f.set) {
         if ($key -eq 'cert_padding' -and $v[0] -like '*Wow6432Node*' -and -not [Environment]::Is64BitOperatingSystem) { continue }

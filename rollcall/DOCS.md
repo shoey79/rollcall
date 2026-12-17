@@ -1385,12 +1385,12 @@ A Windows or Linux device with the [agent service](#agent-service) on can check 
 
 For a friend's or relative's PC, without opening the agent port to the internet ([#24](https://github.com/shoey79/rollcall/issues/24)). The PC connects to Home Assistant over WireGuard and its agent reports to Rollcall through the tunnel.
 
-1. Install and set up Home Assistant's WireGuard add-on, with Rollcall's tunnel address (e.g. `10.10.10.1`) in its subnet.
-2. Fill in **Settings › Agents › WireGuard**: the address PCs connect to (e.g. `home.example.com:51820`), the add-on's public key, the tunnel subnet and Rollcall's tunnel address.
-3. In **Manage › Agents › Remote PCs over WireGuard**, enter the PC's name and press **Make its installer**. You get a zip and the peer lines to add to the WireGuard add-on's peers (shown once).
+1. Set up a WireGuard server: Home Assistant's WireGuard add-on, or your own (on a firewall or router, say).
+2. Fill in **Settings › Agents › Remote PCs over WireGuard**: the address PCs connect to (e.g. `home.example.com:51820`), the server's public key, the tunnel network, and Rollcall's address through the tunnel. With the add-on, that's Home Assistant's address in the tunnel (e.g. `10.10.10.1`). With WireGuard elsewhere, it's Home Assistant's address on your network (e.g. `192.168.1.20`): each PC's tunnel then carries that address too, and your WireGuard server must let tunnel traffic reach it.
+3. In **Manage › Agents › Remote PCs over WireGuard**, enter the PC's name and press **Make its installer**. You get a zip, and the PC's peer (shown once) both as lines for the add-on's `peers:` and as a standard `[Peer]` section for any other WireGuard server.
 4. On the PC, run `Install.cmd` from the zip as administrator. It downloads the official WireGuard for Windows, checks it's signed by WireGuard LLC, installs it, adds the tunnel and installs the agent pointed at Rollcall's tunnel address.
 
-The PC's private key and preshared key are only in the zip and the peer lines: Rollcall doesn't keep them, so keep the zip safe or delete it once used. **Remove** takes the PC off the list; take its peer out of the add-on too.
+The PC's private key and preshared key are only in the zip and the peer lines: Rollcall doesn't keep them, so keep the zip safe or delete it once used. **Remove** takes the PC off the list; take its peer out of your WireGuard server too.
 
 ### Tuning
 

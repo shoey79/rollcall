@@ -15,11 +15,24 @@ OPTS = {"wg_endpoint": "home.example.com:51820", "wg_server_public_key": base64.
 
 
 def test_settings_needed():
-    assert W.check_settings({}) and W.check_settings({**OPTS, "wg_rollcall_addr": "192.168.1.5"}) and not W.check_settings(OPTS)
+    assert W.check_settings({}) and W.check_settings({**OPTS, "wg_rollcall_addr": "nope"}) and not W.check_settings(OPTS)
+    assert W.client_allowed(OPTS) == "10.10.10.0/24"
+
+
+def test_a_wireguard_server_away_from_home_assistant():
+    """WireGuard on a firewall, say (owner, 17 Dec): Rollcall on the LAN, reached through the tunnel."""
+    opts = {**OPTS, "wg_rollcall_addr": "192.168.1.20"}
+    assert not W.check_settings(opts) and W.client_allowed(opts) == "10.10.10.0/24, 192.168.1.20/32"
+    rec, blob, peer, conf = W.make("PC01", opts, [], b"# agent", 8100)
+    z = zipfile.ZipFile(io.BytesIO(blob))
+    assert "AllowedIPs = 10.10.10.0/24, 192.168.1.20/32" in z.read("rollcall.conf").decode()
+    assert "http://192.168.1.20:8100" in z.read("Install.ps1").decode()
+    assert conf.startswith("# rollcall-pc01\n[Peer]\nPublicKey = " + rec["public_key"]) and "AllowedIPs = 10.10.10.2/32" in conf
+    assert rec["ip"] == "10.10.10.2"
 
 
 def test_make_a_pc():
-    rec, blob, peer = W.make("PC01 laptop", OPTS, ["10.10.10.2"], b"# agent", 8100)
+    rec, blob, peer, conf = W.make("PC01 laptop", OPTS, ["10.10.10.2"], b"# agent", 8100)
     assert rec["ip"] == "10.10.10.3" and rec["peer"] == "rollcall-pc01-laptop" and "psk" not in rec and "private" not in str(rec)
     z = zipfile.ZipFile(io.BytesIO(blob))
     assert sorted(z.namelist()) == ["Install.cmd", "Install.ps1", "README.txt", "RollcallAgent.ps1", "rollcall.conf"]
@@ -60,7 +73,7 @@ def test_make_and_remove_through_rollcall(tmp_path):
             return a, made, listed, gone, after
     a, made, listed, gone, after = asyncio.run(go())
     mp.undo()
-    assert not a.get("why_not") and made["pc"]["ip"] == "10.10.10.2" and "public_key:" in made["peer"]
+    assert not a.get("why_not") and made["pc"]["ip"] == "10.10.10.2" and "public_key:" in made["peer"] and "[Peer]" in made["peer_conf"]
     z = zipfile.ZipFile(io.BytesIO(base64.b64decode(made["zip"])))
     assert "PrivateKey = " in z.read("rollcall.conf").decode()
     saved = str(m.agent_settings.get("wg_pcs"))

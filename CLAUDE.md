@@ -124,4 +124,6 @@ agents (staged rollout as usual). So:
   server-side, one device at a time; secure_boot no undo); fixes counted in the Vulnerabilities check detail
   (fixes_off, _with_fixes; still alerted by Fix settings only); device web pages through Linux agents (1.0.36
   probe_web); agent logs (probe kind "logs", allowed without relay; /api/hosts/{key}/agent-logs admin; Agent tab
-  "Show the agent's logs"). Windows agent 1.0.102, service 1.8.2, Linux agent 1.0.37.
+  "Show the agent's logs"). WireGuard away from Home Assistant (owner 17 Dec): wg_rollcall_addr may be outside the
+  tunnel (added /32 to the PC's AllowedIPs, wgremote.client_allowed), peer also as a standard [Peer] (peer_conf).
+  Windows agent 1.0.102, service 1.8.2, Linux agent 1.0.37.

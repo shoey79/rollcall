@@ -11667,7 +11667,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         try:
             server = clean_servers(f"http://{monitor.opts.get('wg_rollcall_addr')}:{port}")
             script = build_agent_script("windows", server, monitor.agents.enrol_key, False)
-            rec, blob, peer = wgremote.make(str(body.get("name") or "").strip(), monitor.opts, [p["ip"] for p in pcs], script, port)
+            rec, blob, peer, peer_conf = wgremote.make(str(body.get("name") or "").strip(), monitor.opts, [p["ip"] for p in pcs], script, port)
         except ValueError as err:
             return web.json_response({"error": str(err)}, status=400)
         user = await access.who(req)
@@ -11675,7 +11675,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         pcs.append(rec)
         monitor._save_agent_settings()
         log.info("%s made a WireGuard bundle for %s (%s)", user["display"] or "someone", rec["name"], rec["ip"])
-        return web.json_response({"ok": True, "pc": rec, "peer": peer, "zip": base64.b64encode(blob).decode(),
+        return web.json_response({"ok": True, "pc": rec, "peer": peer, "peer_conf": peer_conf, "zip": base64.b64encode(blob).decode(),
                                   "file": f"Rollcall for {re.sub(r'[^A-Za-z0-9 ._-]', '', rec['name'])}.zip"})
 
     async def wg_remove(req):

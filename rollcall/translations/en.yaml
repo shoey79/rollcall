@@ -298,16 +298,16 @@ configuration:
     description: "Names for parts of your network, shown next to each device's address, e.g. Servers=10.0.1.0/24 or IoT=192.168.20.10-200. A range can be a subnet, a span (10.0.1.10-50) or end in a wildcard (10.0.1.*); separate several with commas. Where ranges overlap, the smallest one wins."
   wg_endpoint:
     name: WireGuard's address from the internet
-    description: "Where remote PCs reach your WireGuard add-on, e.g. home.example.com:51820 (its server.host and port)."
+    description: "Where remote PCs reach your WireGuard server (Home Assistant's add-on or your own, e.g. on a firewall), e.g. home.example.com:51820."
   wg_server_public_key:
-    name: WireGuard add-on's public key
-    description: "The add-on's server public key, from its log or /ssl/wireguard. Rollcall never needs its private key."
+    name: WireGuard server's public key
+    description: "The server's public key (for the add-on: from its log or /ssl/wireguard). Rollcall never needs its private key."
   wg_subnet:
     name: Tunnel network
-    description: "The network the WireGuard add-on hands out, e.g. 10.10.10.0/24 (as in its server.addresses)."
+    description: "The network the WireGuard server hands out, e.g. 10.10.10.0/24 (for the add-on: as in its server.addresses)."
   wg_rollcall_addr:
-    name: Home Assistant's tunnel address
-    description: "Home Assistant's own address in that network, e.g. 10.10.10.1: remote agents report to it."
+    name: Rollcall's address through the tunnel
+    description: "Where remote agents report to. WireGuard on Home Assistant: its address in the tunnel, e.g. 10.10.10.1. WireGuard elsewhere (a firewall, say): Home Assistant's address on your network, e.g. 192.168.1.20, and let the tunnel reach it."
   app_updates:
     name: Update apps from Rollcall
     description: "An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only."

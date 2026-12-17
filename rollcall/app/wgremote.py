@@ -3,7 +3,7 @@
 No WireGuard in the agent itself (a network driver to sign, which antivirus dislikes). Instead Rollcall makes each
 remote PC its own WireGuard key pair and preshared key, and a zip to run on that PC: it installs the official
 WireGuard for Windows app with that one tunnel, then the agent, pointed at Rollcall's address inside the tunnel. The
-server end is Home Assistant's WireGuard add-on: Rollcall gives the peer lines to add to its configuration.
+server end is Home Assistant's WireGuard add-on or any other WireGuard server: Rollcall gives the peer lines to add.
 The PC's private key is only ever in the zip: Rollcall keeps its name, tunnel address and public key, to list and
 remove it.
 """
@@ -39,14 +39,25 @@ def check_settings(opts: dict) -> str:
         if len(base64.b64decode(str(opts.get("wg_server_public_key") or ""), validate=True)) != 32:
             raise ValueError
     except ValueError:
-        return "Set the WireGuard add-on's public key"
+        return "Set the WireGuard server's public key"
     try:
-        net = ipaddress.ip_network(str(opts.get("wg_subnet") or ""), strict=False)
-        if ipaddress.ip_address(str(opts.get("wg_rollcall_addr") or "")) not in net:
-            raise ValueError
+        ipaddress.ip_network(str(opts.get("wg_subnet") or ""), strict=False)
     except ValueError:
-        return "Set the tunnel's network and Home Assistant's address in it"
+        return "Set the tunnel's network"
+    try:
+        # In the tunnel (WireGuard on Home Assistant), or Rollcall's own address on your network when WireGuard runs
+        # somewhere else, such as a firewall: the PC then reaches it through the tunnel (1.135, owner 17 Dec)
+        ipaddress.ip_address(str(opts.get("wg_rollcall_addr") or ""))
+    except ValueError:
+        return "Set Rollcall's address as the PCs reach it through the tunnel"
     return ""
+
+
+def client_allowed(opts: dict) -> str:
+    """What the PC sends through the tunnel: the tunnel's network, plus Rollcall's address if it's outside it."""
+    net = ipaddress.ip_network(str(opts["wg_subnet"]), strict=False)
+    addr = ipaddress.ip_address(str(opts["wg_rollcall_addr"]))
+    return str(net) if addr in net else f"{net}, {addr}/{addr.max_prefixlen}"
 
 
 def next_address(opts: dict, taken) -> str:
@@ -68,9 +79,16 @@ def peer_yaml(rec: dict, psk: str) -> str:
             f"  pre_shared_key: {psk}\n  allowed_ips: []\n  client_allowed_ips: []\n")
 
 
-def make(name: str, opts: dict, taken, agent_script: bytes, agent_port: int) -> tuple[dict, bytes, str]:
-    """(the record Rollcall keeps, the zip for the PC, the peer lines for the add-on). The private and preshared keys
-    are only in the zip and the peer lines, shown once."""
+def peer_conf(rec: dict, psk: str) -> str:
+    """The same peer for any other WireGuard server (a firewall, a router, wg-quick): its [Peer] section."""
+    return (f"# {rec['peer']}\n[Peer]\nPublicKey = {rec['public_key']}\nPresharedKey = {psk}\n"
+            f"AllowedIPs = {rec['ip']}/32\n")
+
+
+def make(name: str, opts: dict, taken, agent_script: bytes, agent_port: int) -> tuple[dict, bytes, str, str]:
+    """(the record Rollcall keeps, the zip for the PC, the peer lines for Home Assistant's add-on, the same as a
+    [Peer] section for any other WireGuard server). The private and preshared keys are only in the zip and the peer
+    lines, shown once."""
     if not _NAME.match(name or ""):
         raise ValueError("Give it a short name: letters, numbers, spaces, dots and dashes")
     why = check_settings(opts)
@@ -79,10 +97,9 @@ def make(name: str, opts: dict, taken, agent_script: bytes, agent_port: int) -> 
     ip = next_address(opts, taken)
     priv, pub = keypair()
     psk = base64.b64encode(secrets.token_bytes(32)).decode()
-    net = ipaddress.ip_network(str(opts["wg_subnet"]), strict=False)
     rec = {"id": secrets.token_hex(6), "name": name, "peer": peer_name(name), "ip": ip, "public_key": pub, "made": int(time.time())}
     conf = (f"[Interface]\nPrivateKey = {priv}\nAddress = {ip}/32\n\n[Peer]\nPublicKey = {opts['wg_server_public_key']}\n"
-            f"PresharedKey = {psk}\nAllowedIPs = {net}\nEndpoint = {opts['wg_endpoint']}\nPersistentKeepalive = 25\n")
+            f"PresharedKey = {psk}\nAllowedIPs = {client_allowed(opts)}\nEndpoint = {opts['wg_endpoint']}\nPersistentKeepalive = 25\n")
     install = INSTALL_PS1.replace("@ROLLCALL@", f"http://{opts['wg_rollcall_addr']}:{int(agent_port)}")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -91,7 +108,7 @@ def make(name: str, opts: dict, taken, agent_script: bytes, agent_port: int) -> 
         z.writestr("Install.ps1", install)
         z.writestr("Install.cmd", "@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0Install.ps1\"\r\npause\r\n")
         z.writestr("README.txt", README.replace("@NAME@", name))
-    return rec, buf.getvalue(), peer_yaml(rec, psk)
+    return rec, buf.getvalue(), peer_yaml(rec, psk), peer_conf(rec, psk)
 
 
 README = """Rollcall for @NAME@

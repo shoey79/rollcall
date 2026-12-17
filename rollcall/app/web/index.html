@@ -3822,13 +3822,16 @@ async function loadWg(made) {
   if (!r.ok) { box.innerHTML = `<p class="hint">Only Home Assistant administrators can make these.</p>`; return; }
   const j = await r.json();
   box.innerHTML = (made ? `<div class="kbgot"><b>Made: ${esc(made.pc.name)} (${esc(made.pc.ip)})</b>
-      <small>The zip has downloaded: run Install.cmd on that PC as an administrator. Add these lines under <code>peers:</code> in the WireGuard add-on's configuration, then restart the add-on. Shown once: its key isn't kept here.</small>
-      <pre style="user-select:all;white-space:pre-wrap">${esc(made.peer)}</pre></div>` : "")
-    + (j.pcs.length ? tbl(["PC", "Tunnel address", "Peer name in the add-on", "Made", ""], j.pcs.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.ip)}</td><td><code>${esc(p.peer)}</code></td>
+      <small>The zip has downloaded: run Install.cmd on that PC as an administrator. Then add the PC to your WireGuard server. Shown once: its key isn't kept here.</small>
+      <p style="margin:8px 0 2px"><b>Home Assistant's WireGuard add-on:</b> under <code>peers:</code> in its configuration, then restart it.</p>
+      <pre style="user-select:all;white-space:pre-wrap">${esc(made.peer)}</pre>
+      ${made.peer_conf ? `<p style="margin:8px 0 2px"><b>Any other WireGuard server</b> (a firewall, router or wg-quick): this peer.</p>
+      <pre style="user-select:all;white-space:pre-wrap">${esc(made.peer_conf)}</pre>` : ""}</div>` : "")
+    + (j.pcs.length ? tbl(["PC", "Tunnel address", "Peer name", "Made", ""], j.pcs.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.ip)}</td><td><code>${esc(p.peer)}</code></td>
         <td>${esc(new Date(p.made * 1000).toLocaleDateString())}${p.by ? ` by ${esc(p.by)}` : ""}</td><td><button type="button" class="mini" data-wgdel="${esc(p.id)}">Remove</button></td></tr>`)) : "")
     + (j.why_not ? `<p class="hint">${esc(j.why_not)}. <button type="button" class="mini" id="wgSettings">Open the WireGuard settings</button></p>`
       : `<div class="row-inline"><input id="wgName" maxlength="31" placeholder="Whose PC, e.g. Mum laptop" style="max-width:260px"> <button type="button" id="wgMake">Make its installer</button></div>`)
-    + `<p class="hint">For computers away from your network: each gets its own WireGuard key and reports through Home Assistant's WireGuard add-on, so the agent port stays closed to the internet.${more("The zip installs WireGuard for Windows (checked as signed by WireGuard LLC), a tunnel that only carries traffic to Home Assistant, and the agent. Remove a PC here and its peer from the add-on to cut it off.")}</p>`;
+    + `<p class="hint">For computers away from your network: each gets its own WireGuard key and reports through WireGuard (Home Assistant's add-on, or your own WireGuard server), so the agent port stays closed to the internet.${more("The zip installs WireGuard for Windows (checked as signed by WireGuard LLC), a tunnel that only carries traffic to the tunnel's network and Rollcall, and the agent. Remove a PC here and its peer from your WireGuard server to cut it off.")}</p>`;
 }
 document.addEventListener("click", async e => {
   if (e.target.id === "wgMake") {
@@ -3844,7 +3847,7 @@ document.addEventListener("click", async e => {
   }
   if (e.target.closest("#wgSettings")) { openSettings("wg_endpoint"); return; }
   const d = e.target.closest("[data-wgdel]");
-  if (d && confirm("Remove this PC? Also remove its peer from the WireGuard add-on to cut it off.")) {
+  if (d && confirm("Remove this PC? Also remove its peer from your WireGuard server to cut it off.")) {
     await fetch("api/wg/" + encodeURIComponent(d.dataset.wgdel), {method: "DELETE"});
     loadWg();
   }
