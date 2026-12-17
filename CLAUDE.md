@@ -111,3 +111,5 @@ agents (staged rollout as usual). So:
   WireGuard, Manage > Agents "Remote PCs over WireGuard"; private key and psk only in the zip and peer lines); device
   web page through its relay (webproxy.py, admin /api/hosts/{key}/web/{s443|p80}/..., per-device web_ports, signed
   "web" probe, agent service 1.8.0 ProbeWeb; Linux agent not yet). Windows agent 1.0.99.
+- Next test build (on work-136, not yet on pending; owner 17 Dec, couldn't find the WireGuard boxes): Manage > Agents'
+  WireGuard note has a button opening Settings at wg_endpoint (the boxes are in the Settings dialog's Agents tab).
