@@ -8847,7 +8847,7 @@ class Monitor:
             newer, vul = self.software_newer(h.agent_id), self.vulns_by_app(h) if include_security else {}
             allow = {str(x).casefold() for x in self.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW} if self.opts.get("app_updates") and self.opts.get("agent_actions") else set()
             sw = {**sw, "apps": [{**a, **({"newer": newer[i]["version"]} if i in newer else {}), **({"vulns": vul[i]} if i in vul else {}),
-                                  **({"pkg": newer[i]["id"]} if i in newer and str(newer[i]["id"]).casefold() in allow else {})}
+                                  **({"pkg": newer[i]["id"]} if i in newer and str(newer[i].get("id") or "").casefold() in allow else {})}
                                  for i, a in enumerate(sw.get("apps") or [])],
                   "updates_from": "package manager" if (self.agents.agents.get(h.agent_id) or {}).get("os_family") == "linux"
                   else ("winget" if self.winget else None), "winget": self.winget_info}
