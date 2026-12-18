@@ -28,7 +28,8 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Wake on LAN note (owner, 18 Dec): the "Wake sent at <time> by <name>" line on a device (index.html wakenote,
+  from details' last_wake) should go once it's 24 hours old.
 
 ## Requested features (not started)
 
