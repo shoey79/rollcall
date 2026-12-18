@@ -30,6 +30,9 @@ Remove each line once it's released.
 
 - Wake on LAN note (owner, 18 Dec): the "Wake sent at <time> by <name>" line on a device (index.html wakenote,
   from details' last_wake) should go once it's 24 hours old.
+- Compromise check findings laid out on separate lines (owner, 18 Dec), e.g. a new service: 1st line the service name,
+  2nd its path, 3rd its details (start type, account: "Manual as LocalSystem"), 4th why it's alerting ("Stands out:
+  its program isn't signed"). Same idea for the other finding kinds (tasks, Run keys, files etc.).
 
 ## Requested features (not started)
 
