@@ -37,6 +37,12 @@ Remove each line once it's released.
 - Compromise check: trust programs under C:\Program Files\WindowsApps when their Store package is signed by
   Microsoft (owner, 18 Dec; WsaService.exe flagged as "its program isn't signed": the file isn't signed on its own,
   the package is).
+- Fix row stuck on "Turned on" (owner, 18 Dec): a fix turned on, then an in-place upgrade (Windows 10 to 11) reset it
+  ("not set" again) and an Undo ran, but the row still showed "Turned on 17 Dec. It leaves this list at the next report"
+  with no Turn on button. main.fix_sent only looks at the latest fix_on. Should: let a later done fix_undo clear it, and
+  when a done fix_on is older than the device's latest report that still shows the fix off, say it's off again (e.g.
+  after an upgrade) and show Turn on. Also the done detail lists "EnableCertPaddingCheck = 1" twice (two paths):
+  name the Wow6432Node one.
 
 ## Requested features (not started)
 
