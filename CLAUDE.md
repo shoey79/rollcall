@@ -76,6 +76,14 @@ Remove each line once it's released.
   (ProductType 2): `repadmin /syncall /AdeP` (all partitions, across sites, push from this DC, names not GUIDs), then
   reports the result (errors per partner, e.g. from `repadmin /replsummary`) on the action and the DC's page.
 
+- Phones (owner, 18 Dec): monitor personal/family Android phones; some have the Home Assistant Companion app, some
+  don't. Stage 1: read Companion app sensors from Home Assistant (Android OS sensors: OS version, security patch level;
+  battery, charging, storage, Wi-Fi/mobile, last update; some must be turned on in the app) and list each phone as a
+  device: patch level amber when ~3 months old, Android version/end of support, gone quiet for a day. Stage 2 (only if
+  stage 1 is useful): a small Rollcall Android app for phones without it (installed from Rollcall, QR pairing, reports
+  every ~15 min and on charge/network change; would also cover Fire TV sticks). Keep it light for family: no app list,
+  no location.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
