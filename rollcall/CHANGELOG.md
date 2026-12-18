@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.136.0 - 2026-12-18
 
 - **Out-of-support Windows is amber.** A Windows version whose security updates have ended (e.g. Windows 11 22H2 Home/Pro) was green on the Vulnerabilities check when Microsoft had no updates left to compare it with. It's now amber until it's upgraded, or ticked under End-of-life systems if it's kept on purpose.
 
