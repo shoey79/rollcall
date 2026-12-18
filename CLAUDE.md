@@ -32,7 +32,11 @@ Remove each line once it's released.
   from details' last_wake) should go once it's 24 hours old.
 - Compromise check findings laid out on separate lines (owner, 18 Dec), e.g. a new service: 1st line the service name,
   2nd its path, 3rd its details (start type, account: "Manual as LocalSystem"), 4th why it's alerting ("Stands out:
-  its program isn't signed"). Same idea for the other finding kinds (tasks, Run keys, files etc.).
+  its program isn't signed"), and last when it was found ("Found 18 Dec, 15:53"). Same idea for the other finding
+  kinds (tasks, Run keys, files etc.).
+- Compromise check: trust programs under C:\Program Files\WindowsApps when their Store package is signed by
+  Microsoft (owner, 18 Dec; WsaService.exe flagged as "its program isn't signed": the file isn't signed on its own,
+  the package is).
 
 ## Requested features (not started)
 
