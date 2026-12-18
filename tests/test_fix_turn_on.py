@@ -59,7 +59,7 @@ PS = r"""
 $ErrorActionPreference = 'Stop'
 $src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
 $ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
-foreach ($n in 'Invoke-ActFixOn', 'Invoke-ActFixUndo', 'Get-FixUndo', 'Limit-Text') {
+foreach ($n in 'Invoke-ActFixOn', 'Invoke-ActFixUndo', 'Get-FixUndo', 'Get-FixValueName', 'Limit-Text') {
   $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
   . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -104,6 +104,8 @@ def test_the_agent_turns_on_and_puts_back(tmp_path):
     assert p.returncode == 0, p.stderr[-2000:]
     o = json.loads(p.stdout.strip().splitlines()[-1])
     assert o["padding"]["state"] == "done" and o["padding_reg"] == "1"
+    assert "EnableCertPaddingCheck = 1, EnableCertPaddingCheck (Wow6432Node) = 1" in o["padding"]["detail"]   # owner 18 Dec
+    assert "removed EnableCertPaddingCheck, removed EnableCertPaddingCheck (Wow6432Node)" in o["undo_padding"]["detail"]
     assert o["spooler"]["state"] == "done" and o["spooler_gone"] and "restart" in o["spooler"]["detail"]
     assert o["ldap_ws"]["state"] == "failed" and "domain controllers" in o["ldap_ws"]["detail"]
     assert o["ldap"]["state"] == "done" and o["ldap_reg"] == 2
