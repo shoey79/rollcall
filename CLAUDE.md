@@ -83,7 +83,10 @@ Remove each line once it's released.
   phones (owner, 18 Dec: the IP/hostname fails once it leaves the LAN; Android also ignores pings with the screen off):
   up/last seen from when the Companion app last reported (HA's last_reported), amber after a gap set per phone
   (default 24 h), never red; "On home Wi-Fi" / "Away" shown from its connection sensors as info only, no location.
-  Needs HA reachable from outside for reports while away, else it just goes quiet until home. Stage 2 (only if
+  Needs HA reachable from outside for reports while away, else it just goes quiet until home. Owner (18 Dec) wants a
+  "don't ping this device" choice with up/uptime from another source: build it as a 4th "How to tell it's up" choice
+  (check_by, next to auto/ping/agent; agent-only already never pings), "Home Assistant app", picking the phone's
+  Companion app device; reusable later for other HA-reported devices. Stage 2 (only if
   stage 1 is useful): a small Rollcall Android app for phones without it (installed from Rollcall, QR pairing, reports
   every ~15 min and on charge/network change; would also cover Fire TV sticks). Keep it light for family: no app list,
   no location.
