@@ -71,6 +71,11 @@ Remove each line once it's released.
   not public. Only unsupported route: the admin console's own internal requests (break with each SFOS version).
   Told the owner; waiting on his decision (maybe open the XG's web admin through the web page proxy instead).
 
+- Force AD replication from Rollcall (owner, 18 Dec): a button on domain controllers to force replication between all
+  DCs. Likely a new signed action (one device at a time, admins only, logged) the Windows agent runs only on a DC
+  (ProductType 2): `repadmin /syncall /AdeP` (all partitions, across sites, push from this DC, names not GUIDs), then
+  reports the result (errors per partner, e.g. from `repadmin /replsummary`) on the action and the DC's page.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
