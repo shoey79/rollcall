@@ -461,3 +461,37 @@ def test_a_normal_saved_before_is_rekeyed(tmp_path):
     d = C.Store(tmp_path).get("a1")
     assert [f["name"] for f in C.findings(d)] == ["evil"] and d["keyv"] == C.KEYV
     assert json.loads((tmp_path / "a1.json").read_text())["keyv"] == C.KEYV
+
+
+def test_findings_split_into_lines(tmp_path):
+    """Owner 18 Dec: a finding laid out as name, path, details, why it's alerting (then when it was found)."""
+    s = C.Store(tmp_path)
+    s.update("a1", listing(), "h1", now=1000)
+    items = listing()["items"] + [
+        {"k": "service", "n": "WinSysHelper", "c": r"C:\ProgramData\WinSys\svchelper.exe", "x": "Manual as LocalSystem", "s": ""},
+        {"k": "task", "n": r"\Updater", "c": r"C:\Tools\up.exe", "x": "SYSTEM", "s": "Contoso Ltd"}]
+    f = {x["name"]: x for x in C.findings(s.update("a1", listing(items=items), "h2", now=5000))}
+    p = f["WinSysHelper"]["parts"]
+    assert p["name"] == "WinSysHelper" and p["path"] == r"C:\ProgramData\WinSys\svchelper.exe"
+    assert p["info"] == "Manual as LocalSystem" and len(p["why"]) == 1 and p["why"][0].startswith("Stands out: ")
+    assert "isn't signed" in p["why"][0]
+    assert f[r"\Updater"]["parts"] == {"name": r"\Updater", "path": r"C:\Tools\up.exe", "info": "Runs as SYSTEM", "why": []}
+    assert "WinSysHelper: " in f["WinSysHelper"]["detail"]                 # alerts keep the one sentence
+    html = (APP / "web" / "index.html").read_text(encoding="utf-8")
+    assert "function cpParts(" in html and "${cpParts(x)}" in html
+
+
+def test_microsoft_store_programs_count_as_signed(tmp_path):
+    """Owner 18 Dec: WsaService.exe in a Microsoft Store package flagged as "its program isn't signed"."""
+    wsa = r'"C:\Program Files\WindowsApps\MicrosoftCorporationII.WindowsSubsystemForAndroid_2407.40000.4.0_x64__8wekyb3d8bbwe\WsaService\WsaService.exe"'
+    other = r'"C:\Program Files\WindowsApps\SomeVendor.App_1.0.0.0_x64__abcdefghijklm\app.exe"'
+    s = C.Store(tmp_path)
+    s.update("a1", listing(), "h1", now=1000)
+    items = listing()["items"] + [{"k": "service", "n": "WsaService", "c": wsa, "x": "Manual as LocalSystem", "s": ""},
+                                  {"k": "service", "n": "OtherSvc", "c": other, "x": "Manual as LocalSystem", "s": ""}]
+    f = {x["name"]: x for x in C.findings(s.update("a1", listing(items=items), "h2", now=5000))}
+    assert "isn't signed" not in f["WsaService"]["detail"] and f["WsaService"]["odd"] == []
+    assert "isn't signed" in f["OtherSvc"]["detail"]                       # another publisher: as before
+    assert not C.ms_store_program({"c": r"C:\Program Files\WindowsApps\X_1_x64__8wekyb3d8bbwe\..\..\Temp\a.exe"})
+    assert not C.ms_store_program({"c": r"C:\Temp\X_1_x64__8wekyb3d8bbwe\a.exe"})
+    assert C.ms_store_program({"p": r"C:\Program Files\WindowsApps\Microsoft.Foo_1_x64__cw5n1h2txyewy\foo.exe", "c": ""})

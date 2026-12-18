@@ -4703,14 +4703,25 @@ class Monitor:
                 log.warning("Couldn't sign a message: %s", err)
         return out[:3]
 
-    def fix_sent(self, key: str) -> dict:
+    def fix_sent(self, key: str, seen: float | None = None) -> dict:
         """The latest Turn on for each fix on this device (1.135, owner 17 Dec: pressed it and nothing showed), for
-        its row: {fix: {state, at, by, detail}}. Cancelled ones are left out."""
-        out = {}
+        its row: {fix: {state, at, by, detail}}. Cancelled ones are left out. A done Undo after it clears it, and a done
+        one that a report at least 15 minutes later (seen) still shows off is "off_again", e.g. after an in-place
+        upgrade, so Turn on shows again (owner 18 Dec). Secure Boot is left as done: Windows takes restarts."""
+        out, undone = {}, set()
         for a in self.actions.for_device(key):              # newest first
-            if a["action"] == "fix_on" and a.get("fix") and a["fix"] not in out and a["state"] != "cancelled":
-                out[a["fix"]] = {"state": a["state"], "at": a.get("updated") or a.get("at"), "by": a.get("by") or "",
-                                 "detail": a.get("detail") or ""}
+            f = a.get("fix")
+            if not f or f in out or f in undone or a["state"] == "cancelled" or a["action"] not in actlib.FIX_ACTIONS:
+                continue
+            if a["action"] == "fix_undo":
+                if a["state"] == "done":
+                    undone.add(f)
+                continue
+            at = a.get("updated") or a.get("at")
+            state = a["state"]
+            if state == "done" and f != "secure_boot" and seen and at and seen - at > 900:
+                state = "off_again"
+            out[f] = {"state": state, "at": at, "by": a.get("by") or "", "detail": a.get("detail") or ""}
         return out
 
     def fixes_turned_on(self, key: str) -> list[dict]:
@@ -8936,7 +8947,7 @@ class Monitor:
                 "fixes": [{**f, **({"tested": self.agent_settings.get("fixes_tested", {})[f["key"]]}
                                     if f["key"] in self.agent_settings.get("fixes_tested", {}) else {}),
                            **({"sent": sent[f["key"]]} if f["key"] in sent else {})}
-                          for sent in [self.fix_sent(h.key) if include_security else {}]
+                          for sent in [self.fix_sent(h.key, h.agent_seen) if include_security else {}]
                           for f in agentlib.fix_findings(h.agent_report or {})] if include_security else None,   # 1.135
                 "fixes_on": self.fixes_turned_on(h.key) if include_security else None,
                 "browser_latest": self.browser_latest(),

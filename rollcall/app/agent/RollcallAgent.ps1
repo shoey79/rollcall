@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.103'
+$AgentVersion = '1.0.104'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5677,8 +5677,15 @@ function Invoke-ActFixOn($A) {
         $null = & schtasks.exe /Run /TN '\Microsoft\Windows\PI\Secure-Boot-Update' 2>&1
         $more = '; Windows will finish it over the next restarts'
     }
-    $done = ($f.set | ForEach-Object { if ($null -eq $_[3]) { "removed $($_[1])" } else { "$($_[1]) = $($_[3])" } }) -join ', '
+    $done = ($f.set | ForEach-Object { $n = Get-FixValueName $_[0] $_[1]; if ($null -eq $_[3]) { "removed $n" } else { "$n = $($_[3])" } }) -join ', '
     return @{ state = 'done'; detail = "Turned on: $done$more$(if ($f.restart) { '. It needs a restart to take effect' })" }
+}
+
+# A value's name for the results, saying which copy when a fix sets the same name in two places (owner 18 Dec:
+# "EnableCertPaddingCheck = 1, EnableCertPaddingCheck = 1")
+function Get-FixValueName([string]$Path, [string]$Name) {
+    if ($Path -like '*\Wow6432Node\*') { return "$Name (Wow6432Node)" }
+    return $Name
 }
 
 function Invoke-ActFixUndo($A) {
@@ -5694,10 +5701,10 @@ function Invoke-ActFixUndo($A) {
         if ($v.had) {
             $kind = $(if ([string]$v.kind) { [string]$v.kind } else { 'DWord' })
             Set-FixValue $path $name $kind $v.value
-            $back += "$name = $($v.value)"
+            $back += "$(Get-FixValueName $path $name) = $($v.value)"
         } else {
             Set-FixValue $path $name 'DWord' $null
-            $back += "removed $name"
+            $back += "removed $(Get-FixValueName $path $name)"
         }
     }
     $undo.Remove($key)

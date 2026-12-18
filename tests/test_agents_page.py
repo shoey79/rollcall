@@ -30,3 +30,11 @@ def test_the_last_wake_shows_by_the_buttons():
     line = PAGE[at:PAGE.index("document.getElementById(\"detActions\").addEventListener", at)]
     assert "Wake sent at" in line and "Couldn't send it from" in line and "86400" in line
     assert "if (j.last_wake) h.last_wake = j.last_wake;" in PAGE and "alert(b.title)" not in PAGE
+
+
+def test_the_wake_lines_go_after_a_day():
+    """Owner, 18 Dec: the line saying when and by whom should go after 24 hours; a failed Wake's line too."""
+    at = PAGE.index("function wakeLine(h)")
+    line = PAGE[at:PAGE.index("document.getElementById(\"detActions\").addEventListener", at)]
+    assert "Date.now() / 1000 - w.at > 86400" in line and "Date.now() - e.at < 86400000" in line
+    assert "wakeErr[h.key] = {text: " in PAGE

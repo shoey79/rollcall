@@ -228,3 +228,33 @@ def test_secure_boot_error_is_readable():
     assert [x["now"] for x in f if x["key"] == "secure_boot"] == ["InProgress, error 0x80070005 (access denied)"]
     html = (Path(__file__).resolve().parents[1] / "rollcall/app/web/index.html").read_text(encoding="utf-8")
     assert "but Windows couldn't finish it." in html
+
+
+def test_off_again_and_undone(tmp_path):
+    """Owner 18 Dec: turned on, then an in-place upgrade reset it and an Undo ran; the row stayed "Turned on" with no
+    Turn on button. Now a done Undo clears it, and a report 15 minutes after a Turn on that still shows it off says so."""
+    from test_ip_change_and_acks import monitor
+    mp = pytest.MonkeyPatch()
+    m, _ = monitor(tmp_path, mp, [{"id": "pc01", "name": "PC01", "host": "10.0.1.1", "checks": []}])
+    m.actions = A.Actions(tmp_path / "actions-own.json")
+    acts = m.actions
+    a = acts.add("pc01", "fix_on", "now", 0, 24, "admin", fix="cert_padding")
+    acts.record("pc01", [{"id": a["id"], "state": "done", "detail": "Turned on"}])
+    at = m.fix_sent("pc01")["cert_padding"]["at"]
+    assert m.fix_sent("pc01", at + 300)["cert_padding"]["state"] == "done"         # the next report or so: still done
+    assert m.fix_sent("pc01", at + 1000)["cert_padding"]["state"] == "off_again"   # later and still listed as off
+    assert m.fix_sent("pc01", None)["cert_padding"]["state"] == "done"
+    b = acts.add("pc01", "fix_on", "now", 0, 24, "admin", fix="secure_boot")
+    acts.record("pc01", [{"id": b["id"], "state": "done", "detail": "Turned on"}])
+    assert m.fix_sent("pc01", at + 5000)["secure_boot"]["state"] == "done"         # Windows takes restarts for this one
+    u = acts.add("pc01", "fix_undo", "now", 0, 24, "admin", fix="cert_padding")
+    assert m.fix_sent("pc01")["cert_padding"]["state"] == "done"                     # Undo not done yet
+    acts.record("pc01", [{"id": u["id"], "state": "done", "detail": "Put back"}])
+    assert "cert_padding" not in m.fix_sent("pc01")                                  # undone: Turn on shows again
+    c = acts.add("pc01", "fix_on", "now", 0, 24, "admin", fix="cert_padding")        # and it can be sent again
+    assert m.fix_sent("pc01")["cert_padding"]["state"] == "sent" and c
+    mp.undo()
+    html = (Path(__file__).resolve().parents[1] / "rollcall/app/web/index.html").read_text(encoding="utf-8")
+    assert 'if (s.state === "off_again")' in html
+    ps = (Path(__file__).resolve().parents[1] / "rollcall/app/agent/RollcallAgent.ps1").read_text(encoding="utf-8")
+    assert "function Get-FixValueName" in ps and '"$Name (Wow6432Node)"' in ps

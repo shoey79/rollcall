@@ -175,6 +175,8 @@ legend{font-size:12px;color:var(--muted);font-weight:600;padding:0;margin-bottom
 /* "i": the explanation on hover, focus or tap */
 .tip{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:6px;padding:0;border-radius:50%;border:1px solid var(--muted);background:none;color:var(--muted);font:italic 700 10.5px/1 Georgia,serif;cursor:help;vertical-align:1px;text-transform:none;letter-spacing:0}
 .kbhead{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:13px}.kbhead select{width:auto}.kbgot{border:1px solid var(--amber);background:color-mix(in srgb,var(--amber) 10%,transparent);border-radius:8px;padding:10px 12px;margin:0 0 10px}.kbgot small{display:block;margin:2px 0 8px;color:var(--muted)}.kbtiles{margin:0 0 10px}
+
+.cpparts>div{margin:1px 0}.cpparts code{word-break:break-all;font-size:12px}
 #detActions .wakenote{flex-basis:100%;font-size:12.5px;color:var(--muted)}body.ui-new #detDlg .dlg-foot button{align-self:center}#detActions .wakenote.bad{color:var(--bad,#c0392b)}
 .tip:hover,.tip:focus-visible,.tip.on{border-color:var(--accent);color:var(--accent);outline:none}
 .tiptext,.tip .tiptext{display:none!important}  /* never shown in place: Settings rows show their spans (owner, 12 Dec) */
@@ -3918,6 +3920,7 @@ function fixCell(f, ok) {
   if (s.state === "waiting") return `<span class="fixst">⏳ The agent has it, starting soon</span>`;
   if (s.state === "running") return `<span class="fixst">⏳ Turning on now</span>`;
   if (s.state === "failed") return `<span class="fixst"><b class="old">✗ Failed ${when}</b>${det}</span><br>${btn}`;
+  if (s.state === "off_again") return `<span class="fixst"><b class="old">Turned on ${when}, but it's off again</b> (e.g. after an upgrade)</span><br>${btn}`;
   if (s.state === "expired") return `<span class="fixst"><b class="old">The agent didn't pick it up in time</b></span><br>${btn}`;
   if (f.key === "secure_boot" && /error/i.test(f.now || "")) return `<span class="fixst"><b class="old">Turned on ${when}, but Windows couldn't finish it.</b> See Now for the error, and TPM-WMI events 1795 and 1796 in the System log. On a Hyper-V VM, the VM and its host both need updates from March 2026 or later</span>${det}`;
   if (f.key === "secure_boot") return `<span class="fixst">✓ Turned on ${when}. Windows finishes it over the next restarts, then it leaves this list</span>${det}`;
@@ -4008,7 +4011,8 @@ document.getElementById("detActions").addEventListener("click", e => {
 // What the last Wake did, by the buttons, so it shows on a phone too and after a reload (1.134, owner 14 Dec)
 const wakeErr = {};
 function wakeLine(h) {
-  if (wakeErr[h.key]) return `<small class="wakenote bad">${esc(wakeErr[h.key])}</small>`;
+  const e = wakeErr[h.key];   // a failed Wake goes after 24 hours too (owner 18 Dec)
+  if (e && Date.now() - e.at < 86400000) return `<small class="wakenote bad">${esc(e.text)}</small>`;
   const w = h.last_wake;
   if (!w || !w.at || Date.now() / 1000 - w.at > 86400) return "";
   const d = new Date(w.at * 1000), today = d.toDateString() === new Date().toDateString();
@@ -4031,7 +4035,7 @@ document.getElementById("detActions").addEventListener("click", async e => {
     const j = await r.json().catch(() => ({}));
     delete wakeErr[h.key];
     if (j.last_wake) h.last_wake = j.last_wake;
-    if (!r.ok) wakeErr[h.key] = j.error || j.detail || noAnswer(r);
+    if (!r.ok) wakeErr[h.key] = {text: j.error || j.detail || noAnswer(r), at: Date.now()};
     renderDetActions();
     const nb = document.querySelector("#detActions [data-dwake]");
     if (nb && r.ok) { nb.textContent = "Sent"; nb.title = "It can take a minute or two to start; Rollcall notices on its next check."; }
@@ -4788,7 +4792,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       inner = !f.length ? `<p class="empty-note">✓ Nothing new since this device's normal (${esc(day(cp.baseline_at))}).</p>`
         : (cp.acked ? `<p class="hint">Acknowledged${cp.acked.by ? " by " + esc(cp.acked.by) : ""}${cp.acked.at ? ", " + esc(day(cp.acked.at)) : ""}: listed until marked Expected, and anything found after it alerts again.</p>` : "")
           + f.map(x => `<div class="cprow">${x.acked ? `<span class="sev k" title="Acknowledged: counts as OK until something else is found">Acknowledged</span>` : `<span class="sev ${x.level === "crit" ? "r" : "a"}">${x.level === "crit" ? "Red" : "Amber"}</span>`}<div><b>${esc(x.title)}</b>${x.gone ? ` <small class="muted">(gone again)</small>` : ""}
-            <div class="why">${esc(x.detail)}</div><small class="muted">Found ${esc(day(x.first))}</small></div>
+            ${cpParts(x)}<small class="muted">Found ${esc(day(x.first))}</small></div>
             <div class="cpbtns"><button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" title="Part of this device's normal from now on">Expected</button>${["wdigest", "access", "state", "web", "ps"].includes(x.kind) ? "" : ` <button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" data-cpall="1" title="Expected on every device: ${esc(x.kind + ":" + x.name)}">Expected everywhere</button>`}</div></div>`).join("")
           + (f.length > 1 ? `<p style="margin:8px 0 0"><button type="button" class="mini edit-only" data-cpexpect="*">All expected</button></p>` : "");
       const counts = Object.entries(cp.counts || {}).filter(([k, n]) => KN[k]).map(([k, n]) => `${n} ${KN[k]}`).join(" · ");
@@ -8594,6 +8598,13 @@ document.getElementById("actBody").addEventListener("click", async e => {
     if (d) { actLast = d.now ? "Sent: its agent service is starting it now." : "Sent: it starts at the device's next report."; actPick = null; actLoad(); }
   }
 });
+// A finding's name, path, details and why, one per line (owner 18 Dec); one sentence for the rest
+function cpParts(x) {
+  const p = x.parts;
+  if (!p) return `<div class="why">${esc(x.detail)}</div>`;
+  return `<div class="why cpparts">${p.name ? `<div>${esc(p.name)}</div>` : ""}${p.path ? `<div><code>${esc(p.path)}</code></div>` : ""}` +
+    `${p.info ? `<div class="muted">${esc(p.info)}</div>` : ""}${(p.why || []).map(w => `<div>${esc(w)}</div>`).join("")}</div>`;
+}
 // Compromise check: Expected (here or everywhere), start the normal again
 document.getElementById("detBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-cpexpect],[data-cpreset],[data-cpunall]"); if (!b) return;

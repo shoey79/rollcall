@@ -186,6 +186,21 @@ _TRUSTED_DIRS = re.compile(r"^[a-z]:\\(program files( \(x86\))?|windows)\\", re.
 _EXE = re.compile(r'^\s*"?([a-z]:\\[^"]+?\.exe)"?', re.I)
 
 
+# A Store app's own folder: Name_Version_Arch_Resource_PublisherId. Windows installs a package under Microsoft's
+# publisher IDs only when Microsoft signed it, though its programs often aren't signed one by one (owner 18 Dec:
+# WsaService.exe flagged as "its program isn't signed").
+_MS_STORE = re.compile(r"^[a-z]:\\program files\\windowsapps\\[^\\]+_(8wekyb3d8bbwe|cw5n1h2txyewy)\\", re.I)
+
+
+def ms_store_program(i: dict) -> bool:
+    """True for a program inside a Microsoft-signed Store package (from an agent item: p, or the start of c)."""
+    path = i.get("p") or ""
+    if not path:
+        m = _EXE.match(i.get("c") or "")
+        path = m.group(1) if m else ""
+    return bool(path) and bool(_MS_STORE.match(path)) and ".." not in path
+
+
 def signed_known_good(e: dict) -> bool:
     if e.get("kind") not in ("run", "startup", "task"):
         return False
@@ -221,7 +236,10 @@ def entries(ioc: dict) -> dict:
         if i["k"] == "service" and per_user_base(i["n"], services, i["c"]):
             continue  # its template is compared instead
         key = nkey(f"{i['k']}|{i['n']}|{i['c']}".lower() if i["k"] != "startup" else f"startup|{i['n']}".lower())
-        out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": i["s"]} if "s" in i else {}),
+        signer = i.get("s")
+        if "s" in i and not signer and ms_store_program(i):
+            signer = "Microsoft Corporation (Store package)"
+        out[key] = {"kind": i["k"], "name": i["n"], "cmd": i["c"], "extra": i["x"], **({"signer": signer} if "s" in i else {}),
                     **({"path": i["p"]} if i.get("p") else {})}
     for e in (ioc.get("defender") or {}).get("exclusions") or []:
         if not e["gpo"]:  # set by Group Policy: an admin's choice, not compared
@@ -271,6 +289,36 @@ def describe(e: dict) -> tuple[str, str]:
         title = title.replace("New ", "", 1).replace(f" (no longer signed by {e['resigned']})", "")
         title = f"{title[:1].upper()}{title[1:]} no longer signed by {e['resigned']}"
     return title, words
+
+
+def parts(e: dict) -> dict | None:
+    """The same as describe()'s words, split up for the device's page (owner 18 Dec): its name, path (what it runs),
+    info (start type, account, size) and why it stands out, one per line. None for kinds kept as one sentence."""
+    k, n, c, x = e["kind"], e["name"], e.get("cmd") or "", e.get("extra") or ""
+    why = []
+    if e.get("resigned"):
+        why.append(f"Signed by {e.get('signer') or 'nobody'} now, not {e['resigned']}")
+    elif e.get("changed"):
+        why.append("Changed: it ran something else before")
+    if odd(e):
+        why.append("Stands out: " + ", ".join(odd(e)))
+    if k == "service":
+        return {"name": n, "path": c, "info": re.sub(r"\s+as\s*$", "", x), "why": why}
+    if k == "task":
+        return {"name": n, "path": c, "info": f"Runs as {x}" if x else "", "why": why}
+    if k == "run":
+        return {"name": n, "path": c, "info": "", "why": why}
+    if k == "wmi":
+        return {"name": n, "path": c, "info": x, "why": why + ["WMI subscriptions are a favourite way to hide something that runs"]}
+    if k == "ifeo":
+        return {"name": n, "path": c, "info": "Starts this instead", "why": why + ["Usually a developer's setting, or an intruder's trick"]}
+    if k == "startup":
+        return {"name": n, "path": "", "info": f"{x} bytes", "why": ["It runs when someone signs in"]}
+    if k == "badfile":
+        return {"name": n, "path": x, "info": f"SHA-256 {e.get('sha256', '')}",
+                "why": [f"On {e.get('src') or 'a'} list of known-bad files as {e.get('what') or 'malware'}",
+                        "Look at it with your antivirus before removing it"]}
+    return None
 
 
 def _describe(e: dict) -> tuple[str, str]:
@@ -612,7 +660,8 @@ def findings(d: dict, everywhere=()) -> list:
         title, words = describe(e)
         red = bool(e.get("red")) or k in burst
         out.append({"key": k, "kind": e["kind"], "name": e["name"], "title": title, "detail": words, "first": e["first"],
-                    "level": CRIT if red else WARN, "gone": bool(e.get("gone")), "odd": odd(e)})
+                    "level": CRIT if red else WARN, "gone": bool(e.get("gone")), "odd": odd(e),
+                    **({"parts": parts(e)} if parts(e) else {})})
     return sorted(out, key=lambda f: (f["level"] != CRIT, -f["first"]))
 
 

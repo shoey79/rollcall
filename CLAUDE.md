@@ -28,21 +28,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Wake on LAN note (owner, 18 Dec): the "Wake sent at <time> by <name>" line on a device (index.html wakenote,
-  from details' last_wake) should go once it's 24 hours old.
-- Compromise check findings laid out on separate lines (owner, 18 Dec), e.g. a new service: 1st line the service name,
-  2nd its path, 3rd its details (start type, account: "Manual as LocalSystem"), 4th why it's alerting ("Stands out:
-  its program isn't signed"), and last when it was found ("Found 18 Dec, 15:53"). Same idea for the other finding
-  kinds (tasks, Run keys, files etc.).
-- Compromise check: trust programs under C:\Program Files\WindowsApps when their Store package is signed by
-  Microsoft (owner, 18 Dec; WsaService.exe flagged as "its program isn't signed": the file isn't signed on its own,
-  the package is).
-- Fix row stuck on "Turned on" (owner, 18 Dec): a fix turned on, then an in-place upgrade (Windows 10 to 11) reset it
-  ("not set" again) and an Undo ran, but the row still showed "Turned on 17 Dec. It leaves this list at the next report"
-  with no Turn on button. main.fix_sent only looks at the latest fix_on. Should: let a later done fix_undo clear it, and
-  when a done fix_on is older than the device's latest report that still shows the fix off, say it's off again (e.g.
-  after an upgrade) and show Turn on. Also the done detail lists "EnableCertPaddingCheck = 1" twice (two paths):
-  name the Wow6432Node one.
+(none)
 
 ## Requested features (not started)
 
@@ -109,4 +95,9 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- 1.137.0-test.1 (owner 18 Dec, the four queued items): compromise findings split into parts (compromise.parts: name,
+  path, info, why; cpParts on the page, alerts keep the sentence); programs in Microsoft Store packages
+  (WindowsApps, publisher 8wekyb3d8bbwe or cw5n1h2txyewy) count as signed (ms_store_program); fix row: a done
+  fix_undo clears it, a done fix_on older than 15 min before the latest report shows "off_again" with Turn on (not
+  secure_boot); agent results name the Wow6432Node copy (Get-FixValueName); a failed Wake's line goes after 24 hours
+  (the sent line already did). Windows agent 1.0.104.

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Compromise check findings are easier to read.** Each one shows its name, what it runs, its details (e.g. "Manual as LocalSystem") and why it stands out on separate lines, then when it was found.
+
+- **Microsoft Store apps no longer count as unsigned.** A program under `C:\Program Files\WindowsApps` in a package from Microsoft is treated as signed by Microsoft, as its package is, even though the file itself isn't signed.
+
+- **A fix that's off again can be turned on again.** After an in-place upgrade reset a fix, its row kept saying "Turned on" with no button. Now it says the fix is off again and shows **Turn on**; a finished **Undo** also brings the button back. The results name the Wow6432Node copy of a value set in both places (Windows agent 1.0.104).
+
+- **A failed Wake's message goes after 24 hours,** like the "Wake sent at …" line.
+
 ## 1.136.0 - 2026-12-18
 
 - **Out-of-support Windows is amber.** A Windows version whose security updates have ended (e.g. Windows 11 22H2 Home/Pro) was green on the Vulnerabilities check when Microsoft had no updates left to compare it with. It's now amber until it's upgraded, or ticked under End-of-life systems if it's kept on purpose.
