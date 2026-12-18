@@ -79,7 +79,11 @@ Remove each line once it's released.
 - Phones (owner, 18 Dec): monitor personal/family Android phones; some have the Home Assistant Companion app, some
   don't. Stage 1: read Companion app sensors from Home Assistant (Android OS sensors: OS version, security patch level;
   battery, charging, storage, Wi-Fi/mobile, last update; some must be turned on in the app) and list each phone as a
-  device: patch level amber when ~3 months old, Android version/end of support, gone quiet for a day. Stage 2 (only if
+  device: patch level amber when ~3 months old, Android version/end of support, gone quiet for a day. No ping for
+  phones (owner, 18 Dec: the IP/hostname fails once it leaves the LAN; Android also ignores pings with the screen off):
+  up/last seen from when the Companion app last reported (HA's last_reported), amber after a gap set per phone
+  (default 24 h), never red; "On home Wi-Fi" / "Away" shown from its connection sensors as info only, no location.
+  Needs HA reachable from outside for reports while away, else it just goes quiet until home. Stage 2 (only if
   stage 1 is useful): a small Rollcall Android app for phones without it (installed from Rollcall, QR pairing, reports
   every ~15 min and on charge/network change; would also cover Fire TV sticks). Keep it light for family: no app list,
   no location.
