@@ -151,7 +151,33 @@ def test_out_of_support_windows_11_says_so(tmp_path, monkeypatch):
     m.vuln_findings = lambda h: []
     monkeypatch.setattr(oslife.time, "time", lambda: NOV_28_2026)
     c = m.vuln_check(h)
-    assert c["level"] == agentlib.OK and "Windows 11 24H2 Home/Pro is out of support (security updates ended 13 Oct 2026)" in c["detail"]
+    assert c["level"] == agentlib.WARN and "Windows 11 24H2 Home/Pro is out of support (security updates ended 13 Oct 2026)" in c["detail"]
+    assert "If it's kept on purpose, tick it" in c["detail"]          # amber until it's ticked (owner 18 Dec)
+    m.opts["vuln_skip_os"] = ["Windows 11 24H2 Home/Pro"]
+    assert m.vuln_check(h)["level"] == agentlib.OK
+
+
+def test_out_of_support_with_nothing_to_check_is_amber(tmp_path, monkeypatch):
+    """Owner 18 Dec: a Windows 11 22H2 Pro VM showed no warning. Microsoft has no updates for it, so nothing could be
+    checked and it was green; now it's amber until it's upgraded or ticked as kept on purpose."""
+    m = setup(tmp_path, monkeypatch)
+    h = m.hosts["w11"]
+    h.agent_report = {"os": "Microsoft Windows 11 Pro N", "os_build": "10.0.22621.4317", "os_family": "windows"}
+    m.vulnfeeds.msrc = {"x": 1}
+    m.vuln_findings = lambda h: None
+    m.extra_findings = lambda h: []
+    monkeypatch.setattr(oslife.time, "time", lambda: NOV_28_2026)
+    c = m.vuln_check(h)
+    assert c["level"] == agentlib.WARN and "Windows 11 22H2 Home/Pro is out of support" in c["detail"]
+    assert "tick it in Settings, Vulnerabilities and software, End-of-life systems" in c["detail"]
+    m.opts["vuln_skip_os"] = ["Windows 11 22H2 Home/Pro"]
+    assert m.vuln_check(h)["level"] == agentlib.OK
+    m.opts["vuln_skip_os"] = []
+    m.agent_settings["hosts"].setdefault("w11", {})["vuln_skip"] = True   # excluded on its own: also kept on purpose
+    assert m.vuln_check(h)["level"] == agentlib.OK
+    m.agent_settings["hosts"]["w11"].pop("vuln_skip")
+    h.agent_report["os_build"] = "10.0.26200.7000"                         # 25H2: supported, not checked for another reason
+    assert m.vuln_check(h)["level"] == agentlib.OK
 
 
 def test_settings_lists_reported_releases(tmp_path, monkeypatch):

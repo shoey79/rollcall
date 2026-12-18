@@ -97,5 +97,8 @@ agents (staged rollout as usual). So:
 
 - 1.136.0-test.1 (owner 17 Dec: pressed Turn on for Secure Boot and nothing showed): the fix's row shows its latest
   fix_on (main.fix_sent: sent/waiting/running/done/failed/expired) and the details refresh while one is on its way (fixPoll).
+- 1.136.0-test.2 (owner 18 Dec: Windows 11 22H2 Pro VM showed no warning): out-of-support Windows not ticked in vuln_skip_os
+  (or excluded) makes the Vulnerabilities check amber (os_out_of_support, EOL_TICK), also when nothing could be checked.
+  Secure Boot UEFICA2023Error shown as hex with its meaning (patchfix.sb_error); the fix row says Windows couldn't finish.
 
 

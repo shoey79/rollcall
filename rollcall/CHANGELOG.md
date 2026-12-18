@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Out-of-support Windows is amber.** A Windows version whose security updates have ended (e.g. Windows 11 22H2 Home/Pro) was green on the Vulnerabilities check when Microsoft had no updates left to compare it with. It's now amber until it's upgraded, or ticked under End-of-life systems if it's kept on purpose.
+
+- **Secure Boot certificate errors are readable.** "InProgress, error 2147942405" now shows as "InProgress, error 0x80070005 (access denied)", and the fix's row says Windows couldn't finish it instead of showing a tick, with where to look.
+
 - **Turn on for a fix shows how it's going.** After you press it, the fix's row shows that it's waiting for the agent, turning on, done or failed, and updates by itself. When it's done it says whether a restart is needed (with a Restart button) or, for Secure Boot certificates, that Windows finishes over the next restarts. Failed or not picked up in time shows Turn on again.
 
 ## 1.135.0 - 2026-12-17

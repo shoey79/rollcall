@@ -1169,9 +1169,14 @@ def iso(ts: float | None) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts))
 
 
+# The Vulnerabilities check's advice for an out-of-support Windows release that isn't ticked (owner 18 Dec)
+EOL_TICK = "If it's kept on purpose, tick it in Settings, Vulnerabilities and software, End-of-life systems"
+
+
 # --------------------------------------------------------------------------
 # Storage
 # --------------------------------------------------------------------------
+
 class Store:
     """Check results. `host` is the host key, or `<host>__<service>` for services.
 
@@ -6855,6 +6860,10 @@ class Monitor:
             return {"key": "vulns", "label": prev.label, "level": level, "detail": prev.detail or ""}
         found, extra = self.vuln_findings(h), self.extra_findings(h)
         if found is None and not extra:
+            eol = self.os_out_of_support(h)
+            if eol:   # nothing to check it with because it gets no more updates (owner 18 Dec: no warning for it)
+                return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.WARN, "ids": [],
+                        "detail": f"{self._vuln_why_not(h)}. {EOL_TICK}"}
             return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "detail": self._vuln_why_not(h), "ids": []}
         # What alerts: the operating system's own unless it's excluded as end of life; other programs unless they're
         # excluded too (or quietened one by one); WordPress unless that site's item is quietened. The rest is listed.
@@ -6870,11 +6879,16 @@ class Monitor:
             if not held:
                 level, detail = vulnlib.summarise([], float(self.opts.get("vuln_min_score", 9)))
                 rel = oslife.group(r) if r.get("os_family") != "linux" else None
+                eol = False
                 if found is not None and oslife.ended(rel):
                     # Up to date with the last updates it got, but it won't get any more
                     detail = f"{detail}; but {rel} is out of support (security updates ended {_day(oslife.end(rel))})"
+                    eol = bool(self.os_out_of_support(h))
+                    if eol:
+                        detail = f"{detail}. {EOL_TICK}"
                 # Counted here, alerted by Fix settings (so not twice)
-                return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "detail": self._with_fixes(detail, self.fixes_off(h)), "ids": []}
+                return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.WARN if eol else agentlib.OK,
+                        "detail": self._with_fixes(detail, self.fixes_off(h)), "ids": []}
             return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "ids": [], "excluded": True,
                     "detail": self._with_fixes(f"{held} known vulnerabilit{'y' if held == 1 else 'ies'}, not alerted: " + "; ".join(why), self.fixes_off(h))}
         level, detail = vulnlib.summarise(alerting, float(self.opts.get("vuln_min_score", 9)))
@@ -6886,6 +6900,15 @@ class Monitor:
         detail = self._with_fixes(detail, self.fixes_off(h))
         return {"key": "vulns", "label": "Vulnerabilities", "detail": detail, "ids": sorted({x["cve"] for x in alerting}),
                 "level": {"ok": agentlib.OK, "warn": agentlib.WARN, "crit": agentlib.CRIT}[level]}
+
+    def os_out_of_support(self, h: Host) -> str | None:
+        """The Windows release this device runs if its security updates have ended and it isn't ticked under
+        End-of-life operating systems (or excluded on its own): amber on the Vulnerabilities check (owner 18 Dec)."""
+        r = h.agent_report or {}
+        if r.get("os_family") == "linux" or self.vuln_skipped(h):
+            return None
+        rel = oslife.group(r)
+        return rel if oslife.ended(rel) else None
 
     def vuln_skipped(self, h: Host) -> str | None:
         """Why this device's vulnerabilities don't alert, or None: its OS is on vuln_skip_os, or it's been excluded on

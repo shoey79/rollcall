@@ -221,7 +221,7 @@ def _mon(tmp_path, apps=None, opts=None):
     m.extra_findings = lambda h: []      # WordPress and other programs: tested in test_wordpress and test_thirdparty
     m.extra_sources = lambda h: []
     for name in ("vuln_findings", "vuln_check", "_vuln_why_not", "_vuln_key", "vulns_by_app", "vulns_view", "_vuln_wanted", "vuln_skipped",
-                 "vuln_skipped_programs", "vuln_quiet", "fixes_off"):
+                 "vuln_skipped_programs", "vuln_quiet", "fixes_off", "os_out_of_support"):
         setattr(m, name, types.MethodType(getattr(M, name), m))
     m._vuln_server = M._vuln_server
     m._with_fixes = M._with_fixes     # fixes installed but not turned on, counted too (1.135)

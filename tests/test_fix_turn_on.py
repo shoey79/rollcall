@@ -216,3 +216,15 @@ def test_the_fix_row_shows_its_last_turn_on(tmp_path):
 def test_page_shows_the_fix_state():
     html = (Path(__file__).resolve().parents[1] / "rollcall/app/web/index.html").read_text(encoding="utf-8")
     assert "function fixCell(" in html and "waiting for the agent" in html and "fixPoll(0)" in html
+
+
+def test_secure_boot_error_is_readable():
+    """Owner 18 Dec: "InProgress, error 2147942405" said nothing. Now the code is in hex with what it means."""
+    assert P.sb_error(2147942405) == "0x80070005 (access denied)"
+    assert P.sb_error(-2147024891) == "0x80070005 (access denied)"      # the same, read as a signed DWORD
+    assert P.sb_error("2147942419") == "0x80070013 (write protected)"
+    assert P.sb_error(0x80070001) == "0x80070001"
+    f = P.findings({"sb_on": 1, "sb_status": "InProgress", "sb_error": 2147942405, "cert_padding": 1}, False, False)
+    assert [x["now"] for x in f if x["key"] == "secure_boot"] == ["InProgress, error 0x80070005 (access denied)"]
+    html = (Path(__file__).resolve().parents[1] / "rollcall/app/web/index.html").read_text(encoding="utf-8")
+    assert "but Windows couldn't finish it." in html

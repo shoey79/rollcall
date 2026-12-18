@@ -3919,6 +3919,7 @@ function fixCell(f, ok) {
   if (s.state === "running") return `<span class="fixst">⏳ Turning on now</span>`;
   if (s.state === "failed") return `<span class="fixst"><b class="old">✗ Failed ${when}</b>${det}</span><br>${btn}`;
   if (s.state === "expired") return `<span class="fixst"><b class="old">The agent didn't pick it up in time</b></span><br>${btn}`;
+  if (f.key === "secure_boot" && /error/i.test(f.now || "")) return `<span class="fixst"><b class="old">Turned on ${when}, but Windows couldn't finish it.</b> See Now for the error, and TPM-WMI events 1795 and 1796 in the System log. On a Hyper-V VM, the VM and its host both need updates from March 2026 or later</span>${det}`;
   if (f.key === "secure_boot") return `<span class="fixst">✓ Turned on ${when}. Windows finishes it over the next restarts, then it leaves this list</span>${det}`;
   if (f.restart) return `<span class="fixst">✓ Turned on ${when}. Restart to finish, then it leaves this list</span>${det}<br>${actBtn(null, "restart", "Restart…")}`;
   return `<span class="fixst">✓ Turned on ${when}. It leaves this list at the next report</span>${det}`;

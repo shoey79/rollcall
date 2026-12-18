@@ -102,6 +102,21 @@ def _int(v):
         return None
 
 
+# UEFICA2023Error codes seen when Windows can't finish (owner 18 Dec: "error 2147942405" said nothing)
+SB_ERRORS = {0x80070005: "access denied", 0x80070013: "write protected", 0x8007065E: "not supported",
+             0x80070057: "parameter is incorrect", 0x800703E6: "invalid access to memory location"}
+
+
+def sb_error(err) -> str:
+    """A UEFICA2023Error value as hex, with what it means if known: "0x80070005 (access denied)"."""
+    n = _int(err)
+    if n is None:
+        return str(err)[:40]
+    n &= 0xFFFFFFFF
+    name = SB_ERRORS.get(n)
+    return f"0x{n:08X}" + (f" ({name})" if name else "")
+
+
 def findings(fixes: dict | None, server: bool, dc: bool) -> list[dict]:
     """[{key, title, cves, setting, url, why, now}], the fixes not turned on for this computer. None or {} (an agent
     before 1.0.98): nothing known, so nothing listed."""
@@ -126,7 +141,7 @@ def findings(fixes: dict | None, server: bool, dc: bool) -> list[dict]:
     if _int(fixes.get("sb_on")) == 1 and str(fixes.get("sb_status") or "").lower() != "updated":
         st = str(fixes.get("sb_status") or "not started")
         err = fixes.get("sb_error")
-        add("secure_boot", st + (f", error {err}" if err not in (None, "", 0) else ""))
+        add("secure_boot", st + (f", error {sb_error(err)}" if err not in (None, "", 0, "0") else ""))
     if _int(fixes.get("spooler_privacy")) == 0:
         add("spooler_privacy", "RpcAuthnLevelPrivacyEnabled = 0")
     if dc:
