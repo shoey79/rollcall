@@ -60,17 +60,6 @@ Remove each line once it's released.
   (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
   (see his own commits); keep strings easy to find (no wording built from fragments).
 
-- Release quarantined spam on Sophos Firewall (XG) from Rollcall (owner, 17 Dec): asked whether, with SNMP v3 and its
-  credentials, Rollcall could release held emails. Not with SNMP: it's read-only and the XG's MIB has nothing on the
-  mail quarantine. Possible route: the XG's own XML API (https://<xg>:4444/webconsole/APIController, an API admin
-  account and allowed source IP) - first check whether it can list and release quarantined mail at all (otherwise
-  only the user portal does). If it can: a Quarantine list on the XG's page (from, to, subject, reason, time) with
-  Release / Delete, admins only, every release logged; the API password kept sealed like other passwords.
-  Investigated 17 Dec: the documented XML API only has the quarantine digest settings (SpamDigestSettings), nothing
-  to list or release mail. Sophos Central (Fusion) does release through some internal API (known issue NC-182056),
-  not public. Only unsupported route: the admin console's own internal requests (break with each SFOS version).
-  Told the owner; waiting on his decision (maybe open the XG's web admin through the web page proxy instead).
-
 - Force AD replication from Rollcall (owner, 18 Dec): a button on domain controllers to force replication between all
   DCs. Likely a new signed action (one device at a time, admins only, logged) the Windows agent runs only on a DC
   (ProductType 2): `repadmin /syncall /AdeP` (all partitions, across sites, push from this DC, names not GUIDs), then
@@ -83,7 +72,7 @@ Remove each line once it's released.
   phones (owner, 18 Dec: the IP/hostname fails once it leaves the LAN; Android also ignores pings with the screen off):
   up/last seen from when the Companion app last reported (HA's last_reported), amber after a gap set per phone
   (default 24 h), never red; "On home Wi-Fi" / "Away" shown from its connection sensors as info only, no location.
-  Needs HA reachable from outside for reports while away, else it just goes quiet until home. Owner (18 Dec) wants a
+  HA is reachable from outside (owner, 19 Dec), so phones report while away. Owner (18 Dec) wants a
   "don't ping this device" choice with up/uptime from another source: build it as a 4th "How to tell it's up" choice
   (check_by, next to auto/ping/agent; agent-only already never pings), "Home Assistant app", picking the phone's
   Companion app device; reusable later for other HA-reported devices. Stage 2 (only if
