@@ -23,7 +23,9 @@ This file is the pure part: what a connection's messages mean, and what that say
 """
 from __future__ import annotations
 
+import base64
 import os
+import zlib
 
 KEEPALIVE = 30            # the service sends its status this often
 POST_EVERY = 60           # without a WebSocket, it posts its status this often
@@ -181,6 +183,20 @@ def clean_nudge(msg: dict) -> dict | None:
     return {"why": n["why"][:120], "ago_s": int(ago) if ago is not None else None}
 
 
+def _log_text(f: dict) -> str:
+    """A log file's text: as sent, or gzipped and base64 (agent service 1.8.3, owner 19 Dec: a laptop's logs over the
+    internet were too big to send in time). Unpacked to at most 4 MB."""
+    gz = f.get("gz")
+    if isinstance(gz, str) and gz:
+        try:
+            raw = base64.b64decode(gz[:3_000_000], validate=True)
+            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            return d.decompress(raw, 4 * 1024 * 1024).decode("utf-8", "replace")
+        except (ValueError, zlib.error, OSError):
+            return ""
+    return str(f.get("text") or "")
+
+
 def clean_probe(msg: dict) -> dict:
     """A relay's answer to one check, checked and bounded."""
     import ipaddress
@@ -214,7 +230,7 @@ def clean_probe(msg: dict) -> dict:
     if isinstance(files, list):
         out["files"] = [{"name": str(f.get("name") or "")[:60], "size": int(_num(f.get("size"), 0, 1 << 40) or 0),
                          "cut": f.get("cut") is True, "modified": int(_num(f.get("modified"), 0, 1 << 34) or 0),
-                         "text": str(f.get("text") or "")[:400000], "error": str(f.get("error") or "")[:200]}
+                         "text": _log_text(f)[:400000], "error": str(f.get("error") or "")[:200]}
                         for f in files[:6] if isinstance(f, dict)]
     # A device's web page fetched through the relay (agent service 1.8.0): status and the headers Rollcall uses
     if isinstance(msg.get("status"), int) and 100 <= msg["status"] <= 599:

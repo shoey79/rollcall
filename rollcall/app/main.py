@@ -11866,7 +11866,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if _vt(svc) < ((1, 0, 37) if linux else (1, 8, 2)):
             return web.json_response({"error": f"{h.name}'s agent needs updating first ({'Linux agent 1.0.37' if linux else 'agent service 1.8.2'} "
                                                f"or later; it has {svc or 'an older one'})"}, status=409)
-        r = await monitor.probe_via(h, ws, {"kind": "logs"}, 20)
+        r = await monitor.probe_via(h, ws, {"kind": "logs"}, 45)   # a laptop over the internet can be slow (owner 19 Dec)
         if r is None:
             return web.json_response({"error": f"{h.name} didn't answer in time"}, status=504)
         if "files" not in r:

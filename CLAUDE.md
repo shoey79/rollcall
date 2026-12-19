@@ -110,3 +110,7 @@ agents (staged rollout as usual). So:
 - 1.137.0-test.3 (owner 19 Dec: Force replication opened Actions with nothing under Active Directory): actions.is_dc
   read the report's top level, but ad/time are under report["checks"]; action groups with nothing offered are hidden,
   and a pick that isn't offered is cleared.
+- 1.137.0-test.4 (owner 19 Dec: a laptop's agent logs over the internet "didn't answer in time", and the window showed
+  the last server's name meanwhile): agent service 1.8.3 gzips each log (f["gz"], base64; agentlive._log_text unpacks,
+  4 MB max), JavaScriptSerializer MaxJsonLength 8 MB (default 2 MB), WebSocket send allows 5 s + size/20 ms;
+  logs probe waits 45 s; loadAgentLogs resets ALOG, tabs and subtitle first. Windows agent 1.0.106.

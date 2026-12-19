@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.105'
+$AgentVersion = '1.0.106'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5942,7 +5942,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.8.2'
+$ServiceVersion = '1.8.3'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -5960,6 +5960,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Security;
 using System.Net.NetworkInformation;
@@ -6008,14 +6009,14 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.8.2";
+        public const string Version = "1.8.3";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
         readonly object logLock = new object(), sendLock = new object(), byeLock = new object();
         readonly ManualResetEvent wake = new ManualResetEvent(false);
         readonly Random rnd = new Random();
-        readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };   // 1.8.3: was 2 MB
         volatile LiveConfig cfg;
         volatile bool stopping, sleeping;
         volatile ClientWebSocket ws;
@@ -6418,7 +6419,13 @@ namespace Rollcall
                                 while (got < take) { int n2 = fs.Read(b, got, (int)take - got); if (n2 <= 0) break; got += n2; }
                                 f["size"] = fs.Length;
                                 f["cut"] = fs.Length > take;
-                                f["text"] = Encoding.UTF8.GetString(b, 0, got);
+                                // 1.8.3: gzipped, as four files' text could be over 2 MB as JSON and too slow to send
+                                // from a laptop over the internet (owner, 19 Dec)
+                                using (MemoryStream ms = new MemoryStream())
+                                {
+                                    using (GZipStream gz = new GZipStream(ms, CompressionMode.Compress, true)) gz.Write(b, 0, got);
+                                    f["gz"] = Convert.ToBase64String(ms.ToArray());
+                                }
                             }
                             f["modified"] = (long)(File.GetLastWriteTimeUtc(fp) - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
                         }
@@ -6949,7 +6956,8 @@ namespace Rollcall
             byte[] data = Encoding.UTF8.GetBytes(json.Serialize(msg));
             lock (sendLock)
             {
-                using (CancellationTokenSource cts = new CancellationTokenSource(5000))
+                // 5 seconds, plus time for a big answer over a slow link (1.8.3)
+                using (CancellationTokenSource cts = new CancellationTokenSource(5000 + Math.Min(115000, data.Length / 20)))
                     sock.SendAsync(new ArraySegment<byte>(data), WebSocketMessageType.Text, true, cts.Token).Wait();
             }
         }

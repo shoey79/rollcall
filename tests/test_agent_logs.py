@@ -72,3 +72,25 @@ def test_rollcall_fetches_them(tmp_path):
     mp.undo()
     assert s1 == 200 and j1["files"][0]["text"] == "hello\n" and asked == [("pc01", {"kind": "logs"})]
     assert s2 == 409 and "1.8.2" in j2["error"]                       # an older service doesn't know how
+
+
+def test_logs_come_gzipped_and_big_answers_fit():
+    """Owner 19 Dec: a laptop over the internet "didn't answer in time". Four logs as JSON could pass the service's
+    2 MB JSON limit, and a 5-second send was too short for 1.5 MB over a slow link. Now the service gzips each log."""
+    import base64
+    import gzip
+    text = "2026-12-19 09:15 C:\\ProgramData\\Rollcall\\agent.log line\r\n" * 8000
+    gz = base64.b64encode(gzip.compress(text.encode())).decode()
+    r = agentlive.clean_probe({"ok": True, "files": [{"name": "agent.log", "size": len(text), "gz": gz, "modified": 1}]})
+    assert r["files"][0]["text"] == text[:400000] and len(gz) < len(text) / 10
+    assert agentlive.clean_probe({"ok": True, "files": [{"name": "x", "gz": "not base64!"}]})["files"][0]["text"] == ""
+    assert "new GZipStream(ms, CompressionMode.Compress, true)" in PS and 'f["gz"] = Convert.ToBase64String' in PS
+    assert "new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }" in PS and "5000 + Math.Min(115000, data.Length / 20)" in PS
+    assert "using System.IO.Compression;" in PS
+
+
+def test_the_logs_window_starts_clean():
+    """Owner 19 Dec: while fetching, it showed the last device's name and logs."""
+    at = PAGE.index("async function loadAgentLogs()")
+    body = PAGE[at:at + 1200]
+    assert 'ALOG = {files: [], pick: 0, name: hh ? hh.name : ""};' in body and 'document.getElementById("alogTabs").innerHTML = "";' in body

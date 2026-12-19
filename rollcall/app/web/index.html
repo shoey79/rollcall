@@ -3950,11 +3950,16 @@ function fixPoll(n) {
 let ALOG = {files: [], pick: 0, name: ""};
 async function loadAgentLogs() {
   const note = document.getElementById("alogNote"), pre = document.getElementById("alogText");
-  note.textContent = "Fetching…"; pre.textContent = "";
+  // start clean, so the last device's logs and name don't show while this one's come (owner 19 Dec)
+  const hh = (data && data.hosts || []).find(x => x.key === detKey);
+  ALOG = {files: [], pick: 0, name: hh ? hh.name : ""};
+  document.getElementById("alogTabs").innerHTML = "";
+  document.getElementById("alogSub").textContent = ALOG.name;
+  note.textContent = `Fetching ${ALOG.name || "its"} logs…`; pre.textContent = "";
   try {
     const r = await fetch(`api/hosts/${encodeURIComponent(detKey)}/agent-logs`, {cache: "no-store"});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { note.textContent = j.error || "Couldn't fetch them"; ALOG.files = []; return showAgentLog(); }
+    if (!r.ok) { note.textContent = j.error || "Couldn't fetch them"; pre.textContent = ""; return; }
     ALOG = {files: j.files || [], pick: 0, name: j.name || ""};
     note.textContent = `Fetched ${new Date(j.at * 1000).toLocaleTimeString()}`;
     showAgentLog();

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Agent logs from a laptop over the internet.** Fetching them could end with "didn't answer in time": four logs could be over the agent service's 2 MB limit once sent, and it gave itself only 5 seconds to send them over a slow link. The service now compresses each log (about a tenth of the size), allows bigger answers and more time to send them, and Rollcall waits up to 45 seconds (agent service 1.8.3, Windows agent 1.0.106). The logs window also no longer shows the last device's name and logs while it fetches.
+
 - **Phones through the Home Assistant app.** Link a phone's Companion app device and choose the new **Home Assistant app** under **How to tell it's up**: it's never pinged, so it doesn't go red when the phone leaves home or sleeps. It's up while the app reports to Home Assistant and amber after a quiet time you set (24 hours by default), never red. Its Details show Android version, security patch level (amber over 90 days old), battery, free storage, connection and last report. Nothing about where it is.
 
 - **Force AD replication** on domain controllers (Windows agent 1.0.105): a **Force replication…** button in the DC's Active Directory section runs `repadmin /syncall /AdeP` and reports "no errors" or each partner that failed, with its error. One DC at a time, admins only, signed like other actions.
