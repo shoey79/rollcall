@@ -72,9 +72,21 @@ Remove each line once it's released.
 
 - Interface addresses on SNMP devices (owner, 19 Dec): read IP-MIB ipAddressTable (1.3.6.1.2.1.4.34; ipAddrTable
   1.3.6.1.2.1.4.20 as a fallback for IPv4) and show each interface's IPv4 and IPv6 addresses on the device page, e.g. the
-  Sophos XG's Starlink port. Owner to check first that SFOS publishes its IPv6 rows (snmpwalk of .4.34). Publish them as
-  Home Assistant entities and in the read-only API, so something else can use them. Updating DNS records (afraid.org)
-  is NOT Rollcall's job: the owner may build a separate app, or use an HA automation with rest_command.
+  Sophos XG's Starlink port. Confirmed (owner's walk, 19 Dec): SFOS publishes IPv4 and IPv6 rows. Index is
+  <type 1|2>.<length 4|16>.<address bytes>; columns .3 ifIndex (match to ifName), .4 type (1 unicast, 3 broadcast: skip),
+  .5 prefix (OID ending in the prefix length), .6 origin (2 manual, 4 dhcp, 5 linklayer/SLAAC, 6 random), .7 status
+  (1 preferred). Skip loopback, link-local (fe80::/10, 169.254/16) and broadcast; label carrier-grade NAT (100.64/10).
+  Publish them as Home Assistant entities and in the read-only API, so something else can use them. Updating DNS
+  records (afraid.org) is NOT Rollcall's job: the owner may build a separate app, or use an HA automation.
+
+- More of the Sophos Firewall MIB (owner, 19 Dec; SFOS-FIREWALL-MIB, enterprise 2604.5.1, owner sent the MIB file).
+  Rollcall reads only the IPsec tunnel table now. Add, showing only what each XG answers (older SFOS and smaller models
+  lack some): licence/subscription status and expiry dates (.5.x.1 status, .5.x.2 date; base firewall, network, web,
+  email, web server protection, sandboxing, enhanced/enhanced plus support, central orchestration), also on the
+  Overview's certificates card as "coming up"; health (.9: CPU and NPU temperature in tenths of a degree, fan RPM,
+  power supplies up/down, PoE per port in mW/mV/mA); disk, memory and swap % (.2.4, .2.5); service states (.3.1-21:
+  untouched, stopped, initializing, running, exiting, dead, frozen, unregistered); HA (.4: on/off, this and peer state,
+  load balancing); live captive-portal users (.2.6).
 
 ## Built, waiting for release
 
