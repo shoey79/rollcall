@@ -90,18 +90,23 @@ def test_check_by_ha_is_accepted_and_needs_a_linked_device():
         M.validate_entry({"name": "Phone", "host": "pixel", "check_by": "ha", "ha_quiet_hours": 0, "ha_device": "dev1"})
 
 
-def test_a_phone_is_up_while_it_reports_and_amber_never_red(tmp_path):
+def test_a_phone_is_up_while_it_reports_and_amber_never_red(tmp_path, monkeypatch):
     """Never pinged: up while the Companion app reports, amber after its quiet time, never red."""
     from test_ip_change_and_acks import monitor
     import asyncio
-    mp = pytest.MonkeyPatch()
+    mp = monkeypatch
     m, _ = monitor(tmp_path, mp, [{"id": "ph", "name": "Phone", "host": "203.0.113.9", "checks": [],
                                    "check_by": "ha", "ha_device": "dev1", "ha_quiet_hours": 24}])
     h = m.hosts["ph"]
     assert h.check_by == "ha" and h.ha_device == "dev1"
-    dev, ents, states = _phone_parts()
+    dev, ents, states = _phone_parts(reported=time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()))
 
     class HA:
+        def __getattr__(self, name):   # anything else a status change calls (fire, set_state, service...): nothing
+            async def nothing(*a, **k):
+                return None
+            return nothing
+
         async def registry(self):
             return {"devices": {"dev1": dev}, "entities": {"dev1": ents}}
 
@@ -121,7 +126,6 @@ def test_a_phone_is_up_while_it_reports_and_amber_never_red(tmp_path):
     for _ in range(3):
         asyncio.run(m.check(h))
     assert h.status == "amber"                      # quiet for 3 days: amber, never red
-    mp.undo()
     assert 'value="ha"' in PAGE and 'id="fHaQuiet"' in PAGE and 'h.check_by === "ha" && h.status === "amber") return "Gone quiet"' in PAGE
 
 
