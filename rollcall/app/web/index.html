@@ -8302,7 +8302,7 @@ function manyRender() {
   const forAct = (a.list.find(x => x.action === MANY.action) || {}).os || [];
   const devs = a.devices.filter(d => hosts.has(d.key)).map(d => ({...d, why: d.why || (MANY.action && d.os && !forAct.includes(d.os) ? (d.os === "linux" ? "not on Linux" : "not on Windows") : "")}));
   const ok = devs.filter(d => !d.why), act = MANY.action, byName = Object.fromEntries(a.list.map(x => [x.action, x]));
-  const pick = ACT_GROUPS.map(([g, names]) => `<span class="manybar"><b>${g}</b>${names.filter(n => byName[n]).map(n =>
+  const pick = ACT_GROUPS.filter(([g, names]) => names.some(n => byName[n])).map(([g, names]) => `<span class="manybar"><b>${g}</b>${names.filter(n => byName[n]).map(n =>
     `<button type="button" class="mini${n === act ? " on" : ""}" data-manyact="${n}">${esc(byName[n].label)}</button>`).join("")}</span>`).join("");
   let html = `<div style="display:grid;gap:6px">${pick}</div>`;
   if (act) {
@@ -8567,9 +8567,10 @@ function actRender() {
     const k = /Chrome/.test(b.name) ? "chrome_update" : "edge_update";
     hintOf[k] = b.staged && b.staged !== b.version ? "update downloaded" : b.running ? "open now" : "";
   }
-  const pick = ACT_GROUPS.map(([g, names]) => `<h4>${g}</h4>` + names.filter(n => byName[n]).map(n =>
+  const pick = ACT_GROUPS.filter(([g, names]) => names.some(n => byName[n])).map(([g, names]) => `<h4>${g}</h4>` + names.filter(n => byName[n]).map(n =>
     `<button type="button" data-actpick="${n}" class="${n === actPick ? "on" : ""}"${busy.has(n) ? " disabled" : ""}>${esc(byName[n].label)}<small>${busy.has(n) ? "already on its way" : esc(hintOf[n] || "")}</small></button>`).join("")).join("");
   let form = `<p class="hint">Choose what ${esc(h.name)} should do.</p>`;
+  if (actPick && !byName[actPick]) actPick = null;   // not offered for this device (e.g. not a domain controller)
   if (actPick) {
     const it = byName[actPick], {M, say} = actModes(actPick);
     const modes = it.modes.map((m, i) => `<label class="actmode"><input type="radio" name="actMode" value="${m}"${i === 0 ? " checked" : ""}> <b>${esc(M[m][0])}</b><small>${esc(M[m][1])}</small>

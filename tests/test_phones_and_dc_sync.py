@@ -136,6 +136,16 @@ def test_ad_sync_is_a_dc_only_one_at_a_time_action():
     assert "ad_sync" in A.OS_ACTIONS["windows"] and "ad_sync" not in A.OS_ACTIONS["linux"]
     assert "ad_sync" in A.DC_ONLY and "ad_sync" in A.ONE_AT_A_TIME
     assert A.is_dc({"ad": {"partners": 2}}) and A.is_dc({"time": {"role": "pdc"}})
+    # owner 19 Dec: the button showed but the Actions window had nothing under Active Directory; the stored report
+    # keeps these under "checks" (agents.clean_report)
+    assert A.is_dc({"checks": {"ad": {"partners": 2, "replication": []}}})
+    assert A.is_dc({"checks": {"time": {"role": "dc"}}}) and not A.is_dc({"checks": {"time": {"role": "member"}}})
+    import agents
+    real = agents.normalize_report({"os": "Windows Server 2022", "checks": {"ad": {"partners": 1, "replication": []},
+                                                                         "time": {"role": "pdc"}}})
+    assert A.is_dc(real)
+    assert not A.is_dc(agents.normalize_report({"os": "Windows 11 Pro", "checks": {"time": {"role": "member"}}}))
+    assert "names.some(n => byName[n])" in PAGE and "if (actPick && !byName[actPick]) actPick = null;" in PAGE
     assert not A.is_dc({"time": {"role": "member"}}) and not A.is_dc(None)
     agent = {"os": "Windows Server 2022", "os_family": "windows", "agent_version": "1.0.104"}
     assert "1.0.105" in A.why_not(agent, "ad_sync")

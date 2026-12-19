@@ -61,7 +61,10 @@ ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync")   # never from A
 def is_dc(report: dict | None) -> bool:
     """Whether a Windows agent's report is from a domain controller (its AD section, or its time role)."""
     r = report or {}
-    return bool(r.get("ad")) or ((r.get("time") or {}).get("role") in ("dc", "pdc"))
+    for c in (r.get("checks") or {}, r):   # agents.clean_report keeps them under "checks"
+        if isinstance(c, dict) and (c.get("ad") or (c.get("time") or {}).get("role") in ("dc", "pdc")):
+            return True
+    return False
 
 
 def device_tag(token_hash: str) -> str:

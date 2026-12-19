@@ -103,3 +103,6 @@ agents (staged rollout as usual). So:
   (check_by "ha": never pinged, up from linked HA device's newest last_reported (Monitor.ha_seen), amber after
   ha_quiet_hours (default 24), never red; phone.py profile for mobile_app devices: Android version, patch level amber
   over 90 days, battery, storage, connection, last report). Windows agent 1.0.105.
+- 1.137.0-test.3 (owner 19 Dec: Force replication opened Actions with nothing under Active Directory): actions.is_dc
+  read the report's top level, but ad/time are under report["checks"]; action groups with nothing offered are hidden,
+  and a pick that isn't offered is cleared.
