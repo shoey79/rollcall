@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Four new cards on the Overview, under Keep an eye on** (new look):
+  - **Disks filling up**: the drives that will fill soonest, at the last 90 days' rate.
+  - **Backups**: each Veeam job's last run, with how many VMs it backed up, which failed, and its last 7 runs.
+  - **Certificates**: what expires in the next 90 days, from the agents and the HTTPS checks, on a timeline.
+  - **Failed sign-ins**: the last 24 hours by hour, lockouts, and the busiest accounts (editors and admins).
+
+  Each line opens its device at the right place. Each person can hide any card.
+
 - **Documentation brought up to date.** Every screenshot is new and shows the new look, with made-up devices. The docs now cover the read-only API, updating apps from Rollcall and the Remote Desktop button, and the README lists actions, the compromise check and devices on other networks. The Linux actions are back under Actions from Rollcall (they'd slipped under Alerts), and need Linux agent 1.0.35. The screenshots come from `tools/docs_screenshots.py`, which runs Rollcall on made-up data, so they can be made again when the dashboard changes.
 
 ## 1.137.0 - 2026-12-19

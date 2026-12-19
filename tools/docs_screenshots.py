@@ -99,7 +99,8 @@ class Demo:
                               ("DC02", "192.168.1.11", R.dc("DC02", "192.168.1.11", scope_used=41)),
                               ("FS01", "192.168.1.20", R.fileserver("FS01", "192.168.1.20")),
                               ("WEB01", "192.168.1.30", {**R.windows("WEB01", "192.168.1.30", wordpress=R.wordpress_sites()), "pending_reboot": True}),
-                              ("NAS01", "192.168.1.50", R.linux("NAS01", "192.168.1.50"))):
+                              ("NAS01", "192.168.1.50", R.linux("NAS01", "192.168.1.50")),
+                              ("VBR01", "192.168.1.40", R.veeam("VBR01", "192.168.1.40"))):
             await self.enrol(name, ip, rep)
         # Vulnerability data isn't downloaded in the demo: WEB01's come from reports.VULNS, the rest have none
         m.wpdata.core, m.wpdata.info = dict(R.WP_CORE, at=time.time()), {k: dict(v, at=time.time()) for k, v in R.WP_INFO.items()}
@@ -178,14 +179,28 @@ class Demo:
                     and not (h.name == "PC01" and (i // 6) % 24 in (2, 3, 4) and i > 144)
                 self.store.add(h.key, ts, ok, None if not ok else round(random.uniform(1.5, 6.0), 1))
         self.store.flush()
-        # Backup windows, as the Veeam server's agent would send them
-        import reports as R
         import devices
         found = devices.discovery_scan(self.m.known_addresses())
         self.m.discovery.update(results=found, ranges="192.168.1.0/24", summary={
             "total": 254, "done": 254, "found": len(found), "started": now - 3 * 3600 - 52, "finished": now - 3 * 3600,
             "cancelled": False, "by": "admin", "running": False})
-        self.m.bw_merge({"id": "vbr01-agent"}, {"checks": {"backups": {"windows": R.backup_windows()}}}, now)
+        # Failed sign-ins on DC01 over the last day: a few an hour, and a burst against "admin" from outside at 03:00
+        dc = self.m.hosts.get("dc01")
+        if dc:
+            fl = []
+            for i in range(24 * 12, 0, -1):
+                ts = now - i * 300
+                hr = time.localtime(ts).tm_hour
+                burst = hr == 3
+                n = random.choice([0, 0, 0, 1, 1, 2]) + (random.randint(6, 9) if burst else 0)
+                if not n:
+                    continue
+                top = [{"account": "admin", "source": "203.0.113.14", "count": n - 1, "reason": "bad password", "type": "network",
+                        "via": "NTLM", "machine": ""}] if burst else []
+                top.append({"account": random.choice(["CONTOSO\\jsmith", "CONTOSO\\akhan", "CONTOSO\\svc_scan"]), "source": random.choice(["PC07", "PC14", "SRV01"]),
+                            "count": 1 if burst else n, "reason": "bad password", "type": "network", "via": "Kerberos", "machine": ""})
+                fl.append({"count": n, "filtered": 0, "alert": False, "top": top, "_rx": ts})
+            dc.agent_history["failed_logons"] = fl
         # Graphs: a year of FS01's disks (D: growing towards full), and a day of CPU and memory for each agent device
         mt = self.m.metrics
         for i in range(365 * 4, 0, -1):
@@ -193,6 +208,12 @@ class Demo:
             grow = (365 * 4 - i) / (365 * 4)
             mt.record("fs01", ts, {"disk|D:|used": round(1380 + 330 * grow + 25 * math.sin(i / 9) + random.uniform(-4, 4), 1),
                                    "disk|D:|size": 2048.0, "disk|C:|used": round(64 + 4 * grow, 1), "disk|C:|size": 127.0})
+        # ...and a few more drives growing at their own rates (key, volume, size, used 90 days ago, GB a day)
+        for key, vol, size, start, rate in (("web01", "C:", 149.9, 92.6, 0.32), ("nas01", "volume1", 7450.0, 4800.0, 7.5),
+                                            ("vbr01", "R:", 15360.0, 12100.0, 21.0), ("dc01", "C:", 127.0, 70.0, 0.04)):
+            for i in range(90, -1, -1):
+                mt.record(key, now - i * 86400, {f"disk|{vol}|used": round(start + rate * (90 - i) + random.uniform(-0.3, 0.3) * rate, 1),
+                                               f"disk|{vol}|size": size})
         for key in ("dc01", "dc02", "fs01", "web01", "nas01"):
             for i in range(288, 0, -1):
                 ts = now - i * 300
@@ -292,6 +313,15 @@ async def save(page, name, selector=None, clip=None):
         await page.locator(selector).first.screenshot(path=str(target))
     else:
         await page.screenshot(path=str(target), clip=clip)
+
+
+@shot("overview-cards")
+async def _overview_cards(page):
+    await home(page)
+    sec = page.locator("section.ov-sec:has(h2:text-is('Keep an eye on'))")
+    await sec.scroll_into_view_if_needed()
+    await page.wait_for_timeout(500)
+    await save(page, "overview-cards", selector="section.ov-sec:has(h2:text-is('Keep an eye on'))")
 
 
 @shot("details")

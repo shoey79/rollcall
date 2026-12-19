@@ -24,6 +24,7 @@ MAX_USERS = 500
 COLUMN_KEYS = ("ip", "uptime", "latency", "check", "since", "agent_version", "service_version", "os", "os_build", "agent_report", "group",
                "model", "user", "cpu", "memory", "disk", "updates", "restart", "compromise", "boot")
 MAX_TABS = 100
+OV_CARDS = ("disks", "backups", "certs", "signins")   # the Overview's cards that can be hidden (index.html ovCards)
 
 
 def _columns(v, what: str) -> list:
@@ -50,6 +51,10 @@ def clean(changes) -> dict:
         elif k == "uptime_range":   # the Overview's uptime box (10 Dec)
             if v not in ("24h", "7d", "30d"):
                 raise ValueError("uptime_range is 24h, 7d or 30d")
+        elif k == "ov_hide":   # the Overview's cards this person has hidden (1.138)
+            if not isinstance(v, list) or len(set(v)) != len(v) or any(c not in OV_CARDS for c in v):
+                raise ValueError(f"ov_hide is a list of cards from {', '.join(OV_CARDS)}")
+            v = list(v)
         elif k == "columns":   # the device list's columns, everywhere (1.133)
             v = None if v is None else _columns(v, "columns")
         elif k == "tab_columns":   # ...or for one tab: {tab id: [columns] or null to use the person's usual ones}

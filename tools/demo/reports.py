@@ -31,6 +31,16 @@ def windows(name: str, ip: str, **over) -> dict:
     for c in r["checks"].get("certs", {}).get("certs", []):
         c["subject"] = f"CN={name}.contoso.local"
         c["names"] = [f"{name}.contoso.local"]
+    if name == "WEB01":
+        z = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+        base = r["checks"]["certs"]["certs"][0]
+        r["checks"]["certs"]["certs"] += [
+            {**base, "thumbprint": "a1" * 20, "subject": "CN=intranet.contoso.local", "names": ["intranet.contoso.local"],
+             "issuer": "CN=R11, O=Let's Encrypt", "template": "", "not_before": z(time.time() - 78 * 86400),
+             "not_after": z(time.time() + 12 * 86400 + 3600), "used_by": ["IIS: Intranet"]},
+            {**base, "thumbprint": "b2" * 20, "subject": "CN=remote.contoso.com", "names": ["remote.contoso.com"],
+             "issuer": "CN=Sectigo RSA Domain Validation Secure Server CA", "template": "", "not_before": z(time.time() - 330 * 86400),
+             "not_after": z(time.time() + 36 * 86400 + 3600), "used_by": ["RD Gateway"]}]
     for k, v in over.items():
         if k == "checks":
             r["checks"].update(v)
@@ -71,7 +81,7 @@ def fileserver(name: str, ip: str) -> dict:
         r["checks"].pop(k, None)
     # DFS-R: last night's backup froze the VM, and its partners dropped and came back a few seconds later
     t0 = last_backup_start()
-    z = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0 + s))  # noqa: E731
+    z = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0 + 6300 + s))  # noqa: E731  (FS01 in "File servers" at 01:45)
     partners = ["FS02", "FS03", "BR01", "BR02", "BR03", "BR04", "BR05"]
     ev = [{"id": 5014, "time": z(190 + i), "partner": p} for i, p in enumerate(partners[:2])]
     ev += [{"id": 5004, "time": z(200 + i), "partner": p} for i, p in enumerate(partners)]
@@ -88,15 +98,38 @@ def last_backup_start() -> float:
 
 
 def backup_windows() -> dict:
-    """What a Veeam server's agent reports: 7 nights of the "Servers nightly" job, each VM's part of it."""
+    """What a Veeam server's agent reports: 7 nights of two jobs, each VM's part of them. Last night FS02 failed."""
     z = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
     out = []
     for d in range(7):
         start = last_backup_start() - d * 86400
-        for i, vm in enumerate(["DC01", "DC02", "FS01", "WEB01"]):
-            out.append({"vm": vm, "job": "Servers nightly", "state": "Success", "start": z(start),
-                        "end": z(start + 600 + i * 420 + (d % 3) * 30)})
+        for i, vm in enumerate(["DC01", "DC02", "WEB01", "SQL01", "FS02"]):
+            state = "Failed" if (d == 0 and vm == "FS02") else "Warning" if (d == 4 and vm == "SQL01") else "Success"
+            out.append({"vm": vm, "job": "Servers nightly", "state": state, "start": z(start + i * 900),
+                        "end": z(start + i * 900 + 700 + (d % 3) * 40)})
+        for i, vm in enumerate(["FS01", "FS03"]):
+            out.append({"vm": vm, "job": "File servers", "state": "Success", "start": z(start + 6300 + i * 2400),
+                        "end": z(start + 6300 + i * 2400 + 2200)})
     return {"windows": out, "running": []}
+
+
+def veeam(name: str, ip: str) -> dict:
+    """A Veeam Backup & Replication server, with its jobs and backup windows."""
+    z = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+    t0 = last_backup_start()
+    runs = lambda off: [z(t0 - d * 86400 + off) for d in range(6, -1, -1)]  # noqa: E731
+    jobs = [{"source": "Backup & Replication", "id": "j1", "name": "Servers nightly", "type": "Backup", "result": "Failed",
+             "finished": z(t0 + 4300), "last_success": z(t0 - 86400 + 4300), "runs": runs(0), "retry": False, "fails": 1,
+             "detail": "FS02: Error: Failed to create VM snapshot. Timed out waiting for the operation to complete"},
+            {"source": "Backup & Replication", "id": "j2", "name": "File servers", "type": "Backup", "result": "Success",
+             "finished": z(t0 + 10900), "last_success": z(t0 + 10900), "runs": runs(6300)},
+            {"source": "Backup & Replication", "id": "j3", "name": "Offsite copy", "type": "Backup Copy", "result": "Success",
+             "finished": z(t0 + 14400), "last_success": z(t0 + 14400), "runs": runs(11000)}]
+    r = windows(name, ip, roles=["Veeam Backup & Replication"])
+    for k in ("iis", "machine_keys", "hyperv"):
+        r["checks"].pop(k, None)
+    r["checks"]["backups"] = {"jobs": jobs, "windows": backup_windows()}
+    return r
 
 
 def linux(name: str, ip: str) -> dict:

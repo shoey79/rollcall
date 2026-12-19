@@ -45,6 +45,7 @@ from urllib.parse import quote, unquote, urlparse, urlsplit
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 import agents as agentlib
+import overview as ovlib
 import updatesign
 import messages as msglib
 import actions as actlib
@@ -2029,6 +2030,8 @@ class Service:
     detail: str | None = None
     last_check: float | None = None
     last_change: float | None = None
+    cert_until: float | None = None    # cert only: when the certificate it last saw expires, and its name (1.138)
+    cert_name: str = ""
 
 
 @dataclass
@@ -3551,10 +3554,15 @@ class Monitor:
                     if h.relay and not s.target:   # from its relay, on its own network (1.121)
                         tls, tcp = self.relayed_tls(h)
                         rel = certcheck.Relayed(tls, tcp, s.port)
-                    return await certcheck.check(ip, s.port, s.target or h.host, int(self.opts["cert_warn_days"]),
-                                                 int(self.opts["cert_crit_days"]), self.svc_timeout,
-                                                 weak_tls=bool(self.opts.get("cert_weak_tls", True)), relay=rel,
-                                                 weak_ok=h.weak_tls_ok, fresh_after=getattr(h, "check_asked", 0))
+                    certcheck.SEEN.pop((ip, s.port), None)
+                    res = await certcheck.check(ip, s.port, s.target or h.host, int(self.opts["cert_warn_days"]),
+                                                int(self.opts["cert_crit_days"]), self.svc_timeout,
+                                                weak_tls=bool(self.opts.get("cert_weak_tls", True)), relay=rel,
+                                                weak_ok=h.weak_tls_ok, fresh_after=getattr(h, "check_asked", 0))
+                    seen = certcheck.SEEN.get((ip, s.port))
+                    if seen:
+                        s.cert_until, s.cert_name = seen[0], str(seen[1] or "")[:120]
+                    return res
                 if s.kind == "sip":
                     ip = await resolve(s.target) if s.target else h.ip
                     if not ip:
@@ -4451,6 +4459,67 @@ class Monitor:
     def uptime_week(self, now: float | None = None) -> list[dict]:
         """The Overview's line for the last 7 days (see uptime_range)."""
         return Monitor.uptime_range(self, "7d", now)
+
+    def overview_cards(self, detail: bool = True, now: float | None = None) -> dict:
+        """The new Overview's extra cards (overview.py): disks filling up (worked out every 30 minutes), backups,
+        certificates in the next 90 days and failed sign-ins. detail=False: sign-ins without names or addresses."""
+        now = now or time.time()
+        hit = (getattr(self, "_ov_cache", None) or {}).get(detail)
+        if hit and 0 <= now - hit[0] < 30:   # every open dashboard asks every 10 seconds
+            return hit[1]
+        hosts = list(self.hosts.values())
+        agent_hosts = [h for h in hosts if h.agent_id and h.agent_report]
+        out: dict = {}
+        if now - getattr(self, "_ov_disks_at", 0) > 1800 or getattr(self, "_ov_disks", None) is None:
+            rows = []
+            for h in agent_hosts:
+                names = self.metrics.series(h.key)
+                for sname in names:
+                    if not (sname.startswith("disk|") and sname.endswith("|used")):
+                        continue
+                    vol = sname[5:-5]
+                    size = self.metrics.recent(h.key, f"disk|{vol}|size", now - 3 * DAY, now, 1)
+                    if not size:
+                        continue
+                    daily = self.metrics.query(h.key, sname, now - ovlib.DISK_DAYS * DAY, now, DAY)
+                    rows.append({"key": h.key, "name": h.name, "vol": vol, "forecast": ovlib.disk_forecast(daily, size[0], now)})
+            self._ov_disks, self._ov_disks_at = ovlib.disks(rows), now
+        out["disks"] = self._ov_disks
+        jobs, have_backups = [], False
+        for h in agent_hosts:
+            bk = (h.agent_report.get("checks") or {}).get("backups")
+            if not bk or not bk.get("jobs"):
+                continue
+            have_backups = True
+            hs = self._host_settings(h)
+            ign = agentlib.Ignore(list(self.opts.get("agent_ignore") or []) + list(hs.get("ignore") or []))
+            for j in agentlib.backup_jobs_view(bk.get("jobs") or [], hs.get("backup_forgot"), hs.get("backup_ack"),
+                                               hs.get("backup_manual"), self.unscheduled_policies()):
+                if ign.has("backup", j.get("name")):
+                    continue
+                lvl, why = agentlib.backup_job_state(j, now)
+                jobs.append({"key": h.key, "name": h.name, "job": {**j, "_finished": agentlib._ts(j.get("finished"))}, "level": lvl, "why": why})
+        out["backups"] = ovlib.backups(jobs, self.bw.get("vms") or {}, now) if have_backups else None
+        items = []
+        for h in hosts:
+            if h.agent_id and h.agent_report:
+                cs = (h.agent_report.get("checks") or {}).get("certs")
+                if cs and cs.get("certs"):
+                    ign = agentlib.Ignore(list(self.opts.get("agent_ignore") or []) + list(self._host_settings(h).get("ignore") or []))
+                    if not ign.has("cert", "certs"):
+                        res = agentlib.cert_store_state(cs["certs"], now, int(self.opts.get("cert_warn_days", 30)),
+                                                        int(self.opts.get("cert_crit_days", 7)), ign)
+                        items += ovlib.agent_certs(h.key, h.name, cs["certs"], res[2]["states"] if res else {})
+            for sv in h.services:
+                if sv.kind == "cert" and sv.cert_until:
+                    items.append({"key": h.key, "device": h.name, "name": sv.target or h.host, "expires": sv.cert_until,
+                                  "source": "https", "used_by": [f"port {sv.port}"] if sv.port else []})
+        out["certs"] = ovlib.certs(items, now)
+        win = [h for h in agent_hosts if (self.agents.agents.get(h.agent_id) or {}).get("os_family") != "linux"]
+        out["signins"] = ovlib.signins([{"key": h.key, "name": h.name, "failed_logons": h.agent_history.get("failed_logons") or [],
+                                         "security": h.agent_history.get("security") or []} for h in win], now, detail) if win else None
+        self._ov_cache = {**(getattr(self, "_ov_cache", None) or {}), detail: (now, out)}
+        return out
 
     def uptime_range(self, rng: str, now: float | None = None) -> list[dict]:
         """See _uptime_range: one at a time, so dashboards opening together share the work instead of each doing it."""
@@ -9712,6 +9781,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         try:
             up = await asyncio.to_thread(monitor.uptime_all)
             snap["overview"] = {"reds": monitor.reds_24h(), "week": up.get("7d") or [], "uptime": up}
+            # The cards under it (1.138): disks, backups, certificates, failed sign-ins (names only for editors and admins)
+            snap["overview"]["cards"] = await asyncio.to_thread(monitor.overview_cards, bool(user["can_edit"]))
         except Exception as e:  # noqa: BLE001  (never let it stop the dashboard)
             log.debug("Overview charts: %s", e)
         if snap["can_admin"]:   # Get more from Rollcall (1.120): how many things aren't in use yet, for the header chip

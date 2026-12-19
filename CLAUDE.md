@@ -94,4 +94,5 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Overview cards (owner, 19 Dec), 1.138.0-test.1: "Keep an eye on" with disks filling up, backups, certificates in the
+  next 90 days and failed sign-ins (overview.py; tests/test_overview_cards.py). Each can be hidden per person (ov_hide).

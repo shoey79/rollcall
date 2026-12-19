@@ -132,6 +132,10 @@ class Relayed:
         return await self.tcp(self.port, data, timeout)
 
 
+# The certificate each address and port last served: (expires, subject). Read straight after check() by main.py
+SEEN: dict = {}
+
+
 async def check(ip: str, port: int, server_name: str | None, warn_days: int, crit_days: int, timeout: float = 5.0,
                 weak_tls: bool = False, relay: Relayed | None = None, weak_ok: bool = False, fresh_after: float = 0) -> tuple:
     """(ok, None, detail[, "warn"]) in the form Rollcall's service checks return. weak_tls: also say (amber) if it still
@@ -178,6 +182,7 @@ async def _check(ip: str, port: int, server_name: str | None, warn_days: int, cr
     except ValueError as err:
         return False, None, f"couldn't understand the certificate: {err}", "warn"
     now = dt.datetime.now(dt.timezone.utc).timestamp()
+    SEEN[(ip, port)] = (info["expires"], info["subject"])   # for the Overview's certificates card (1.138)
     days = (info["expires"] - now) / 86400
     when = dt.datetime.fromtimestamp(info["expires"], dt.timezone.utc).strftime("%d %b %Y")
     who = info["subject"] + (" (self-signed)" if info["self_signed"] else f", from {info['issuer']}")

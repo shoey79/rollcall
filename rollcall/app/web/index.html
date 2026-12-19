@@ -886,6 +886,28 @@ body.ui-new #home[hidden]{display:none}
 .ov-line polyline{fill:none;stroke:var(--c1);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
 .ov-line circle{fill:var(--c1)}.ov-line circle.low{fill:var(--amber)}
 .ov-note{font-size:12px;color:var(--muted)}
+.ov-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media (max-width:900px){.ov-cards{grid-template-columns:1fr}}
+.ov-x{border:0;background:none;color:var(--muted);font-size:16px;line-height:1;padding:2px 6px;border-radius:6px;cursor:pointer}
+.ov-x:hover{background:color-mix(in srgb,var(--accent) 8%,transparent);color:var(--text)}
+.ov-list{display:flex;flex-direction:column}
+.ov-row{display:flex;align-items:center;gap:10px;border:0;border-top:1px solid var(--line);background:none;color:var(--text);font:inherit;font-size:13px;padding:7px 4px;margin:0 -4px;text-align:left;cursor:pointer;border-radius:0}
+.ov-row:first-child{border-top:0}
+.ov-row:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.ov-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-row .nm small,.ov-row .sub{color:var(--muted);font-size:12px}
+.ov-row .rt{flex:none;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.ov-row .rt.am{color:var(--amber)}.ov-row .rt.rd{color:var(--red)}.ov-row .rt.gn{color:var(--green)}
+.ov-row.sub{cursor:pointer;padding:2px 4px 6px 18px;border-top:0}
+.ov-row .rt.w{width:104px}
+.ov-meter{flex:0 0 34%;height:8px;border-radius:4px;background:color-mix(in srgb,var(--muted) 16%,transparent);overflow:hidden}
+.ov-meter i{display:block;height:100%;border-radius:4px}
+.ov-dots{display:inline-flex;gap:3px;flex:none}.ov-dots i{width:8px;height:8px;border-radius:2px;background:var(--green)}
+.ov-dots i.warn{background:var(--amber)}.ov-dots i.bad{background:var(--red)}
+.ov-tl{position:relative;height:12px;margin:4px 6px 0}
+.ov-tl:before{content:"";position:absolute;left:0;right:0;top:5px;height:2px;background:var(--line)}
+.ov-tl i{position:absolute;top:0;width:12px;height:12px;margin-left:-6px;border-radius:50%;border:2px solid var(--card)}
+.ov-tag{font-size:11px;color:var(--red);border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:4px}
 .ov-sec{display:flex;flex-direction:column;gap:10px}
 .ov-sec .hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ov-sec .hd h2{margin:0;font-size:17px;font-weight:700}
@@ -2503,6 +2525,11 @@ function showInList(key) {
 }
 document.getElementById("home").addEventListener("click", async e => {
   if (e.target.closest('[data-hometab="db"]')) return openDatabase();
+  const oh = e.target.closest("[data-ovhide]");
+  if (oh) return setUi({ov_hide: [...new Set([...(UIP.ov_hide || []), oh.dataset.ovhide])]});
+  if (e.target.closest("[data-ovshow]")) return setUi({ov_hide: []});
+  const oj = e.target.closest("[data-ovjump]");
+  if (oj) return ovJump(oj);
   const t = e.target.closest("[data-hometab]");
   if (t) { tabId = t.dataset.hometab; document.getElementById("filter").value = ""; return render(); }
   if (e.target.closest("[data-homeadd]")) return openDialog(null);
@@ -10093,7 +10120,7 @@ function applyUiLook() {
 applyUiLook();  // straight away, from this browser's last copy, so the other style doesn't flash up first
 function uiFromServer(u) {
   if (!u || uiSaving) return;
-  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, uptime_range: u.uptime_range || "7d", default_style: u.default_style,
+  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, uptime_range: u.uptime_range || "7d", ov_hide: Array.isArray(u.ov_hide) ? u.ov_hide : [], default_style: u.default_style,
     columns: Array.isArray(u.columns) ? u.columns : null, tab_columns: u.tab_columns || {}});
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
@@ -10276,7 +10303,91 @@ function ovNewHtml(hosts, now) {
     : `<div class="ov-tabs"><div class="ov-note">Make tabs of your own (+ New tab, in the menu) and each one's health shows here.</div></div>`;
   return `<div class="ov-top">${ring}${redCard}${weekCard}</div>
     <section class="ov-sec"><div class="hd"><h2>Needs attention</h2><span>Across every device, from the checks already running</span></div><div class="ov-att">${tiles}</div></section>
+    ${ovCardsHtml(((data.overview || {}).cards) || {})}
     <section class="ov-sec"><div class="hd"><h2>Your tabs</h2>${views.length ? `<span>Untick “Show its health on the Overview” in a tab's Edit to leave it out</span>` : ""}</div>${tabsHtml}</section>`;
+}
+
+// The cards under Needs attention (1.138): disks filling up, backups, certificates coming up, failed sign-ins. Each
+// shows only when there's something it could show (e.g. no backups card without a Veeam server's agent), and each
+// person can hide any of them
+function ovCardsHtml(c) {
+  const hidden = UIP.ov_hide || [], tm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const head = (id, title, sub) => `<div class="ov-head"><h3>${title}${sub ? ` <span class="ov-note" style="text-transform:none;letter-spacing:0;font-weight:400">${sub}</span>` : ""}</h3>
+    <button type="button" class="ov-x" data-ovhide="${id}" title="Hide this card" aria-label="Hide this card">×</button></div>`;
+  const cards = [];
+  if (c.disks && data.hosts.some(h => h.agent)) {
+    const left = d => d < 1 ? "full now" : d < 60 ? `full in ${d} day${d === 1 ? "" : "s"}` : d < 365 ? `in ${Math.round(d / 30)} months` : "in over a year";
+    cards.push(["disks", `<div class="ov-card">${head("disks", "Disks filling up", "at the last 90 days' rate")}
+      ${c.disks.length ? `<div class="ov-list">${c.disks.map(d => `<button type="button" class="ov-row" data-ovjump="${esc(d.key)}" data-ovpane="storage" data-ovsect="Disks" data-ovdisk="${esc(d.vol)}"
+        title="${esc(`${d.used} of ${d.size} GB used, growing about ${d.rate} GB a day`)}"><span class="nm">${esc(d.name)} <small>${esc(d.vol)}</small></span>
+        <span class="ov-meter"><i style="width:${Math.min(100, d.pct)}%;background:var(${d.days <= 30 ? "--red" : d.days <= 90 ? "--amber" : "--green"})"></i></span>
+        <span class="rt w${d.days <= 30 ? " rd" : d.days <= 90 ? " am" : ""}">${left(d.days)}</span></button>`).join("")}</div>`
+        : `<div class="ov-note">No drives are filling up.</div>`}</div>`]);
+  }
+  if (c.backups) {
+    const st = b => b.level === "crit" ? ["rd", b.why || "failed"] : b.level === "warn" ? ["am", b.why || b.result] : ["gn", b.result === "Success" || !b.result ? "OK" : b.result];
+    cards.push(["backups", `<div class="ov-card">${head("backups", "Backups", "each job's last run")}
+      ${c.backups.length ? `<div class="ov-list">${c.backups.map(b => {
+        const [cls, txt] = st(b);
+        const when = b.vms != null ? `${b.vms} of ${b.of} VM${b.of === 1 ? "" : "s"} · ${tm(b.start)} to ${tm(b.end)}` : b.finished ? `finished ${tm(b.finished)}` : "";
+        return `<button type="button" class="ov-row" data-ovjump="${esc(b.key)}" data-ovpane="backups" title="${esc(`${b.job} on ${b.device}: ${txt}`)}">
+          <span class="nm">${esc(b.job)} <small>${esc(b.device)}</small><br><span class="sub">${when}</span></span>
+          ${b.runs ? `<span class="ov-dots" title="Last ${b.runs.length} runs, oldest first">${b.runs.map(r => `<i class="${r}"></i>`).join("")}</span>` : ""}
+          <span class="rt ${cls}" style="max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(txt)}</span></button>`
+          + (b.failed || []).map(f => `<button type="button" class="ov-row sub" data-ovjump="${esc(b.key)}" data-ovpane="backups"><span class="sub">${esc(f.vm)}: failed at ${tm(f.at)}</span></button>`).join("");
+      }).join("")}</div>` : `<div class="ov-note">No backup jobs have run in the last 8 days.</div>`}</div>`]);
+  }
+  if (c.certs) {
+    const it = c.certs.items || [], X = d => Math.max(0, Math.min(90, d)) / 90 * 100;
+    const col = d => d < 0 ? "var(--red)" : d <= 30 ? "var(--amber)" : "var(--grey)";
+    const days = d => d < 0 ? (d === -1 ? "expired yesterday" : `expired ${-d} days ago`) : d === 0 ? "today" : `${d} day${d === 1 ? "" : "s"}`;
+    cards.push(["certs", `<div class="ov-card">${head("certs", "Certificates", "next 90 days")}
+      ${it.length ? `<div class="ov-tl" role="img" aria-label="When each certificate expires, over the next 90 days">${it.map(x =>
+          `<i style="left:${X(x.days).toFixed(1)}%;background:${col(x.days)}" title="${esc(x.name)}: ${days(x.days)}"></i>`).join("")}</div>
+        <div class="ov-axis"><span>Today</span><span>45 days</span><span>90 days</span></div>
+        <div class="ov-list">${it.map(x => `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}" ${x.source === "agent" ? `data-ovpane="security" data-ovsect="Certificates"` : ""}
+          title="${esc([x.name, x.device, ...(x.used_by || [])].join(" · "))}"><span class="nm">${esc(x.name)} <small>${esc(x.device)}</small></span>
+          <span class="rt${x.days < 0 ? " rd" : x.days <= 30 ? " am" : ""}">${days(x.days)}</span></button>`).join("")}
+          ${c.certs.total > it.length ? `<div class="ov-note" style="padding-top:6px">and ${c.certs.total - it.length} more</div>` : ""}</div>`
+        : `<div class="ov-note">Nothing expires in the next 90 days.</div>`}</div>`]);
+  }
+  if (c.signins) {
+    const g = c.signins, mx = Math.max(1, ...g.hours), med = [...g.hours].sort((a, b) => a - b)[12];
+    const spike = n => n >= 10 && n >= 3 * Math.max(1, med), nowS = Date.now() / 1000;
+    const hr = i => `${tm(nowS - (24 - i) * 3600)} to ${i === 23 ? "now" : tm(nowS - (23 - i) * 3600)}`;
+    cards.push(["signins", `<div class="ov-card">${head("signins", "Failed sign-ins", "last 24 hours")}
+      ${g.total || g.lockouts ? `<div style="display:flex;gap:22px"><div class="ov-big"><b>${g.total}</b><span>failed</span></div>
+        <div class="ov-big"><b style="${g.lockouts ? "color:var(--amber)" : ""}">${g.lockouts}</b><span>locked out</span></div></div>
+        <div class="ov-bars" style="height:44px">${g.hours.map((n, i) => `<span class="${spike(n) ? "r" : ""}" style="height:${Math.max(4, n / mx * 100)}%" title="${esc(hr(i))}: ${n}"></span>`).join("")}</div>
+        <div class="ov-axis"><span>${tm(nowS - 86400)}</span><span>Now</span></div>
+        ${(g.top || []).length ? `<div class="ov-list">${g.top.map(t => `<button type="button" class="ov-row" data-ovjump="${esc(t.key)}" data-ovpane="security" data-ovsect="Failed logons">
+          <span class="nm">${esc(t.account)}${t.locked ? `<span class="ov-tag">locked out</span>` : ""} <small>${esc(t.source ? `from ${t.source}` : "")} on ${esc(t.device)}</small></span>
+          <span class="rt">${t.count}</span></button>`).join("")}</div>` : ""}`
+        : `<div class="ov-note">No failed sign-ins in the last 24 hours.</div>`}</div>`]);
+  }
+  if (!cards.length) return "";
+  const shown = cards.filter(x => !hidden.includes(x[0])), nHid = cards.length - shown.length;
+  return `<section class="ov-sec"><div class="hd"><h2>Keep an eye on</h2>${nHid ? `<button type="button" class="linkbtn" data-ovshow="1">Show hidden cards (${nHid})</button>` : ""}</div>
+    ${shown.length ? `<div class="ov-cards">${shown.map(x => x[1]).join("")}</div>` : ""}</section>`;
+}
+// A row in those cards opens its device's page at the right tab and section (and a disk's graph)
+async function ovJump(b) {
+  await openDevice(b.dataset.ovjump);
+  const pane = b.dataset.ovpane, sect = b.dataset.ovsect;
+  if (!pane) return;
+  for (let i = 0; i < 30 && !document.querySelector(`#detBody [data-pane="${pane}"]`); i++) await new Promise(r => setTimeout(r, 100));
+  if (!document.querySelector(`#detBody [data-pane="${pane}"]`)) return;
+  if (sect) {   // open it if it's folded away as all good (a click, so it stays open)
+    const h3 = [...document.querySelectorAll(`#detBody [data-pane="${pane}"] .sect > h3`)].find(x => x.textContent.toLowerCase().startsWith(sect.toLowerCase()));
+    if (h3 && h3.parentElement.classList.contains("fold")) h3.click();
+  }
+  showDetTab(pane, sect);
+  if (b.dataset.ovdisk) {
+    const g = document.querySelector(`#detBody [data-mtoggle="disk:${CSS.escape(b.dataset.ovdisk)}"]`);
+    if (g && g.getAttribute("aria-expanded") !== "true") g.click();
+    const r90 = document.querySelector(`#detBody [data-mrange="90d"][data-mfor="disk:${CSS.escape(b.dataset.ovdisk)}"]`);
+    if (r90) r90.click();   // the range the card's forecast is from, so the two agree
+  }
 }
 
 // The menu down the side: the Overview and the tabs. Manage stays a button that opens its list (owner's review, 9 Dec)
