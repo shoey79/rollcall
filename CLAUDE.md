@@ -70,6 +70,12 @@ Remove each line once it's released.
 
 - Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
 
+- Interface addresses on SNMP devices (owner, 19 Dec): read IP-MIB ipAddressTable (1.3.6.1.2.1.4.34; ipAddrTable
+  1.3.6.1.2.1.4.20 as a fallback for IPv4) and show each interface's IPv4 and IPv6 addresses on the device page, e.g. the
+  Sophos XG's Starlink port. Owner to check first that SFOS publishes its IPv6 rows (snmpwalk of .4.34). Publish them as
+  Home Assistant entities and in the read-only API, so something else can use them. Updating DNS records (afraid.org)
+  is NOT Rollcall's job: the owner may build a separate app, or use an HA automation with rest_command.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
