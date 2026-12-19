@@ -94,4 +94,6 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Docs refresh (owner, 19 Dec): every screenshot re-taken in the new look from `tools/docs_screenshots.py`; DOCS/README/
+  CONTRIBUTING/SECURITY brought up to date (read-only API, app updates, Remote Desktop button, Linux actions moved back
+  under Actions). Docs only: no version bump; goes out with the next release.
