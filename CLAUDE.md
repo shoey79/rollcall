@@ -60,10 +60,6 @@ Remove each line once it's released.
   (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
   (see his own commits); keep strings easy to find (no wording built from fragments).
 
-- Phones stage 2 (owner, 18 Dec; stage 1 built in 1.137.0-test.2): only if stage 1 is useful, a small Rollcall
-  Android app for phones without the Companion app (installed from Rollcall, QR pairing, reports every ~15 min and on
-  charge/network change; would also cover Fire TV sticks). Keep it light for family: no app list, no location.
-
 - Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
 
 ## Built, waiting for release
