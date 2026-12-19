@@ -4474,10 +4474,13 @@ class Monitor:
             rows = []
             for h in agent_hosts:
                 names = self.metrics.series(h.key)
+                ign = agentlib.Ignore(list(self.opts.get("agent_ignore") or []) + list(self._host_settings(h).get("ignore") or []))
                 for sname in names:
                     if not (sname.startswith("disk|") and sname.endswith("|used")):
                         continue
                     vol = sname[5:-5]
+                    if ign.has("disk", vol):   # ignored drives stay out, as they do from the disk check (owner, 19 Dec)
+                        continue
                     size = self.metrics.recent(h.key, f"disk|{vol}|size", now - 3 * DAY, now, 1)
                     if not size:
                         continue

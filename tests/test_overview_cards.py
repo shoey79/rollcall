@@ -197,7 +197,14 @@ def test_monitor_builds_every_card(tmp_path, monkeypatch):
     assert [(x["device"], x["source"]) for x in c["certs"]["items"]] == [("FS01", "agent"), ("WEB01", "https")]
     assert c["signins"]["total"] == 7 and c["signins"]["top"][0]["account"] == "admin"
     assert "top" not in m.overview_cards(False, now)["signins"]
+    # an ignored drive isn't forecast, whether ignored on the device or for every device (owner's report, 19 Dec)
+    m.agent_settings["hosts"].setdefault("fs01", {})["ignore"] = ["disk:D"]
+    assert m.overview_cards(True, now + 3600)["disks"] == []
+    m.agent_settings["hosts"]["fs01"]["ignore"] = []
+    m.agent_settings["global_ignore"] = ["disk:*"]
+    assert m.overview_cards(True, now + 7200)["disks"] == []
+    m.agent_settings["global_ignore"] = []
     # no Veeam server, no backups card; no Windows agents, no sign-ins card
     vbr.agent_report, fs.agent_id, vbr.agent_id = None, None, None
-    c = m.overview_cards(True, now + 3600)
+    c = m.overview_cards(True, now + 9000)
     assert c["backups"] is None and c["signins"] is None
