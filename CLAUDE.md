@@ -60,6 +60,14 @@ Remove each line once it's released.
   (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
   (see his own commits); keep strings easy to find (no wording built from fragments).
 
+- DC health checks from Rollcall (owner, 19 Dec): a choice of DC diagnostic tools run on a domain controller, the
+  outcome reported in plain words ("No replication errors", "dcdiag: 2 tests failed: DNS, SystemLog") with the full
+  output viewable in a log-style view (like the agent logs viewer: filter, errors only, download). Likely one signed
+  DC-only action (like ad_sync) with a fixed list the agent knows, e.g.: dcdiag /q (errors only; or /v for full),
+  dcdiag /test:dns /e /q, repadmin /replsummary, repadmin /showrepl /errorsonly, repadmin /queue,
+  netdom query fsmo, w32tm /monitor, nltest /dsgetdc:<domain>; agent parses each into pass/fail + a short summary.
+  Output size-limited; nothing secret in it, but admins only like other actions.
+
 - Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
 
 ## Built, waiting for release
