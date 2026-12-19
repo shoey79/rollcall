@@ -60,25 +60,11 @@ Remove each line once it's released.
   (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
   (see his own commits); keep strings easy to find (no wording built from fragments).
 
-- Force AD replication from Rollcall (owner, 18 Dec): a button on domain controllers to force replication between all
-  DCs. Likely a new signed action (one device at a time, admins only, logged) the Windows agent runs only on a DC
-  (ProductType 2): `repadmin /syncall /AdeP` (all partitions, across sites, push from this DC, names not GUIDs), then
-  reports the result (errors per partner, e.g. from `repadmin /replsummary`) on the action and the DC's page.
+- Phones stage 2 (owner, 18 Dec; stage 1 built in 1.137.0-test.2): only if stage 1 is useful, a small Rollcall
+  Android app for phones without the Companion app (installed from Rollcall, QR pairing, reports every ~15 min and on
+  charge/network change; would also cover Fire TV sticks). Keep it light for family: no app list, no location.
 
-- Phones (owner, 18 Dec): monitor personal/family Android phones; some have the Home Assistant Companion app, some
-  don't. Stage 1: read Companion app sensors from Home Assistant (Android OS sensors: OS version, security patch level;
-  battery, charging, storage, Wi-Fi/mobile, last update; some must be turned on in the app) and list each phone as a
-  device: patch level amber when ~3 months old, Android version/end of support, gone quiet for a day. No ping for
-  phones (owner, 18 Dec: the IP/hostname fails once it leaves the LAN; Android also ignores pings with the screen off):
-  up/last seen from when the Companion app last reported (HA's last_reported), amber after a gap set per phone
-  (default 24 h), never red; "On home Wi-Fi" / "Away" shown from its connection sensors as info only, no location.
-  HA is reachable from outside (owner, 19 Dec), so phones report while away. Owner (18 Dec) wants a
-  "don't ping this device" choice with up/uptime from another source: build it as a 4th "How to tell it's up" choice
-  (check_by, next to auto/ping/agent; agent-only already never pings), "Home Assistant app", picking the phone's
-  Companion app device; reusable later for other HA-reported devices. Stage 2 (only if
-  stage 1 is useful): a small Rollcall Android app for phones without it (installed from Rollcall, QR pairing, reports
-  every ~15 min and on charge/network change; would also cover Fire TV sticks). Keep it light for family: no app list,
-  no location.
+- Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
 
 ## Built, waiting for release
 
@@ -110,3 +96,10 @@ agents (staged rollout as usual). So:
   fix_undo clears it, a done fix_on older than 15 min before the latest report shows "off_again" with Turn on (not
   secure_boot); agent results name the Wow6432Node copy (Get-FixValueName); a failed Wake's line goes after 24 hours
   (the sent line already did). Windows agent 1.0.104.
+- 1.137.0-test.2 (owner 19 Dec: "start the requested list and phones stage 1"): compromise Expected everywhere grouped
+  and folded (cpEverywhere), summary on separate lines; Force AD replication (action ad_sync, DC_ONLY and
+  ONE_AT_A_TIME in actions.py, is_dc from the report's ad/time role; agent Invoke-ActAdSync / Get-AdSyncResult runs
+  repadmin /syncall /AdeP, names failed partners; button in the DC's Active Directory section); phones stage 1
+  (check_by "ha": never pinged, up from linked HA device's newest last_reported (Monitor.ha_seen), amber after
+  ha_quiet_hours (default 24), never red; phone.py profile for mobile_app devices: Android version, patch level amber
+  over 90 days, battery, storage, connection, last report). Windows agent 1.0.105.

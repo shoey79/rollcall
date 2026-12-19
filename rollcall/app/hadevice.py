@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import re
 
-KNOWN = {"pi_hole": "Pi-hole", "pi_hole_v6": "Pi-hole (V6, from HACS)", "myenergi": "myenergi"}
+KNOWN = {"pi_hole": "Pi-hole", "pi_hole_v6": "Pi-hole (V6, from HACS)", "myenergi": "myenergi",
+         "mobile_app": "Home Assistant app"}
 PIHOLE = ("pi_hole", "pi_hole_v6")
 UNAVAILABLE = ("unavailable", "unknown", "", None)
 
@@ -47,9 +48,21 @@ def _entities(ents: list[dict], states: dict) -> list[dict]:
             "device_class": a.get("device_class") or "", "category": e.get("entity_category") or "",
             "title": a.get("title") or "", "installed": a.get("installed_version") or "", "latest": a.get("latest_version") or "",
             "changed": st.get("last_changed"),
+            "reported_ts": _ts(st.get("last_reported") or st.get("last_updated")),   # 1.137: phones go by this
         })
     out.sort(key=lambda x: (x["category"] != "", x["entity_id"].split(".")[0] != "sensor", x["name"].lower()))
     return out
+
+
+def _ts(v) -> float | None:
+    """An ISO time from Home Assistant as epoch seconds."""
+    if not v:
+        return None
+    try:
+        from datetime import datetime  # noqa: PLC0415
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def _device(dev: dict, ents: list[dict]) -> dict:
@@ -97,6 +110,9 @@ def read_many(parts: list, states: dict, missing: list | None = None) -> dict:
                           + (f" (running {e['installed']})" if e["installed"] else "")})
     if any(p in platforms for p in PIHOLE):
         _pihole(d, [e for e in every if e["platform"] in PIHOLE])
+    if "mobile_app" in platforms:   # a phone, through the Companion app (1.137)
+        import phone  # noqa: PLC0415
+        phone.profile(d, [e for e in every if e["platform"] == "mobile_app"])
     if "myenergi" in platforms:
         import myenergi  # noqa: PLC0415  (its own module: Zappi, hub, Harvi)
         myenergi.profile(d, [(p["device"], [e for e in p["entities"] if e["platform"] == "myenergi"]) for p in devices])

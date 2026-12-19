@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.104'
+$AgentVersion = '1.0.105'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5192,6 +5192,7 @@ $ActionList = @{
     app_update      = @('idle', 'warn', 'now')
     fix_on          = @('now')
     fix_undo        = @('now')
+    ad_sync         = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5726,6 +5727,45 @@ function Invoke-ActDefenderScan($A) {
     return @{ state = 'done'; detail = "Quick scan finished in $([int]((Get-Date) - $start).TotalMinutes) min: " + $(if ($found) { "$found detection(s); see Security" } else { 'nothing found' }) }
 }
 
+# Force AD replication (1.137, owner 18 Dec): push every partition from this DC to all its partners, across
+# sites, and say which partners failed. Domain controllers only.
+function Invoke-ActAdSync($A) {
+    $pt = 0
+    try { $pt = [int](Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType } catch { }
+    if ($pt -ne 2) { return @{ state = 'failed'; detail = 'Only on a domain controller' } }
+    $out = Invoke-RepAdmin @('/syncall', '/AdeP')
+    if ($null -eq $out) { return @{ state = 'failed'; detail = "repadmin isn't on this computer" } }
+    return (Get-AdSyncResult @($out))
+}
+
+function Get-AdSyncResult([object[]]$Lines) {
+    # repadmin /syncall /AdeP output: "Syncing partition: <DN>", then for each failed partner an error line and
+    # "From: CN=NTDS Settings,CN=<DC>,..." / "To: ..."; "SyncAll terminated with no errors." when all went.
+    $lines = @($Lines | ForEach-Object { [string]$_ })
+    $parts = @($lines | Where-Object { $_ -match '^\s*Syncing partition:' }).Count
+    $errs = @()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i].Trim()
+        if ($l -match '(?i)error' -and $l -notmatch '(?i)no errors') {
+            $from = ''
+            for ($j = $i + 1; $j -lt [Math]::Min($i + 4, $lines.Count); $j++) {
+                if ($lines[$j] -match '(?i)^\s*From:.*?NTDS Settings,CN=([^,]+)') { $from = $Matches[1]; break }
+            }
+            $what = ($l -replace '(?i)^.*?error[^:]*:\s*', '').Trim()
+            if (-not $what) { $what = $l }
+            $errs += $(if ($from) { "${from}: $what" } else { $what })
+        }
+    }
+    $errs = @($errs | Select-Object -Unique)
+    if (-not $errs.Count) {
+        if (@($lines | Where-Object { $_ -match '(?i)terminated with no errors' }).Count -or $parts) {
+            return @{ state = 'done'; detail = "Replication pushed to every partner ($parts partition(s)): no errors" }
+        }
+        return @{ state = 'failed'; detail = Limit-Text (($lines | Where-Object { $_ -match '\S' } | Select-Object -Last 3) -join ' ') 400 }
+    }
+    return @{ state = 'failed'; detail = Limit-Text ("$($errs.Count) error(s): " + ($errs -join '; ')) 900 }
+}
+
 function Set-ActionProgress($A, [string]$Detail) {
     $id = [string]$A.id
     $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = 'running'; $x.detail = $Detail } }
@@ -5772,6 +5812,7 @@ function Invoke-RollcallActions {
                         'app_update' { Invoke-ActAppUpdate $next }
                         'fix_on' { Invoke-ActFixOn $next }
                         'fix_undo' { Invoke-ActFixUndo $next }
+                        'ad_sync' { Invoke-ActAdSync $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }

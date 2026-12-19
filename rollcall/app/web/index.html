@@ -176,6 +176,7 @@ legend{font-size:12px;color:var(--muted);font-weight:600;padding:0;margin-bottom
 .tip{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:6px;padding:0;border-radius:50%;border:1px solid var(--muted);background:none;color:var(--muted);font:italic 700 10.5px/1 Georgia,serif;cursor:help;vertical-align:1px;text-transform:none;letter-spacing:0}
 .kbhead{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:13px}.kbhead select{width:auto}.kbgot{border:1px solid var(--amber);background:color-mix(in srgb,var(--amber) 10%,transparent);border-radius:8px;padding:10px 12px;margin:0 0 10px}.kbgot small{display:block;margin:2px 0 8px;color:var(--muted)}.kbtiles{margin:0 0 10px}
 
+.cpsum>div{margin:2px 0}.cpevery{margin:6px 0;font-size:13px}.cpevery summary{cursor:pointer;color:var(--muted)}.cpgrp{margin:6px 0 0 4px}.cpgrp ul{list-style:none;margin:2px 0;padding:0}.cpgrp li{display:flex;gap:8px;align-items:baseline;padding:2px 0;border-bottom:1px solid var(--line,#2a2f36)}.cpgrp li small{flex:1;overflow-wrap:anywhere}.cpgrp li span{overflow-wrap:anywhere}.cpgrp li button{margin-left:auto}
 .cpparts>div{margin:1px 0}.cpparts code{word-break:break-all;font-size:12px}
 #detActions .wakenote{flex-basis:100%;font-size:12.5px;color:var(--muted)}body.ui-new #detDlg .dlg-foot button{align-self:center}#detActions .wakenote.bad{color:var(--bad,#c0392b)}
 .tip:hover,.tip:focus-visible,.tip.on{border-color:var(--accent);color:var(--accent);outline:none}
@@ -1528,6 +1529,7 @@ body.home-on #qf{display:none!important}
           <label class="schedopt"><input type="radio" name="checkBy" value="auto" checked> <span><b>Automatic</b>: up while it answers ping or, if it has an agent, while the agent has reported in the last 10 minutes. Suits laptops that are sometimes on the internet. Without an agent, this is the same as ping.</span></label>
           <label class="schedopt"><input type="radio" name="checkBy" value="ping"> <span><b>Ping only</b>: the fastest down alerts (a minute or two) for servers that are always on the network</span></label>
           <label class="schedopt"><input type="radio" name="checkBy" value="agent"> <span><b>Agent only</b>: never pinged; up while reports arrive, amber when one is late, down after <span class="stalemin">15</span> minutes without one</span></label>
+          <label class="schedopt"><input type="radio" name="checkBy" value="ha"> <span><b>Home Assistant app</b>: never pinged; up while its linked Home Assistant device reports (a phone's Companion app), amber after <input type="number" id="fHaQuiet" min="1" max="336" value="24" style="width:4.5em"> hours without a report, never red. Link the device under <b>Link a Home Assistant device</b></span></label>
           <p class="hint" style="margin:4px 0 0">Port and web checks still need the device to be reachable from Home Assistant, unless it's checked from a relay (<b>Checked from</b>, on the Device tab).</p>
         </div>
         <label class="schedopt" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><input type="checkbox" id="fWeakTls"> <span><b>Accept old TLS and weak ciphers here</b>: for kit that can't be fixed (an old iDRAC, say). Its certificate checks and its agent's Weak TLS check still say what it accepts, but never go amber for it</span></label>
@@ -1674,6 +1676,8 @@ function statusLabel(h) {
   if (h.relay && h.status === "unknown") return "Relay not connected";
   if (h.live_hold && h.status === "amber") return "Restarting";
   const lost = h.agent && h.agent.live && h.agent.live.state === "lost";
+  if (h.check_by === "ha" && h.status === "amber") return "Gone quiet";
+  if (h.check_by === "ha" && h.status === "green") return "Reporting";
   if (h.check_by === "agent" && h.status === "amber") return lost ? "Connection lost" : "Report late";
   if (h.check_by === "agent" && h.status === "red") return "Not reporting";
   if (h.via_agent && h.status === "green") return "Up (agent)";
@@ -1840,7 +1844,7 @@ function rowHtml(h, now) {
           ip: () => `<td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>`,
           uptime: () => `<td data-label="Uptime (24h)"><div><span class="num ${upClass(up)}">${up == null ? "—" : up.toFixed(up === 100 ? 0 : 2) + "%"}</span>
         <div class="strip" title="Last 24 hours, 30 min per bar">${strip}</div></div></td>`,
-          latency: () => `<td data-label="Latency" class="num">${h.check_by === "agent" || h.via_agent ? `<span class="muted" title="${h.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${h.agent && h.agent.last_seen ? "report " + ago(h.agent.last_seen, data.now) : "agent"}</span>` : h.latency_ms == null ? "—" : h.latency_ms + " ms"}</td>`,
+          latency: () => `<td data-label="Latency" class="num">${h.check_by === "ha" ? `<span class="muted" title="Checked by its Home Assistant app reporting, not by ping">${h.ha_seen ? "report " + ago(h.ha_seen, data.now) : "no report"}</span>` : h.check_by === "agent" || h.via_agent ? `<span class="muted" title="${h.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${h.agent && h.agent.last_seen ? "report " + ago(h.agent.last_seen, data.now) : "agent"}</span>` : h.latency_ms == null ? "—" : h.latency_ms + " ms"}</td>`,
           check: () => `<td data-label="Last check">${isChecking(h) ? "checking…" : ago(h.last_check, now)}</td>`,
           since: () => `<td data-label="Since">${ago(h.last_change, now)}</td>`}[k];
         if (cell) return cell();
@@ -2182,8 +2186,9 @@ function alerts() {
     }
     if (h.status === "red" || h.status === "amber") {
       out.push({h, sev: h.status === "red" ? 0 : 2, dot: h.status, check: null,
-        title: h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Powered off (${h.mgmt.kind || "iDRAC"})` : "Not responding") : "Missed a check",
-        detail: h.check_by === "agent" ? (h.agent && h.agent.last_seen ? `Last report ${ago(h.agent.last_seen, data.now)}` : "No report yet")
+        title: h.check_by === "ha" ? "Gone quiet" : h.check_by === "agent" ? (h.status === "red" ? "Agent not reporting" : "Agent report late") : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Powered off (${h.mgmt.kind || "iDRAC"})` : "Not responding") : "Missed a check",
+        detail: h.check_by === "ha" ? (h.ha_seen ? `No report from its Home Assistant app for ${ago(h.ha_seen, data.now).replace(/ ago$/, "")}` : "No report from its Home Assistant app yet")
+          : h.check_by === "agent" ? (h.agent && h.agent.last_seen ? `Last report ${ago(h.agent.last_seen, data.now)}` : "No report yet")
             + (h.agent && h.agent.live && h.agent.live.state === "lost" ? `; its agent service lost its connection ${ago(h.agent.live.since, data.now)}, without a word` : "")
           : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its ${h.mgmt.kind || "iDRAC"}, ${h.mgmt.name}, says it's powered off`
             : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its ${h.mgmt.kind || "iDRAC"} says it's powered on (hung, or off the network)` : ""}`)
@@ -4719,7 +4724,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         `<p class="hint">Red when DFS-R has stopped replicating: after an unclean shutdown (2213, it then needs resuming), because this server was offline too long (4012), its database couldn't be recovered (2104), a folder is in error or the service isn't running. Amber while it recovers its database after an unclean shutdown (2212, often a long scan of the volume, when files can be unavailable), while a folder is syncing or recovering, when it can't reach a partner for over an hour, or for any other DFS-R error in the last 24 hours (e.g. 6404) until that folder is back to normal. Warnings are listed but don't alert. ${on ? ignBtn("dfsr", "dfsr", "DFS Replication") + " this check on this server." : ""}</p>`);
     }
   }
-  if (c.ad) html += sect("Active Directory", `<p class="empty-note">${c.ad.partners} replication link(s) · SYSVOL ${c.ad.sysvol_shared ? "shared" : "<b>not shared</b>"} · NETLOGON ${c.ad.netlogon_shared ? "shared" : "<b>not shared</b>"}</p>` +
+  if (c.ad) html += sect("Active Directory", `<p class="empty-note">${c.ad.partners} replication link(s) · SYSVOL ${c.ad.sysvol_shared ? "shared" : "<b>not shared</b>"} · NETLOGON ${c.ad.netlogon_shared ? "shared" : "<b>not shared</b>"} ${actBtn(null, "ad_sync", "Force replication…")}</p>` +
     tbl(["Partner", "Partition", "Failures", "Last error", "Last success"], (c.ad.replication || []).map(x =>
       `<tr class="hl"><td>${esc(x.partner)}</td><td>${esc(x.naming_context)}</td><td>${x.failures}</td><td>${esc(x.last_error)}</td><td>${esc(x.last_success)}</td></tr>`)));
   if (c.dhcp) html += sect("DHCP scopes", tbl(["Scope", "Name", "In use", "Free", "State", ""], c.dhcp.map(x => {
@@ -4800,9 +4805,12 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       if (wb) inner += `<p class="hint">Web pages: ${wb.files.toLocaleString()} script page${wb.files === 1 ? "" : "s"} in ${wb.roots.length} site folder${wb.roots.length === 1 ? "" : "s"}, looked at ${esc(day(wb.at))} (every 6 hours)${wb.unchecked ? `; ${wb.unchecked.toLocaleString()} not read for web shell rules yet (it carries on next time)` : ""}.
         Only each page's name, size, time and the rule it matched leave the server.${wu.length ? " Updates (many pages changed at once, taken as the new normal): " + wu.slice(-3).reverse().map(u => `${esc(u.p)}${u.site ? " (" + esc(u.site) + ")" : ""}, ${u.n} pages, ${esc(day(u.at))}`).join("; ") + "." : ""}</p>`;
       const st = cp.states || {}, sl = [st.realtime === false ? "Defender real-time off in its normal" : "", st.rdp === false ? "Remote Desktop on in its normal" : ""].filter(Boolean);
-      inner += `<p class="hint">Compared with this device's normal from ${esc(day(cp.baseline_at))}, last checked ${esc(day(cp.at))}: ${esc(counts)}; the sign-in screen's accessibility tools, Defender, firewall, Remote Desktop and the passwords-in-memory setting${sl.length ? " (" + esc(sl.join("; ")) + ")" : ""}.
-        Several new things within an hour go red together. ${(cp.everywhere || []).length ? `Expected everywhere: ${cp.everywhere.map(p => `<code>${esc(p)}</code> <a data-cpunall="${esc(p)}" style="cursor:pointer">×</a>`).join(", ")}. ` : ""}
-        <a data-cpreset style="cursor:pointer" class="edit-only">Start this device's normal again</a></p>`;
+      inner += `<div class="hint cpsum"><div>Compared with this device's normal from ${esc(day(cp.baseline_at))}, last checked ${esc(day(cp.at))}:</div>
+        <div>${esc(counts)}</div>
+        <div>Also the sign-in screen's accessibility tools, Defender, firewall, Remote Desktop and the passwords-in-memory setting${sl.length ? " (" + esc(sl.join("; ")) + ")" : ""}.</div>
+        <div>Several new things within an hour go red together.</div></div>
+        ${cpEverywhere(cp.everywhere || [])}
+        <p class="hint"><a data-cpreset style="cursor:pointer" class="edit-only">Start this device's normal again</a></p>`;
     }
     html += sect("Compromise check", inner);
   }
@@ -8496,7 +8504,7 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 });
 // Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
-const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]]];
+const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
 let actHost = null, actInfo = null, actPick = null, actLast = "";
 function actAllowed(h) {
@@ -8598,6 +8606,26 @@ document.getElementById("actBody").addEventListener("click", async e => {
     if (d) { actLast = d.now ? "Sent: its agent service is starting it now." : "Sent: it starts at the device's next report."; actPick = null; actLoad(); }
   }
 });
+// Expected everywhere, grouped by kind, short names first with the rest muted (owner 19 Dec: "not friendly to look at")
+function cpEverywhere(list) {
+  if (!list.length) return "";
+  const KINDS = {service: "Services", task: "Scheduled tasks", run: "Run keys", startup: "Startup files", wmi: "WMI subscriptions",
+    ifeo: "Program debuggers", defexcl: "Defender exclusions", user: "Accounts"};
+  const groups = {};
+  for (const p of list) {
+    const i = p.indexOf(":"), kind = i > 0 ? p.slice(0, i) : "", name = i > 0 ? p.slice(i + 1) : p;
+    (groups[KINDS[kind] ? kind : "other"] = groups[KINDS[kind] ? kind : "other"] || []).push({p, name});
+  }
+  const row = ({p, name}) => {
+    const cut = name.lastIndexOf("\\"), short = cut >= 0 && cut < name.length - 1 ? name.slice(cut + 1) : name;
+    const where = cut > 0 && short !== name ? name.slice(0, cut) : "";
+    return `<li><span>${esc(short)}</span>${where ? ` <small class="muted">${esc(where)}</small>` : ""}
+      <button type="button" class="mini edit-only" data-cpunall="${esc(p)}" title="No longer expected on every device">Remove</button></li>`;
+  };
+  const body = Object.keys(KINDS).concat("other").filter(k => groups[k]).map(k =>
+    `<div class="cpgrp"><b>${esc(KINDS[k] || "Other")}</b><ul>${groups[k].sort((a, b) => a.name.localeCompare(b.name)).map(row).join("")}</ul></div>`).join("");
+  return `<details class="cpevery"><summary>Expected on every device (${list.length})</summary>${body}</details>`;
+}
 // A finding's name, path, details and why, one per line (owner 18 Dec); one sentence for the rest
 function cpParts(x) {
   const p = x.parts;
@@ -9838,7 +9866,8 @@ async function openDialog(h) {
   document.getElementById("fCritical").checked = !!(h && h.critical);
   document.getElementById("fVoice").checked = !!(h && h.voice);
   syncCritical();
-  const cb = h && ["ping", "agent"].includes(h.check_by) ? h.check_by : "auto";
+  const cb = h && ["ping", "agent", "ha"].includes(h.check_by) ? h.check_by : "auto";
+  document.getElementById("fHaQuiet").value = (h && h.ha_quiet_hours) || 24;
   form.querySelectorAll('input[name="checkBy"]').forEach(r => r.checked = r.value === cb);
   const rsel = document.getElementById("fRelay"), rl = ((data && data.relays) || []).filter(x => !h || x.key !== h.key);
   rsel.innerHTML = `<option value="">Home Assistant (Rollcall itself)</option>` + rl.map(x => `<option value="${esc(x.key)}">${esc(x.name)}${x.live ? "" : " (not connected just now)"}</option>`).join("")
@@ -9913,6 +9942,7 @@ form.addEventListener("submit", async e => {
     parent: document.getElementById("fParent").value, mgmt: document.getElementById("fMgmt").value,
     ...(editing && downDirty ? {downstream: [...document.querySelectorAll("#downList input:checked")].map(x => x.value)} : {}),
     check_by: (form.querySelector('input[name="checkBy"]:checked') || {}).value || "auto",
+    ha_quiet_hours: Math.max(1, Math.min(336, parseInt(document.getElementById("fHaQuiet").value, 10) || 24)),
     relay: document.getElementById("fRelay").value,
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,

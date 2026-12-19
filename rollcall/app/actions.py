@@ -33,11 +33,12 @@ ACTIONS = {
     "app_update": ("Update an app", ("idle", "warn", "now")),   # 1.135: an installer named and signed by Rollcall
     "fix_on": ("Turn on a fix", ("now",)),      # 1.135: a fix's setting, from the agent's own fixed list (patchfix.py)
     "fix_undo": ("Undo a fix", ("now",)),       # puts back the values there before Turn on
+    "ad_sync": ("Force AD replication", ("now",)),   # 1.137: repadmin /syncall /AdeP, domain controllers only
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 FIX_ACTIONS = ("fix_on", "fix_undo")
 NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the firmware they stay
-ACTION_MIN = {"app_update": "1.0.98", "fix_on": "1.0.101", "fix_undo": "1.0.101"}   # Windows agents that know an action added later
+ACTION_MIN = {"app_update": "1.0.98", "fix_on": "1.0.101", "fix_undo": "1.0.101", "ad_sync": "1.0.105"}   # Windows agents that know an action added later
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -49,8 +50,18 @@ FINAL = ("done", "failed", "expired", "cancelled")
 MIN_AGENT = "1.0.87"     # the first Windows agent that runs them
 MIN_LINUX = "1.0.35"     # Linux 1.0.34 took them but systemd stopped its runner (1.132): 1.0.35 on
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
-OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo"),
+OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
+
+
+DC_ONLY = ("ad_sync",)    # only offered on (and only run by the agent on) a domain controller
+ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync")   # never from Actions on many devices
+
+
+def is_dc(report: dict | None) -> bool:
+    """Whether a Windows agent's report is from a domain controller (its AD section, or its time role)."""
+    r = report or {}
+    return bool(r.get("ad")) or ((r.get("time") or {}).get("role") in ("dc", "pdc"))
 
 
 def device_tag(token_hash: str) -> str:

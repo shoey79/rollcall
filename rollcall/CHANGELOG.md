@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Phones through the Home Assistant app.** Link a phone's Companion app device and choose the new **Home Assistant app** under **How to tell it's up**: it's never pinged, so it doesn't go red when the phone leaves home or sleeps. It's up while the app reports to Home Assistant and amber after a quiet time you set (24 hours by default), never red. Its Details show Android version, security patch level (amber over 90 days old), battery, free storage, connection and last report. Nothing about where it is.
+
+- **Force AD replication** on domain controllers (Windows agent 1.0.105): a **Force replication…** button in the DC's Active Directory section runs `repadmin /syncall /AdeP` and reports "no errors" or each partner that failed, with its error. One DC at a time, admins only, signed like other actions.
+
+- **The compromise check's Expected everywhere list is tidier.** It's folded under **Expected on every device**, grouped into services, scheduled tasks, Run keys and so on, with the short name first, the path after it and a **Remove** button on each. The summary above it is on separate lines.
+
 - **Compromise check findings are easier to read.** Each one shows its name, what it runs, its details (e.g. "Manual as LocalSystem") and why it stands out on separate lines, then when it was found.
 
 - **Microsoft Store apps no longer count as unsigned.** A program under `C:\Program Files\WindowsApps` in a package from Microsoft is treated as signed by Microsoft, as its package is, even though the file itself isn't signed.

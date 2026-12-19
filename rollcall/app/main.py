@@ -999,9 +999,19 @@ def validate_entry(raw: dict) -> dict:
             entry["snmp_v3"] = clean
     if "check_by" in raw:
         cb = str(raw.get("check_by") or "auto")
-        if cb not in ("auto", "ping", "agent"):
-            raise ValueError("check_by must be auto, ping or agent")
+        if cb not in ("auto", "ping", "agent", "ha"):
+            raise ValueError("check_by must be auto, ping, agent or ha")
         entry["check_by"] = cb
+    if "ha_quiet_hours" in raw:   # check_by "ha": amber after this long without a report (1.137, phones)
+        try:
+            qh = 24 if raw.get("ha_quiet_hours") in (None, "") else int(raw.get("ha_quiet_hours"))
+        except (TypeError, ValueError):
+            raise ValueError("ha_quiet_hours must be a number of hours") from None
+        if not 1 <= qh <= 24 * 14:
+            raise ValueError("ha_quiet_hours must be 1 to 336")
+        entry["ha_quiet_hours"] = qh
+    if entry.get("check_by") == "ha" and "ha_device" in raw and not str(raw.get("ha_device") or "").strip():
+        raise ValueError("Home Assistant app needs a linked Home Assistant device (tick Link a Home Assistant device)")
     if "relay" in raw:  # checked from another device's agent service, on its network (relay.py)
         rl = str(raw.get("relay") or "").strip()
         if rl and (len(rl) > 64 or not re.fullmatch(r"[A-Za-z0-9_.:-]+", rl)):
@@ -2057,7 +2067,10 @@ class Host:
     voice: bool = False                # its alerts are announced on speakers (Settings, Voice announcements)
     off_schedule: bool = False         # outside its monitoring schedule right now
     reachable: bool | None = None      # answered its last ping (shown while off schedule)
-    check_by: str = "auto"             # how to tell it's up: "auto" (ping, or a recent agent report), "ping" or "agent"
+    check_by: str = "auto"             # how to tell it's up: "auto" (ping, or a recent agent report), "ping", "agent" or
+                                       # "ha" (its linked Home Assistant device reporting, e.g. a phone's Companion app)
+    ha_quiet_hours: int = 24           # check_by "ha": amber after this long without a report
+    ha_seen: float | None = None       # check_by "ha": when its linked device last reported
     relay: str = ""                    # checked from this device's agent service, on its own network (relay.py)
     relay_down: bool = False           # its relay isn't connected: not checked just now (no alert)
     via_agent: bool = False            # up only because its agent is reporting (no ping reply)
@@ -2373,6 +2386,7 @@ class Monitor:
                 **({"web_ports": h.web_ports} if h.web_ports else {}),
                 **({"critical": True} if h.critical else {}),
                 **({"check_by": h.check_by} if h.check_by != "auto" else {}),
+                **({"ha_quiet_hours": h.ha_quiet_hours} if h.ha_quiet_hours != 24 else {}),
                 **({"relay": h.relay} if h.relay else {}),
                 **({"icon": h.icon} if h.icon else {}),
                 **({"model": h.model} if h.model else {}),
@@ -2426,7 +2440,8 @@ class Monitor:
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
         h.snmp_community = entry.get("snmp_community") or None
-        h.check_by = entry.get("check_by") if entry.get("check_by") in ("ping", "agent") else "auto"
+        h.check_by = entry.get("check_by") if entry.get("check_by") in ("ping", "agent", "ha") else "auto"
+        h.ha_quiet_hours = int(entry.get("ha_quiet_hours") or 24)
         h.relay = str(entry.get("relay") or "")
         h.icon = str(entry.get("icon") or "") if ICON_REF.match(str(entry.get("icon") or "")) else ""
         h.model = str(entry.get("model") or "")[:64]
@@ -2568,6 +2583,8 @@ class Monitor:
                 h.sl_data = None
         if "check_by" in entry:
             h.check_by = entry["check_by"]
+        if "ha_quiet_hours" in entry:
+            h.ha_quiet_hours = int(entry["ha_quiet_hours"])
             h.next_due = 0
         if "relay" in entry:
             h.relay = entry["relay"]
@@ -3150,9 +3167,42 @@ class Monitor:
             self.store.flush()   # results from checks that finished this second, in one transaction
         return last_publish, last_prune
 
+    async def ha_seen(self, h: Host) -> float | None:
+        """When its linked Home Assistant device(s) last reported anything: the newest last_reported of their entities."""
+        if not h.ha_device:
+            return None
+        reg = await self.ha.registry()
+        states = await self.ha.states_map()
+        if reg is None or states is None:
+            return h.ha_seen   # couldn't read Home Assistant: keep what we had
+        best = None
+        for dev in [h.ha_device] + [x["id"] for x in h.ha_more]:
+            for e in reg["entities"].get(dev, []):
+                st = states.get(e.get("entity_id")) or {}
+                t = hadevice._ts(st.get("last_reported") or st.get("last_updated"))
+                if t and st.get("state") not in ("unavailable", "unknown") and (best is None or t > best):
+                    best = t
+        return best
+
     async def check(self, h: Host) -> None:
         try:
-            if h.check_by == "agent":
+            if h.check_by == "ha":
+                # Never pinged (1.137, owner 18 Dec: a phone's address fails once it leaves the network, and Android
+                # ignores ping with the screen off): up while its linked Home Assistant device (the Companion app)
+                # keeps reporting; amber once it has been quiet for ha_quiet_hours, never red.
+                now = time.time()
+                h.ha_seen = await self.ha_seen(h)
+                age = now - h.ha_seen if h.ha_seen else None
+                ok, latency = age is not None and age <= h.ha_quiet_hours * 3600, None
+                h.last_check, h.latency, h.via_agent = now, None, False
+                h.failures = 0 if ok else 1
+                if not ok and h.ha_seen and not h.fail_since:
+                    h.fail_since = h.ha_seen + h.ha_quiet_hours * 3600
+                reason = "ha_never" if age is None else "ha_quiet"
+                lv, lv_since = None, None
+                old = h.status
+                pinged = ok
+            elif h.check_by == "agent":
                 # Up while its agent reports on time: for devices that report over the internet
                 # and can't be pinged. Late (more than 2 runs) is amber; past agent_stale_minutes, down.
                 now = time.time()
@@ -3314,6 +3364,8 @@ class Monitor:
                     h.failures = 0 if ok else 2  # past its start-up allowance: alert straight away
                     reason = "down" if ok else "sched_timeout"
                 new = GREEN if ok else AMBER if h.failures == 1 else RED
+                if h.check_by == "ha" and new == RED:
+                    new = AMBER   # a phone gone quiet is never "down" (1.137)
             h.live_hold = None
             if not ok and new in (AMBER, RED) and lv == "hold":
                 # Its agent service said Windows was shutting down or restarting: amber ("Restarting"), not down,
@@ -9127,7 +9179,7 @@ class Monitor:
                 "firetv": h.ft_data,
                 "starlink_source": h.sl_source, "starlink_addr": h.sl_addr, "starlink_cookie_set": bool(h.sl_cookie),
                 "starlink_dish": h.sl_dish, "starlink_dish_name": h.sl_dish_name, "starlink": h.sl_data,
-                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "via_agent": h.via_agent, "backup_note": h.backup_note, "live_hold": h.live_hold, "relay": h.relay,
+                "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "ha_quiet_hours": h.ha_quiet_hours, "ha_seen": h.ha_seen, "via_agent": h.via_agent, "backup_note": h.backup_note, "live_hold": h.live_hold, "relay": h.relay,
                 "relay_name": (self.hosts[h.relay].name if h.relay in self.hosts else h.relay) if h.relay else "",
                 "ip_range": ranges.name_of(h.ip), "parent": h.parent if h.parent in self.hosts else "", "unreachable": h.unreachable,
                 "upstream_down": self.hosts[h.upstream_down].name if h.upstream_down in self.hosts else None,
@@ -9405,7 +9457,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                         "workstation": (h.agent_report or {}).get("workstation") is True})
         return web.json_response({"enabled": bool(monitor.opts.get("agent_actions")), "devices": out,
                                   "list": [{"action": k, "label": v[0], "modes": list(v[1]), "os": [o for o, l in actlib.OS_ACTIONS.items() if k in l]}
-                                           for k, v in actlib.ACTIONS.items()],
+                                           for k, v in actlib.ACTIONS.items() if k not in actlib.ONE_AT_A_TIME],
                                   "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "max": actlib.BATCH_MAX})
 
     async def actions_many(req):
@@ -9413,7 +9465,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not monitor.opts.get("agent_actions"):
             return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
         body = await _json_body(req)
-        if body.get("action") in ("app_update", *actlib.FIX_ACTIONS):
+        if body.get("action") in actlib.ONE_AT_A_TIME:
             return web.json_response({"error": "That's done one device at a time"}, status=400)
         keys = [str(k) for k in body.get("keys") or [] if isinstance(k, str)]
         why = {}
@@ -9468,7 +9520,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "live": bool(a and agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live"),
             "os": actlib.agent_os(a) if a else None,
             "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()
-                     if not a or not actlib.agent_os(a) or k in actlib.OS_ACTIONS[actlib.agent_os(a)]],
+                     if (not a or not actlib.agent_os(a) or k in actlib.OS_ACTIONS[actlib.agent_os(a)])
+                     and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))],
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
 
@@ -9481,6 +9534,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not h:
             raise web.HTTPNotFound()
         why = actlib.why_not(a, str(body.get("action") or ""))
+        if not why and body.get("action") in actlib.DC_ONLY and not actlib.is_dc(h.agent_report):
+            why = "it isn't a domain controller"
         if why:
             return web.json_response({"error": f"This device can't do that: {why}"}, status=400)
         user = await access.who(req)
