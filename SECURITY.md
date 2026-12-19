@@ -27,7 +27,7 @@ Only the latest release is supported. Please update the add-on, and the agents (
 
 ## In scope
 
-- The add-on: the dashboard and its API, the agent API (port 8100), enrolment and approval, and anything that lets someone read data or make changes they shouldn't.
+- The add-on: the dashboard and its API, the agent API (port 8100), the read-only API (`/api/v1`), enrolment and approval, actions sent to agents, and anything that lets someone read data or make changes they shouldn't.
 - The Windows and Linux agents, and the installer (.msi) the add-on builds.
 - The syslog, SNMP and SIP listeners and probes.
 

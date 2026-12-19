@@ -1,0 +1,1984 @@
+{
+ "agent_version": "1.0.106",
+ "ps_version": "5.1.26100.34029",
+ "hostname": "SRV01",
+ "collected": "2026-12-19T18:17:07Z",
+ "os": "Microsoft Windows Server 2025 Datacenter (192.168.1.30)",
+ "os_build": "192.168.1.30",
+ "boot_time": "2026-12-19T18:10:29Z",
+ "uptime_s": 398,
+ "mem_total_mb": 16379,
+ "mem_free_mb": 13550,
+ "domain": "contoso.local",
+ "part_of_domain": true,
+ "virtual": "Hyper-V",
+ "hw_vendor": "Microsoft Corporation",
+ "hw_model": "Virtual Machine",
+ "serial": "DEMO-0001",
+ "workstation": false,
+ "cpu_pct": 9,
+ "ips": [
+  "192.168.1.30"
+ ],
+ "pending_reboot": false,
+ "reboot_reasons": [],
+ "fqdn": "srv01.contoso.local",
+ "last_patch": "2026-12-09T00:00:00Z",
+ "last_patch_kb": "KB5137282",
+ "last_patch_title": "Update",
+ "last_patch_source": "Installed updates list",
+ "last_patch_cached": false,
+ "roles": [
+  "IIS",
+  "Hyper-V"
+ ],
+ "disks": [
+  {
+   "name": "C:",
+   "label": "Windows",
+   "size_gb": 149.9,
+   "free_gb": 28.1
+  },
+  {
+   "name": "D:",
+   "label": "Temporary Storage",
+   "size_gb": 150,
+   "free_gb": 147
+  }
+ ],
+ "sessions": [
+  {
+   "user": "SRV01\\admin",
+   "session": "console",
+   "state": "active",
+   "idle_min": 0,
+   "since": "2026-12-19T18:11:00Z",
+   "from": ""
+  }
+ ],
+ "fixes": {
+  "cert_padding": 1,
+  "cert_padding_wow": 1,
+  "fso": 72,
+  "fso_mask": 3,
+  "sb_on": 1,
+  "sb_status": "Updated",
+  "spooler_privacy": 1,
+  "wow64": true
+ },
+ "apps_hash": "d22d1fc029aa7c1d0843ebe376446bdb",
+ "apps": [
+  {
+   "name": "Google Chrome",
+   "version": "143.0.7499.110",
+   "publisher": "Google LLC",
+   "installed": "2026-11-01",
+   "size_mb": 410.0,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "Microsoft Edge",
+   "version": "143.0.3650.80",
+   "publisher": "Microsoft Corporation",
+   "installed": "2026-11-02",
+   "size_mb": 600.0,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "7-Zip 24.08 (x64)",
+   "version": "24.08",
+   "publisher": "Igor Pavlov",
+   "installed": "2026-11-03",
+   "size_mb": 5.9,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "Notepad++ (64-bit x64)",
+   "version": "8.6.9",
+   "publisher": "Notepad++ Team",
+   "installed": "2026-11-04",
+   "size_mb": 14.2,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "Veeam Agent for Microsoft Windows",
+   "version": "6.3.0.177",
+   "publisher": "Veeam Software Group GmbH",
+   "installed": "2026-11-05",
+   "size_mb": 380.0,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "Microsoft Visual C++ 2015-2022 Redistributable (x64)",
+   "version": "14.42.34433",
+   "publisher": "Microsoft Corporation",
+   "installed": "2026-11-06",
+   "size_mb": 20.0,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "Adobe Acrobat Reader (64-bit)",
+   "version": "24.004.20220",
+   "publisher": "Adobe",
+   "installed": "2026-11-07",
+   "size_mb": 720.0,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "PuTTY release 0.81 (64-bit)",
+   "version": "0.81.0.0",
+   "publisher": "Simon Tatham",
+   "installed": "2026-11-08",
+   "size_mb": 3.2,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "Microsoft .NET Runtime - 8.0.11 (x64)",
+   "version": "8.0.11",
+   "publisher": "Microsoft Corporation",
+   "installed": "2026-11-09",
+   "size_mb": 70.0,
+   "arch": "x64",
+   "scope": "machine"
+  },
+  {
+   "name": "Rollcall agent",
+   "version": "1.0.106",
+   "publisher": "Rollcall",
+   "installed": "2026-11-01",
+   "size_mb": 1.0,
+   "arch": "x64",
+   "scope": "machine"
+  }
+ ],
+ "secrets": {
+  "on": false
+ },
+ "services": {
+  "watched": [
+   {
+    "name": "vmms",
+    "display": "Hyper-V Virtual Machine Management",
+    "state": "Running",
+    "start_mode": "Auto",
+    "role": "Hyper-V",
+    "delayed": false
+   },
+   {
+    "name": "W3SVC",
+    "display": "World Wide Web Publishing Service",
+    "state": "Running",
+    "start_mode": "Auto",
+    "role": "IIS",
+    "delayed": false
+   }
+  ],
+  "stopped_auto": []
+ },
+ "svc_hash": "7e332f6999b04d2e854729ce0392d16a",
+ "svc_list": [
+  {
+   "n": "ALG",
+   "d": "Application Layer Gateway Service",
+   "m": "Manual"
+  },
+  {
+   "n": "Apache",
+   "d": "Apache",
+   "m": "Disabled"
+  },
+  {
+   "n": "AppHostSvc",
+   "d": "Application Host Helper Service",
+   "m": "Auto"
+  },
+  {
+   "n": "AppIDSvc",
+   "d": "Application Identity",
+   "m": "Manual"
+  },
+  {
+   "n": "Appinfo",
+   "d": "Application Information",
+   "m": "Manual"
+  },
+  {
+   "n": "AppMgmt",
+   "d": "Application Management",
+   "m": "Manual"
+  },
+  {
+   "n": "AppReadiness",
+   "d": "App Readiness",
+   "m": "Manual"
+  },
+  {
+   "n": "AppVClient",
+   "d": "Microsoft App-V Client",
+   "m": "Disabled"
+  },
+  {
+   "n": "AppXSvc",
+   "d": "AppX Deployment Service (AppXSVC)",
+   "m": "Auto"
+  },
+  {
+   "n": "aspnet_state",
+   "d": "ASP.NET State Service",
+   "m": "Manual"
+  },
+  {
+   "n": "AudioEndpointBuilder",
+   "d": "Windows Audio Endpoint Builder",
+   "m": "Auto"
+  },
+  {
+   "n": "Audiosrv",
+   "d": "Windows Audio",
+   "m": "Auto"
+  },
+  {
+   "n": "AxInstSV",
+   "d": "ActiveX Installer (AxInstSV)",
+   "m": "Manual"
+  },
+  {
+   "n": "BDESVC",
+   "d": "BitLocker Drive Encryption Service",
+   "m": "Manual"
+  },
+  {
+   "n": "BFE",
+   "d": "Base Filtering Engine",
+   "m": "Auto"
+  },
+  {
+   "n": "BITS",
+   "d": "Background Intelligent Transfer Service",
+   "m": "Manual"
+  },
+  {
+   "n": "BluetoothUserService_b3e16",
+   "d": "Bluetooth User Support Service_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "BrokerInfrastructure",
+   "d": "Background Tasks Infrastructure Service",
+   "m": "Auto"
+  },
+  {
+   "n": "BTAGService",
+   "d": "Bluetooth Audio Gateway Service",
+   "m": "Manual"
+  },
+  {
+   "n": "BthAvctpSvc",
+   "d": "AVCTP service",
+   "m": "Manual"
+  },
+  {
+   "n": "bthserv",
+   "d": "Bluetooth Support Service",
+   "m": "Manual"
+  },
+  {
+   "n": "camsvc",
+   "d": "Capability Access Manager Service",
+   "m": "Auto"
+  },
+  {
+   "n": "CaptureService_b3e16",
+   "d": "CaptureService_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "cbdhsvc_b3e16",
+   "d": "Clipboard User Service_b3e16",
+   "m": "Auto"
+  },
+  {
+   "n": "CDPSvc",
+   "d": "Connected Devices Platform Service",
+   "m": "Auto"
+  },
+  {
+   "n": "CertPropSvc",
+   "d": "Certificate Propagation",
+   "m": "Manual"
+  },
+  {
+   "n": "ClipSVC",
+   "d": "Client License Service (ClipSVC)",
+   "m": "Manual"
+  },
+  {
+   "n": "CloudBackupRestoreSvc_b3e16",
+   "d": "Cloud Backup and Restore Service_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "COMSysApp",
+   "d": "COM+ System Application",
+   "m": "Manual"
+  },
+  {
+   "n": "ConsentUxUserSvc_b3e16",
+   "d": "ConsentUX User Service_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "CoreMessagingRegistrar",
+   "d": "CoreMessaging",
+   "m": "Auto"
+  },
+  {
+   "n": "CredentialEnrollmentManagerUserSvc_b3e16",
+   "d": "CredentialEnrollmentManagerUserSvc_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "CryptSvc",
+   "d": "Cryptographic Services",
+   "m": "Auto"
+  },
+  {
+   "n": "CscService",
+   "d": "Offline Files",
+   "m": "Disabled"
+  },
+  {
+   "n": "DcomLaunch",
+   "d": "DCOM Server Process Launcher",
+   "m": "Auto"
+  },
+  {
+   "n": "dcsvc",
+   "d": "Declared Configuration(DC) service",
+   "m": "Manual"
+  },
+  {
+   "n": "defragsvc",
+   "d": "Optimize drives",
+   "m": "Manual"
+  },
+  {
+   "n": "DeviceAssociationBrokerSvc_b3e16",
+   "d": "DeviceAssociationBroker_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "DeviceAssociationService",
+   "d": "Device Association Service",
+   "m": "Manual"
+  },
+  {
+   "n": "DeviceInstall",
+   "d": "Device Install Service",
+   "m": "Manual"
+  },
+  {
+   "n": "DevicePickerUserSvc_b3e16",
+   "d": "DevicePicker_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "DevicesFlowUserSvc_b3e16",
+   "d": "DevicesFlow_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "DevQueryBroker",
+   "d": "DevQuery Background Discovery Broker",
+   "m": "Manual"
+  },
+  {
+   "n": "Dhcp",
+   "d": "DHCP Client",
+   "m": "Auto"
+  },
+  {
+   "n": "DiagTrack",
+   "d": "Connected User Experiences and Telemetry",
+   "m": "Disabled"
+  },
+  {
+   "n": "DispBrokerDesktopSvc",
+   "d": "Display Policy Service",
+   "m": "Auto"
+  },
+  {
+   "n": "DisplayEnhancementService",
+   "d": "Display Enhancement Service",
+   "m": "Manual"
+  },
+  {
+   "n": "DmEnrollmentSvc",
+   "d": "Device Management Enrollment Service",
+   "m": "Manual"
+  },
+  {
+   "n": "dmwappushservice",
+   "d": "Device Management Wireless Application Protocol (WAP) Push message Routing Service",
+   "m": "Manual"
+  },
+  {
+   "n": "Dnscache",
+   "d": "DNS Client",
+   "m": "Auto"
+  },
+  {
+   "n": "docker",
+   "d": "Docker Engine",
+   "m": "Auto"
+  },
+  {
+   "n": "DoSvc",
+   "d": "Delivery Optimization",
+   "m": "Manual"
+  },
+  {
+   "n": "dot3svc",
+   "d": "Wired AutoConfig",
+   "m": "Manual"
+  },
+  {
+   "n": "DPS",
+   "d": "Diagnostic Policy Service",
+   "m": "Auto"
+  },
+  {
+   "n": "DsmSvc",
+   "d": "Device Setup Manager",
+   "m": "Manual"
+  },
+  {
+   "n": "DsSvc",
+   "d": "Data Sharing Service",
+   "m": "Manual"
+  },
+  {
+   "n": "EapHost",
+   "d": "Extensible Authentication Protocol",
+   "m": "Manual"
+  },
+  {
+   "n": "edgeupdate",
+   "d": "Microsoft Edge Update Service (edgeupdate)",
+   "m": "Auto"
+  },
+  {
+   "n": "edgeupdatem",
+   "d": "Microsoft Edge Update Service (edgeupdatem)",
+   "m": "Manual"
+  },
+  {
+   "n": "EFS",
+   "d": "Encrypting File System (EFS)",
+   "m": "Manual"
+  },
+  {
+   "n": "embeddedmode",
+   "d": "Embedded Mode",
+   "m": "Manual"
+  },
+  {
+   "n": "EntAppSvc",
+   "d": "Enterprise App Management Service",
+   "m": "Manual"
+  },
+  {
+   "n": "EventLog",
+   "d": "Windows Event Log",
+   "m": "Auto"
+  },
+  {
+   "n": "EventSystem",
+   "d": "COM+ Event System",
+   "m": "Auto"
+  },
+  {
+   "n": "FabricHostSvc",
+   "d": "Service Fabric Host Service",
+   "m": "Manual"
+  },
+  {
+   "n": "fdPHost",
+   "d": "Function Discovery Provider Host",
+   "m": "Manual"
+  },
+  {
+   "n": "FDResPub",
+   "d": "Function Discovery Resource Publication",
+   "m": "Manual"
+  },
+  {
+   "n": "FontCache",
+   "d": "Windows Font Cache Service",
+   "m": "Auto"
+  },
+  {
+   "n": "FontCache3.0.0.0",
+   "d": "Windows Presentation Foundation Font Cache 3.0.0.0",
+   "m": "Manual"
+  },
+  {
+   "n": "FrameServer",
+   "d": "Windows Camera Frame Server",
+   "m": "Manual"
+  },
+  {
+   "n": "FrameServerMonitor",
+   "d": "Windows Camera Frame Server Monitor",
+   "m": "Manual"
+  },
+  {
+   "n": "GameInputSvc",
+   "d": "GameInput Service",
+   "m": "Manual"
+  },
+  {
+   "n": "GoogleChromeElevationService",
+   "d": "Google Chrome Elevation Service (GoogleChromeElevationService)",
+   "m": "Manual"
+  },
+  {
+   "n": "GoogleUpdaterInternalService159.0.8140.0",
+   "d": "Google Updater Internal Service (GoogleUpdaterInternalService159.0.8140.0)",
+   "m": "Disabled"
+  },
+  {
+   "n": "GoogleUpdaterService159.0.8140.0",
+   "d": "Google Updater Service (GoogleUpdaterService159.0.8140.0)",
+   "m": "Disabled"
+  },
+  {
+   "n": "gpsvc",
+   "d": "Group Policy Client",
+   "m": "Auto"
+  },
+  {
+   "n": "GraphicsPerfSvc",
+   "d": "GraphicsPerfSvc",
+   "m": "Manual"
+  },
+  {
+   "n": "HgClientService",
+   "d": "Host Guardian Client Service",
+   "m": "Manual"
+  },
+  {
+   "n": "hidserv",
+   "d": "Human Interface Device Service",
+   "m": "Manual"
+  },
+  {
+   "n": "hns",
+   "d": "Host Network Service",
+   "m": "Manual"
+  },
+  {
+   "n": "hpatchmon",
+   "d": "Hotpatch Monitoring Service",
+   "m": "Manual"
+  },
+  {
+   "n": "HvHost",
+   "d": "HV Host Service",
+   "m": "Manual"
+  },
+  {
+   "n": "IKEEXT",
+   "d": "IKE and AuthIP IPsec Keying Modules",
+   "m": "Manual"
+  },
+  {
+   "n": "InstallService",
+   "d": "Microsoft Store Install Service",
+   "m": "Manual"
+  },
+  {
+   "n": "InventorySvc",
+   "d": "Inventory and Compatibility Appraisal service",
+   "m": "Disabled"
+  },
+  {
+   "n": "iphlpsvc",
+   "d": "IP Helper",
+   "m": "Auto"
+  },
+  {
+   "n": "KeyIso",
+   "d": "CNG Key Isolation",
+   "m": "Manual"
+  },
+  {
+   "n": "KPSSVC",
+   "d": "KDC Proxy Server service (KPS)",
+   "m": "Manual"
+  },
+  {
+   "n": "KtmRm",
+   "d": "KtmRm for Distributed Transaction Coordinator",
+   "m": "Manual"
+  },
+  {
+   "n": "LanmanServer",
+   "d": "Server",
+   "m": "Auto"
+  },
+  {
+   "n": "LanmanWorkstation",
+   "d": "Workstation",
+   "m": "Auto"
+  },
+  {
+   "n": "lfsvc",
+   "d": "Geolocation Service",
+   "m": "Manual"
+  },
+  {
+   "n": "LicenseManager",
+   "d": "Windows License Manager Service",
+   "m": "Manual"
+  },
+  {
+   "n": "lltdsvc",
+   "d": "Link-Layer Topology Discovery Mapper",
+   "m": "Manual"
+  },
+  {
+   "n": "lmhosts",
+   "d": "TCP/IP NetBIOS Helper",
+   "m": "Manual"
+  },
+  {
+   "n": "LocalKdc",
+   "d": "Kerberos Local Key Distribution Center",
+   "m": "Manual"
+  },
+  {
+   "n": "LSM",
+   "d": "Local Session Manager",
+   "m": "Auto"
+  },
+  {
+   "n": "LxpSvc",
+   "d": "Language Experience Service",
+   "m": "Manual"
+  },
+  {
+   "n": "MapsBroker",
+   "d": "Downloaded Maps Manager",
+   "m": "Disabled"
+  },
+  {
+   "n": "McpManagementService",
+   "d": "McpManagementService",
+   "m": "Manual"
+  },
+  {
+   "n": "MDCoreSvc",
+   "d": "Microsoft Defender Core Service",
+   "m": "Auto"
+  },
+  {
+   "n": "MicrosoftEdgeElevationService",
+   "d": "Microsoft Edge Elevation Service (MicrosoftEdgeElevationService)",
+   "m": "Manual"
+  },
+  {
+   "n": "MongoDB",
+   "d": "MongoDB Server (MongoDB)",
+   "m": "Disabled"
+  },
+  {
+   "n": "MozillaMaintenance",
+   "d": "Mozilla Maintenance Service",
+   "m": "Manual"
+  },
+  {
+   "n": "mpssvc",
+   "d": "Windows Defender Firewall",
+   "m": "Auto"
+  },
+  {
+   "n": "MSDTC",
+   "d": "Distributed Transaction Coordinator",
+   "m": "Auto"
+  },
+  {
+   "n": "MSiSCSI",
+   "d": "Microsoft iSCSI Initiator Service",
+   "m": "Manual"
+  },
+  {
+   "n": "msiserver",
+   "d": "Windows Installer",
+   "m": "Manual"
+  },
+  {
+   "n": "MSMQ",
+   "d": "Message Queuing",
+   "m": "Auto"
+  },
+  {
+   "n": "NaturalAuthentication",
+   "d": "Natural Authentication",
+   "m": "Manual"
+  },
+  {
+   "n": "NcaSvc",
+   "d": "Network Connectivity Assistant",
+   "m": "Manual"
+  },
+  {
+   "n": "NcbService",
+   "d": "Network Connection Broker",
+   "m": "Manual"
+  },
+  {
+   "n": "Netlogon",
+   "d": "Netlogon",
+   "m": "Manual"
+  },
+  {
+   "n": "Netman",
+   "d": "Network Connections",
+   "m": "Manual"
+  },
+  {
+   "n": "NetMsmqActivator",
+   "d": "Net.Msmq Listener Adapter",
+   "m": "Auto"
+  },
+  {
+   "n": "NetPipeActivator",
+   "d": "Net.Pipe Listener Adapter",
+   "m": "Auto"
+  },
+  {
+   "n": "netprofm",
+   "d": "Network List Service",
+   "m": "Manual"
+  },
+  {
+   "n": "NetSetupSvc",
+   "d": "Network Setup Service",
+   "m": "Manual"
+  },
+  {
+   "n": "NetTcpActivator",
+   "d": "Net.Tcp Listener Adapter",
+   "m": "Auto"
+  },
+  {
+   "n": "NetTcpPortSharing",
+   "d": "Net.Tcp Port Sharing Service",
+   "m": "Manual"
+  },
+  {
+   "n": "NgcCtnrSvc",
+   "d": "Microsoft Passport Container",
+   "m": "Manual"
+  },
+  {
+   "n": "NgcSvc",
+   "d": "Microsoft Passport",
+   "m": "Manual"
+  },
+  {
+   "n": "nginx",
+   "d": "nginx",
+   "m": "Disabled"
+  },
+  {
+   "n": "NlaSvc",
+   "d": "Network Location Awareness",
+   "m": "Manual"
+  },
+  {
+   "n": "NPSMSvc_b3e16",
+   "d": "Now Playing Session Manager Service_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "nsi",
+   "d": "Network Store Interface Service",
+   "m": "Auto"
+  },
+  {
+   "n": "nvagent",
+   "d": "Network Virtualization Service",
+   "m": "Manual"
+  },
+  {
+   "n": "P9RdrService_b3e16",
+   "d": "P9RdrService_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "PcaSvc",
+   "d": "Program Compatibility Assistant Service",
+   "m": "Manual"
+  },
+  {
+   "n": "PerfHost",
+   "d": "Performance Counter DLL Host",
+   "m": "Manual"
+  },
+  {
+   "n": "pla",
+   "d": "Performance Logs & Alerts",
+   "m": "Manual"
+  },
+  {
+   "n": "PlugPlay",
+   "d": "Plug and Play",
+   "m": "Manual"
+  },
+  {
+   "n": "PolicyAgent",
+   "d": "IPsec Policy Agent",
+   "m": "Manual"
+  },
+  {
+   "n": "postgresql-x64-17",
+   "d": "postgresql-x64-17 - PostgreSQL Server 17",
+   "m": "Disabled"
+  },
+  {
+   "n": "Power",
+   "d": "Power",
+   "m": "Auto"
+  },
+  {
+   "n": "PrintDeviceConfigurationService",
+   "d": "Print Device Configuration Service",
+   "m": "Manual"
+  },
+  {
+   "n": "PrintNotify",
+   "d": "Printer Extensions and Notifications",
+   "m": "Manual"
+  },
+  {
+   "n": "PrintScanBrokerService",
+   "d": "PrintScanBrokerService",
+   "m": "Manual"
+  },
+  {
+   "n": "PrintWorkflowUserSvc_b3e16",
+   "d": "PrintWorkflow_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "ProfSvc",
+   "d": "User Profile Service",
+   "m": "Auto"
+  },
+  {
+   "n": "PushToInstall",
+   "d": "Windows PushToInstall Service",
+   "m": "Manual"
+  },
+  {
+   "n": "QWAVE",
+   "d": "Quality Windows Audio Video Experience",
+   "m": "Manual"
+  },
+  {
+   "n": "RasAuto",
+   "d": "Remote Access Auto Connection Manager",
+   "m": "Manual"
+  },
+  {
+   "n": "RasMan",
+   "d": "Remote Access Connection Manager",
+   "m": "Manual"
+  },
+  {
+   "n": "RdAgent",
+   "d": "RdAgent",
+   "m": "Auto"
+  },
+  {
+   "n": "refsdedupsvc",
+   "d": "ReFS Dedup Service",
+   "m": "Manual"
+  },
+  {
+   "n": "RemoteAccess",
+   "d": "Routing and Remote Access",
+   "m": "Disabled"
+  },
+  {
+   "n": "RemoteRegistry",
+   "d": "Remote Registry",
+   "m": "Auto"
+  },
+  {
+   "n": "RmSvc",
+   "d": "Radio Management Service",
+   "m": "Manual"
+  },
+  {
+   "n": "RpcEptMapper",
+   "d": "RPC Endpoint Mapper",
+   "m": "Auto"
+  },
+  {
+   "n": "RpcLocator",
+   "d": "Remote Procedure Call (RPC) Locator",
+   "m": "Manual"
+  },
+  {
+   "n": "RpcSs",
+   "d": "Remote Procedure Call (RPC)",
+   "m": "Auto"
+  },
+  {
+   "n": "RSoPProv",
+   "d": "Resultant Set of Policy Provider",
+   "m": "Manual"
+  },
+  {
+   "n": "sacsvr",
+   "d": "Special Administration Console Helper",
+   "m": "Manual"
+  },
+  {
+   "n": "SamSs",
+   "d": "Security Accounts Manager",
+   "m": "Auto"
+  },
+  {
+   "n": "SCardSvr",
+   "d": "Smart Card",
+   "m": "Manual"
+  },
+  {
+   "n": "ScDeviceEnum",
+   "d": "Smart Card Device Enumeration Service",
+   "m": "Manual"
+  },
+  {
+   "n": "Schedule",
+   "d": "Task Scheduler",
+   "m": "Auto"
+  },
+  {
+   "n": "SCPolicySvc",
+   "d": "Smart Card Removal Policy",
+   "m": "Manual"
+  },
+  {
+   "n": "seclogon",
+   "d": "Secondary Logon",
+   "m": "Manual"
+  },
+  {
+   "n": "SecurityHealthService",
+   "d": "Windows Security Service",
+   "m": "Manual"
+  },
+  {
+   "n": "SEMgrSvc",
+   "d": "Payments and NFC/SE Manager",
+   "m": "Manual"
+  },
+  {
+   "n": "SENS",
+   "d": "System Event Notification Service",
+   "m": "Auto"
+  },
+  {
+   "n": "Sense",
+   "d": "Windows Defender Advanced Threat Protection Service",
+   "m": "Manual"
+  },
+  {
+   "n": "SensorDataService",
+   "d": "Sensor Data Service",
+   "m": "Manual"
+  },
+  {
+   "n": "SensorService",
+   "d": "Sensor Service",
+   "m": "Manual"
+  },
+  {
+   "n": "SensrSvc",
+   "d": "Sensor Monitoring Service",
+   "m": "Manual"
+  },
+  {
+   "n": "SessionEnv",
+   "d": "Remote Desktop Configuration",
+   "m": "Manual"
+  },
+  {
+   "n": "SharedAccess",
+   "d": "Internet Connection Sharing (ICS)",
+   "m": "Manual"
+  },
+  {
+   "n": "ShellHWDetection",
+   "d": "Shell Hardware Detection",
+   "m": "Auto"
+  },
+  {
+   "n": "shpamsvc",
+   "d": "Shared PC Account Manager",
+   "m": "Disabled"
+  },
+  {
+   "n": "smphost",
+   "d": "Microsoft Storage Spaces SMP",
+   "m": "Manual"
+  },
+  {
+   "n": "SNMPTrap",
+   "d": "SNMP Trap",
+   "m": "Manual"
+  },
+  {
+   "n": "Spooler",
+   "d": "Print Spooler",
+   "m": "Auto"
+  },
+  {
+   "n": "sppsvc",
+   "d": "Software Protection",
+   "m": "Auto"
+  },
+  {
+   "n": "SQLWriter",
+   "d": "SQL Server VSS Writer",
+   "m": "Auto"
+  },
+  {
+   "n": "SSDPSRV",
+   "d": "SSDP Discovery",
+   "m": "Disabled"
+  },
+  {
+   "n": "ssh-agent",
+   "d": "OpenSSH Authentication Agent",
+   "m": "Disabled"
+  },
+  {
+   "n": "sshd",
+   "d": "OpenSSH SSH Server",
+   "m": "Auto"
+  },
+  {
+   "n": "SstpSvc",
+   "d": "Secure Socket Tunneling Protocol Service",
+   "m": "Manual"
+  },
+  {
+   "n": "StateRepository",
+   "d": "State Repository Service",
+   "m": "Auto"
+  },
+  {
+   "n": "StiSvc",
+   "d": "Windows Image Acquisition (WIA)",
+   "m": "Manual"
+  },
+  {
+   "n": "StorSvc",
+   "d": "Storage Service",
+   "m": "Auto"
+  },
+  {
+   "n": "svsvc",
+   "d": "Spot Verifier",
+   "m": "Manual"
+  },
+  {
+   "n": "swprv",
+   "d": "Microsoft Software Shadow Copy Provider",
+   "m": "Manual"
+  },
+  {
+   "n": "SysMain",
+   "d": "SysMain",
+   "m": "Disabled"
+  },
+  {
+   "n": "SystemEventsBroker",
+   "d": "System Events Broker",
+   "m": "Auto"
+  },
+  {
+   "n": "tapisrv",
+   "d": "Telephony",
+   "m": "Manual"
+  },
+  {
+   "n": "TermService",
+   "d": "Remote Desktop Services",
+   "m": "Manual"
+  },
+  {
+   "n": "TextInputManagementService",
+   "d": "Text Input Management Service",
+   "m": "Auto"
+  },
+  {
+   "n": "Themes",
+   "d": "Themes",
+   "m": "Auto"
+  },
+  {
+   "n": "TieringEngineService",
+   "d": "Storage Tiers Management",
+   "m": "Manual"
+  },
+  {
+   "n": "TimeBrokerSvc",
+   "d": "Time Broker",
+   "m": "Manual"
+  },
+  {
+   "n": "TokenBroker",
+   "d": "Web Account Manager",
+   "m": "Manual"
+  },
+  {
+   "n": "TrkWks",
+   "d": "Distributed Link Tracking Client",
+   "m": "Auto"
+  },
+  {
+   "n": "TrustedInstaller",
+   "d": "Windows Modules Installer",
+   "m": "Manual"
+  },
+  {
+   "n": "tzautoupdate",
+   "d": "Auto Time Zone Updater",
+   "m": "Disabled"
+  },
+  {
+   "n": "UALSVC",
+   "d": "User Access Logging Service",
+   "m": "Auto"
+  },
+  {
+   "n": "UdkUserSvc_b3e16",
+   "d": "Udk User Service_b3e16",
+   "m": "Manual"
+  },
+  {
+   "n": "UevAgentService",
+   "d": "User Experience Virtualization Service",
+   "m": "Disabled"
+  },
+  {
+   "n": "UmRdpService",
+   "d": "Remote Desktop Services UserMode Port Redirector",
+   "m": "Manual"
+  },
+  {
+   "n": "upnphost",
+   "d": "UPnP Device Host",
+   "m": "Disabled"
+  },
+  {
+   "n": "UserManager",
+   "d": "User Manager",
+   "m": "Auto"
+  },
+  {
+   "n": "UsoSvc",
+   "d": "Update Orchestrator Service",
+   "m": "Auto"
+  },
+  {
+   "n": "VaultSvc",
+   "d": "Credential Manager",
+   "m": "Manual"
+  },
+  {
+   "n": "vds",
+   "d": "Virtual Disk",
+   "m": "Manual"
+  },
+  {
+   "n": "vmcompute",
+   "d": "Hyper-V Host Compute Service",
+   "m": "Manual"
+  },
+  {
+   "n": "vmicguestinterface",
+   "d": "Hyper-V Guest Service Interface",
+   "m": "Manual"
+  },
+  {
+   "n": "vmicheartbeat",
+   "d": "Hyper-V Heartbeat Service",
+   "m": "Manual"
+  },
+  {
+   "n": "vmickvpexchange",
+   "d": "Hyper-V Data Exchange Service",
+   "m": "Manual"
+  },
+  {
+   "n": "vmicrdv",
+   "d": "Hyper-V Remote Desktop Virtualization Service",
+   "m": "Manual"
+  },
+  {
+   "n": "vmicshutdown",
+   "d": "Hyper-V Guest Shutdown Service",
+   "m": "Manual"
+  },
+  {
+   "n": "vmictimesync",
+   "d": "Hyper-V Time Synchronization Service",
+   "m": "Manual"
+  },
+  {
+   "n": "vmicvmsession",
+   "d": "Hyper-V PowerShell Direct Service",
+   "m": "Manual"
+  },
+  {
+   "n": "vmicvss",
+   "d": "Hyper-V Volume Shadow Copy Requestor",
+   "m": "Manual"
+  },
+  {
+   "n": "vmms",
+   "d": "Hyper-V Virtual Machine Management",
+   "m": "Auto"
+  },
+  {
+   "n": "VSInstallerElevationService",
+   "d": "Visual Studio Installer Elevation Service",
+   "m": "Manual"
+  },
+  {
+   "n": "VSS",
+   "d": "Volume Shadow Copy",
+   "m": "Manual"
+  },
+  {
+   "n": "VSStandardCollectorService150",
+   "d": "Visual Studio Standard Collector Service 150",
+   "m": "Manual"
+  },
+  {
+   "n": "W32Time",
+   "d": "Windows Time",
+   "m": "Auto"
+  },
+  {
+   "n": "w3logsvc",
+   "d": "W3C Logging Service",
+   "m": "Manual"
+  },
+  {
+   "n": "W3SVC",
+   "d": "World Wide Web Publishing Service",
+   "m": "Auto"
+  },
+  {
+   "n": "WaaSMedicSvc",
+   "d": "WaaSMedicSvc",
+   "m": "Disabled"
+  },
+  {
+   "n": "WalletService",
+   "d": "WalletService",
+   "m": "Manual"
+  },
+  {
+   "n": "WarpJITSvc",
+   "d": "Warp JIT Service",
+   "m": "Manual"
+  },
+  {
+   "n": "WAS",
+   "d": "Windows Process Activation Service",
+   "m": "Manual"
+  },
+  {
+   "n": "WbioSrvc",
+   "d": "Windows Biometric Service",
+   "m": "Manual"
+  },
+  {
+   "n": "Wcmsvc",
+   "d": "Windows Connection Manager",
+   "m": "Auto"
+  },
+  {
+   "n": "wcncsvc",
+   "d": "Windows Connect Now - Config Registrar",
+   "m": "Manual"
+  },
+  {
+   "n": "WdiServiceHost",
+   "d": "Diagnostic Service Host",
+   "m": "Manual"
+  },
+  {
+   "n": "WdiSystemHost",
+   "d": "Diagnostic System Host",
+   "m": "Manual"
+  },
+  {
+   "n": "WdNisSvc",
+   "d": "Microsoft Defender Antivirus Network Inspection Service",
+   "m": "Manual"
+  },
+  {
+   "n": "Wecsvc",
+   "d": "Windows Event Collector",
+   "m": "Manual"
+  },
+  {
+   "n": "WEPHOSTSVC",
+   "d": "Windows Encryption Provider Host Service",
+   "m": "Manual"
+  },
+  {
+   "n": "wercplsupport",
+   "d": "Problem Reports Control Panel Support",
+   "m": "Manual"
+  },
+  {
+   "n": "WerSvc",
+   "d": "Windows Error Reporting Service",
+   "m": "Manual"
+  },
+  {
+   "n": "WFDSConMgrSvc",
+   "d": "Wi-Fi Direct Services Connection Manager Service",
+   "m": "Manual"
+  },
+  {
+   "n": "WiaRpc",
+   "d": "Still Image Acquisition Events",
+   "m": "Manual"
+  },
+  {
+   "n": "WinDefend",
+   "d": "Microsoft Defender Antivirus Service",
+   "m": "Auto"
+  },
+  {
+   "n": "WinHttpAutoProxySvc",
+   "d": "WinHTTP Web Proxy Auto-Discovery Service",
+   "m": "Manual"
+  },
+  {
+   "n": "Winmgmt",
+   "d": "Windows Management Instrumentation",
+   "m": "Auto"
+  },
+  {
+   "n": "WinRM",
+   "d": "Windows Remote Management (WS-Management)",
+   "m": "Auto"
+  },
+  {
+   "n": "wisvc",
+   "d": "Windows Insider Service",
+   "m": "Manual"
+  },
+  {
+   "n": "WlanSvc",
+   "d": "WLAN AutoConfig",
+   "m": "Manual"
+  },
+  {
+   "n": "wlidsvc",
+   "d": "Microsoft Account Sign-in Assistant",
+   "m": "Manual"
+  },
+  {
+   "n": "WManSvc",
+   "d": "Windows Management Service",
+   "m": "Manual"
+  },
+  {
+   "n": "wmiApSrv",
+   "d": "WMI Performance Adapter",
+   "m": "Manual"
+  },
+  {
+   "n": "WMPNetworkSvc",
+   "d": "Windows Media Player Network Sharing Service",
+   "m": "Manual"
+  },
+  {
+   "n": "workfolderssvc",
+   "d": "Work Folders",
+   "m": "Manual"
+  },
+  {
+   "n": "WPDBusEnum",
+   "d": "Portable Device Enumerator Service",
+   "m": "Manual"
+  },
+  {
+   "n": "WpnService",
+   "d": "Windows Push Notifications System Service",
+   "m": "Auto"
+  },
+  {
+   "n": "WpnUserService_b3e16",
+   "d": "Windows Push Notifications User Service_b3e16",
+   "m": "Auto"
+  },
+  {
+   "n": "WSAIFabricSvc",
+   "d": "WSAIFabricSvc",
+   "m": "Auto"
+  },
+  {
+   "n": "WSearch",
+   "d": "Windows Search",
+   "m": "Disabled"
+  },
+  {
+   "n": "WSLService",
+   "d": "WSL Service",
+   "m": "Auto"
+  },
+  {
+   "n": "wuauserv",
+   "d": "Windows Update",
+   "m": "Manual"
+  },
+  {
+   "n": "XblAuthManager",
+   "d": "Xbox Live Auth Manager",
+   "m": "Manual"
+  },
+  {
+   "n": "ZTHELPER",
+   "d": "ZTDNS Helper service",
+   "m": "Manual"
+  }
+ ],
+ "events": {
+  "since": "2026-12-19T17:17:07Z",
+  "counts": {
+   "System": {
+    "critical": 0,
+    "error": 0
+   },
+   "Application": {
+    "critical": 0,
+    "error": 0
+   }
+  },
+  "recent": []
+ },
+ "event_logs": {
+  "list": [
+   {
+    "n": "Windows PowerShell",
+    "r": 3906,
+    "kb": 15364,
+    "w": "2026-12-19T18:14:18Z"
+   },
+   {
+    "n": "Setup",
+    "r": 12,
+    "kb": 68,
+    "w": "2026-12-19T18:16:09Z"
+   },
+   {
+    "n": "Microsoft-Windows-Windows Defender/Operational",
+    "r": 591,
+    "kb": 1028,
+    "w": "2026-12-19T18:13:10Z"
+   },
+   {
+    "n": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+    "r": 115,
+    "kb": 68,
+    "w": "2026-12-19T18:13:10Z"
+   },
+   {
+    "n": "Microsoft-Windows-SMBServer/Security",
+    "r": 1,
+    "kb": 68,
+    "w": "2026-12-09T21:04:07Z"
+   },
+   {
+    "n": "Microsoft-Windows-PrintService/Admin",
+    "r": 1,
+    "kb": 68,
+    "w": "2026-12-13T21:14:47Z"
+   }
+  ]
+ },
+ "security": {
+  "since": "2026-12-19T17:17:07Z",
+  "failed_logons": {
+   "count": 0,
+   "top": []
+  },
+  "items": [],
+  "admins": [
+   {
+    "account": "SRV01\\admin",
+    "name": "admin",
+    "domain": "SRV01",
+    "type": "user",
+    "source": "Local",
+    "sid": "S-1-5-21-1111111111-2222222222-3333333333-500",
+    "disabled": false,
+    "builtin": true
+   }
+  ]
+ },
+ "checks": {
+  "tls": {
+   "os": "windows",
+   "build": 26100,
+   "protocols": [
+    {
+     "name": "SSL 3.0",
+     "on": false,
+     "how": "set"
+    },
+    {
+     "name": "TLS 1.0",
+     "on": false,
+     "how": "set"
+    },
+    {
+     "name": "TLS 1.1",
+     "on": false,
+     "how": "set"
+    }
+   ],
+   "suites": []
+  },
+  "iis": {
+   "app_pools": [
+    {
+     "name": "DefaultAppPool",
+     "state": "Started"
+    },
+    {
+     "name": ".NET v4.5 Classic",
+     "state": "Started"
+    },
+    {
+     "name": ".NET v4.5",
+     "state": "Started"
+    }
+   ],
+   "sites": [
+    {
+     "name": "Default Web Site",
+     "state": "Started",
+     "protocols": [
+      "http",
+      "net.tcp",
+      "net.msmq",
+      "msmq.formatname",
+      "net.pipe"
+     ]
+    }
+   ]
+  },
+  "machine_keys": {
+   "files": 8,
+   "keys": []
+  },
+  "hyperv": [],
+  "defender": {
+   "mode": "Normal",
+   "antivirus_enabled": true,
+   "realtime": true,
+   "signature_age_days": 0,
+   "signature_updated": "2026-12-19T06:02:00Z",
+   "signature_version": "1.465.81.0",
+   "quick_scan_end": "2026-12-19T02:10:00Z",
+   "full_scan_end": "2026-12-14T03:40:00Z",
+   "detections": []
+  },
+  "bitlocker": {
+   "volumes": [
+    {
+     "drive": "C:",
+     "kind": "os",
+     "protection": "off",
+     "status": "decrypted",
+     "percent": 0,
+     "method": "",
+     "protectors": [],
+     "locked": false
+    },
+    {
+     "drive": "D:",
+     "kind": "data",
+     "protection": "off",
+     "status": "decrypted",
+     "percent": 0,
+     "method": "",
+     "protectors": [],
+     "locked": false
+    }
+   ],
+   "tpm": {
+    "present": false
+   }
+  },
+  "nics": {
+   "adapters": [
+    {
+     "name": "Ethernet 4",
+     "desc": "Mellanox ConnectX-4 Lx Virtual Ethernet Adapter",
+     "status": "up",
+     "speed_mbps": 50000,
+     "mac": "00:15:5D:01:02:03",
+     "virtual": false,
+     "media": "802.3",
+     "ips": [],
+     "rx_bytes": 7361696,
+     "tx_bytes": 2345598,
+     "rx_errors": 0,
+     "tx_errors": 0,
+     "rx_drops": 0,
+     "tx_drops": 0
+    },
+    {
+     "name": "vEthernet (nat)",
+     "desc": "Hyper-V Virtual Ethernet Adapter",
+     "status": "up",
+     "speed_mbps": 10000,
+     "mac": "00:15:5D:01:02:03",
+     "virtual": true,
+     "media": "802.3",
+     "ips": [
+      "192.168.1.30/20"
+     ],
+     "rx_bytes": 0,
+     "tx_bytes": 3636,
+     "rx_errors": 0,
+     "tx_errors": 0,
+     "rx_drops": 0,
+     "tx_drops": 0
+    },
+    {
+     "name": "Ethernet 3",
+     "desc": "Microsoft Hyper-V Network Adapter #3",
+     "status": "up",
+     "speed_mbps": 50000,
+     "mac": "00:15:5D:01:02:03",
+     "virtual": false,
+     "media": "802.3",
+     "ips": [
+      "192.168.1.30/20"
+     ],
+     "rx_bytes": 8159974,
+     "tx_bytes": 2289519,
+     "rx_errors": 0,
+     "tx_errors": 0,
+     "rx_drops": 0,
+     "tx_drops": 0
+    }
+   ]
+  },
+  "tasks": {
+   "tasks": [
+    {
+     "name": "MicrosoftEdgeUpdateBrowserReplacementTask",
+     "path": "\\",
+     "state": "Disabled",
+     "last_run": "2026-12-14T01:13:30Z",
+     "result": 2147942402,
+     "next_run": null,
+     "missed": 0,
+     "triggers": [
+      "startup"
+     ],
+     "run_as": "SYSTEM",
+     "action": "MicrosoftEdgeUpdate.exe",
+     "author": ""
+    },
+    {
+     "name": "MicrosoftEdgeUpdateTaskMachineCore{11111111-1111-4111-8111-111111111111}",
+     "path": "\\",
+     "state": "Disabled",
+     "last_run": "2026-12-13T22:23:29Z",
+     "result": 0,
+     "next_run": "2026-12-19T21:40:12Z",
+     "missed": 5,
+     "triggers": [
+      "logon",
+      "daily"
+     ],
+     "run_as": "SYSTEM",
+     "action": "MicrosoftEdgeUpdate.exe",
+     "author": ""
+    },
+    {
+     "name": "MicrosoftEdgeUpdateTaskMachineUA{22222222-2222-4222-8222-222222222222}",
+     "path": "\\",
+     "state": "Disabled",
+     "last_run": "2026-12-14T01:10:13Z",
+     "result": 2147942402,
+     "next_run": "2026-12-19T19:10:12Z",
+     "missed": 137,
+     "triggers": [
+      "daily"
+     ],
+     "run_as": "SYSTEM",
+     "action": "MicrosoftEdgeUpdate.exe",
+     "author": ""
+    },
+    {
+     "name": "GoogleUpdaterTaskSystem159.0.8140.0{33333333-3333-4333-8333-333333333333}",
+     "path": "\\GoogleSystem\\GoogleUpdater\\",
+     "state": "Ready",
+     "last_run": "2026-12-19T18:13:22Z",
+     "result": 0,
+     "next_run": "2026-12-19T19:13:22Z",
+     "missed": 0,
+     "triggers": [
+      "logon",
+      "daily"
+     ],
+     "run_as": "SYSTEM",
+     "action": "updater.exe",
+     "author": "NT AUTHORITY\\SYSTEM"
+    },
+    {
+     "name": "Firefox Default Browser Agent 308046B0AF4A39CB",
+     "path": "\\Mozilla\\",
+     "state": "Ready",
+     "last_run": null,
+     "result": 267011,
+     "next_run": "2026-12-20T00:09:45Z",
+     "missed": 0,
+     "triggers": [
+      "daily"
+     ],
+     "run_as": "admin",
+     "action": "default-browser-agent.exe",
+     "author": "Mozilla"
+    }
+   ],
+   "total": 7
+  },
+  "browsers": [
+   {
+    "name": "Google Chrome",
+    "version": "159.0.8154.59",
+    "staged": "",
+    "running": false,
+    "policy": 1,
+    "policy_from": "default",
+    "tasks": [
+     {
+      "name": "GoogleUpdaterTaskSystem159.0.8140.0{33333333-3333-4333-8333-333333333333}",
+      "state": "Ready",
+      "last_run": "2026-12-19T18:13:22Z",
+      "result": 0
+     }
+    ],
+    "services": [
+     {
+      "name": "GoogleUpdaterInternalService159.0.8140.0",
+      "start": "Manual"
+     },
+     {
+      "name": "GoogleUpdaterService159.0.8140.0",
+      "start": "Manual"
+     }
+    ]
+   },
+   {
+    "name": "Microsoft Edge",
+    "version": "159.0.4402.55",
+    "staged": "",
+    "running": false,
+    "policy": 1,
+    "policy_from": "default",
+    "tasks": [
+     {
+      "name": "MicrosoftEdgeUpdateTaskMachineCore{11111111-1111-4111-8111-111111111111}",
+      "state": "Ready",
+      "last_run": "2026-12-13T22:23:29Z",
+      "result": 0
+     },
+     {
+      "name": "MicrosoftEdgeUpdateTaskMachineUA{22222222-2222-4222-8222-222222222222}",
+      "state": "Ready",
+      "last_run": "2026-12-14T01:10:13Z",
+      "result": 0
+     }
+    ],
+    "services": [
+     {
+      "name": "edgeupdate",
+      "start": "Manual"
+     },
+     {
+      "name": "edgeupdatem",
+      "start": "Manual"
+     }
+    ]
+   }
+  ],
+  "certs": {
+   "certs": [
+    {
+     "thumbprint": "3f1a6c0d9b2e4a5f8c7d1e2b3a4c5d6e7f8a9b0c",
+     "store": "My",
+     "subject": "CN=SRV01.contoso.local",
+     "issuer": "CN=CONTOSO-CA",
+     "names": [
+      "SRV01.contoso.local"
+     ],
+     "not_before": "2026-06-01T09:00:00Z",
+     "not_after": "2027-06-01T09:00:00Z",
+     "self_signed": false,
+     "template": "Computer",
+     "used_by": []
+    }
+   ]
+  },
+  "storage": {
+   "physical": [
+    {
+     "name": "Msft Virtual Disk",
+     "serial": "",
+     "media": "Unspecified",
+     "bus": "SAS",
+     "health": "Healthy",
+     "status": "OK",
+     "size_gb": 150
+    },
+    {
+     "name": "Msft Virtual Disk",
+     "serial": "",
+     "media": "Unspecified",
+     "bus": "SAS",
+     "health": "Healthy",
+     "status": "OK",
+     "size_gb": 150
+    }
+   ],
+   "virtual": [],
+   "volumes": [],
+   "dyn_disks": [],
+   "drives": [],
+   "warnings": [],
+   "hardware": []
+  }
+ },
+ "hw_hash": "2e4b60e0dc572da0929ab58eedb3035e",
+ "hardware": {
+  "cpu": [
+   {
+    "name": "AMD EPYC 7763 64-Core Processor",
+    "cores": 2,
+    "threads": 4,
+    "mhz": 2445,
+    "socket": "None"
+   }
+  ],
+  "memory": {
+   "modules": [
+    {
+     "slot": "M0001",
+     "size_mb": 1024,
+     "type": "",
+     "speed": 0,
+     "maker": "Microsoft Corporation",
+     "part": "None"
+    },
+    {
+     "slot": "M0002",
+     "size_mb": 15360,
+     "type": "",
+     "speed": 0,
+     "maker": "Microsoft Corporation",
+     "part": "None"
+    }
+   ],
+   "slots": 2,
+   "max_mb": 2097152
+  },
+  "bios": {
+   "vendor": "Microsoft Corporation",
+   "version": "Hyper-V UEFI Release v4.1",
+   "date": "2026-01-08"
+  },
+  "board": {
+   "maker": "Microsoft Corporation",
+   "product": "Virtual Machine"
+  }
+ },
+ "wp_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5",
+ "wordpress": [],
+ "errors": [],
+ "run_ms": 28911,
+ "cpu_ms": 9891,
+ "peak_mem_mb": 343,
+ "timings": {
+  "cpu": 1290,
+  "system info": 1935,
+  "update history": 1556,
+  "service list": 1921,
+  "roles": 564,
+  "disks": 45,
+  "signed-in users": 56,
+  "fix settings": 176,
+  "installed software": 1286,
+  "password scan": 4,
+  "services": 43,
+  "event logs": 138,
+  "event log list": 3069,
+  "security log": 96,
+  "administrators": 131,
+  "tls": 654,
+  "mecm": 9,
+  "iis": 114,
+  "machine keys": 164,
+  "ad replication": 1,
+  "dhcp scopes": 2,
+  "hyper-v": 1941,
+  "printers": 0,
+  "rds sessions": 32,
+  "defender": 1379,
+  "hardware": 1168,
+  "wordpress": 63,
+  "veeam b&r": 28,
+  "veeam agent": 40,
+  "veeam m365": 710,
+  "other backups": 18,
+  "laps": 62,
+  "system file check": 15,
+  "bitlocker": 222,
+  "network": 2052,
+  "sql server": 23,
+  "scheduled tasks": 1118,
+  "browser updates": 510,
+  "certificates": 2078,
+  "storage health": 3131
+ }
+}

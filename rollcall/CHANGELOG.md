@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Documentation brought up to date.** Every screenshot is new and shows the new look, with made-up devices. The docs now cover the read-only API, updating apps from Rollcall and the Remote Desktop button, and the README lists actions, the compromise check and devices on other networks. The Linux actions are back under Actions from Rollcall (they'd slipped under Alerts), and need Linux agent 1.0.35. The screenshots come from `tools/docs_screenshots.py`, which runs Rollcall on made-up data, so they can be made again when the dashboard changes.
+
 ## 1.137.0 - 2026-12-19
 
 - **Agent logs from a laptop over the internet.** Fetching them could end with "didn't answer in time": four logs could be over the agent service's 2 MB limit once sent, and it gave itself only 5 seconds to send them over a slow link. The service now compresses each log (about a tenth of the size), allows bigger answers and more time to send them, and Rollcall waits up to 45 seconds (agent service 1.8.3, Windows agent 1.0.106). The logs window also no longer shows the last device's name and logs while it fetches.

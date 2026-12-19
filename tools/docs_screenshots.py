@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""Make the screenshots in docs/images from a demo Rollcall (owner, 19 Dec: keep them up to date with the GUI).
+
+    python tools/docs_screenshots.py [--keep] [--only NAME[,NAME...]] [--serve]
+
+Builds Rollcall's own parts in one process with made-up devices, agents and history (CONTOSO stand-ins only: never
+real names or addresses), serves the dashboard on 127.0.0.1, and photographs each page with headless Chrome
+(Playwright). Nothing is pinged and nothing leaves this computer. --serve keeps it running to look at by hand.
+
+Needs: pip install playwright aiohttp cryptography pyyaml regex; Chrome or Chromium (or `playwright install chromium`).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import random
+import secrets
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "rollcall" / "app"
+OUT = ROOT / "docs" / "images"
+DEMO = Path(__file__).resolve().parent / "demo"
+PORT = int(os.environ.get("SHOTS_PORT", "8199"))
+
+TMP = Path(tempfile.mkdtemp(prefix="rollcall-shots-"))
+os.environ.update({"PM_DB": str(TMP / "ping_monitor.db"), "PM_PORT": str(PORT), "PM_VERSION": "demo",
+                   "PM_HA_API": "http://127.0.0.1:9/api", "PM_SUPERVISOR_API": "http://127.0.0.1:9", "PM_HA_WS": "ws://127.0.0.1:9/ws",
+                   "TZ": "Europe/London"})
+sys.path.insert(0, str(APP))
+random.seed(7)
+
+import main  # noqa: E402
+import agents as agentslib  # noqa: E402
+
+main.SUPERVISOR_TOKEN = ""      # everyone's an admin in the demo
+
+
+class DemoHA(main.HomeAssistant):
+    """Rollcall's own Home Assistant client, pointed at nothing (every call fails as it would without Home Assistant),
+    with a few answers the demo needs: a network, a Pi-hole and a phone."""
+
+    def __init__(self, session):
+        super().__init__(session)
+        self.devices, self.entities, self.states = {}, {}, {}
+
+    async def registry(self):
+        return {"devices": self.devices, "entities": self.entities}
+
+    async def states_map(self):
+        return self.states
+
+    async def host_interfaces(self):
+        return [{"name": "eth0", "addresses": ["192.168.1.250/24"], "primary": True}]
+
+    async def get_json(self, path, *a, **k):
+        return {"time_zone": "Europe/London"} if path == "/config" else None
+
+
+def now_iso(ago: float = 0) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - ago))
+
+
+class Demo:
+    def __init__(self, session):
+        self.ha = DemoHA(session)
+        opts = dict(main.DEFAULTS)
+        opts.update({"admin_only_changes": False, "interval": 60, "ui_style": "new"})
+        self.opts = opts
+        (TMP / "hosts.json").write_text(json.dumps(json.loads((DEMO / "hosts.json").read_text())))
+        views = [{"id": "servers", "name": "Servers", "rules": [{"field": "name", "op": "regex", "value": "^(DC|FS|WEB|VBR|NAS)"}]},
+                 {"id": "network", "name": "Network", "rules": [{"field": "name", "op": "regex", "value": "^(FW|SW|AP|UPS)"}]},
+                 {"id": "office", "name": "Office", "rules": [{"field": "ip", "op": "in", "value": "192.168.1.60-192.168.1.130"}]}]
+        main.VIEWS_PATH.write_text(json.dumps(main.clean_views(views)))
+        self.store = main.Store(main.DB_PATH)
+        self.m = main.Monitor(opts, self.store, self.ha)
+
+        async def nothing(*a, **k):
+            return None
+        self.m.persist = self.m.dismiss = nothing
+        self.agent = {}
+
+    async def setup(self):
+        m = self.m
+        await m.attach_agents(main.AgentStore(main.AGENTS_PATH, main.AGENT_REPORTS))
+        m.agent_settings["servers"] = {"inside": "http://192.168.1.250:8100", "outside": "https://rollcall.contoso.com:8100"}
+        sys.path.insert(0, str(DEMO))
+        import devices
+        import reports as R
+        self.ha.devices, self.ha.entities, self.ha.states = devices.home_assistant(now_iso)
+        for name, ip, rep in (("DC01", "192.168.1.10", R.dc("DC01", "192.168.1.10")),
+                              ("DC02", "192.168.1.11", R.dc("DC02", "192.168.1.11", scope_used=41)),
+                              ("FS01", "192.168.1.20", R.fileserver("FS01", "192.168.1.20")),
+                              ("WEB01", "192.168.1.30", {**R.windows("WEB01", "192.168.1.30", wordpress=R.wordpress_sites()), "pending_reboot": True}),
+                              ("NAS01", "192.168.1.50", R.linux("NAS01", "192.168.1.50"))):
+            await self.enrol(name, ip, rep)
+        # Vulnerability data isn't downloaded in the demo: WEB01's come from reports.VULNS, the rest have none
+        m.wpdata.core, m.wpdata.info = dict(R.WP_CORE, at=time.time()), {k: dict(v, at=time.time()) for k, v in R.WP_INFO.items()}
+        m.vulnfeeds.info = {**m.vulnfeeds.info, "msrc_months": 24, "msrc_at": time.time() - 3600, "kev": 1484,
+                            "kev_at": time.time() - 3600}    # as a Rollcall that has downloaded them shows
+        m.vuln_findings = lambda h: [] if h.agent_id else None
+        m.extra_findings = lambda h: [f for f in R.VULNS.get(h.name, [])]
+        m.wp_findings = lambda h: [f for f in R.VULNS.get(h.name, []) if f.get("source") == "wordfence"]
+        for h in list(m.hosts.values()):
+            if h.agent_id and h.agent_report:
+                await m.reevaluate(h)
+        self.statuses()
+        await self.live_checks()
+        self.history()
+        try:
+            main.AGENT_TLS.set(https=True, plain_http=True)   # no "turn on HTTPS" banner
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.to_thread(m.uptime_all)
+
+    async def live_checks(self):
+        """Rollcall's own checks against made-up devices on this computer: SNMP (a UPS, a printer, a firewall) and
+        SIP (an ATA's two lines). Each is pointed at 127.0.0.1 while it's checked, then given its address back."""
+        import devices
+        import snmpd
+        for n, (key, oids) in enumerate((("ups01", devices.ups()), ("printer01", devices.printer()), ("fw01", devices.firewall()))):
+            port = 16161 + n
+            t = await snmpd.serve(oids, port)
+            os.environ["PM_SNMP_PORT"] = str(port)
+            await self.check_here(key, 2)
+            t.close()
+        for key in ("pihole", "phone-sam"):
+            h = self.m.hosts[key]
+            for sv in h.services:
+                if sv.kind == "hadev":
+                    sv.status, sv.last_check = "green", time.time()
+                    res = await self.m.hadev_check(h, time.time())
+                    sv.detail = res[2]
+        await self.m.check(self.m.hosts["phone-sam"])    # never pinged: goes by its app's last report
+        self.syslog("192.168.1.51", devices.terastation_syslog())
+        self.syslog("192.168.1.1", devices.sophos_syslog())
+        sips = [await snmpd.serve_sip(5060), await snmpd.serve_sip(5061)]
+        await self.check_here("ata01", 1)
+        for t in sips:
+            t.close()
+
+    def syslog(self, ip, lines):
+        """Messages through Rollcall's own syslog receiver, each at its own time in the last day."""
+        rx = main.sysloglib.Receiver(self.m.on_syslog)
+        real = time.time
+        now = real()
+        try:
+            for ago, msg in sorted(lines, key=lambda x: -x[0]):
+                time.time = lambda t=now - ago: t
+                rx.datagram_received(msg.encode(), (ip, 514))
+        finally:
+            time.time = real
+        for store in (self.m.logs, self.m.fw, self.m.elogs, self.m.agentlog):
+            store.flush()
+
+    async def check_here(self, key, times):
+        h = self.m.hosts[key]
+        real = h.ip
+        h.ip = "127.0.0.1"
+        for _ in range(times):
+            await self.m.check_services(h, time.time())
+        h.ip = real
+
+    def history(self):
+        """A week of checks, every 10 minutes: up, with a few short drops, and CAM-DOOR down for the last 10 minutes."""
+        now = time.time()
+        for h in self.m.hosts.values():
+            for i in range(7 * 144, 0, -1):
+                ts = now - i * 600
+                ok = not (h.name == "CAM-DOOR" and i <= 1) and not (h.name == "AP-OFFICE" and 300 < i < 303) \
+                    and not (h.name == "PC01" and (i // 6) % 24 in (2, 3, 4) and i > 144)
+                self.store.add(h.key, ts, ok, None if not ok else round(random.uniform(1.5, 6.0), 1))
+        self.store.flush()
+        # Backup windows, as the Veeam server's agent would send them
+        import reports as R
+        import devices
+        found = devices.discovery_scan(self.m.known_addresses())
+        self.m.discovery.update(results=found, ranges="192.168.1.0/24", summary={
+            "total": 254, "done": 254, "found": len(found), "started": now - 3 * 3600 - 52, "finished": now - 3 * 3600,
+            "cancelled": False, "by": "admin", "running": False})
+        self.m.bw_merge({"id": "vbr01-agent"}, {"checks": {"backups": {"windows": R.backup_windows()}}}, now)
+        # Graphs: a year of FS01's disks (D: growing towards full), and a day of CPU and memory for each agent device
+        mt = self.m.metrics
+        for i in range(365 * 4, 0, -1):
+            ts = now - i * 6 * 3600
+            grow = (365 * 4 - i) / (365 * 4)
+            mt.record("fs01", ts, {"disk|D:|used": round(1380 + 330 * grow + 25 * math.sin(i / 9) + random.uniform(-4, 4), 1),
+                                   "disk|D:|size": 2048.0, "disk|C:|used": round(64 + 4 * grow, 1), "disk|C:|size": 127.0})
+        for key in ("dc01", "dc02", "fs01", "web01", "nas01"):
+            for i in range(288, 0, -1):
+                ts = now - i * 300
+                busy = 1 if 9 <= time.localtime(ts).tm_hour < 18 else 0
+                mt.record(key, ts, {"cpu": round(random.uniform(3, 9) + busy * random.uniform(4, 14), 1),
+                                    "mem": round(52 + busy * 6 + random.uniform(-2, 2), 1)})
+        if hasattr(mt, "flush"):
+            mt.flush()
+        self.m.agent_settings["red_log"] = [
+            {"t": round(now - 17 * 3600), "tag": "ping_monitor_ap-office", "cleared": round(now - 16.9 * 3600)},
+            {"t": round(now - 9 * 3600), "tag": "ping_monitor_fs01__disk", "cleared": round(now - 8 * 3600)},
+            {"t": round(now - 600), "tag": "ping_monitor_cam-door"}]
+
+    async def enrol(self, name: str, ip: str, report: dict):
+        m = self.m
+        token = secrets.token_urlsafe(32)
+        info = {"hostname": name, "fqdn": report.get("fqdn"), "ips": [ip], "os": report["os"],
+                "agent_version": report["agent_version"], "os_family": report.get("os_family", "windows"), "agent_kind": ""}
+        _, rec = m.agents.request(info, token, ip)
+        agent = await m.approve_agent(rec["id"])
+        await m.receive_report(agent, report, ip, None, "http")
+        self.agent[name] = agent
+
+    def statuses(self):
+        for h in self.m.hosts.values():
+            down = h.name in ("CAM-DOOR",)
+            h.status = "red" if down else "green"
+            h.ip = h.host if h.host[0].isdigit() else None
+            h.latency = None if down else round(random.uniform(1.5, 6.0), 1)
+            h.last_check = time.time() - random.randint(5, 50)
+            h.failures = 2 if down else 0
+            h.fail_since = time.time() - 600 if down else None
+
+
+async def serve(demo: Demo):
+    access = main.Access(demo.opts, demo.ha)
+    app = main.build_app(demo.m, access, None)
+    runner = main.web.AppRunner(app, access_log=None)
+    await runner.setup()
+    await main.web.TCPSite(runner, "127.0.0.1", PORT).start()
+    return runner
+
+
+SHOTS = {}
+
+
+def shot(name):
+    def reg(fn):
+        SHOTS[name] = fn
+        return fn
+    return reg
+
+
+@shot("dashboard")
+async def _dashboard(page):
+    await page.goto(f"http://127.0.0.1:{PORT}/")
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(2500)
+    await page.screenshot(path=str(OUT / "dashboard.png"), full_page=False)
+
+
+async def home(page):
+    if not page.url.startswith(f"http://127.0.0.1:{PORT}/"):
+        await page.goto(f"http://127.0.0.1:{PORT}/")
+    else:
+        await page.reload()
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(1500)
+
+
+async def menu(page, item):
+    await page.click("#menuBtn")
+    await page.wait_for_timeout(300)
+    await page.click(f"#{item}")
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(1200)
+
+
+async def device(page, key, tab=None, side=None):
+    """Open a device's page as a click on it would; tab: an agent tab's key; side: a side-menu tab by its name."""
+    await home(page)
+    await page.evaluate(f"openDevice({json.dumps(key)})")
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(1500)
+    if tab:
+        await page.evaluate(f"showDetTab({json.dumps(tab)})")
+        await page.wait_for_timeout(800)
+    if side:
+        await page.locator(f"#detTabs >> text={side}").first.click()
+        await page.wait_for_load_state("networkidle")
+        await page.wait_for_timeout(1200)
+
+
+async def save(page, name, selector=None, clip=None):
+    target = OUT / f"{name}.png"
+    if selector:
+        await page.locator(selector).first.screenshot(path=str(target))
+    else:
+        await page.screenshot(path=str(target), clip=clip)
+
+
+@shot("details")
+async def _details(page):
+    await device(page, "dc01")
+    await save(page, "details")
+
+
+@shot("add")
+async def _add(page):
+    await home(page)
+    await menu(page, "addHost")
+    await page.fill("#fName", "SRV02")
+    await page.fill("#fHost", "192.168.1.25")
+    await page.wait_for_timeout(400)
+    await page.click("#dlg .dtabs button:has-text('Checks')")
+    await page.fill("#presetFilter", "windows")
+    await page.wait_for_timeout(500)
+    for label in ("Remote Desktop", "SQL Server"):
+        loc = page.locator(f"#dlg label:visible:has-text('{label}')").first
+        if await loc.count():
+            await loc.click()
+    await page.wait_for_timeout(600)
+    await save(page, "add", "#dlg")
+
+
+@shot("agents")
+async def _agents(page):
+    await home(page)
+    await menu(page, "agentsBtn")
+    await save(page, "agents", "dialog[open]")
+
+
+@shot("settings")
+async def _settings(page):
+    await home(page)
+    await menu(page, "settingsBtn")
+    await page.wait_for_timeout(600)
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await save(page, "settings", "dialog[open]")
+
+
+@shot("ha")
+async def _ha(page):
+    await device(page, "pihole", side="Home Assistant")
+    await save(page, "ha")
+
+
+@shot("phone")
+async def _phone(page):
+    await device(page, "phone-sam", side="Home Assistant")
+    await save(page, "phone")
+
+
+@shot("syslog")
+async def _syslog(page):
+    await device(page, "ts01", side="Logs")
+    await save(page, "syslog")
+
+
+@shot("firewall-email")
+async def _fwmail(page):
+    await page.set_viewport_size({"width": 1600, "height": 1000})
+    await device(page, "fw01", side="Logs")
+    await page.locator("button:has-text('Email')").first.click()
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(1000)
+    await save(page, "firewall-email")
+    await page.set_viewport_size({"width": 1400, "height": 1000})
+
+
+@shot("events")
+async def _events(page):
+    await device(page, "fs01", tab="events")
+    await page.get_by_text("System and application errors", exact=False).first.click()
+    await page.wait_for_timeout(500)
+    await page.locator("text=This computer was not able").first.click()
+    await page.wait_for_timeout(700)
+    await save(page, "events")
+
+
+@shot("security-filter")
+async def _secfilter(page):
+    await device(page, "dc01", tab="security")
+    row = page.locator("tr:has-text('User account created')").first
+    await row.locator("button:has-text('Filter')").first.click()
+    await page.wait_for_timeout(900)
+    await save(page, "security-filter", "dialog[open] >> nth=-1")
+
+
+@shot("search-logs")
+async def _searchlogs(page):
+    await home(page)
+    await menu(page, "lgBtn")
+    await page.wait_for_timeout(1500)
+    await save(page, "search-logs", "dialog[open]")
+
+
+@shot("vulnerabilities")
+async def _vulns(page):
+    await device(page, "web01", tab="vulns")
+    await save(page, "vulnerabilities")
+
+
+@shot("wordpress")
+async def _wordpress(page):
+    await device(page, "web01", tab="wordpress")
+    await save(page, "wordpress")
+
+
+@shot("graphs")
+async def _graphs(page):
+    await device(page, "fs01", tab="storage")
+    await page.locator("[data-dtab=storage] :text-is(\"Disks\"), :text-is(\"Disks\"):visible").first.click()
+    await page.wait_for_timeout(500)
+    await page.locator('[data-mtoggle="disk:D:"]').first.click()
+    await page.wait_for_timeout(1200)
+    yr = page.locator("button:has-text('1 year'), button:has-text('Year'), button:has-text('365')")
+    if await yr.count():
+        await yr.first.click()
+        await page.wait_for_timeout(1500)
+    await save(page, "graphs")
+
+
+@shot("backup-window")
+async def _backup_window(page):
+    await device(page, "fs01")
+    await save(page, "backup-window", selector=".sect:has(> h3:text-is('Backup window')):visible")
+
+
+@shot("backup-dfsr")
+async def _backup_dfsr(page):
+    await device(page, "fs01", tab="roles")
+    box = page.locator(".sect:has(> h3:text-is('DFS Replication')):visible").first
+    if "fold" in (await box.get_attribute("class") or ""):
+        await box.locator("> h3").click()
+        await page.wait_for_timeout(500)
+    await save(page, "backup-dfsr", selector=".sect:has(> h3:text-is('DFS Replication')):visible")
+
+
+@shot("discovery")
+async def _discovery(page):
+    await home(page)
+    await page.evaluate("openDiscovery()")
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(1200)
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await save(page, "discovery", selector="dialog[open] .dlg, dialog[open]")
+
+
+@shot("snmp")
+async def _snmp(page):
+    await device(page, "ups01", side="SNMP")
+    await save(page, "snmp")
+
+
+@shot("printer")
+async def _printer(page):
+    await device(page, "printer01", side="SNMP")
+    await save(page, "printer")
+
+
+@shot("firewall")
+async def _firewall(page):
+    await device(page, "fw01", side="SNMP")
+    await save(page, "firewall")
+
+
+@shot("sip")
+async def _sip(page):
+    await device(page, "ata01")
+    await save(page, "sip")
+
+
+async def photograph(only):
+    from playwright.async_api import async_playwright
+    exe = next((p for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser") if Path(p).exists()), None)
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=exe) if exe else await p.chromium.launch()
+        ctx = await browser.new_context(viewport={"width": 1400, "height": 1000}, device_scale_factor=1.25,
+                                        color_scheme="light", timezone_id="Europe/London", locale="en-GB")
+        page = await ctx.new_page()
+        for name, fn in SHOTS.items():
+            if only and name not in only:
+                continue
+            await fn(page)
+            print("made", name)
+        await browser.close()
+
+
+async def run(args):
+    session = main.ClientSession(timeout=main.ClientTimeout(total=2))
+    demo = Demo(session)
+    await demo.setup()
+    runner = await serve(demo)
+    try:
+        if args.serve:
+            print(f"Demo on http://127.0.0.1:{PORT}/ (Ctrl+C to stop)")
+            while True:
+                await asyncio.sleep(3600)
+        await photograph(set(args.only.split(",")) if args.only else None)
+    finally:
+        await runner.cleanup()
+        await session.close()
+        if not args.keep:
+            shutil.rmtree(TMP, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--only", default="")
+    ap.add_argument("--serve", action="store_true")
+    asyncio.run(run(ap.parse_args()))

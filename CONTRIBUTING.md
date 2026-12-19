@@ -35,8 +35,11 @@ Remove serial numbers, MAC addresses and public IP addresses too. The same goes 
 | `rollcall/app/agents.py` | Agent enrolment, report cleaning and the agent checks (what's green, amber or red) |
 | `rollcall/app/snmp.py`, `sipcheck.py`, `syslogrx.py`, `discovery.py`, … | SNMP, SIP, syslog and network discovery |
 | `rollcall/app/web/index.html` | The whole dashboard (HTML, CSS and JavaScript in one file) |
-| `rollcall/app/agent/PingMonitorAgent.ps1` | The Windows agent |
-| `rollcall/app/agent/pingmonitor-agent.py` | The Linux agent |
+| `rollcall/app/agent/RollcallAgent.ps1` | The Windows agent (its service is C# inside the script) |
+| `rollcall/app/agent/rollcall-agent.py` | The Linux agent |
+| `rollcall/app/agent/rollcall-agent.sh`, `rollcall-agent-freebsd.sh` | The OpenWrt agent, and the pfSense, OPNsense and FreeBSD agent |
+| `tests/` | The tests (`pytest`); the PowerShell ones need PowerShell |
+| `tools/docs_screenshots.py` | Makes the screenshots in `docs/images` from made-up devices |
 | `rollcall/DOCS.md` | The documentation shown in the add-on's Documentation tab |
 | `rollcall/CHANGELOG.md` | The changelog shown in Home Assistant |
 
@@ -47,9 +50,10 @@ Remove serial numbers, MAC addresses and public IP addresses too. The same goes 
 3. **Agents have to stay easy to deploy:**
    - The Windows agent must run on Windows PowerShell 4.0 and 5.1 (Windows Server 2012 R2 and later), so avoid PowerShell 7-only syntax such as `??`, `?.`, ternaries or `-replace` with a script block.
    - The Linux agent must use only Python's standard library (Python 3.8+).
+   - The Windows agent script stays plain ASCII, and the C# inside it must build with C# 5 (the compiler built into Windows).
    - Bump `$AgentVersion` or `AGENT_VERSION` when you change an agent, so installed agents update.
 4. Add an entry at the top of `rollcall/CHANGELOG.md` and bump `version` in `rollcall/config.yaml`. If the change comes from an issue, link it and thank whoever raised it.
-5. Update `rollcall/DOCS.md` if behaviour or options change.
+5. Update `rollcall/DOCS.md` if behaviour or options change. If the dashboard looks different, run `python tools/docs_screenshots.py` (it needs Playwright and Chrome; `--only dashboard,details` for just some) and check the images in `docs/images`: they only ever show made-up devices.
 6. Test it: run the add-on, try the change in the dashboard (light and dark mode, and at phone width for layout changes), and for agent changes run the agent against it.
 7. Open a pull request and fill in the template.
 

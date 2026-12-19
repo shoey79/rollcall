@@ -7,7 +7,8 @@ Rollcall pings your devices on a schedule and checks the services running on the
 - read switches, NAS units and UPSs over **SNMP**;
 - collect their **syslog** messages;
 - show what Home Assistant already knows about a device, through a **linked Home Assistant device**;
-- look inside Windows and Linux servers with an **agent**: disks, services, containers, backups, logs, security and more.
+- look inside Windows and Linux servers with an **agent**: disks, services, containers, backups, logs, security and more;
+- ask an agent to do something from a fixed list: install updates, restart, update a browser or app, turn on a fix (**actions from Rollcall**, off by default).
 
 Every device gets one of these states:
 
@@ -31,9 +32,9 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 5. [Windows agent](#windows-agent)
 6. [Linux agent](#linux-agent) (with Proxmox), [OpenWrt agent](#openwrt-agent) and [pfSense, OPNsense and FreeBSD agent](#pfsense-opnsense-and-freebsd-agent)
 7. [Known vulnerabilities](#known-vulnerabilities): CVE alerts for Windows, Linux, other Windows programs and WordPress, [WordPress sites](#wordpress-sites), and [offline use](#offline-use)
-8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens
+8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens, the compromise check, actions from Rollcall
 9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging, pausing, backup windows, schedules
-10. [Administration](#administration): settings, what's new, who can change things, the database, export and import, hints for errors, security
+10. [Administration](#administration): settings, what's new, who can change things, the read-only API, the database, export and import, hints for errors, security
 11. [Reference](#reference): every option, ports, sensors and events, files
 12. [Troubleshooting](#troubleshooting)
 
@@ -81,12 +82,12 @@ A tab's Edit also has **Open Rollcall on this tab**, just for you. Rollcall othe
 
 ### The Overview
 
-![The Overview: totals, alerts and every device at a glance](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/dashboard.png)
-*Screenshots in this guide show made-up devices.*
+![The new look's Overview: devices now, red alerts, uptime, what needs attention, your tabs and the alerts](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/dashboard.png)
+*Screenshots in this guide show the new look, with made-up devices.*
 
 Rollcall opens on the **Overview**:
 
-- **Tiles** show how many devices are up, need attention, are down or are paused, and whether the agents are reporting. Click one to open a list of just those devices, as a temporary tab with **×** to go back to All. The **Rollcall** tile is Rollcall itself: its database's size and health, and the free space on Home Assistant's disk. Click it for [the database](#the-database).
+- **Tiles** (classic look; the new look's Overview is described under [New or classic](#new-or-classic)) show how many devices are up, need attention, are down or are paused, and whether the agents are reporting. Click one to open a list of just those devices, as a temporary tab with **×** to go back to All. The **Rollcall** tile is Rollcall itself: its database's size and health, and the free space on Home Assistant's disk. Click it for [the database](#the-database).
 - **Alerts** lists everything that isn't green, worst and newest first. That includes devices not responding, failing checks, and agent problems such as stopped services, low disks, failed backups or security events. It's one row per device. A device with one alert shows it; one with several shows its name and how many, for example **SRV01 4**, and opens to list them all alike. A device that's down already shows just **Not responding**. When a device still answers but its agent has stopped reporting, its heading says so and the agent's **No report** alert is listed first, since what its other checks say is from the last report (marked as such) and a check failing meanwhile is most likely the same trouble. Notifications aren't affected. Click an alert to open the device's Details on the right tab. **💡** shows what a well-known error usually means and what to try (see [Hints for errors](#hints-for-errors)).
 - **At a glance** shows every device as a tile. Click one for its Details. The tiles can be sorted, and grouped with **group by**:
   - **Group** (the default): one section per group. A device's group is the one typed in its Edit form, or else its icon's type (Servers and PCs, Network, Lighting, Smart home, Heating and climate, Security and access, and so on). Your own groups come first.
@@ -125,7 +126,7 @@ The ✎ on the open tab edits it, deletes it or moves it left or right. **A–Z*
 
 ### Details
 
-![Details of a Windows server with the agent: its notes, its checks and system information](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/details.png)
+![A Windows server's page in the new look: its notes, what needs attention, CPU, memory, disks and its checks](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/details.png)
 
 **Details** on a row, or the device's name, opens everything Rollcall knows about that device, in tabs:
 
@@ -139,11 +140,13 @@ The ✎ on the open tab edits it, deletes it or moves it left or right. **A–Z*
 
 **Name** is the computer's own name, with its full DNS name in small type under it when that's longer. A device Veeam backs up has a **Backup window** section: see [Backup windows](#backup-windows).
 
+**Remote Desktop.** Windows devices with Remote Desktop turned on (seen by the compromise check), or with a port 3389 check that's up, have a **Remote Desktop** button by **Refresh**. On Windows it downloads a `.rdp` file for the device; on a Mac, iPhone or Android it opens Microsoft's Windows App. Only the device's name goes in it, never a user name or password. Set your RD Gateway under **Settings → Dashboard and access → Display**, where the buttons can also be turned off; one device's can be turned off in its Edit.
+
 **On a phone**, tables of three columns or more show each row as a block (the first column as its heading, then the rest with their names), and nothing scrolls sideways. **On a big screen**, a window whose contents don't fit (a long address, a wide table) widens to the screen, and a device's **Logs** use the whole window.
 
 **Notes.** The top of every device's Overview has a **Notes** box for your own free text: where it lives, who to call, the button you hold for ten seconds when it hangs. Admins and editors choose **Add notes** or **Edit**; anyone who can open Rollcall can read them, with who last changed them and when. Plain text, up to 4,000 characters. They're saved with the device, so they're in exports and backups, editing the device leaves them alone, and the search box finds devices by what's in their notes.
 
-Along the bottom are **Check now**, **Pause** / **Resume** and **Edit**. Edit opens on top of Details, and Details refreshes when you save or cancel. It closes if you delete the device.
+**Check now**, **Pause** / **Resume** and **Edit** are along the bottom (at the top in the new look). Edit opens on top of Details, and Details refreshes when you save or cancel. It closes if you delete the device.
 
 ### Adding and editing devices
 
@@ -810,6 +813,8 @@ A device can have an **Upstream device** (Edit, under Other addresses): what it'
 ### Linked Home Assistant devices
 
 **Phones.** Link a phone's Home Assistant Companion app device (and choose **Home Assistant app** under **How to tell it's up**) and its Details show its Android version, security patch level, battery, free storage, connection (Wi-Fi and its name, or mobile data) and last report. A security patch level over 90 days old is amber on its **Home Assistant** check. Turn on **OS version** and **Security patch level** under the Companion app's Settings, Sensors if they're missing. Rollcall reads nothing about where the phone is, and no list of its apps.
+
+![A phone linked through the Home Assistant app: security patch, Android version, battery, storage and connection](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/phone.png)
 
 If Home Assistant already has an integration for a device, link its Home Assistant device and Rollcall reads all of the integration's entities, with no extra passwords. In **Edit**, tick **Link a Home Assistant device**, search (e.g. `pi-hole`) and choose **Link**. To remove it, choose **Unlink**.
 
@@ -1678,7 +1683,7 @@ It copies itself to `/usr/local/etc/rollcall/` (with its token) and adds a cron 
 
 ## Known vulnerabilities
 
-![A web server's Vulnerabilities tab: a WordPress plugin and two Windows programs with known vulnerabilities](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/vulnerabilities.png)
+![A web server's Vulnerabilities tab: a program with a vulnerability known to be exploited, and a WordPress plugin](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/vulnerabilities.png)
 
 Devices with an agent get a **Vulnerabilities** check: known vulnerabilities (CVEs) in what's installed, from public data the add-on downloads once a day. Only vulnerabilities that an update fixes count, so each one has something to do about it.
 
@@ -1855,20 +1860,17 @@ Admins can ask a Windows agent device to do one of a fixed list of things from i
   - **Restart**: *when nobody's using it* (nobody signed in; a disconnected session counts as in use) or *tell whoever's signed in, then restart* after 1 to 60 minutes, with Windows' own countdown too.
   - **Update Google Chrome / Microsoft Edge**: asks the browser's own updater to check now and install, as its About page does (agent 1.0.88; before, it only woke the updater, which could skip the check). Then *finish the next time it's closed* (nothing interrupts anyone; if it isn't open it's finished straight away), *close and reopen it, telling them first* (closed the way they would close it, the new version put in place, and opened again for each person with their tabs), or *only when it isn't open*. If the browser's updates are turned off by policy it says so rather than going round it: install it from Software Center.
   - **Update Defender definitions** and **Defender quick scan**.
+  - **Update an app** (agent 1.0.98): turn on **Update apps from Rollcall** under **Settings → Vulnerabilities and software → Other programs**. Out-of-date apps on its list (VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP and PuTTY unless you change it) get an **Update** button on the device's Software tab: straight away (closed if open), or once nobody has it open. Rollcall takes the newest version's installer from Microsoft's winget catalogue; the agent downloads exactly that file, checks its SHA-256 and installs it silently, with the address, fingerprint and options all signed by Rollcall. Apps installed per user, or with no silent install, aren't offered. One device at a time.
   - **Turn on a fix** (agent 1.0.101): from a row under **Installed but not turned on** on the Vulnerabilities tab, for a computer Group Policy can't reach. The confirmation shows what it writes or removes, that fix's warning and whether it needs a restart, and you must tick that you've tested it on another computer first (once per fix: after that, the confirmation shows who ticked it and when). Rollcall sends only the fix's name; the agent has its own list of what each writes and checks the fix applies there (domain controller fixes only on a DC, Spectre only on a server). It keeps the old values, and **Undo** under **Turned on from Rollcall** puts them back (not the Secure Boot certificates: once in the firmware, they stay). After you send it, the fix's row shows how it's going: waiting for the agent, turning on, done (with a restart button if it needs one) or failed. The row goes once the agent's next report shows the fix on; Secure Boot certificates take Windows a few restarts. If a fix that was turned on is off again later (for example after an in-place upgrade), the row says so and shows **Turn on** again; a done **Undo** brings the button back too. If Windows can't finish them, the row says so and **Now** shows the error code and what it means (e.g. *0x80070005 (access denied)*: on a Hyper-V VM, the VM and its host both need updates from March 2026 or later). One device at a time, never from Actions on many devices.
   - **Force AD replication** (agent 1.0.105, domain controllers only): from **Force replication…** in the DC's **Active Directory** section, or its Actions. The agent runs `repadmin /syncall /AdeP` (every partition, pushed from this DC to all its partners, across sites) and reports "no errors" or each partner that failed with its error (e.g. *DC02: 1722 (0x6ba): The RPC server is unavailable.*). One DC at a time.
 - Each action is signed with Rollcall's own key, names the one device it's for and expires (1 hour to 3 days: if it can't be done by then, it isn't). The agent has its own copy of the list and the code for each action, so Rollcall can only choose from it: nothing Rollcall sends is run as a command. An action that doesn't match the list, has the wrong signature or is for another device is refused, and the refusal is reported.
 - With the agent service on it starts within a minute; otherwise at the next report. It runs in its own scheduled task (**Rollcall Agent (actions)**, as SYSTEM), so a long update never holds up reports, and the device reports as soon as each one finishes.
 - The device's **Actions** window lists everything asked of it, who asked, and what happened ("3 of 3 update(s) installed; waiting for a restart", "Updated from 158.0.8127.70 to 158.0.8127.120; reopened for 1 user(s)"). **Withdraw** stops one the device hasn't started. Up to 5 can wait on a device at once, one of each kind. Each request is in Rollcall's log with who made it.
-- Needs Windows agent 1.0.87. Not for Linux agents or routers.
-
----
-
-## Alerts and quiet times
+- Needs Windows agent 1.0.87, or Linux agent 1.0.35 for the actions below. Not for routers and firewalls.
 
 #### Linux
 
-Linux agents (1.0.34 on) take **Check for updates**, **Install updates**, **Install security updates only** and **Restart**, with apt, dnf, yum or zypper, whichever the computer has. Security only uses `dnf upgrade --security`, `zypper patch --category security`, or on Debian and Ubuntu `unattended-upgrade` (which needs the unattended-upgrades package). Updates keep your changed configuration files. **Restart** waits until nobody is signed in, or tells everyone signed in (wall) and restarts after the minutes chosen. The same rules as Windows: each action is signed for that one computer, runs in its own process, and the next report says how far it got.
+Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Install security updates only** and **Restart**, with apt, dnf, yum or zypper, whichever the computer has. Security only uses `dnf upgrade --security`, `zypper patch --category security`, or on Debian and Ubuntu `unattended-upgrade` (which needs the unattended-upgrades package). Updates keep your changed configuration files. **Restart** waits until nobody is signed in, or tells everyone signed in (wall) and restarts after the minutes chosen. The same rules as Windows: each action is signed for that one computer, runs in its own process, and the next report says how far it got.
 
 #### On many devices at once
 
@@ -1879,6 +1881,10 @@ Linux agents (1.0.34 on) take **Check for updates**, **Install updates**, **Inst
 - Each device is sent its own action, signed for it alone, exactly as when you ask one device. Its own Actions list shows it too.
 - The progress page counts how many are sent, waiting, running, done, failed or not done in time, device by device, and updates itself every 10 seconds while open. **Withdraw the … not started** takes it back from every device that hasn't begun. **Earlier requests** lists the last 50, with who asked and how far each got.
 - Up to 500 devices at once.
+
+---
+
+## Alerts and quiet times
 
 ### Notifications
 
@@ -2017,6 +2023,8 @@ Times are in Home Assistant's time zone (Settings → System → General) and fo
 
 ### Settings
 
+![Settings: seven tabs, each in titled sections, with a search box across them all](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/settings.png)
+
 **Manage → Settings** (admins and editors) changes the add-on's settings from the dashboard: check intervals, notifications, alert limits, agent options, the agent port and who can make changes. They're the same settings as the add-on's **Configuration** tab, saved to the same place, so the two always agree. They're grouped into seven tabs (**Checking**, **Alerts**, **Agents**, **Vulnerabilities and software**, **Device limits**, **AI hints** and **Dashboard and access**), and within each tab into titled sections with a line on what each is for, such as **Agents → Passwords left in files**. The search box looks across every tab.
 
 - **No restart.** Changes take effect as soon as you save. A shorter check interval starts straight away; new limits apply from each device's next check or agent report; turning **Use your own certificate on the agent port** on or off switches the agent port over at once.
@@ -2050,6 +2058,14 @@ The **Rollcall** sidebar panel is visible to every Home Assistant user.
 The add-on reads Home Assistant's user list to find out who's an admin. If it can't (the log will say so), only names in `editors` can make changes until it can, and the dashboard shows **View only for now**. Before 1.92.1 everyone could make changes then if `editors` was empty; the panel is open to every Home Assistant user, so that's no longer allowed. To make changes while the list can't be read, add your Home Assistant username to `editors` in the add-on's **Configuration** tab (outside Rollcall, so you can't be locked out).
 
 To hide the panel from some non-admins, remove it from their sidebar under their **Profile → Change the order and hide items from the sidebar**. That only hides it; anyone who can sign in could still open the view-only page by URL.
+
+### Read-only API
+
+Other programs (Grafana, a script, another dashboard) can read Rollcall's devices and alerts. Turn on **Read-only API** under **Settings → Dashboard and access** and make a key there: it's shown once, kept only as a fingerprint, and listed with who made it and when it was last used, with **Remove**.
+
+- It's on the agent port, so programs don't need a Home Assistant sign-in: `/api/v1/devices`, `/api/v1/devices/{key}` with its `history`, `software` and `vulnerabilities`, and `/api/v1/alerts`, sent with `Authorization: Bearer rc_…`.
+- GET only, 120 requests a minute per key. Answers are built from a fixed list of fields, so passwords, tokens and keys never leave.
+- Its Swagger page is at `/api/v1/docs` (served by Rollcall, nothing from the internet), and the OpenAPI description at `/api/v1/openapi.json`.
 
 ### The database
 

@@ -1,0 +1,159 @@
+[
+ {
+  "id": "dc01",
+  "name": "DC01",
+  "host": "192.168.1.10",
+  "checks": [],
+  "icon": "b:server",
+  "notes": "Comms room, rack 1, U12.\nOut of hours: call the IT on-call phone first.",
+  "notes_by": "admin",
+  "notes_at": 0
+ },
+ {
+  "id": "dc02",
+  "name": "DC02",
+  "host": "192.168.1.11",
+  "checks": [],
+  "icon": "b:server"
+ },
+ {
+  "id": "fs01",
+  "name": "FS01",
+  "host": "192.168.1.20",
+  "checks": [],
+  "icon": "b:server"
+ },
+ {
+  "id": "web01",
+  "name": "WEB01",
+  "host": "192.168.1.30",
+  "checks": [
+   "https://192.168.1.30/"
+  ],
+  "icon": "b:web"
+ },
+ {
+  "id": "vbr01",
+  "name": "VBR01",
+  "host": "192.168.1.40",
+  "checks": [],
+  "icon": "b:server"
+ },
+ {
+  "id": "pc01",
+  "name": "PC01",
+  "host": "192.168.1.101",
+  "checks": [],
+  "icon": "b:desktop"
+ },
+ {
+  "id": "laptop01",
+  "name": "LAPTOP01",
+  "host": "192.168.1.120",
+  "checks": [],
+  "icon": "b:laptop",
+  "check_by": "agent"
+ },
+ {
+  "id": "nas01",
+  "name": "NAS01",
+  "host": "192.168.1.50",
+  "checks": [
+   "https://192.168.1.50:5001/"
+  ],
+  "icon": "b:nas"
+ },
+ {
+  "id": "ts01",
+  "name": "TS01",
+  "host": "192.168.1.51",
+  "checks": [
+   "syslog:device"
+  ],
+  "icon": "b:nas"
+ },
+ {
+  "id": "fw01",
+  "name": "FW01",
+  "host": "192.168.1.1",
+  "checks": [
+   "snmp",
+   "syslog:device"
+  ],
+  "icon": "b:firewall"
+ },
+ {
+  "id": "sw01",
+  "name": "SW01",
+  "host": "192.168.1.2",
+  "checks": [],
+  "icon": "b:switch"
+ },
+ {
+  "id": "ap-office",
+  "name": "AP-OFFICE",
+  "host": "192.168.1.3",
+  "checks": [],
+  "icon": "b:ap"
+ },
+ {
+  "id": "ups01",
+  "name": "UPS01",
+  "host": "192.168.1.5",
+  "checks": [
+   "snmp"
+  ],
+  "icon": "b:ups"
+ },
+ {
+  "id": "printer01",
+  "name": "PRINTER01",
+  "host": "192.168.1.60",
+  "checks": [
+   "snmp"
+  ],
+  "icon": "b:printer"
+ },
+ {
+  "id": "cam-door",
+  "name": "CAM-DOOR",
+  "host": "192.168.1.70",
+  "checks": [
+   "rtsp"
+  ],
+  "icon": "b:camera"
+ },
+ {
+  "id": "ata01",
+  "name": "ATA01",
+  "host": "192.168.1.80",
+  "checks": [
+   "ata2"
+  ],
+  "icon": "b:voip"
+ },
+ {
+  "id": "pihole",
+  "name": "PIHOLE",
+  "host": "192.168.1.53",
+  "checks": [
+   "dns",
+   "hadev:device"
+  ],
+  "icon": "b:dns",
+  "ha_device": "pihole1",
+  "ha_device_name": "Pi-hole"
+ },
+ {
+  "id": "phone-sam",
+  "name": "Sam's phone",
+  "host": "pixel-9",
+  "checks": [
+   "hadev:device"
+  ],
+  "icon": "b:phone",
+  "check_by": "ha",
+  "ha_device": "phone1",
+  "ha_device_name": "Pixel 9"
+ }
+]
