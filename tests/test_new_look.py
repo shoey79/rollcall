@@ -128,7 +128,9 @@ def test_choices_through_the_add_on(tmp_path):
     try:
         st = json.loads(call(addon.ui + "/api/status", headers=UI)[1])
         assert st["ui"]["style"] == "classic" and st["ui"]["chosen"] is False      # classic until chosen
-        assert set(st["overview"]) == {"reds", "week", "uptime"} and len(st["overview"]["week"]) == 7
+        assert set(st["overview"]) == {"reds", "week", "uptime", "cards"} and len(st["overview"]["week"]) == 7
+        # the cards under Needs attention (1.138): nothing to show with no agents
+        assert st["overview"]["cards"] == {"disks": [], "backups": None, "certs": {"total": 0, "items": []}, "signins": None}
         assert st["overview"]["uptime"]["ranges"] == ["24h", "7d"] and len(st["overview"]["uptime"]["24h"]) == 24   # History: 7 days
         code, body = call(addon.ui + "/api/ui", {"uptime_range": "24h"}, UI)
         assert code == 200 and json.loads(body)["uptime_range"] == "24h", body
