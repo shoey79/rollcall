@@ -183,8 +183,8 @@ def test_the_agent_forces_replication_and_names_failed_partners():
                        capture_output=True, text=True, timeout=300, env=env)
     assert p.returncode == 0, p.stderr[-2000:]
     o = json.loads(p.stdout.strip().splitlines()[-1])
-    assert o["ok"]["state"] == "done" and "2 partition(s): no errors" in o["ok"]["detail"]
-    assert o["bad"]["state"] == "failed" and "DC02: 1722 (0x6ba): The RPC server is unavailable." in o["bad"]["detail"]
+    assert o["ok"]["state"] == "done" and o["ok"]["detail"] == "Replication pushed to every partner (2 partition(s)): no errors"
+    assert o["bad"]["state"] == "failed" and o["bad"]["detail"] == "1 error(s): DC02: 1722 (0x6ba): The RPC server is unavailable."
     assert o["member"]["state"] == "failed" and "domain controller" in o["member"]["detail"]
     assert o["dc"]["state"] == "done" and o["args"] == "/syncall /AdeP"
 

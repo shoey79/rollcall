@@ -5743,7 +5743,7 @@ function Get-AdSyncResult([object[]]$Lines) {
     # "From: CN=NTDS Settings,CN=<DC>,..." / "To: ..."; "SyncAll terminated with no errors." when all went.
     $lines = @($Lines | ForEach-Object { [string]$_ })
     $parts = @($lines | Where-Object { $_ -match '^\s*Syncing partition:' }).Count
-    $errs = @()
+    $errs = [ordered]@{}   # one per partner: the fullest message (repadmin can say it twice)
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $l = $lines[$i].Trim()
         if ($l -match '(?i)error' -and $l -notmatch '(?i)no errors') {
@@ -5753,10 +5753,11 @@ function Get-AdSyncResult([object[]]$Lines) {
             }
             $what = ($l -replace '(?i)^.*?error[^:]*:\s*', '').Trim()
             if (-not $what) { $what = $l }
-            $errs += $(if ($from) { "${from}: $what" } else { $what })
+            $k = $(if ($from) { $from } else { $what })
+            if (-not $errs.Contains($k) -or $what.Length -gt ([string]$errs[$k]).Length) { $errs[$k] = $what }
         }
     }
-    $errs = @($errs | Select-Object -Unique)
+    $errs = @($errs.Keys | ForEach-Object { if ($_ -ne $errs[$_]) { "${_}: $($errs[$_])" } else { $errs[$_] } })
     if (-not $errs.Count) {
         if (@($lines | Where-Object { $_ -match '(?i)terminated with no errors' }).Count -or $parts) {
             return @{ state = 'done'; detail = "Replication pushed to every partner ($parts partition(s)): no errors" }
