@@ -4,7 +4,7 @@
 
 - **Four new cards on the Overview, under Keep an eye on** (new look):
   - **Disks filling up**: the drives that will fill soonest, at the last 90 days' rate.
-  - **Backups**: each Veeam job's last run, with how many VMs it backed up, which failed, and its last 7 runs.
+  - **Backups**: every job's last run, problems first, with how many VMs it backed up, which failed, and its last 7 runs. Over 8 jobs: **Show all**.
   - **Certificates**: what expires in the next 90 days, from the agents and the HTTPS checks, on a timeline.
   - **Failed sign-ins**: the last 24 hours by hour, lockouts, and the busiest accounts (editors and admins).
 

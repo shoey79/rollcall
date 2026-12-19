@@ -78,10 +78,12 @@ def test_last_run_counts_its_vms_and_says_which_failed():
     assert b["runs"] == ["ok"] * 6 + ["bad"] and b["level"] == "crit"
 
 
-def test_problems_first_and_old_good_jobs_left_out():
+def test_problems_first_and_every_job_listed():
+    # a monthly job last run 20 days ago, and one with no finish time yet, are listed too (owner's report, 19 Dec)
     jobs = [job("Archive", fin=NOW - 20 * DAY), job("File servers"), job("Servers nightly", "Failed", level="crit"),
-            job("Offsite copy", "Warning", level="warn", why="warning")]
-    assert [b["job"] for b in ov.backups(jobs, {}, NOW)] == ["Servers nightly", "Offsite copy", "File servers"]
+            job("Offsite copy", "Warning", level="warn", why="warning"), job("New job", fin=None)]
+    assert [b["job"] for b in ov.backups(jobs, {}, NOW)] == ["Servers nightly", "Offsite copy", "Archive", "File servers", "New job"]
+    assert len(ov.backups([job(f"Job {i:02}") for i in range(30)], {}, NOW)) == 30   # all of them; the card shows 8
     # a job with no windows (an agent backup, Microsoft 365) still shows, without VM counts
     assert "vms" not in ov.backups([job("File servers")], {}, NOW)[0]
 

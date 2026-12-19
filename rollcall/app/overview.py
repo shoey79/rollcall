@@ -84,12 +84,13 @@ def _run_state(run: dict) -> str:
     return "bad" if "failed" in st else "warn" if st & {"warning", "stopped"} else "ok"
 
 
-def backups(jobs: list, bw_vms: dict, now: float, limit: int = 8) -> list:
-    """Each Veeam job's last run, problems first.
+def backups(jobs: list, bw_vms: dict, now: float) -> list:
+    """Every job's last run, as the device's Backups tab lists them, problems first (the card shows 8 and a Show all).
 
     jobs: [{key, name (the device), job: the job as backup_jobs_view gives it, level, why}]; bw_vms: the backup
     windows store's "vms" ({vm key: {name, w: [[start, end, job, state, source], ...]}}), for how many VMs each run
-    backed up and the last 7 runs' results. Jobs that last ran over 8 days ago and are fine are left out (old ones)."""
+    backed up and the last 7 runs' results. Weekly and monthly jobs, and jobs with no finish time yet, are listed too
+    (owner's report, 19 Dec: some of his jobs were missing)."""
     by_job: dict = {}
     for vk, v in (bw_vms or {}).items():
         for w in v.get("w") or []:
@@ -98,8 +99,6 @@ def backups(jobs: list, bw_vms: dict, now: float, limit: int = 8) -> list:
     for j in jobs:
         jb, lvl = j["job"], j["level"]
         fin = jb.get("_finished")
-        if lvl == "ok" and (not fin or now - fin > 8 * DAY):
-            continue
         row = {"key": j["key"], "device": j["name"], "job": str(jb.get("name") or ""), "level": lvl, "why": j.get("why") or "",
                "result": jb.get("result") or "", "finished": fin}
         runs = _runs(by_job.get(row["job"]) or [])
@@ -113,7 +112,7 @@ def backups(jobs: list, bw_vms: dict, now: float, limit: int = 8) -> list:
         out.append(row)
     rank = {"crit": 0, "warn": 1}
     out.sort(key=lambda r: (rank.get(r["level"], 2), r["device"].lower(), r["job"].lower()))
-    return out[:limit]
+    return out
 
 
 def _cn(subject: str) -> str:

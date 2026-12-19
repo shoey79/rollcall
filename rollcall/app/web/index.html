@@ -2528,6 +2528,7 @@ document.getElementById("home").addEventListener("click", async e => {
   const oh = e.target.closest("[data-ovhide]");
   if (oh) return setUi({ov_hide: [...new Set([...(UIP.ov_hide || []), oh.dataset.ovhide])]});
   if (e.target.closest("[data-ovshow]")) return setUi({ov_hide: []});
+  if (e.target.closest("[data-ovallbk]")) { ovAllBackups = !ovAllBackups; return render(); }
   const oj = e.target.closest("[data-ovjump]");
   if (oj) return ovJump(oj);
   const t = e.target.closest("[data-hometab]");
@@ -10310,8 +10311,10 @@ function ovNewHtml(hosts, now) {
 // The cards under Needs attention (1.138): disks filling up, backups, certificates coming up, failed sign-ins. Each
 // shows only when there's something it could show (e.g. no backups card without a Veeam server's agent), and each
 // person can hide any of them
+let ovAllBackups = false;   // the backups card showing every job, not just the first 8
 function ovCardsHtml(c) {
   const hidden = UIP.ov_hide || [], tm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const tmd = ts => Date.now() / 1000 - ts < 86400 ? tm(ts) : `${new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short"})}, ${tm(ts)}`;   // older than a day: with its date
   const head = (id, title, sub) => `<div class="ov-head"><h3>${title}${sub ? ` <span class="ov-note" style="text-transform:none;letter-spacing:0;font-weight:400">${sub}</span>` : ""}</h3>
     <button type="button" class="ov-x" data-ovhide="${id}" title="Hide this card" aria-label="Hide this card">×</button></div>`;
   const cards = [];
@@ -10326,16 +10329,17 @@ function ovCardsHtml(c) {
   }
   if (c.backups) {
     const st = b => b.level === "crit" ? ["rd", b.why || "failed"] : b.level === "warn" ? ["am", b.why || b.result] : ["gn", b.result === "Success" || !b.result ? "OK" : b.result];
-    cards.push(["backups", `<div class="ov-card">${head("backups", "Backups", "each job's last run")}
-      ${c.backups.length ? `<div class="ov-list">${c.backups.map(b => {
+    cards.push(["backups", `<div class="ov-card">${head("backups", "Backups", `each job's last run${c.backups.length ? ` · ${c.backups.length} job${c.backups.length === 1 ? "" : "s"}` : ""}`)}
+      ${c.backups.length ? `<div class="ov-list">${c.backups.slice(0, ovAllBackups ? c.backups.length : 8).map(b => {
         const [cls, txt] = st(b);
-        const when = b.vms != null ? `${b.vms} of ${b.of} VM${b.of === 1 ? "" : "s"} · ${tm(b.start)} to ${tm(b.end)}` : b.finished ? `finished ${tm(b.finished)}` : "";
+        const when = b.vms != null ? `${b.vms} of ${b.of} VM${b.of === 1 ? "" : "s"} · ${tmd(b.start)} to ${tm(b.end)}` : b.finished ? `finished ${tmd(b.finished)}` : "not run yet";
         return `<button type="button" class="ov-row" data-ovjump="${esc(b.key)}" data-ovpane="backups" title="${esc(`${b.job} on ${b.device}: ${txt}`)}">
           <span class="nm">${esc(b.job)} <small>${esc(b.device)}</small><br><span class="sub">${when}</span></span>
           ${b.runs ? `<span class="ov-dots" title="Last ${b.runs.length} runs, oldest first">${b.runs.map(r => `<i class="${r}"></i>`).join("")}</span>` : ""}
           <span class="rt ${cls}" style="max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(txt)}</span></button>`
           + (b.failed || []).map(f => `<button type="button" class="ov-row sub" data-ovjump="${esc(b.key)}" data-ovpane="backups"><span class="sub">${esc(f.vm)}: failed at ${tm(f.at)}</span></button>`).join("");
-      }).join("")}</div>` : `<div class="ov-note">No backup jobs have run in the last 8 days.</div>`}</div>`]);
+      }).join("")}${c.backups.length > 8 ? `<button type="button" class="linkbtn" style="padding-top:8px;text-align:left" data-ovallbk="1">${ovAllBackups ? "Show fewer" : `Show all ${c.backups.length} jobs`}</button>` : ""}</div>`
+        : `<div class="ov-note">No backup jobs yet.</div>`}</div>`]);
   }
   if (c.certs) {
     const it = c.certs.items || [], X = d => Math.max(0, Math.min(90, d)) / 90 * 100;
