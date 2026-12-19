@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.137.0 - 2026-12-19
 
 - **Agent logs from a laptop over the internet.** Fetching them could end with "didn't answer in time": four logs could be over the agent service's 2 MB limit once sent, and it gave itself only 5 seconds to send them over a slow link. The service now compresses each log (about a tenth of the size), allows bigger answers and more time to send them, and Rollcall waits up to 45 seconds (agent service 1.8.3, Windows agent 1.0.106). The logs window also no longer shows the last device's name and logs while it fetches.
 

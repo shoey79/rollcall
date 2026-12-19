@@ -94,23 +94,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- 1.137.0-test.1 (owner 18 Dec, the four queued items): compromise findings split into parts (compromise.parts: name,
-  path, info, why; cpParts on the page, alerts keep the sentence); programs in Microsoft Store packages
-  (WindowsApps, publisher 8wekyb3d8bbwe or cw5n1h2txyewy) count as signed (ms_store_program); fix row: a done
-  fix_undo clears it, a done fix_on older than 15 min before the latest report shows "off_again" with Turn on (not
-  secure_boot); agent results name the Wow6432Node copy (Get-FixValueName); a failed Wake's line goes after 24 hours
-  (the sent line already did). Windows agent 1.0.104.
-- 1.137.0-test.2 (owner 19 Dec: "start the requested list and phones stage 1"): compromise Expected everywhere grouped
-  and folded (cpEverywhere), summary on separate lines; Force AD replication (action ad_sync, DC_ONLY and
-  ONE_AT_A_TIME in actions.py, is_dc from the report's ad/time role; agent Invoke-ActAdSync / Get-AdSyncResult runs
-  repadmin /syncall /AdeP, names failed partners; button in the DC's Active Directory section); phones stage 1
-  (check_by "ha": never pinged, up from linked HA device's newest last_reported (Monitor.ha_seen), amber after
-  ha_quiet_hours (default 24), never red; phone.py profile for mobile_app devices: Android version, patch level amber
-  over 90 days, battery, storage, connection, last report). Windows agent 1.0.105.
-- 1.137.0-test.3 (owner 19 Dec: Force replication opened Actions with nothing under Active Directory): actions.is_dc
-  read the report's top level, but ad/time are under report["checks"]; action groups with nothing offered are hidden,
-  and a pick that isn't offered is cleared.
-- 1.137.0-test.4 (owner 19 Dec: a laptop's agent logs over the internet "didn't answer in time", and the window showed
-  the last server's name meanwhile): agent service 1.8.3 gzips each log (f["gz"], base64; agentlive._log_text unpacks,
-  4 MB max), JavaScriptSerializer MaxJsonLength 8 MB (default 2 MB), WebSocket send allows 5 s + size/20 ms;
-  logs probe waits 45 s; loadAgentLogs resets ALOG, tabs and subtitle first. Windows agent 1.0.106.
+(none)
