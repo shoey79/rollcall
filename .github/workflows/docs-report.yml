@@ -2,6 +2,8 @@ name: docs-report
 on:
   push:
     branches: [shots-report]
+permissions:
+  contents: write
 jobs:
   report:
     runs-on: windows-latest
@@ -17,7 +19,9 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           powershell -NoProfile -ExecutionPolicy Bypass -File rollcall\app\agent\RollcallAgent.ps1 -ShowReport -Server http://127.0.0.1:1 -EnrolKey demo -DataPath "$env:RUNNER_TEMP\rc" 2>&1 | Out-File -Encoding utf8 out\report.json
           Get-Item out\report.json | Format-List Length
-      - uses: actions/upload-artifact@v4
-        with:
-          name: win-report
-          path: out/report.json
+      - name: Commit it to this branch
+        shell: bash
+        run: |
+          git config user.name docs-report && git config user.email docs-report@users.noreply.github.com
+          mkdir -p tmp-report && cp out/report.json tmp-report/win-report.json
+          git add tmp-report && git commit -m "Temporary: the Windows report" && git push origin HEAD:shots-report
