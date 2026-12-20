@@ -235,7 +235,7 @@ function Set-ActionProgress($A, $D) { }
 function Invoke-ToolCapture($Exe, $Arguments, $Seconds) { [void]$script:ran.Add("$Exe $($Arguments -join ' ')"); @{ missing = $false; out = "out of $Exe"; code = 0; ms = 5; timedout = $false } }
 $out = [ordered]@{}
 $a = [pscustomobject]@{ id = '0123456789abcdef'; action = 'dc_health'; mode = 'now'; warn = 0; expires = 9999999999; tests = @('dsgetdc', 'queue', 'evil') }
-$out.text = Get-ActionText $a 'feedfeedfeedfeed'
+$out.text = [Text.Encoding]::UTF8.GetString((Get-ActionText $a 'feedfeedfeedfeed'))
 $out.res = Invoke-ActDcHealth $a
 $out.ran = @($script:ran)
 $state = @{ dch_sent = $null }; $rep = [ordered]@{}
@@ -259,6 +259,9 @@ def test_the_agent_runs_only_listed_checks_and_sends_the_output_once(tmp_path):
     assert p.returncode == 0, p.stderr[-2000:]
     out = json.loads(p.stdout.strip().splitlines()[-1])
     assert out["text"].endswith("tests=dsgetdc,queue,evil\n")      # signed as sent; only listed ones run
+    same = {"id": "0123456789abcdef", "action": "dc_health", "mode": "now", "warn": 0, "expires": 9999999999,
+            "tests": ["dsgetdc", "queue", "evil"]}
+    assert out["text"] == A.signed_text(same, "feedfeedfeedfeed").decode()   # the agent checks exactly what Rollcall signed
     assert out["res"]["state"] == "done" and "Ran 2 check(s)" in out["res"]["detail"]
     assert out["ran"] == ["repadmin.exe /queue", "nltest.exe /dsgetdc:contoso.local"]   # the list's order, domain filled in
     got = D.unpack({"gz": out["gz"]})
