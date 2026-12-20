@@ -3807,6 +3807,8 @@ class Monitor:
         # CPU and memory (HOST-RESOURCES-MIB, or Cisco's and Juniper's own MIBs): for the device page's small graphs,
         # kept at most every 5 minutes, as an agent's are
         load = {k: float(d[f"{k}_pct"]) for k in ("cpu", "mem") if isinstance(d.get(f"{k}_pct"), (int, float))}
+        sfh = (d.get("sophos") or {}).get("health") or {}
+        load.update({f"temp|{lab}": float(sfh[k]) for k, lab in (("cpu_c", "CPU"), ("npu_c", "NPU")) if isinstance(sfh.get(k), (int, float))})
         last = (prev or {}).get("load_at") or 0
         if load and now - last >= 290:
             try:
@@ -4517,11 +4519,31 @@ class Monitor:
                 if sv.kind == "cert" and sv.cert_until:
                     items.append({"key": h.key, "device": h.name, "name": sv.target or h.host, "expires": sv.cert_until,
                                   "source": "https", "used_by": [f"port {sv.port}"] if sv.port else []})
+        items += self._licence_items(now)
         out["certs"] = ovlib.certs(items, now)
         win = [h for h in agent_hosts if (self.agents.agents.get(h.agent_id) or {}).get("os_family") != "linux"]
         out["signins"] = ovlib.signins([{"key": h.key, "name": h.name, "failed_logons": h.agent_history.get("failed_logons") or [],
                                          "security": h.agent_history.get("security") or []} for h in win], now, detail) if win else None
         self._ov_cache = {**(getattr(self, "_ov_cache", None) or {}), detail: (now, out)}
+        return out
+
+    def overview_summary(self, detail: bool = True, now: float | None = None) -> dict:
+        """What the Overview's cards show (1.138.0-test.3, owner 20 Dec): a ring of counts for disks, backups and
+        certificates (the full lists are fetched when their window opens: overview_cards), and failed sign-ins whole."""
+        c = self.overview_cards(detail, now)
+        ring = lambda items, field: None if items is None else {"total": len(items), "counts": ovlib.counts(items, field),  # noqa: E731
+                                                                "licences": sum(1 for i in items if i.get("source") == "licence")}
+        return {"disks": ring(c["disks"], "state"), "backups": ring(c["backups"], "level"), "certs": ring(c["certs"], "state"),
+                "signins": c["signins"]}
+
+    def _licence_items(self, now: float) -> list:
+        """Sophos Firewall licences and subscriptions with an expiry date, for the certificates card (snmp.py)."""
+        out = []
+        for h in list(self.hosts.values()):
+            for lic in ((getattr(h, "snmp_data", None) or {}).get("sophos") or {}).get("licences") or []:
+                if lic.get("expires") and lic.get("status") in ("subscribed", "evaluating", "expired"):
+                    out.append({"key": h.key, "device": h.name, "name": lic["name"], "expires": lic["expires"],
+                                "source": "licence", "used_by": [lic["status"]]})
         return out
 
     def uptime_range(self, rng: str, now: float | None = None) -> list[dict]:
@@ -8915,11 +8937,29 @@ class Monitor:
                     out.setdefault(n, h.name)
         return out
 
+    def _addr_entities(self, h: Host) -> list[tuple[str, str, dict]]:
+        """An SNMP device's internet-facing addresses (public or carrier-grade NAT), one sensor per interface and IP
+        version, e.g. sensor.ping_monitor_fw01_ipv6_port2 = the firewall's IPv6 address on that line (1.138.0-test.3,
+        owner 20 Dec), so an automation can keep a DNS record up to date. Rollcall doesn't change DNS itself."""
+        out = []
+        by: dict = {}
+        for a in (h.snmp_data or {}).get("addresses") or []:
+            if a.get("kind") in ("public", "carrier NAT"):
+                by.setdefault((a["name"], a["version"]), []).append(a)
+        for (name, ver), lst in sorted(by.items()):
+            # the address it keeps: set by hand or from the line's own prefix (SLAAC) before a random/temporary one
+            best = sorted(lst, key=lambda a: (a.get("origin") == "random", a.get("kind") != "public", a["address"]))[0]
+            out.append((f"sensor.ping_monitor_{h.key}_ipv{ver}_{slugify(name)}", best["address"],
+                        {"friendly_name": f"{h.name} {name} IPv{ver}", "icon": "mdi:ip-network",
+                         "interface": name, "prefix": best.get("prefix"), "origin": best.get("origin") or None,
+                         "kind": best["kind"], "addresses": [x["address"] for x in lst]}))
+        return out
+
     def _metrics(self, h: Host) -> list[tuple[str, str, dict]]:
         r = h.agent_report
+        out = self._addr_entities(h)
         if not r:
-            return []
-        out = []
+            return out
         base = f"sensor.ping_monitor_{h.key}"
         common = {"unit_of_measurement": "%", "state_class": "measurement"}
         if r.get("cpu_pct") is not None:
@@ -9762,6 +9802,15 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         # page isn't downloaded again on every visit and an add-on update still shows straight away.
         return web.FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
+    async def overview_list(req):
+        """One Overview card's full list, for its window: disks, backups or certs (everyone who can see the Overview)."""
+        card = req.query.get("card", "")
+        if card not in ("disks", "backups", "certs"):
+            return web.json_response({"error": "card is disks, backups or certs"}, status=400)
+        user = await access.who(req)
+        c = await asyncio.to_thread(monitor.overview_cards, bool(user["can_edit"]))
+        return web.json_response({"card": card, "items": c[card] or []})
+
     async def status(req):
         snap = monitor.snapshot()
         user = await access.who(req)
@@ -9785,7 +9834,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             up = await asyncio.to_thread(monitor.uptime_all)
             snap["overview"] = {"reds": monitor.reds_24h(), "week": up.get("7d") or [], "uptime": up}
             # The cards under it (1.138): disks, backups, certificates, failed sign-ins (names only for editors and admins)
-            snap["overview"]["cards"] = await asyncio.to_thread(monitor.overview_cards, bool(user["can_edit"]))
+            snap["overview"]["cards"] = await asyncio.to_thread(monitor.overview_summary, bool(user["can_edit"]))
         except Exception as e:  # noqa: BLE001  (never let it stop the dashboard)
             log.debug("Overview charts: %s", e)
         if snap["can_admin"]:   # Get more from Rollcall (1.120): how many things aren't in use yet, for the header chip
@@ -12554,6 +12603,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_delete("/api/hosts/{key}", editor_only(delete_host))
     app.router.add_get("/", index)
     app.router.add_get("/api/status", status)
+    app.router.add_get("/api/overview/list", overview_list)
     app.router.add_get("/api/views", views_get)
     app.router.add_post("/api/ui", ui_set)  # this person's own dashboard choices only, so open to all viewers
     app.router.add_get("/api/settings", editor_only(settings_get))

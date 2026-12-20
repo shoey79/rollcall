@@ -907,6 +907,10 @@ body.ui-new #home[hidden]{display:none}
 .ov-tl{position:relative;height:12px;margin:4px 6px 0}
 .ov-tl:before{content:"";position:absolute;left:0;right:0;top:5px;height:2px;background:var(--line)}
 .ov-tl i{position:absolute;top:0;width:12px;height:12px;margin-left:-6px;border-radius:50%;border:2px solid var(--card)}
+.ov-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.ov-chips button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:none;color:var(--text);font:inherit;font-size:13px;padding:4px 10px;border-radius:999px;cursor:pointer}
+.ov-chips button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.ov-chips .sw{width:9px;height:9px;border-radius:50%}
 .ov-tag{font-size:11px;color:var(--red);border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:4px}
 .ov-sec{display:flex;flex-direction:column;gap:10px}
 .ov-sec .hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -1247,6 +1251,14 @@ body.home-on #qf{display:none!important}
   <form method="dialog">
     <div class="dlg-head"><h2>Discover devices</h2><div class="sub">Scan your network for devices that aren't in Rollcall yet. Each one gets a guess at what it is and which checks would suit it; <b>Add</b> fills in the form for you.</div></div>
     <div class="dlg-body" id="discBody"></div>
+    <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
+
+<dialog id="ovDlg" class="wide">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="ovDlgTitle"></h2></div>
+    <div class="dlg-body" id="ovDlgBody"></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
@@ -2528,7 +2540,8 @@ document.getElementById("home").addEventListener("click", async e => {
   const oh = e.target.closest("[data-ovhide]");
   if (oh) return setUi({ov_hide: [...new Set([...(UIP.ov_hide || []), oh.dataset.ovhide])]});
   if (e.target.closest("[data-ovshow]")) return setUi({ov_hide: []});
-  if (e.target.closest("[data-ovallbk]")) { ovAllBackups = !ovAllBackups; return render(); }
+  const oo = e.target.closest("[data-ovopen]");
+  if (oo) return ovOpen(oo.dataset.ovopen, oo.dataset.ovstate);
   const oj = e.target.closest("[data-ovjump]");
   if (oj) return ovJump(oj);
   const t = e.target.closest("[data-hometab]");
@@ -6893,6 +6906,48 @@ function renderSnmp(x) {
           <td>${v.active ? `<input type="checkbox" data-vpn="${esc(v.name)}" ${alertOn ? "checked" : ""} ${canEdit ? "" : "disabled"} aria-label="Alert when VPN ${esc(v.name)} goes down">` : ""}</td></tr>`;
       })));
   }
+  // Sophos Firewall: the rest of its own MIB (1.138.0-test.3, owner 20 Dec). Only what this XG answers for
+  const sf = d.sophos;
+  if (sf) {
+    const kv = (k, v) => v === "" || v == null ? "" : `<div><span>${k}</span>${v}</div>`;
+    const i = sf.info || {}, r = sf.resources || {}, he = sf.health || {}, ha = sf.ha;
+    const pctTxt = (p, mb) => p == null ? "" : `${p}%${mb ? ` <small class="muted">of ${mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`}</small>` : ""}`;
+    html += sect("Firewall", `<div class="kv">
+      ${kv("Model", esc(i.model || ""))}${kv("Firmware", esc(i.firmware || ""))}${kv("Name", esc(i.name || ""))}
+      ${kv("Disk", r.disk_pct == null ? "" : r.disk_pct >= 90 ? `<b class="${r.disk_pct >= 95 ? "failtxt" : "old"}">${pctTxt(r.disk_pct, r.disk_mb)}</b>` : pctTxt(r.disk_pct, r.disk_mb))}
+      ${kv("Memory", pctTxt(r.mem_pct, r.mem_mb))}${kv("Swap", pctTxt(r.swap_pct, r.swap_mb))}
+      ${kv("Signed in (captive portal)", r.live_users == null ? "" : String(r.live_users))}
+      ${kv("CPU temperature", he.cpu_c != null ? `${he.cpu_c}°C` : "")}${kv("NPU temperature", he.npu_c != null ? `${he.npu_c}°C` : "")}
+      ${kv("Fans", (he.fans || []).length ? he.fans.map(f => `${f.rpm} rpm`).join(", ") : "")}
+      ${kv("Power supplies", (he.psus || []).length ? he.psus.map(p => p.up ? `${p.index}: up` : `<b class="failtxt">${p.index}: down</b>`).join(", ") : "")}
+      ${kv("Signatures", esc([i.ips ? `IPS ${i.ips}` : "", i.webcat ? `web categories ${i.webcat}` : ""].filter(Boolean).join(", ")))}</div>`);
+    if (ha && ha.on) html += sect("High availability", `<div class="kv">${kv("This unit", esc(ha.state))}${kv("Peer", esc(ha.peer))}${kv("Load balancing", esc(ha.load_balancing))}</div>`);
+    if ((sf.licences || []).length) {
+      const today = Date.now() / 1000;
+      html += sect("Licences", tbl(["Licence", "Status", "Expires"], sf.licences.map(l => {
+        const days = l.expires ? Math.floor((l.expires - today) / 86400) : null;
+        const cls = l.status === "subscribed" && days != null && days < 0 ? "bad" : l.status === "subscribed" && days != null && days <= 30 ? "warn" : "";
+        return `<tr class="${cls}"><td>${esc(l.name)}</td><td>${esc(l.status[0].toUpperCase() + l.status.slice(1))}</td>
+          <td>${l.expires ? `${new Date(l.expires * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"})} <small class="muted">${days < 0 ? `${-days} days ago` : `in ${days} days`}</small>` : esc(l.date || "—")}</td></tr>`;
+      })));
+    }
+    const svc = sf.services || [];
+    if (svc.length) {
+      const bad = svc.filter(x => ["dead", "frozen"].includes(x.state));
+      html += sect(`Services (${svc.filter(x => x.state === "running").length} running${bad.length ? `, ${bad.length} not working` : ""})`,
+        `<p class="hint" style="margin:0 0 6px">A service that's dead or frozen goes amber. Stopped is normal for features that aren't used.</p>`
+        + tbl(["Service", "State"], svc.map(x => `<tr class="${["dead", "frozen"].includes(x.state) ? "warn" : ""}"><td>${esc(x.name)}</td>
+          <td><span class="dot ${x.state === "running" ? "green" : ["dead", "frozen"].includes(x.state) ? "amber" : "unknown"}"></span> ${esc(x.state[0].toUpperCase() + x.state.slice(1))}</td></tr>`)));
+    }
+    if ((he.poe || []).length) html += sect("PoE", tbl(["Port", "Power", "Using", "Limit"], he.poe.map(p => `<tr><td>${esc(p.port)}</td><td>${p.on ? "On" : "Off"}</td>
+      <td>${p.mw != null ? `${(p.mw / 1000).toFixed(1)} W` : "—"}</td><td>${p.limit_mw != null ? `${(p.limit_mw / 1000).toFixed(0)} W` : "—"}</td></tr>`)));
+  }
+  // Each interface's addresses, IPv4 and IPv6 (1.138.0-test.3), e.g. a firewall's address on each internet line
+  const addrs = d.addresses || [];
+  const alias = n => ((d.ports || []).find(p => p.name === n) || {}).alias || "";
+  if (addrs.length) html += sect("Addresses", tbl(["Interface", "Address", "How it got it"], addrs.map(a => `<tr><td>${esc(a.name)}${alias(a.name) ? ` <small class="muted">${esc(alias(a.name))}</small>` : ""}</td>
+    <td><code>${esc(a.address)}${a.prefix != null ? `/${a.prefix}` : ""}</code>${a.kind === "public" ? ` <small class="muted">public</small>` : a.kind === "carrier NAT" ? ` <small class="muted">carrier-grade NAT</small>` : ""}</td>
+    <td>${esc(a.origin || "—")}</td></tr>`)));
   const ports = d.ports || [], links = x.links || {};
   // A port that's also one of the agent's network adapters has one Alert tick, the adapter's (1.133, owner 13 Dec)
   const watch = new Set((x.watch || []).filter(i => !links[i]).concat(Object.keys(links).filter(i => links[i].watched).map(Number)));
@@ -10311,59 +10366,83 @@ function ovNewHtml(hosts, now) {
 // The cards under Needs attention (1.138): disks filling up, backups, certificates coming up, failed sign-ins. Each
 // shows only when there's something it could show (e.g. no backups card without a Veeam server's agent), and each
 // person can hide any of them
-let ovAllBackups = false;   // the backups card showing every job, not just the first 8
+// The cards under Needs attention (1.138): disks, backups and certificates as rings of how many are in each state, like
+// Devices now, with the full list in a window (owner, 20 Dec); failed sign-ins as the last 24 hours. Each shows only
+// when there's something it could show, and each person can hide any of them
+const OV_STATES = {
+  disks: {title: "Disks", what: "drives", good: ["later", "steady"], skip: ["new"], sub: "fine", states: [
+    ["soon", "Full within 30 days", "var(--red)"], ["watch", "Full within 90 days", "var(--amber)"],
+    ["later", "Filling, not for months", "var(--blue)"], ["steady", "Not filling", "var(--green)"], ["new", "Under a week of history", "var(--grey)"]]},
+  backups: {title: "Backups", what: "jobs", good: ["ok"], sub: "OK", states: [
+    ["crit", "Failed", "var(--red)"], ["warn", "Warning", "var(--amber)"], ["ok", "OK", "var(--green)"]]},
+  certs: {title: "Certificates", what: "certificates", good: ["ok", "watch"], sub: "over 30 days", states: [
+    ["expired", "Expired", "var(--red)"], ["soon", "Within 30 days", "var(--amber)"], ["watch", "Within 90 days", "var(--blue)"],
+    ["ok", "Over 90 days", "var(--green)"]]},
+};
+const ovTm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const ovTmd = ts => Date.now() / 1000 - ts < 86400 ? ovTm(ts) : `${new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short"})}, ${ovTm(ts)}`;   // older than a day: with its date
+function ovRing(card, sum) {
+  const def = OV_STATES[card], C = 2 * Math.PI * 52, total = sum.total || 1, segs = def.states.map(([k, l, col]) => [k, l, col, sum.counts[k] || 0]);
+  const shown = segs.filter(x => x[3]);
+  let off = 0;
+  const arcs = shown.map(([, , col, v]) => {
+    const len = v / total * C, gap = shown.length > 1 ? 1.5 : 0;
+    const a = `<circle cx="66" cy="66" r="52" fill="none" stroke="${col}" stroke-width="16" stroke-dasharray="${Math.max(0, len - gap).toFixed(2)} ${(C - Math.max(0, len - gap)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 66 66)"/>`;
+    off += len; return a;
+  }).join("");
+  const good = segs.filter(x => def.good.includes(x[0])).reduce((a, x) => a + x[3], 0);
+  const known = total - segs.filter(x => (def.skip || []).includes(x[0])).reduce((a, x) => a + x[3], 0);   // drives with under a week of history don't count either way
+  return `<div class="ov-ring"><svg viewBox="0 0 132 132" role="img" aria-label="${esc(segs.map(x => `${x[3]} ${x[1].toLowerCase()}`).join(", "))}">
+      <circle cx="66" cy="66" r="52" fill="none" stroke="color-mix(in srgb,var(--muted) 16%,transparent)" stroke-width="16"/>${arcs}
+      <text class="pct" x="66" y="68" text-anchor="middle">${known > 0 ? `${Math.round(good / known * 100)}%` : "–"}</text><text class="sub" x="66" y="87" text-anchor="middle">${def.sub}</text></svg>
+    <div class="ov-legend">${segs.filter(x => x[3] || !["new", "later"].includes(x[0])).map(([k, l, col, v]) =>
+      `<button type="button" data-ovopen="${card}" data-ovstate="${k}"><span class="sw" style="background:${col}"></span>${l}<b>${v}</b></button>`).join("")}
+      <button type="button" class="linkbtn" style="justify-content:flex-start;color:var(--accent)" data-ovopen="${card}">Show all ${sum.total} ${def.what}${card === "certs" && sum.licences ? " and licences" : ""}</button></div></div>`;
+}
+// One line of a card's window (and the same row markup the cards had in test.1 and .2)
+function ovRow(card, x) {
+  if (card === "disks") {
+    const left = d => d < 1 ? "full now" : d < 60 ? `full in ${d} day${d === 1 ? "" : "s"}` : d < 365 ? `full in ${Math.round(d / 30)} months` : "full in over a year";
+    const txt = x.state === "steady" ? "not filling" : x.state === "new" ? "under a week of history" : left(x.days);
+    const col = x.state === "soon" ? "--red" : x.state === "watch" ? "--amber" : x.state === "later" ? "--blue" : "--green";
+    return `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}" data-ovpane="storage" data-ovsect="Disks" data-ovdisk="${esc(x.vol)}"
+      title="${esc(x.used != null ? `${x.used} of ${x.size} GB used${x.rate ? `, growing about ${x.rate} GB a day` : ""}` : `${x.size} GB`)}"><span class="nm">${esc(x.name)} <small>${esc(x.vol)}</small></span>
+      <span class="ov-meter"><i style="width:${Math.min(100, x.pct || 0)}%;background:var(${col})"></i></span>
+      <span class="rt w${x.state === "soon" ? " rd" : x.state === "watch" ? " am" : ""}">${txt}</span></button>`;
+  }
+  if (card === "backups") {
+    const [cls, txt] = x.level === "crit" ? ["rd", x.why || "failed"] : x.level === "warn" ? ["am", x.why || x.result] : ["gn", x.result === "Success" || !x.result ? "OK" : x.result];
+    const when = x.vms != null ? `${x.vms} of ${x.of} VM${x.of === 1 ? "" : "s"} · ${ovTmd(x.start)} to ${ovTm(x.end)}` : x.finished ? `finished ${ovTmd(x.finished)}` : "not run yet";
+    return `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}" data-ovpane="backups" title="${esc(`${x.job} on ${x.device}: ${txt}`)}">
+        <span class="nm">${esc(x.job)} <small>${esc(x.device)}</small><br><span class="sub">${when}</span></span>
+        ${x.runs ? `<span class="ov-dots" title="Last ${x.runs.length} runs, oldest first">${x.runs.map(r => `<i class="${r}"></i>`).join("")}</span>` : ""}
+        <span class="rt ${cls}" style="max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(txt)}</span></button>`
+      + (x.failed || []).map(f => `<button type="button" class="ov-row sub" data-ovjump="${esc(x.key)}" data-ovpane="backups"><span class="sub">${esc(f.vm)}: failed at ${ovTm(f.at)}</span></button>`).join("");
+  }
+  const d = x.days, days = d < 0 ? (d === -1 ? "expired yesterday" : `expired ${-d} days ago`) : d === 0 ? "today" : `${d} day${d === 1 ? "" : "s"}`;
+  const what = x.source === "licence" ? "licence" : x.source === "https" ? "seen by its HTTPS check" : "in its certificate store";
+  return `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}" ${x.source === "agent" ? `data-ovpane="security" data-ovsect="Certificates"` : x.source === "licence" ? `data-ovsect="Licences"` : ""}
+      title="${esc([x.name, x.device, ...(x.used_by || [])].join(" · "))}"><span class="nm">${esc(x.name)} <small>${esc(x.device)} · ${what}</small></span>
+      <span class="rt${d < 0 ? " rd" : d <= 30 ? " am" : ""}">${days}</span></button>`;
+}
 function ovCardsHtml(c) {
-  const hidden = UIP.ov_hide || [], tm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-  const tmd = ts => Date.now() / 1000 - ts < 86400 ? tm(ts) : `${new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short"})}, ${tm(ts)}`;   // older than a day: with its date
+  const hidden = UIP.ov_hide || [];
   const head = (id, title, sub) => `<div class="ov-head"><h3>${title}${sub ? ` <span class="ov-note" style="text-transform:none;letter-spacing:0;font-weight:400">${sub}</span>` : ""}</h3>
     <button type="button" class="ov-x" data-ovhide="${id}" title="Hide this card" aria-label="Hide this card">×</button></div>`;
   const cards = [];
-  if (c.disks && data.hosts.some(h => h.agent)) {
-    const left = d => d < 1 ? "full now" : d < 60 ? `full in ${d} day${d === 1 ? "" : "s"}` : d < 365 ? `in ${Math.round(d / 30)} months` : "in over a year";
-    cards.push(["disks", `<div class="ov-card">${head("disks", "Disks filling up", "at the last 90 days' rate")}
-      ${c.disks.length ? `<div class="ov-list">${c.disks.map(d => `<button type="button" class="ov-row" data-ovjump="${esc(d.key)}" data-ovpane="storage" data-ovsect="Disks" data-ovdisk="${esc(d.vol)}"
-        title="${esc(`${d.used} of ${d.size} GB used, growing about ${d.rate} GB a day`)}"><span class="nm">${esc(d.name)} <small>${esc(d.vol)}</small></span>
-        <span class="ov-meter"><i style="width:${Math.min(100, d.pct)}%;background:var(${d.days <= 30 ? "--red" : d.days <= 90 ? "--amber" : "--green"})"></i></span>
-        <span class="rt w${d.days <= 30 ? " rd" : d.days <= 90 ? " am" : ""}">${left(d.days)}</span></button>`).join("")}</div>`
-        : `<div class="ov-note">No drives are filling up.</div>`}</div>`]);
-  }
-  if (c.backups) {
-    const st = b => b.level === "crit" ? ["rd", b.why || "failed"] : b.level === "warn" ? ["am", b.why || b.result] : ["gn", b.result === "Success" || !b.result ? "OK" : b.result];
-    cards.push(["backups", `<div class="ov-card">${head("backups", "Backups", `each job's last run${c.backups.length ? ` · ${c.backups.length} job${c.backups.length === 1 ? "" : "s"}` : ""}`)}
-      ${c.backups.length ? `<div class="ov-list">${c.backups.slice(0, ovAllBackups ? c.backups.length : 8).map(b => {
-        const [cls, txt] = st(b);
-        const when = b.vms != null ? `${b.vms} of ${b.of} VM${b.of === 1 ? "" : "s"} · ${tmd(b.start)} to ${tm(b.end)}` : b.finished ? `finished ${tmd(b.finished)}` : "not run yet";
-        return `<button type="button" class="ov-row" data-ovjump="${esc(b.key)}" data-ovpane="backups" title="${esc(`${b.job} on ${b.device}: ${txt}`)}">
-          <span class="nm">${esc(b.job)} <small>${esc(b.device)}</small><br><span class="sub">${when}</span></span>
-          ${b.runs ? `<span class="ov-dots" title="Last ${b.runs.length} runs, oldest first">${b.runs.map(r => `<i class="${r}"></i>`).join("")}</span>` : ""}
-          <span class="rt ${cls}" style="max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(txt)}</span></button>`
-          + (b.failed || []).map(f => `<button type="button" class="ov-row sub" data-ovjump="${esc(b.key)}" data-ovpane="backups"><span class="sub">${esc(f.vm)}: failed at ${tm(f.at)}</span></button>`).join("");
-      }).join("")}${c.backups.length > 8 ? `<button type="button" class="linkbtn" style="padding-top:8px;text-align:left" data-ovallbk="1">${ovAllBackups ? "Show fewer" : `Show all ${c.backups.length} jobs`}</button>` : ""}</div>`
-        : `<div class="ov-note">No backup jobs yet.</div>`}</div>`]);
-  }
-  if (c.certs) {
-    const it = c.certs.items || [], X = d => Math.max(0, Math.min(90, d)) / 90 * 100;
-    const col = d => d < 0 ? "var(--red)" : d <= 30 ? "var(--amber)" : "var(--grey)";
-    const days = d => d < 0 ? (d === -1 ? "expired yesterday" : `expired ${-d} days ago`) : d === 0 ? "today" : `${d} day${d === 1 ? "" : "s"}`;
-    cards.push(["certs", `<div class="ov-card">${head("certs", "Certificates", "next 90 days")}
-      ${it.length ? `<div class="ov-tl" role="img" aria-label="When each certificate expires, over the next 90 days">${it.map(x =>
-          `<i style="left:${X(x.days).toFixed(1)}%;background:${col(x.days)}" title="${esc(x.name)}: ${days(x.days)}"></i>`).join("")}</div>
-        <div class="ov-axis"><span>Today</span><span>45 days</span><span>90 days</span></div>
-        <div class="ov-list">${it.map(x => `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}" ${x.source === "agent" ? `data-ovpane="security" data-ovsect="Certificates"` : ""}
-          title="${esc([x.name, x.device, ...(x.used_by || [])].join(" · "))}"><span class="nm">${esc(x.name)} <small>${esc(x.device)}</small></span>
-          <span class="rt${x.days < 0 ? " rd" : x.days <= 30 ? " am" : ""}">${days(x.days)}</span></button>`).join("")}
-          ${c.certs.total > it.length ? `<div class="ov-note" style="padding-top:6px">and ${c.certs.total - it.length} more</div>` : ""}</div>`
-        : `<div class="ov-note">Nothing expires in the next 90 days.</div>`}</div>`]);
-  }
+  if (c.disks && c.disks.total) cards.push(["disks", `<div class="ov-card">${head("disks", "Disks", "at the last 90 days' rate")}${ovRing("disks", c.disks)}</div>`]);
+  if (c.backups) cards.push(["backups", `<div class="ov-card">${head("backups", "Backups", "each job's last run")}
+      ${c.backups.total ? ovRing("backups", c.backups) : `<div class="ov-note">No backup jobs yet.</div>`}</div>`]);
+  if (c.certs && c.certs.total) cards.push(["certs", `<div class="ov-card">${head("certs", c.certs.licences ? "Certificates and licences" : "Certificates", "when they expire")}${ovRing("certs", c.certs)}</div>`]);
   if (c.signins) {
     const g = c.signins, mx = Math.max(1, ...g.hours), med = [...g.hours].sort((a, b) => a - b)[12];
     const spike = n => n >= 10 && n >= 3 * Math.max(1, med), nowS = Date.now() / 1000;
-    const hr = i => `${tm(nowS - (24 - i) * 3600)} to ${i === 23 ? "now" : tm(nowS - (23 - i) * 3600)}`;
+    const hr = i => `${ovTm(nowS - (24 - i) * 3600)} to ${i === 23 ? "now" : ovTm(nowS - (23 - i) * 3600)}`;
     cards.push(["signins", `<div class="ov-card">${head("signins", "Failed sign-ins", "last 24 hours")}
       ${g.total || g.lockouts ? `<div style="display:flex;gap:22px"><div class="ov-big"><b>${g.total}</b><span>failed</span></div>
         <div class="ov-big"><b style="${g.lockouts ? "color:var(--amber)" : ""}">${g.lockouts}</b><span>locked out</span></div></div>
         <div class="ov-bars" style="height:44px">${g.hours.map((n, i) => `<span class="${spike(n) ? "r" : ""}" style="height:${Math.max(4, n / mx * 100)}%" title="${esc(hr(i))}: ${n}"></span>`).join("")}</div>
-        <div class="ov-axis"><span>${tm(nowS - 86400)}</span><span>Now</span></div>
+        <div class="ov-axis"><span>${ovTm(nowS - 86400)}</span><span>Now</span></div>
         ${(g.top || []).length ? `<div class="ov-list">${g.top.map(t => `<button type="button" class="ov-row" data-ovjump="${esc(t.key)}" data-ovpane="security" data-ovsect="Failed logons">
           <span class="nm">${esc(t.account)}${t.locked ? `<span class="ov-tag">locked out</span>` : ""} <small>${esc(t.source ? `from ${t.source}` : "")} on ${esc(t.device)}</small></span>
           <span class="rt">${t.count}</span></button>`).join("")}</div>` : ""}`
@@ -10374,6 +10453,36 @@ function ovCardsHtml(c) {
   return `<section class="ov-sec"><div class="hd"><h2>Keep an eye on</h2>${nHid ? `<button type="button" class="linkbtn" data-ovshow="1">Show hidden cards (${nHid})</button>` : ""}</div>
     ${shown.length ? `<div class="ov-cards">${shown.map(x => x[1]).join("")}</div>` : ""}</section>`;
 }
+// A card's window: its full list, with a filter for each state
+let ovWin = {card: "", state: "", items: []};
+async function ovOpen(card, state) {
+  const def = OV_STATES[card];
+  ovWin = {card, state: state || "", items: []};
+  document.getElementById("ovDlgTitle").textContent = card === "certs" && (((data.overview || {}).cards || {}).certs || {}).licences ? "Certificates and licences" : def.title;
+  document.getElementById("ovDlgBody").innerHTML = `<p class="empty-note">Loading…</p>`;
+  if (!ovDlg.open) ovDlg.showModal();
+  try {
+    const r = await fetch(`api/overview/list?card=${card}`, {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    ovWin.items = (await r.json()).items || [];
+  } catch (e) { document.getElementById("ovDlgBody").innerHTML = `<p class="empty-note">Couldn't load the list.</p>`; return; }
+  ovRender();
+}
+function ovRender() {
+  const {card, state, items} = ovWin, def = OV_STATES[card], field = card === "backups" ? "level" : "state";
+  const n = k => items.filter(x => x[field] === k).length;
+  const chips = `<div class="ov-chips"><button type="button" data-ovfilter="" class="${state ? "" : "on"}">All <b>${items.length}</b></button>${def.states.filter(([k]) => n(k)).map(([k, l, col]) =>
+    `<button type="button" data-ovfilter="${k}" class="${state === k ? "on" : ""}"><span class="sw" style="background:${col}"></span>${l} <b>${n(k)}</b></button>`).join("")}</div>`;
+  const list = items.filter(x => !state || x[field] === state);
+  document.getElementById("ovDlgBody").innerHTML = chips + (list.length ? `<div class="ov-list">${list.map(x => ovRow(card, x)).join("")}</div>` : `<p class="empty-note">None.</p>`);
+}
+
+document.getElementById("ovDlg").addEventListener("click", e => {
+  const f = e.target.closest("[data-ovfilter]");
+  if (f) { e.preventDefault(); ovWin.state = f.dataset.ovfilter; return ovRender(); }
+  const j = e.target.closest("[data-ovjump]");
+  if (j) { e.preventDefault(); ovDlg.close(); return ovJump(j); }
+});
 // A row in those cards opens its device's page at the right tab and section (and a disk's graph)
 async function ovJump(b) {
   await openDevice(b.dataset.ovjump);

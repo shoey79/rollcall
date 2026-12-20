@@ -1,6 +1,8 @@
 """Made-up SNMP devices for the docs' demo (served by snmpd.py, read by Rollcall's own snmp.poll)."""
 from __future__ import annotations
 
+import time
+
 SYS = "1.3.6.1.2.1.1"
 IF = "1.3.6.1.2.1.2.2.1"
 IFX = "1.3.6.1.2.1.31.1.1.1"
@@ -70,11 +72,34 @@ def firewall():
     o = system("Sophos Firewall XGS 2300 (SFOS 21.0.1 MR-1)", "1.3.6.1.4.1.2604.5", "FW01", "Comms room")
     o.update(ports([(1, "Port1", "LAN", True, 1000, "7c:5a:1c:00:00:01"), (2, "Port2", "WAN", True, 1000, "7c:5a:1c:00:00:02"),
                     (3, "Port3", "DMZ", True, 1000, "7c:5a:1c:00:00:03"), (4, "Port4", "", False, 0, "7c:5a:1c:00:00:04"),
+                    (5, "Port5", "Starlink", True, 1000, "7c:5a:1c:00:00:05"),
                     (21, "reds1", "Branch office RED", True, 100, "7c:5a:1c:00:00:21")]))
     for idx, name, descr, status, active in ((1, "Site2_IPsec", "To the warehouse", 1, 1), (2, "Site3_IPsec", "To the shop", 0, 1),
                                              (3, "Partner_IPsec", "Supplier's EDI link", 2, 1), (4, "Old_VPN", "", 0, 0)):
         o.update({f"{V}.2.{idx}": name, f"{V}.3.{idx}": descr, f"{V}.6.{idx}": 1, f"{V}.9.{idx}": status,
                   f"{V}.10.{idx}": active})
+    # The rest of SFOS-FIREWALL-MIB: model, resources, services, licences, health
+    S = "1.3.6.1.4.1.2604.5.1"
+    o.update({f"{S}.1.1.0": "FW01", f"{S}.1.2.0": "XGS2300", f"{S}.1.3.0": "SFOS 21.0.1 MR-1-Build237", f"{S}.1.5.0": "1.0.0.512",
+              f"{S}.1.6.0": "9.18.35", f"{S}.2.4.1.0": 245760, f"{S}.2.4.2.0": 38, f"{S}.2.5.1.0": 16384, f"{S}.2.5.2.0": 57,
+              f"{S}.2.5.3.0": 8192, f"{S}.2.5.4.0": 2, f"{S}.2.6.0": 4, f"{S}.4.1.0": 0, f"{S}.9.1.0": 512, f"{S}.9.2.0": 468,
+              f"{S}.9.3.1.2.1": ("gauge", 4320), f"{S}.9.3.1.2.2": ("gauge", 4290), f"{S}.9.4.1.2.1": 1, f"{S}.9.4.1.2.2": 1})
+    for i in range(1, 22):
+        o[f"{S}.3.{i}.0"] = 1 if i in (1, 2, 4, 9, 13) else 3        # POP3, IMAP, FTP, HA and Tomcat not used here
+    soon = time.strftime("%b %d %Y", time.gmtime(time.time() + 24 * 86400))
+    later = time.strftime("%b %d %Y", time.gmtime(time.time() + 300 * 86400))
+    for i, st, date in ((1, 3, "Unlimited"), (2, 3, later), (3, 3, later), (4, 2, ""), (5, 3, soon), (6, 3, later), (7, 3, later)):
+        o[f"{S}.5.{i}.1.0"], o[f"{S}.5.{i}.2.0"] = st, date
+    # Each interface's addresses (IP-MIB ipAddressTable): the WAN, Starlink (carrier-grade NAT and IPv6) and the LAN
+    import ipaddress
+    A = "1.3.6.1.2.1.4.34.1"
+    for addr, ifi, plen, origin in (("192.168.1.1", 1, 24, 2), ("2001:db8:5:7::1", 1, 64, 2), ("203.0.113.10", 2, 24, 4),
+                                    ("100.80.17.42", 5, 10, 4), ("2001:db8:5:6:7e5a:1cff:fe00:5", 5, 64, 5),
+                                    ("fe80::7e5a:1cff:fe00:5", 5, 64, 5)):
+        b = ipaddress.ip_address(addr).packed
+        idx = f"{1 if len(b) == 4 else 2}.{len(b)}." + ".".join(str(x) for x in b)
+        o.update({f"{A}.3.{idx}": ifi, f"{A}.4.{idx}": 1, f"{A}.5.{idx}": ("oid", f"1.3.6.1.2.1.4.32.1.5.{ifi}.{idx}.{plen}"),
+                  f"{A}.6.{idx}": origin, f"{A}.7.{idx}": 1})
     return o
 
 

@@ -324,6 +324,16 @@ async def _overview_cards(page):
     await save(page, "overview-cards", selector="section.ov-sec:has(h2:text-is('Keep an eye on'))")
 
 
+@shot("overview-window")
+async def _overview_window(page):
+    await home(page)
+    await page.locator("[data-ovopen='backups'][data-ovstate]").first.click()
+    await page.wait_for_timeout(1200)
+    await page.mouse.move(5, 5)
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await save(page, "overview-window", selector="#ovDlg")
+
+
 @shot("details")
 async def _details(page):
     await device(page, "dc01")
@@ -488,6 +498,14 @@ async def _printer(page):
 async def _firewall(page):
     await device(page, "fw01", side="SNMP")
     await save(page, "firewall")
+
+
+@shot("firewall-more")
+async def _firewall_more(page):
+    await device(page, "fw01", side="SNMP")
+    sec = page.locator(".sect:has(> h3:text-is('Licences')):visible").first
+    await sec.scroll_into_view_if_needed()
+    await save(page, "firewall-more")
 
 
 @shot("sip")

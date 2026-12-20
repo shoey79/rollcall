@@ -32,28 +32,35 @@ def daily(start, rate, days=90, drop_at=None, drop=0.0):
 # -- disks ---------------------------------------------------------------------------------------------------------
 def test_a_growing_drive_says_when_it_fills():
     f = ov.disk_forecast(daily(800, 2.0), 1000, NOW)   # 980 used, 2 GB a day: 10 days
-    assert f["days"] == 10 and f["rate"] == 2.0 and f["used"] == 980 and f["pct"] == 98.0
+    assert f["days"] == 10 and f["rate"] == 2.0 and f["used"] == 980 and f["pct"] == 98.0 and f["state"] == "soon"
+    assert ov.disk_forecast(daily(100, 5.0), 1000, NOW)["state"] == "watch"    # 550 used, 450 left: 90 days
+    assert ov.disk_forecast(daily(100, 2.0), 1000, NOW)["state"] == "later"
 
 
-def test_flat_shrinking_slow_and_new_drives_arent_listed():
-    assert ov.disk_forecast(daily(500, 0.0), 1000, NOW) is None          # not growing
-    assert ov.disk_forecast(daily(500, -1.0), 1000, NOW) is None         # shrinking
-    assert ov.disk_forecast(daily(100, 0.05), 1000, NOW) is None         # full in about 50 years
-    assert ov.disk_forecast(daily(500, 1.0, days=4), 1000, NOW) is None  # under a week of history
-    assert ov.disk_forecast(daily(0.5, 0.05), 1.0, NOW) is None          # a small partition
+def test_flat_shrinking_slow_and_new_drives():
+    st = lambda *a, **k: ov.disk_forecast(daily(*a, **k), 1000, NOW)["state"]  # noqa: E731
+    assert st(500, 0.0) == "steady" and st(500, -1.0) == "steady"   # not growing, shrinking
+    assert st(100, 0.05) == "steady"                                # full in about 50 years
+    assert st(500, 1.0, days=4) == "new"                            # under a week of history
+    assert ov.disk_forecast([], 1000, NOW)["state"] == "new"
+    assert ov.disk_forecast(daily(0.5, 0.05), 1.0, NOW) is None     # a small partition isn't counted
 
 
 def test_a_clean_up_starts_the_rate_again():
     # filling fast for two months, then 300 GB freed and only slowly since: the slow rate counts, not the fast one
     pts = [[NOW - (90 - i) * DAY, 300 + 8 * i if i < 60 else 300 + 8 * 60 - 300 + 0.5 * (i - 60), 0, 0] for i in range(91)]
     f = ov.disk_forecast(pts, 600, NOW)   # 495 used now: 105 GB at half a GB a day, not 13 days at 8
-    assert f and abs(f["rate"] - 0.5) < 0.01 and f["days"] == 210
+    assert f and abs(f["rate"] - 0.5) < 0.01 and f["days"] == 210 and f["state"] == "later"
 
 
-def test_soonest_first_five_at_most():
-    rows = [{"key": f"k{i}", "name": f"SRV0{i}", "vol": "D:", "forecast": {"days": d, "pct": 50, "used": 1, "size": 2, "rate": 1}}
-            for i, d in enumerate([300, 20, 90, 5, 400, 60])] + [{"key": "x", "name": "X", "vol": "C:", "forecast": None}]
-    assert [r["days"] for r in ov.disks(rows)] == [5, 20, 60, 90, 300]
+def test_every_drive_soonest_first_with_counts():
+    f = lambda d: {"days": d, "pct": 50, "used": 1, "size": 2, "rate": 1,  # noqa: E731
+                   "state": "steady" if d is None else "soon" if d <= 30 else "watch" if d <= 90 else "later"}
+    rows = [{"key": f"k{i}", "name": f"SRV0{i}", "vol": "D:", "forecast": f(d)} for i, d in enumerate([300, 20, 90, 5, None, 60])]
+    rows.append({"key": "x", "name": "X", "vol": "C:", "forecast": None})   # a small partition
+    out = ov.disks(rows)
+    assert [r["days"] for r in out] == [5, 20, 60, 90, 300, None]
+    assert ov.counts(out, "state") == {"soon": 2, "watch": 2, "later": 1, "steady": 1}
 
 
 # -- backups -------------------------------------------------------------------------------------------------------
@@ -95,14 +102,14 @@ def test_runs_a_few_hours_apart_are_separate():
 
 
 # -- certificates --------------------------------------------------------------------------------------------------
-def test_certificates_soonest_first_within_90_days_and_once_each():
+def test_certificates_soonest_first_and_once_each():
     items = [{"key": "web01", "device": "WEB01", "name": "intranet.example.local", "expires": NOW + 12 * DAY + 60, "source": "agent", "used_by": []},
              {"key": "web01", "device": "WEB01", "name": "intranet.example.local", "expires": NOW + 12 * DAY + 900, "source": "https", "used_by": []},
              {"key": "prn", "device": "PRINTER01", "name": "printer01", "expires": NOW - 3 * DAY, "source": "https", "used_by": []},
              {"key": "dc01", "device": "DC01", "name": "dc01.example.local", "expires": NOW + 200 * DAY, "source": "agent", "used_by": []}]
     c = ov.certs(items, NOW)
-    assert c["total"] == 2 and [(x["name"], x["days"], x["source"]) for x in c["items"]] == [
-        ("printer01", -3, "https"), ("intranet.example.local", 12, "agent")]
+    assert [(x["name"], x["days"], x["source"], x["state"]) for x in c] == [
+        ("printer01", -3, "https", "expired"), ("intranet.example.local", 12, "agent", "soon"), ("dc01.example.local", 200, "agent", "ok")]
 
 
 def test_agent_certs_skip_replaced_and_old_ones():
@@ -192,9 +199,12 @@ def test_monitor_builds_every_card(tmp_path, monkeypatch):
     svc = next(s for s in web.services if s.kind == "cert")
     svc.cert_until, svc.cert_name = now + 40 * DAY, "CN=www.example.local"
     c = m.overview_cards(True, now)
-    assert c["disks"][0]["name"] == "FS01" and c["disks"][0]["vol"] == "D:" and 20 <= c["disks"][0]["days"] <= 26
+    assert c["disks"][0]["name"] == "FS01" and c["disks"][0]["vol"] == "D:" and 20 <= c["disks"][0]["days"] <= 26 and c["disks"][0]["state"] == "soon"
     assert c["backups"][0]["job"] == "File servers" and c["backups"][0]["level"] == "ok"
-    assert [(x["device"], x["source"]) for x in c["certs"]["items"]] == [("FS01", "agent"), ("WEB01", "https")]
+    assert [(x["device"], x["source"]) for x in c["certs"]] == [("FS01", "agent"), ("WEB01", "https")]
+    sm = m.overview_summary(True, now)
+    assert sm["disks"] == {"total": 1, "counts": {"soon": 1}, "licences": 0} and sm["backups"]["counts"] == {"ok": 1}
+    assert sm["certs"]["counts"] == {"soon": 1, "watch": 1} and sm["signins"]["total"] == 7
     assert c["signins"]["total"] == 7 and c["signins"]["top"][0]["account"] == "admin"
     assert "top" not in m.overview_cards(False, now)["signins"]
     # an ignored drive isn't forecast, whether ignored on the device or for every device (owner's report, 19 Dec)

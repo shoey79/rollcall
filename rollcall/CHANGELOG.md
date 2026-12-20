@@ -3,12 +3,16 @@
 ## Unreleased
 
 - **Four new cards on the Overview, under Keep an eye on** (new look):
-  - **Disks filling up**: the drives that will fill soonest, at the last 90 days' rate. Ignored drives are left out.
-  - **Backups**: every job's last run, problems first, with how many VMs it backed up, which failed, and its last 7 runs. Over 8 jobs: **Show all**.
-  - **Certificates**: what expires in the next 90 days, from the agents and the HTTPS checks, on a timeline.
+  - **Disks**: a ring of every drive by how soon it fills at the last 90 days' rate. Ignored drives are left out.
+  - **Backups**: a ring of every job's last run: failed, warning or OK.
+  - **Certificates and licences**: a ring of when they expire, from the agents, the HTTPS checks and a Sophos Firewall's licences.
   - **Failed sign-ins**: the last 24 hours by hour, lockouts, and the busiest accounts (editors and admins).
 
-  Each line opens its device at the right place. Each person can hide any card.
+  Click a line of a ring's legend, or **Show all**, for a window with the full list, filtered by state. Each line there opens its device at the right place. Each person can hide any card.
+
+- **Sophos Firewall: much more from its own MIB**: model and firmware, disk, memory and swap, temperatures, fans, power supplies, PoE, high availability, the state of its 21 services, and its licences and subscriptions with when each expires. A dead or frozen service, a faulty HA unit or the disk over 90% full goes amber; a power supply down goes red.
+
+- **Each interface's addresses on SNMP devices**, IPv4 and IPv6 (e.g. a firewall's address on each internet line), on the device page, as Home Assistant sensors for the internet-facing ones, and in the read-only API.
 
 - **Documentation brought up to date.** Every screenshot is new and shows the new look, with made-up devices. The docs now cover the read-only API, updating apps from Rollcall and the Remote Desktop button, and the README lists actions, the compromise check and devices on other networks. The Linux actions are back under Actions from Rollcall (they'd slipped under Alerts), and need Linux agent 1.0.35. The screenshots come from `tools/docs_screenshots.py`, which runs Rollcall on made-up data, so they can be made again when the dashboard changes.
 

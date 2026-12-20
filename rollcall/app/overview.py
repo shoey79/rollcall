@@ -35,35 +35,48 @@ def disk_forecast(daily_used: list, size: float, now: float) -> dict | None:
     """How soon one drive fills, from its daily used figures [[ts, avg, lo, hi], ...] (metrics.query with a day's step).
 
     Only the time since the last big clean-up counts (a day-on-day drop of over 5% of the drive), so freeing space
-    doesn't make a drive look as if it's shrinking for months. None when there isn't a week of it, or it isn't growing.
+    doesn't make a drive look as if it's shrinking for months. state: soon (full within 30 days), watch (90), later
+    (two years), steady (not growing, or not within two years), new (under a week of history). None for small partitions.
     """
-    if not daily_used or not size or size < DISK_MIN_GB:
+    if not size or size < DISK_MIN_GB:
         return None
-    pts = [(p[0] / DAY, p[1]) for p in daily_used if p[1] is not None]
+    pts = [(p[0] / DAY, p[1]) for p in daily_used or [] if p[1] is not None]
     start = 0
     for i in range(1, len(pts)):
         if pts[i - 1][1] - pts[i][1] > size * 0.05:
             start = i
     pts = pts[start:]
+    used = pts[-1][1] if pts else None
+    base = {"used": round(used, 1) if used is not None else None, "size": round(size, 1),
+            "pct": round(used / size * 100, 1) if used is not None else None, "rate": None, "days": None}
     if len(pts) < DISK_MIN_DAYS or pts[-1][0] - pts[0][0] < DISK_MIN_DAYS - 1:
-        return None
+        return {**base, "state": "new"}
     rate = _fit(pts)
-    used = pts[-1][1]
     free = max(0.0, size - used)
     if rate is None or rate <= 0.001:   # under about 1 MB a day: not filling
-        return None
+        return {**base, "rate": round(rate or 0, 2), "state": "steady"}
     days = free / rate
     if days > DISK_SHOW_DAYS:
-        return None
-    return {"used": round(used, 1), "size": round(size, 1), "pct": round(used / size * 100, 1),
-            "rate": round(rate, 2), "days": int(days)}
+        return {**base, "rate": round(rate, 2), "state": "steady"}
+    return {**base, "rate": round(rate, 2), "days": int(days),
+            "state": "soon" if days <= 30 else "watch" if days <= 90 else "later"}
 
 
-def disks(rows: list, limit: int = 5) -> list:
-    """The drives that will fill soonest. rows: [{key, name, vol, forecast}] (forecast from disk_forecast)."""
+def disks(rows: list) -> list:
+    """Every drive, those filling soonest first. rows: [{key, name, vol, forecast}] (forecast from disk_forecast)."""
     out = [{"key": r["key"], "name": r["name"], "vol": r["vol"], **r["forecast"]} for r in rows if r.get("forecast")]
-    out.sort(key=lambda r: (r["days"], -r["pct"]))
-    return out[:limit]
+    order = {"soon": 0, "watch": 1, "later": 2, "new": 3, "steady": 4}
+    out.sort(key=lambda r: (order[r["state"]], r["days"] if r["days"] is not None else 1e9, -(r["pct"] or 0),
+                            r["name"].lower(), r["vol"].lower()))
+    return out
+
+
+def counts(items: list, field: str) -> dict:
+    """How many of each state, for a card's ring: {state: n}."""
+    out: dict = {}
+    for i in items:
+        out[i[field]] = out.get(i[field], 0) + 1
+    return out
 
 
 def _runs(rows: list) -> list:
@@ -120,21 +133,20 @@ def _cn(subject: str) -> str:
     return (m.group(1) if m else subject or "").strip()
 
 
-def certs(items: list, now: float, limit: int = 8) -> dict:
-    """Certificates expiring in the next 90 days, or already expired, soonest first.
+def certs(items: list, now: float) -> list:
+    """Every certificate and licence, soonest first, with a state: expired, soon (30 days), watch (90 days) or ok.
 
-    items: [{key, device, name, expires, source ("agent" or "https"), used_by}]. One seen both in a device's own
-    store and by an HTTPS check (same name, same expiry day) shows once."""
+    items: [{key, device, name, expires, source ("agent", "https" or "licence"), used_by}]. A certificate seen both in a
+    device's own store and by an HTTPS check (same name, same expiry day) shows once."""
     seen, out = set(), []
     for c in sorted(items, key=lambda c: (c["expires"], c["source"] != "agent")):
-        if c["expires"] - now > CERT_DAYS * DAY:
-            continue
-        k = (c["name"].lower(), int(c["expires"] // DAY))
+        k = (c["name"].lower(), int(c["expires"] // DAY)) if c["source"] != "licence" else ("licence", c["key"], c["name"].lower())
         if k in seen:
             continue
         seen.add(k)
-        out.append({**c, "days": math.floor((c["expires"] - now) / DAY)})
-    return {"total": len(out), "items": out[:limit]}
+        days = math.floor((c["expires"] - now) / DAY)
+        out.append({**c, "days": days, "state": "expired" if days < 0 else "soon" if days <= 30 else "watch" if days <= CERT_DAYS else "ok"})
+    return out
 
 
 def agent_certs(key: str, device: str, certs_list: list, states: dict) -> list:

@@ -780,6 +780,182 @@ async def read_sophos_vpn(s: "Session") -> dict | None:
     return {"tunnels": tunnels}
 
 
+# The rest of SFOS-FIREWALL-MIB (1.138.0-test.3, owner 20 Dec, from the MIB his XG serves): its model and firmware,
+# disk, memory and swap, the state of its services, high availability, licences and subscriptions, and its health
+# (temperatures, fans, power supplies, PoE). Each XG answers for what it has: older SFOS and smaller models lack some.
+SFOS = "1.3.6.1.4.1.2604.5.1"
+SFOS_SERVICES = {1: "POP3", 2: "IMAP4", 3: "SMTP", 4: "FTP", 5: "HTTP", 6: "Anti-virus", 7: "Anti-spam", 8: "DNS", 9: "HA",
+                 10: "IPS", 11: "Apache", 12: "NTP", 13: "Tomcat", 14: "SSL VPN", 15: "IPsec VPN", 16: "Database",
+                 17: "Network", 18: "Garner (logging)", 19: "Dynamic routing", 20: "SSH", 21: "DGD (gateways)"}
+SFOS_SERVICE_STATE = {0: "untouched", 1: "stopped", 2: "starting", 3: "running", 4: "stopping", 5: "dead", 6: "frozen", 7: "unregistered"}
+SFOS_LICENCES = {1: "Base firewall", 2: "Network protection", 3: "Web protection", 4: "Email protection",
+                 5: "Web server protection", 6: "Sandstorm", 7: "Enhanced support", 8: "Enhanced Plus support",
+                 9: "Central orchestration"}
+SFOS_SUB = {0: "none", 1: "evaluating", 2: "not subscribed", 3: "subscribed", 4: "expired", 5: "deactivated"}
+SFOS_HA_STATE = {0: "not applicable", 1: "auxiliary", 2: "standalone", 3: "primary", 4: "faulty", 5: "ready"}
+SFOS_LICENCE_EVERY = 6 * 3600   # licences change rarely
+
+
+def sfos_date(v) -> float | None:
+    """A licence's expiry date as the XG gives it (text, e.g. "Dec 31 2027", "2027-12-31" or "31 Dec 2027"), as a
+    timestamp at the end of that day (UTC). None if it isn't a date (e.g. "Unlimited", "-")."""
+    import datetime as dt
+    t = re.sub(r"\s+", " ", _text(v)).strip().rstrip(".")
+    t = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", t)
+    for f in ("%b %d %Y", "%b %d, %Y", "%Y-%m-%d", "%d %b %Y", "%d-%b-%Y", "%Y/%m/%d", "%B %d %Y", "%d %B %Y", "%a %b %d %Y",
+              "%Y-%m-%d %H:%M:%S", "%a %b %d %H:%M:%S %Y"):
+        try:
+            d = dt.datetime.strptime(t, f)
+            return dt.datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+async def read_sophos(s: "Session", prev: dict | None = None) -> dict | None:
+    """Everything else Rollcall reads from a Sophos Firewall's own MIB. prev: the last reading, for the licences."""
+    S = SFOS
+    g = await get_many(s, [f"{S}.1.{i}.0" for i in (1, 2, 3, 5, 6)] + [f"{S}.2.4.{i}.0" for i in (1, 2)]
+                       + [f"{S}.2.5.{i}.0" for i in (1, 2, 3, 4)] + [f"{S}.2.6.0"] + [f"{S}.3.{i}.0" for i in SFOS_SERVICES]
+                       + [f"{S}.4.{i}.0" for i in (1, 4, 5, 7)] + [f"{S}.9.{i}.0" for i in (1, 2)])
+    v = lambda o: None if g.get(o) is END else g.get(o)  # noqa: E731
+    num = lambda o: v(o) if isinstance(v(o), int) else None  # noqa: E731
+    out: dict = {}
+    info = {k: _text(v(f"{S}.1.{i}.0")) for k, i in (("name", 1), ("model", 2), ("firmware", 3), ("webcat", 5), ("ips", 6))}
+    if any(info.values()):
+        out["info"] = {k: x for k, x in info.items() if x}
+    res = {k: num(o) for k, o in (("disk_mb", f"{S}.2.4.1.0"), ("disk_pct", f"{S}.2.4.2.0"), ("mem_mb", f"{S}.2.5.1.0"),
+                                  ("mem_pct", f"{S}.2.5.2.0"), ("swap_mb", f"{S}.2.5.3.0"), ("swap_pct", f"{S}.2.5.4.0"),
+                                  ("live_users", f"{S}.2.6.0"))}
+    if any(x is not None for x in res.values()):
+        out["resources"] = {k: x for k, x in res.items() if x is not None}
+    svc = [{"name": n, "state": SFOS_SERVICE_STATE.get(num(f"{S}.3.{i}.0"), str(num(f"{S}.3.{i}.0")))}
+           for i, n in SFOS_SERVICES.items() if num(f"{S}.3.{i}.0") is not None]
+    if svc:
+        out["services"] = svc
+    if num(f"{S}.4.1.0") is not None:
+        out["ha"] = {"on": num(f"{S}.4.1.0") == 1, "state": SFOS_HA_STATE.get(num(f"{S}.4.4.0"), ""),
+                     "peer": SFOS_HA_STATE.get(num(f"{S}.4.5.0"), ""),
+                     "load_balancing": {1: "off", 2: "on"}.get(num(f"{S}.4.7.0"), "")}
+    health: dict = {}
+    for k, o in (("npu_c", f"{S}.9.1.0"), ("cpu_c", f"{S}.9.2.0")):
+        if num(o) is not None and 0 < num(o) < 2000:
+            health[k] = round(num(o) / 10, 1)
+    fans = await s.walk(f"{S}.9.3.1.2", limit=100)
+    if fans:
+        health["fans"] = [{"index": int(i) if str(i).isdigit() else i, "rpm": x} for i, x in fans.items() if isinstance(x, int)]
+    psus = await s.walk(f"{S}.9.4.1.2", limit=50)
+    if psus:
+        health["psus"] = [{"index": int(i) if str(i).isdigit() else i, "up": x == 1} for i, x in psus.items()]
+    labels = await s.walk(f"{S}.9.5.1.2", limit=100)
+    if labels:
+        cols = {c: await s.walk(f"{S}.9.5.1.{c}", limit=100) for c in (3, 4, 5, 6, 7)}
+        health["poe"] = [{"port": _text(lb), "on": cols[3].get(i) == 1, "limit_mw": cols[4].get(i), "mw": cols[5].get(i),
+                          "mv": cols[6].get(i), "ma": cols[7].get(i)} for i, lb in labels.items()]
+    if health:
+        out["health"] = health
+    old = (prev or {}).get("licences")
+    if old is not None and time.time() - (prev or {}).get("licences_at", 0) < SFOS_LICENCE_EVERY:
+        out["licences"], out["licences_at"] = old, prev["licences_at"]
+    else:
+        lg = await get_many(s, [f"{S}.5.{i}.{c}.0" for i in SFOS_LICENCES for c in (1, 2)])
+        lic = []
+        for i, name in SFOS_LICENCES.items():
+            st, date = lg.get(f"{S}.5.{i}.1.0"), lg.get(f"{S}.5.{i}.2.0")
+            if st is END or st is None:
+                continue
+            text = "" if date is END else _text(date)
+            lic.append({"name": name, "status": SFOS_SUB.get(st, str(st)), "date": text, "expires": sfos_date(text)})
+        out["licences"], out["licences_at"] = lic, time.time()
+    return out if any(k in out for k in ("info", "resources", "services", "ha", "health")) or out.get("licences") else None
+
+
+# Every interface's addresses (IP-MIB ipAddressTable, 1.138.0-test.3, owner 20 Dec), IPv4 and IPv6, e.g. a firewall's
+# address on each internet line. Older devices only have ipAddrTable (IPv4). The index is <type>.<length>.<bytes>.
+IP_ADDR = "1.3.6.1.2.1.4.34.1"
+IP_ADDR_V4 = "1.3.6.1.2.1.4.20.1"
+IP_ORIGIN = {1: "other", 2: "manual", 4: "DHCP", 5: "auto (SLAAC)", 6: "random"}
+ADDR_EVERY = 300   # every 5 minutes: they change rarely, but a renumbered internet line should show soon
+
+
+def _ip_from_index(idx: str) -> tuple[int, str] | None:
+    """'1.4.192.168.1.1' -> (4, '192.168.1.1'); '2.16.<16 bytes>' -> (6, compressed IPv6). None for anything else."""
+    import ipaddress
+    p = str(idx).split(".")
+    try:
+        t, n, b = int(p[0]), int(p[1]), [int(x) for x in p[2:]]
+    except (ValueError, IndexError):
+        return None
+    if t == 1 and n == 4 and len(b) == 4:
+        return 4, str(ipaddress.IPv4Address(bytes(b)))
+    if t == 2 and n == 16 and len(b) == 16:
+        return 6, str(ipaddress.IPv6Address(bytes(b)))
+    return None
+
+
+# Documentation ranges stand in for public addresses (in examples and tests), so they're labelled public
+_DOC_NETS = ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
+
+
+def _kind(ver: int, addr: str) -> str:
+    import ipaddress
+    a = ipaddress.ip_address(addr)
+    if a.is_loopback or a.is_link_local:
+        return "skip"
+    if ver == 4 and a in ipaddress.ip_network("100.64.0.0/10"):
+        return "carrier NAT"
+    if any(a in ipaddress.ip_network(n) for n in _DOC_NETS if ("." in n) == (ver == 4)):
+        return "public"
+    return "private" if a.is_private else "public"
+
+
+async def read_addresses(s: "Session", prev: dict | None = None) -> list | None:
+    """[{ifindex, name, address, version, prefix, origin, kind}] for each interface's unicast addresses; loopback and
+    link-local left out. prev: the last poll, so it's only read every 5 minutes."""
+    old = (prev or {}).get("addresses")
+    if old is not None and time.time() - (prev or {}).get("addresses_at", 0) < ADDR_EVERY:
+        return old
+    out = []
+    ifx = await s.walk(f"{IP_ADDR}.3", limit=2000)
+    if ifx:
+        typ = await s.walk(f"{IP_ADDR}.4", limit=2000)
+        pre = await s.walk(f"{IP_ADDR}.5", limit=2000)
+        org = await s.walk(f"{IP_ADDR}.6", limit=2000)
+        for idx, ifi in ifx.items():
+            ip = _ip_from_index(idx)
+            if not ip or typ.get(idx, 1) != 1 or _kind(*ip) == "skip":   # 1 unicast (3 broadcast, 2 anycast)
+                continue
+            plen = str(pre.get(idx) or "").rsplit(".", 1)[-1]
+            out.append({"ifindex": ifi, "address": ip[1], "version": ip[0], "prefix": int(plen) if plen.isdigit() else None,
+                        "origin": IP_ORIGIN.get(org.get(idx), ""), "kind": _kind(*ip)})
+    else:   # ipAddrTable: IPv4 only, indexed by the address
+        import ipaddress
+        ifx = await s.walk(f"{IP_ADDR_V4}.2", limit=2000)
+        masks = await s.walk(f"{IP_ADDR_V4}.3", limit=2000) if ifx else {}
+        for addr, ifi in ifx.items():
+            try:
+                ipaddress.IPv4Address(addr)
+            except ValueError:
+                continue
+            if _kind(4, addr) == "skip":
+                continue
+            try:
+                plen = ipaddress.IPv4Network(f"0.0.0.0/{masks.get(addr)}").prefixlen if masks.get(addr) else None
+            except ValueError:
+                plen = None
+            out.append({"ifindex": ifi, "address": addr, "version": 4, "prefix": plen, "origin": "", "kind": _kind(4, addr)})
+    if not out:
+        return []
+    names = await get_many(s, [f"1.3.6.1.2.1.31.1.1.1.1.{i}" for i in sorted({a["ifindex"] for a in out})]
+                           + [f"1.3.6.1.2.1.2.2.1.2.{i}" for i in sorted({a["ifindex"] for a in out})])
+    for a in out:
+        n = names.get(f"1.3.6.1.2.1.31.1.1.1.1.{a['ifindex']}")
+        n = n if n not in (None, END) else names.get(f"1.3.6.1.2.1.2.2.1.2.{a['ifindex']}")
+        a["name"] = _text(n) if n not in (None, END) else str(a["ifindex"])
+    out.sort(key=lambda a: (a["name"].lower(), a["version"], a["address"]))
+    return out
+
+
 def _apc_date(v) -> str:
     """APC cards give dates as mm/dd/yy or mm/dd/yyyy; returns yyyy-mm-dd ('' if unreadable)."""
     import re
@@ -1183,6 +1359,16 @@ async def poll(host: str, community: str, timeout: float = 2.0, port: int = 161,
             got = await timed("VPN", read_sophos_vpn(s))
             if got:
                 out["vpn"] = got
+            got = await timed("Sophos", read_sophos(s, (prev or {}).get("sophos")))
+            if got:
+                out["sophos"] = got
+                if (got.get("resources") or {}).get("mem_pct") is not None and out.get("mem_pct") is None:
+                    out["mem_pct"] = got["resources"]["mem_pct"]   # for the memory graph, where HOST-RESOURCES has none
+        # Each interface's addresses (IPv4 and IPv6), every 5 minutes
+        got = await timed("addresses", read_addresses(s, prev))
+        if got is not None:
+            out["addresses"] = got
+            out["addresses_at"] = (prev or {}).get("addresses_at", 0) if got is (prev or {}).get("addresses") else time.time()
         if oid.startswith("1.3.6.1.4.1.674.") or re.search(r"idrac|\bdrac\b|remote access controller", text, re.I):
             got = await timed("server health", read_dell(s, (prev or {}).get("dell")))
             if got:
@@ -1391,5 +1577,19 @@ def evaluate(d: dict, watch: set[int], prev: dict | None, limits: dict | None = 
                 add("warn", f"VPN {v['name']}", "partly up (some of its networks are down)")
             elif not v.get("up"):
                 add("crit", f"VPN {v['name']}", "down")
+    sf = d.get("sophos")
+    if sf:   # 1.138.0-test.3: only what's clearly wrong; a service that's stopped may simply not be used (POP3, FTP)
+        for x in sf.get("services") or []:
+            if x["state"] in ("dead", "frozen"):
+                add("warn", f"Service {x['name']}", x["state"])
+        for p in (sf.get("health") or {}).get("psus") or []:
+            if not p["up"]:
+                add("crit", f"Power supply {p['index']}", "down")
+        ha = sf.get("ha") or {}
+        if ha.get("on") and "faulty" in (ha.get("state"), ha.get("peer")):
+            add("warn", "HA", "this unit is faulty" if ha.get("state") == "faulty" else "the peer is faulty")
+        dp = (sf.get("resources") or {}).get("disk_pct")
+        if isinstance(dp, int) and dp >= 90:
+            add("crit" if dp >= 95 else "warn", "Firewall disk", f"{dp}% full")
     worst = "crit" if any(i["level"] == "crit" for i in items) else "warn" if items else "ok"
     return worst, items

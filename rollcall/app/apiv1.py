@@ -23,6 +23,7 @@ SWAGGER = Path(__file__).parent / "web" / "swagger"
 DEVICE_FIELDS = ("key", "name", "host", "ip", "status", "group", "model", "subtitle", "last_check", "last_change",
                  "latency_ms", "off_schedule", "maint_until", "expect_off", "ip_range", "vm_host", "notes")
 SERVICE_FIELDS = ("key", "label", "kind", "status", "detail", "last_check", "last_change", "target")
+ADDRESS_FIELDS = ("name", "address", "version", "prefix", "origin", "kind")   # an SNMP device's interface addresses (1.138)
 AGENT_FIELDS = ("version", "service_version", "os", "os_family", "os_build", "roles", "uptime_s", "last_seen")
 
 
@@ -36,9 +37,11 @@ def _pick(d: dict, fields) -> dict:
     return {f: d.get(f) for f in fields if f in d}
 
 
-def device(h: dict) -> dict:
+def device(h: dict, addresses: list | None = None) -> dict:
     out = _pick(h, DEVICE_FIELDS)
     out["checks"] = [_pick(s, SERVICE_FIELDS) for s in h.get("services") or []]
+    if addresses:   # each interface's IPv4 and IPv6 addresses, read over SNMP; "name" is the interface
+        out["addresses"] = [_pick(a, ADDRESS_FIELDS) for a in addresses]
     ag = h.get("agent")
     if isinstance(ag, dict):
         out["agent"] = _pick(ag, AGENT_FIELDS)
@@ -46,7 +49,7 @@ def device(h: dict) -> dict:
 
 
 def openapi(base: str) -> dict:
-    dev = {"type": "object", "properties": {f: {} for f in DEVICE_FIELDS + ("checks", "agent")}}
+    dev = {"type": "object", "properties": {f: {} for f in DEVICE_FIELDS + ("checks", "agent", "addresses")}}
     ok = lambda desc, schema: {"200": {"description": desc, "content": {"application/json": {"schema": schema}}}}  # noqa: E731
     key = [{"name": "key", "in": "path", "required": True, "schema": {"type": "string"}}]
     return {
@@ -98,6 +101,10 @@ def add_routes(app: web.Application, monitor) -> None:
     def hosts() -> list:
         return monitor.snapshot()["hosts"]
 
+    def addrs(h: dict) -> list:
+        x = monitor.hosts.get(h["key"])
+        return ((x.snmp_data or {}).get("addresses") or []) if x else []
+
     def find(key: str) -> dict:
         h = next((x for x in hosts() if x["key"] == key), None)
         if not h:
@@ -106,11 +113,12 @@ def add_routes(app: web.Application, monitor) -> None:
 
     async def devices(req):
         auth(req)
-        return web.json_response([device(h) for h in hosts()])
+        return web.json_response([device(h, addrs(h)) for h in hosts()])
 
     async def one(req):
         auth(req)
-        return web.json_response(device(find(req.match_info["key"])))
+        h = find(req.match_info["key"])
+        return web.json_response(device(h, addrs(h)))
 
     async def history(req):
         auth(req)
