@@ -90,19 +90,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Overview cards (owner, 19 Dec), 1.138.0-test.3: "Keep an eye on". test.3 (owner, 20 Dec): disks, backups and
-  certificates as rings like Devices now, full list in a window (api/overview/list) filtered by state; sign-ins
-  unchanged. Ignored drives left out. Each card can be hidden per person (ov_hide). overview.py; test_overview_cards.py.
-- Sophos Firewall MIB (owner, 19-20 Dec), 1.138.0-test.3: info, resources, services, HA, health, licences (snmp.read_sophos;
-  licences also on the certificates card). Interface addresses from IP-MIB (snmp.read_addresses) on the device page, as
-  HA sensors for public/carrier-NAT ones (sensor.ping_monitor_<key>_ipv<4|6>_<interface>) and in the API. DNS updates are
-  NOT Rollcall's job. tests/test_sfos_more.py.
-- DC health checks (owner, 19-20 Dec), 1.138.0-test.4, agent 1.0.107: signed dc_health action (DC-only, one at a time) with a
-  `tests=` line from dchealth.TESTS; agent runs only its own $DcHealthTests, 10 min each; output sent once (dc_health_id,
-  send_dc_health); dchealth.py parses each into a line; last 5 runs per DC; window from the AD section, output in alogDlg.
-  tests/test_dc_health.py. Backups card hidden when no visible jobs (owner, 20 Dec).
-- Pause from the API (#26, tomvining; owner 20 Dec), 1.138.0-test.5: API keys "read" or "pause" (can); POST
-  /api/v1/devices/{key}/pause|resume, /api/v1/pause|resume (devices by key/name/host/address, group, all); API pauses
-  hold through restarts by default (hold). Pause also gets hold + reason in the dashboard (pauseDlg); maint_by /
-  maint_reason shown; last 20 pauses per device (pauses.json, "Pauses" on the device page). tests/test_api_pause.py.
-  Tabs are browser-side rules, so the API takes device lists/groups, not tabs. Comment on #26 when released.
+(none)

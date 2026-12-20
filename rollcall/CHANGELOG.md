@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.138.0 - 2026-12-20
 
 - **Four new cards on the Overview, under Keep an eye on** (new look):
   - **Disks**: a ring of every drive by how soon it fills at the last 90 days' rate. Ignored drives are left out.
