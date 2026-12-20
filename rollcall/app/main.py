@@ -8937,13 +8937,14 @@ class Monitor:
                     out.setdefault(n, h.name)
         return out
 
-    def _addr_entities(self, h: Host) -> list[tuple[str, str, dict]]:
+    @staticmethod
+    def _addr_entities(h: Host) -> list[tuple[str, str, dict]]:
         """An SNMP device's internet-facing addresses (public or carrier-grade NAT), one sensor per interface and IP
         version, e.g. sensor.ping_monitor_fw01_ipv6_port2 = the firewall's IPv6 address on that line (1.138.0-test.3,
         owner 20 Dec), so an automation can keep a DNS record up to date. Rollcall doesn't change DNS itself."""
         out = []
         by: dict = {}
-        for a in (h.snmp_data or {}).get("addresses") or []:
+        for a in (getattr(h, "snmp_data", None) or {}).get("addresses") or []:
             if a.get("kind") in ("public", "carrier NAT"):
                 by.setdefault((a["name"], a["version"]), []).append(a)
         for (name, ver), lst in sorted(by.items()):
@@ -8957,7 +8958,7 @@ class Monitor:
 
     def _metrics(self, h: Host) -> list[tuple[str, str, dict]]:
         r = h.agent_report
-        out = self._addr_entities(h)
+        out = Monitor._addr_entities(h)
         if not r:
             return out
         base = f"sensor.ping_monitor_{h.key}"
