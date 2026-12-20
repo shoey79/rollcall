@@ -214,6 +214,10 @@ def test_monitor_builds_every_card(tmp_path, monkeypatch):
     m.agent_settings["global_ignore"] = ["disk:*"]
     assert m.overview_cards(True, now + 7200)["disks"] == []
     m.agent_settings["global_ignore"] = []
+    # every job ignored: nothing to show, so no card (owner, 20 Dec)
+    m.agent_settings["hosts"].setdefault("vbr01", {})["ignore"] = ["backup:*"]
+    assert m.overview_summary(True, now + 5400)["backups"] is None
+    m.agent_settings["hosts"]["vbr01"]["ignore"] = []
     # no Veeam server, no backups card; no Windows agents, no sign-ins card
     vbr.agent_report, fs.agent_id, vbr.agent_id = None, None, None
     c = m.overview_cards(True, now + 9000)

@@ -14,6 +14,12 @@
 
 - **Each interface's addresses on SNMP devices**, IPv4 and IPv6 (e.g. a firewall's address on each internet line), on the device page, as Home Assistant sensors for the internet-facing ones, and in the read-only API.
 
+- **DC health checks from Rollcall** (agent 1.0.107): **Health checks…** in a domain controller's Active Directory section runs the checks you tick (dcdiag, repadmin replication summary, errors and queue, FSMO roles, time across the DCs, finding a DC, and optionally DNS on every DC and full dcdiag). Each comes back as one line in plain words, with what the tool printed a click away in a log-style view. The last 5 runs are kept.
+
+  ![DC health checks](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/dc-health.png)
+
+- **No Backups card when there's nothing to show** in it, e.g. when every job is ignored.
+
 - **Documentation brought up to date.** Every screenshot is new and shows the new look, with made-up devices. The docs now cover the read-only API, updating apps from Rollcall and the Remote Desktop button, and the README lists actions, the compromise check and devices on other networks. The Linux actions are back under Actions from Rollcall (they'd slipped under Alerts), and need Linux agent 1.0.35. The screenshots come from `tools/docs_screenshots.py`, which runs Rollcall on made-up data, so they can be made again when the dashboard changes.
 
 ## 1.137.0 - 2026-12-19

@@ -907,6 +907,8 @@ body.ui-new #home[hidden]{display:none}
 .ov-tl{position:relative;height:12px;margin:4px 6px 0}
 .ov-tl:before{content:"";position:absolute;left:0;right:0;top:5px;height:2px;background:var(--line)}
 .ov-tl i{position:absolute;top:0;width:12px;height:12px;margin-left:-6px;border-radius:50%;border:2px solid var(--card)}
+.dchpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 14px}
+.dchrun{margin-top:12px}
 .ov-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .ov-chips button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:none;color:var(--text);font:inherit;font-size:13px;padding:4px 10px;border-radius:999px;cursor:pointer}
 .ov-chips button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
@@ -1327,6 +1329,14 @@ body.home-on #qf{display:none!important}
     <div class="dlg-head"><h2 id="fixTitle">Turn on a fix</h2><div class="sub" id="fixSub"></div></div>
     <div class="dlg-body" id="fixBody"></div>
     <div class="dlg-foot"><div class="hint" id="fixNote"></div><div><button value="cancel">Cancel</button> <button type="button" class="primary" id="fixGo" disabled>Turn on</button></div></div>
+  </form>
+</dialog>
+
+<dialog id="dchDlg" class="wide">
+  <form method="dialog">
+    <div class="dlg-head"><h2>DC health checks</h2><div class="sub" id="dchSub"></div></div>
+    <div class="dlg-body" id="dchBody"></div>
+    <div class="dlg-foot"><div class="hint" id="dchNote"></div><div><button type="button" id="dchGo">Run checks</button> <button class="primary">Close</button></div></div>
   </form>
 </dialog>
 
@@ -4033,13 +4043,84 @@ document.addEventListener("click", e => {
 });
 document.getElementById("alogQ").addEventListener("input", showAgentLog);
 document.getElementById("alogWarn").addEventListener("change", showAgentLog);
-document.getElementById("alogRe").addEventListener("click", loadAgentLogs);
+document.getElementById("alogRe").addEventListener("click", () => ALOG.mode === "dch" ? dchOutput(ALOG.key, ALOG.run, null) : loadAgentLogs());
 document.getElementById("alogDl").addEventListener("click", () => {
   const f = ALOG.files[ALOG.pick]; if (!f) return;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([f.text || ""], {type: "text/plain"}));
-  a.download = `${ALOG.name || "agent"}-${f.name}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  a.download = ALOG.mode === "dch" ? `${ALOG.name || "dc"}-${f.name.replace(/[^\w.-]+/g, "-")}.txt` : `${ALOG.name || "agent"}-${f.name}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
+
+// DC health checks (1.138, owner 19-20 Dec): pick checks from a fixed list, the DC's agent runs them, and each
+// shows its outcome in plain words; Output opens what it printed in the logs viewer (filter, warnings only, download)
+let DCH = {key: "", j: null, pollT: null, polls: 0};
+const DCH_DOT = {ok: "green", warn: "amber", fail: "red", error: "unknown"};
+async function dchLoad() {
+  const r = await fetch(`api/hosts/${encodeURIComponent(DCH.key)}/dc-health`, {cache: "no-store"});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { document.getElementById("dchBody").innerHTML = `<p class="empty-note">${esc(j.error || "Couldn't load them")}</p>`; return; }
+  const had = DCH.j, ticked = had ? [...document.querySelectorAll("#dchBody [data-dchtest]")].filter(x => x.checked).map(x => x.dataset.dchtest) : null;
+  DCH.j = j;
+  document.getElementById("dchSub").textContent = j.name;
+  const when = t => new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  const pickHtml = j.can ? `<div class="dchpick">${j.tests.map(t => `<label class="schedopt" title="${esc(t.command)}"><input type="checkbox" data-dchtest="${esc(t.key)}"
+      ${(ticked ? ticked.includes(t.key) : t.default) ? "checked" : ""}> ${esc(t.label)} <small class="muted">${esc(t.command)}</small></label>`).join("")}</div>
+      <p class="hint" style="margin:4px 0 12px">DNS on every DC and dcdiag: everything can each take several minutes.</p>`
+    : `<p class="empty-note">${esc(j.why)}</p>`;
+  const wait = (j.waiting || []).map(w => `<p class="fixst">⏳ ${w.state === "sent" ? "Sent, waiting for the agent" : w.state === "running" ? esc(w.detail || "Running") : "The agent has it, starting soon"}</p>`).join("");
+  const runs = (j.runs || []).map((run, ri) => `<div class="sect dchrun"><h3>${esc(when(run.at))}${run.by ? ` <small class="muted">by ${esc(run.by)}</small>` : ""}</h3>
+      <p style="margin:0 0 6px">${esc(run.summary)}</p>
+      <table class="tbl"><tbody>${run.results.map(x => `<tr><td style="width:34%"><span class="dot ${DCH_DOT[x.level] || "unknown"}"></span> ${esc(x.label)}</td>
+        <td>${x.level === "ok" ? esc(x.summary) : `<b class="${x.level === "fail" ? "failtxt" : "old"}">${esc(x.summary)}</b>`}</td>
+        <td style="width:1%;white-space:nowrap"><button type="button" class="mini" data-dchout="${esc(run.id)}:${esc(x.key)}">Output</button></td></tr>`).join("")}</tbody></table></div>`).join("");
+  document.getElementById("dchBody").innerHTML = pickHtml + wait + (runs || (j.can ? `<p class="empty-note">No checks run here yet.</p>` : ""));
+  document.getElementById("dchGo").hidden = !j.can;
+  document.getElementById("dchGo").disabled = !!(j.waiting || []).length;
+  clearTimeout(DCH.pollT);
+  if ((j.waiting || []).length && DCH.polls++ < 60) DCH.pollT = setTimeout(() => { if (dchDlg.open) dchLoad(); }, 10000);
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-dch]") && detKey) {
+    DCH = {key: detKey, j: null, pollT: null, polls: 0};
+    document.getElementById("dchBody").innerHTML = `<p class="empty-note">Loading…</p>`; document.getElementById("dchNote").textContent = "";
+    dchDlg.showModal(); dchLoad(); return;
+  }
+  const o = e.target.closest("[data-dchout]");
+  if (o) { const [rid, k] = o.dataset.dchout.split(":"); dchOutput(DCH.key, rid, k); }
+});
+document.getElementById("dchGo").addEventListener("click", async () => {
+  const tests = [...document.querySelectorAll("#dchBody [data-dchtest]")].filter(x => x.checked).map(x => x.dataset.dchtest);
+  const note = document.getElementById("dchNote"), go = document.getElementById("dchGo");
+  if (!tests.length) { note.textContent = "Tick at least one check"; return; }
+  go.disabled = true; note.textContent = "Sending…";
+  try {
+    const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: DCH.key, action: "dc_health", tests, mode: "now", hours: 4})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { note.textContent = j.error || "Couldn't send it"; go.disabled = false; return; }
+    note.textContent = j.now ? "Sent. The results show here when they're in." : "Sent with its next report. The results show here when they're in.";
+    DCH.polls = 0; dchLoad();
+  } catch (err) { note.textContent = "Couldn't send it"; go.disabled = false; }
+});
+// One run's output in the logs viewer: a tab for each check
+async function dchOutput(key, rid, pickKey) {
+  document.getElementById("alogTitle").textContent = "DC health checks";
+  document.getElementById("alogQ").value = ""; document.getElementById("alogWarn").checked = false;
+  document.getElementById("alogTabs").innerHTML = ""; document.getElementById("alogText").textContent = "";
+  document.getElementById("alogNote").textContent = "Loading…";
+  if (!alogDlg.open) alogDlg.showModal();
+  try {
+    const r = await fetch(`api/hosts/${encodeURIComponent(key)}/dc-health/${encodeURIComponent(rid)}`, {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    const run = await r.json();
+    const name = (DCH.j && DCH.j.name) || "";
+    ALOG = {mode: "dch", key, run: rid, name, pick: 0,
+            files: run.results.map(x => ({name: x.label, text: `> ${x.command}\n${x.summary}\n\n` + ((run.output || {})[x.key] || "(nothing printed)")}))};
+    ALOG.pick = Math.max(0, run.results.findIndex(x => x.key === pickKey));
+    document.getElementById("alogNote").textContent = `Run ${new Date(run.at * 1000).toLocaleString()}`;
+    showAgentLog();
+  } catch (e) { document.getElementById("alogNote").textContent = "Couldn't load the output"; }
+}
 
 // A device's own web page through its agent (1.135): admins, where its Web page ports are set
 function webBtns(h) {
@@ -4770,7 +4851,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         `<p class="hint">Red when DFS-R has stopped replicating: after an unclean shutdown (2213, it then needs resuming), because this server was offline too long (4012), its database couldn't be recovered (2104), a folder is in error or the service isn't running. Amber while it recovers its database after an unclean shutdown (2212, often a long scan of the volume, when files can be unavailable), while a folder is syncing or recovering, when it can't reach a partner for over an hour, or for any other DFS-R error in the last 24 hours (e.g. 6404) until that folder is back to normal. Warnings are listed but don't alert. ${on ? ignBtn("dfsr", "dfsr", "DFS Replication") + " this check on this server." : ""}</p>`);
     }
   }
-  if (c.ad) html += sect("Active Directory", `<p class="empty-note">${c.ad.partners} replication link(s) · SYSVOL ${c.ad.sysvol_shared ? "shared" : "<b>not shared</b>"} · NETLOGON ${c.ad.netlogon_shared ? "shared" : "<b>not shared</b>"} ${actBtn(null, "ad_sync", "Force replication…")}</p>` +
+  if (c.ad) html += sect("Active Directory", `<p class="empty-note">${c.ad.partners} replication link(s) · SYSVOL ${c.ad.sysvol_shared ? "shared" : "<b>not shared</b>"} · NETLOGON ${c.ad.netlogon_shared ? "shared" : "<b>not shared</b>"} ${actBtn(null, "ad_sync", "Force replication…")}${actAllowed(detKey && data.hosts.find(x => x.key === detKey)) ? `<button type="button" class="mini" data-dch="1">Health checks…</button>` : ""}</p>` +
     tbl(["Partner", "Partition", "Failures", "Last error", "Last success"], (c.ad.replication || []).map(x =>
       `<tr class="hl"><td>${esc(x.partner)}</td><td>${esc(x.naming_context)}</td><td>${x.failures}</td><td>${esc(x.last_error)}</td><td>${esc(x.last_success)}</td></tr>`)));
   if (c.dhcp) html += sect("DHCP scopes", tbl(["Scope", "Name", "In use", "Free", "State", ""], c.dhcp.map(x => {
@@ -10431,8 +10512,7 @@ function ovCardsHtml(c) {
     <button type="button" class="ov-x" data-ovhide="${id}" title="Hide this card" aria-label="Hide this card">×</button></div>`;
   const cards = [];
   if (c.disks && c.disks.total) cards.push(["disks", `<div class="ov-card">${head("disks", "Disks", "at the last 90 days' rate")}${ovRing("disks", c.disks)}</div>`]);
-  if (c.backups) cards.push(["backups", `<div class="ov-card">${head("backups", "Backups", "each job's last run")}
-      ${c.backups.total ? ovRing("backups", c.backups) : `<div class="ov-note">No backup jobs yet.</div>`}</div>`]);
+  if (c.backups && c.backups.total) cards.push(["backups", `<div class="ov-card">${head("backups", "Backups", "each job's last run")}${ovRing("backups", c.backups)}</div>`]);
   if (c.certs && c.certs.total) cards.push(["certs", `<div class="ov-card">${head("certs", c.certs.licences ? "Certificates and licences" : "Certificates", "when they expire")}${ovRing("certs", c.certs)}</div>`]);
   if (c.signins) {
     const g = c.signins, mx = Math.max(1, ...g.hours), med = [...g.hours].sort((a, b) => a - b)[12];

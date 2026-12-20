@@ -55,19 +55,6 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-- Wording (owner, 13 Dec): he finds a lot of the dashboard's descriptions and hints read as "AI English", not how
-  they should be read, and will go over much of the text himself. So: never undo or reword text he has changed
-  (check `git log -p` for his commits before touching a string); write new text short and plain, the way he writes
-  (see his own commits); keep strings easy to find (no wording built from fragments).
-
-- DC health checks from Rollcall (owner, 19 Dec): a choice of DC diagnostic tools run on a domain controller, the
-  outcome reported in plain words ("No replication errors", "dcdiag: 2 tests failed: DNS, SystemLog") with the full
-  output viewable in a log-style view (like the agent logs viewer: filter, errors only, download). Likely one signed
-  DC-only action (like ad_sync) with a fixed list the agent knows, e.g.: dcdiag /q (errors only; or /v for full),
-  dcdiag /test:dns /e /q, repadmin /replsummary, repadmin /showrepl /errorsonly, repadmin /queue,
-  netdom query fsmo, w32tm /monitor, nltest /dsgetdc:<domain>; agent parses each into pass/fail + a short summary.
-  Output size-limited; nothing secret in it, but admins only like other actions.
-
 - Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
 
 ## Built, waiting for release
@@ -101,3 +88,7 @@ agents (staged rollout as usual). So:
   licences also on the certificates card). Interface addresses from IP-MIB (snmp.read_addresses) on the device page, as
   HA sensors for public/carrier-NAT ones (sensor.ping_monitor_<key>_ipv<4|6>_<interface>) and in the API. DNS updates are
   NOT Rollcall's job. tests/test_sfos_more.py.
+- DC health checks (owner, 19-20 Dec), 1.138.0-test.4, agent 1.0.107: signed dc_health action (DC-only, one at a time) with a
+  `tests=` line from dchealth.TESTS; agent runs only its own $DcHealthTests, 10 min each; output sent once (dc_health_id,
+  send_dc_health); dchealth.py parses each into a line; last 5 runs per DC; window from the AD section, output in alogDlg.
+  tests/test_dc_health.py. Backups card hidden when no visible jobs (owner, 20 Dec).

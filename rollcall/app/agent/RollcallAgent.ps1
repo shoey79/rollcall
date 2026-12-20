@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.106'
+$AgentVersion = '1.0.107'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -219,6 +219,7 @@ function Read-State {
             if ($raw.apps_sent) { $state.apps_sent = [string]$raw.apps_sent }
             if ($raw.ioc_on) { $state.ioc_on = $true }
             if ($raw.ioc_sent) { $state.ioc_sent = [string]$raw.ioc_sent }
+            if ($raw.dch_sent) { $state.dch_sent = [string]$raw.dch_sent }
             if ($raw.ioc_at) { try { $state.ioc_at = [int64]$raw.ioc_at } catch { } }
             if ($raw.web_at) { try { $state.web_at = [int64]$raw.web_at } catch { } }
             if ($raw.webhits_at) { try { $state.webhits_at = [int64]$raw.webhits_at } catch { } }
@@ -4637,6 +4638,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
         } catch { Add-CollectorError 'compromise check' $_ }
     }
     if ($State.ioc_on) { $report.ioc_rules_v = [string]$State.ioc_rules_v }  # Rollcall sends its rules when this differs
+    try { Get-DcHealthReport $State $report } catch { Add-CollectorError 'DC health checks' $_ }
     if ($State.ioc_on) {
         # Suspicious PowerShell since the last run: rule names, times and counts only
         try { $ph = @(Measure-Step 'powershell rules' { Get-PsRuleHits $State }); if ($ph.Count) { $report.psrules = $ph } } catch { Add-CollectorError 'powershell rules' $_ }
@@ -5193,6 +5195,7 @@ $ActionList = @{
     fix_on          = @('now')
     fix_undo        = @('now')
     ad_sync         = @('now')
+    dc_health       = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5213,6 +5216,7 @@ function Get-ActionText($A, [string]$Device) {
         $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`nurl=$([string]$A.url)`nsha256=$([string]$A.sha256)`nitype=$([string]$A.itype)`nargs=$([string]$A.args)`nproc=$([string]$A.proc)`n"
     }
     if ([string]$A.action -eq 'fix_on' -or [string]$A.action -eq 'fix_undo') { $t += "fix=$([string]$A.fix)`n" }
+    if ([string]$A.action -eq 'dc_health') { $t += "tests=$(@($A.tests | ForEach-Object { [string]$_ }) -join ',')`n" }
     return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
@@ -5301,6 +5305,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
                 sig = [string]$a.sig; state = 'queued'; detail = '' }
             if ([string]$a.action -eq 'app_update') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$f] = [string]$a.$f } }
             if ([string]$a.action -eq 'fix_on' -or [string]$a.action -eq 'fix_undo') { $item.fix = [string]$a.fix }
+            if ([string]$a.action -eq 'dc_health') { $item.tests = @($a.tests | ForEach-Object { [string]$_ }) }
             [void]$list.Add($item)
             $null = Get-SeenActions @{ $id = [long]$a.expires }
             Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
@@ -5767,6 +5772,89 @@ function Get-AdSyncResult([object[]]$Lines) {
     return @{ state = 'failed'; detail = Limit-Text ("$($errs.Count) error(s): " + ($errs -join '; ')) 900 }
 }
 
+# DC health checks (1.0.107, owner 19-20 Dec): the checks Rollcall asked for, from this fixed list (each a tool and
+# its arguments; "<domain>" is this DC's own domain). Rollcall only names checks: the commands are here. The output
+# goes to Rollcall with the next report (once), and Rollcall works out each outcome. Domain controllers only.
+$DcHealthTests = [ordered]@{
+    dcdiag      = @('dcdiag.exe', @('/q'))
+    replsummary = @('repadmin.exe', @('/replsummary'))
+    showrepl    = @('repadmin.exe', @('/showrepl', '/errorsonly'))
+    queue       = @('repadmin.exe', @('/queue'))
+    fsmo        = @('netdom.exe', @('query', 'fsmo'))
+    time        = @('w32tm.exe', @('/monitor'))
+    dsgetdc     = @('nltest.exe', @('/dsgetdc:<domain>'))
+    dns         = @('dcdiag.exe', @('/test:dns', '/e', '/q'))
+    dcdiag_full = @('dcdiag.exe', @('/v'))
+}
+$DcHealthPath = Join-Path $DataPath 'dc-health.json'
+$DcHealthMaxChars = 2000000   # per check
+$DcHealthSeconds = 600        # per check
+
+function Invoke-ToolCapture([string]$Exe, [string[]]$Arguments, [int]$Seconds) {
+    # Run a Windows tool and keep everything it printed, stopping it after $Seconds
+    $path = Join-Path $env:windir "system32\$Exe"
+    if (-not $env:windir -or -not (Test-Path -LiteralPath $path)) { return @{ missing = $true; out = ''; code = $null; ms = 0; timedout = $false } }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $path
+    $psi.Arguments = (@($Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    try { $enc = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage); $psi.StandardOutputEncoding = $enc; $psi.StandardErrorEncoding = $enc } catch { }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $p = [Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    $done = $p.WaitForExit($Seconds * 1000)
+    if (-not $done) { try { $p.Kill() } catch { } ; $null = $p.WaitForExit(5000) }
+    $text = ''
+    try { if ($o.Wait(5000)) { $text = [string]$o.Result } } catch { }
+    try { if ($e.Wait(2000) -and $e.Result) { $text += "`n" + [string]$e.Result } } catch { }
+    $code = $null; if ($done) { try { $code = $p.ExitCode } catch { } }
+    $p.Dispose()
+    return @{ missing = $false; out = $text; code = $code; ms = [int]$sw.ElapsedMilliseconds; timedout = (-not $done) }
+}
+
+function Invoke-ActDcHealth($A) {
+    $pt = 0
+    try { $pt = [int](Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType } catch { }
+    if ($pt -ne 2) { return @{ state = 'failed'; detail = 'Only on a domain controller' } }
+    $asked = @($A.tests | ForEach-Object { [string]$_ })
+    $tests = @($DcHealthTests.Keys | Where-Object { $asked -contains $_ })
+    if (-not $tests.Count) { return @{ state = 'failed'; detail = 'No checks this agent knows were asked for' } }
+    $domain = ''
+    try { $domain = [string](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).Domain } catch { }
+    $results = New-Object Collections.ArrayList
+    $n = 0
+    foreach ($k in $tests) {
+        $n++
+        Set-ActionProgress $A "Running $k ($n of $($tests.Count))"
+        $t = $DcHealthTests[$k]
+        $targs = @($t[1] | ForEach-Object { ([string]$_).Replace('<domain>', $domain) })
+        $r = Invoke-ToolCapture ([string]$t[0]) $targs $DcHealthSeconds
+        $out = [string]$r.out
+        if ($out.Length -gt $DcHealthMaxChars) { $out = $out.Substring(0, $DcHealthMaxChars) + "`n(cut: over $DcHealthMaxChars characters)" }
+        [void]$results.Add([ordered]@{ key = $k; out = $out; code = $r.code; ms = $r.ms; missing = [bool]$r.missing; timedout = [bool]$r.timedout })
+    }
+    $save = [ordered]@{ id = [string]$A.id; at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); results = @($results) }
+    [IO.File]::WriteAllText($DcHealthPath, (ConvertTo-Json -InputObject $save -Depth 5 -Compress), (New-Object Text.UTF8Encoding($false)))
+    return @{ state = 'done'; detail = "Ran $($tests.Count) check(s); Rollcall shows how each went" }
+}
+
+function Get-DcHealthReport($State, $Report) {
+    # For the report: the last run's id always (so Rollcall can ask for it), its output only until Rollcall has it
+    if (-not (Test-Path -LiteralPath $DcHealthPath)) { return }
+    $d = (Get-Content -LiteralPath $DcHealthPath -Raw) | ConvertFrom-Json
+    if (-not $d -or -not $d.id) { return }
+    $Report.dc_health_id = [string]$d.id
+    if ([string]$State.dch_sent -eq [string]$d.id) { return }
+    $json = ConvertTo-Json -InputObject @($d.results) -Depth 4 -Compress
+    $ms = New-Object IO.MemoryStream
+    $gz = New-Object IO.Compression.GZipStream($ms, [IO.Compression.CompressionMode]::Compress, $true)
+    $b = [Text.Encoding]::UTF8.GetBytes($json)
+    $gz.Write($b, 0, $b.Length); $gz.Dispose()
+    $Report.dc_health = [ordered]@{ id = [string]$d.id; at = [long]$d.at; gz = [Convert]::ToBase64String($ms.ToArray()) }
+    $ms.Dispose()
+}
+
 function Set-ActionProgress($A, [string]$Detail) {
     $id = [string]$A.id
     $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = 'running'; $x.detail = $Detail } }
@@ -5814,6 +5902,7 @@ function Invoke-RollcallActions {
                         'fix_on' { Invoke-ActFixOn $next }
                         'fix_undo' { Invoke-ActFixUndo $next }
                         'ad_sync' { Invoke-ActAdSync $next }
+                        'dc_health' { Invoke-ActDcHealth $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }
@@ -7632,6 +7721,8 @@ function Invoke-AgentRun([switch]$ReportOnly) {
         } else { Write-AgentLog "WARN Rollcall's compromise check rules didn't have a good signature; kept the ones this agent has" }
     }
     if ($res.body -and $res.body.send_ioc) { $state.ioc_sent = $null; $state.ioc_at = 0 }  # Rollcall hasn't got the list: next run
+    if ($report.Contains('dc_health')) { $state.dch_sent = [string]$report.dc_health.id }
+    if ($res.body -and $res.body.send_dc_health) { $state.dch_sent = $null }  # Rollcall hasn't got the last DC health checks
     if ($res.body -and $res.body.send_apps) { $state.apps_sent = $null }  # Rollcall hasn't got this list: send it next time
     if ($report.Contains('wordpress')) { $state.wp_sent = $report.wp_hash }
     if ($report.Contains('hardware')) { $state.hw_sent = $report.hw_hash }

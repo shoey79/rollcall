@@ -46,6 +46,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 import agents as agentlib
 import overview as ovlib
+import dchealth as dchlib
 import updatesign
 import messages as msglib
 import actions as actlib
@@ -193,6 +194,7 @@ CLAUDE_HINTS_PATH = Path(os.environ.get("PM_CLAUDE_HINTS", str(DB_PATH.parent / 
 DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_health.json")))  # the last database check
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
+DCH_DIR = Path(os.environ.get("PM_DCH", str(DB_PATH.parent / "dchealth")))  # each DC's last health checks (1.138)
 FIRETV_KEY = ftlib.Key(Path(os.environ.get("PM_FIRETV_KEY", str(DB_PATH.parent / "firetv" / "adbkey"))))  # Rollcall's ADB key
 AGENT_TLS = agenttls.AgentTLS(Path(os.environ.get("PM_AGENT_TLS", str(DB_PATH.parent / "agent_tls"))))
 AGENT_SETTINGS = Path(os.environ.get("PM_AGENT_SETTINGS", str(DB_PATH.parent / "agent_settings.json")))
@@ -2201,6 +2203,8 @@ class Monitor:
         self._newer: dict = {}       # (agent id, list hash, catalogue) -> {program index: newer version}
         self.want_apps: set = set()  # agents whose software list Rollcall is missing
         self.want_ioc: set = set()  # agents whose compromise-check list Rollcall is missing
+        self.want_dch: set = set()  # agents whose last DC health checks Rollcall is missing (1.138)
+        self.dch = dchlib.DcHealth(DCH_DIR)
         self.ioc = ioclib.Store(IOC_DIR)
         self.fwbad = knownbad.FwBad(DB_PATH.parent / "known_bad_seen.json")   # firewalls' logs naming known-bad addresses (1.134)
         self.want_elog_list: set = set()  # host keys asked for their list of event logs
@@ -4533,7 +4537,8 @@ class Monitor:
         c = self.overview_cards(detail, now)
         ring = lambda items, field: None if items is None else {"total": len(items), "counts": ovlib.counts(items, field),  # noqa: E731
                                                                 "licences": sum(1 for i in items if i.get("source") == "licence")}
-        return {"disks": ring(c["disks"], "state"), "backups": ring(c["backups"], "level"), "certs": ring(c["certs"], "state"),
+        # no card at all when there's nothing to show in it, e.g. every job ignored (owner, 20 Dec)
+        return {"disks": ring(c["disks"], "state"), "backups": ring(c["backups"] or None, "level"), "certs": ring(c["certs"], "state"),
                 "signins": c["signins"]}
 
     def _licence_items(self, now: float) -> list:
@@ -4883,6 +4888,28 @@ class Monitor:
                     out.pop(a["fix"], None)
         return list(out.values())
 
+    def _dc_health_in(self, agent: dict, payload, rid: str, now: float) -> None:
+        """A DC's health check results (1.138): kept with the outcome worked out, and the action's line set to it.
+        The agent sends the output once; if Rollcall hasn't got a run it says it has, the reply asks for it again."""
+        key = agent["host_key"]
+        if isinstance(payload, dict) and payload.get("id") and payload.get("gz"):
+            rid = str(payload["id"])[:32]
+            try:
+                raw = dchlib.unpack(payload)
+            except (ValueError, OSError, EOFError) as err:
+                log.warning("%s: couldn't read its DC health checks: %s", agent.get("hostname"), err)
+                self.want_dch.add(agent.get("id") or "")
+                return
+            act = next((a for a in self.actions.items if a["id"] == rid), None)
+            run = self.dch.add(key, rid, float(payload.get("at") or now), raw, by=(act or {}).get("by") or "")
+            self.want_dch.discard(agent.get("id") or "")
+            if act:
+                act.update(state="done", detail=run["summary"][:300], updated=now)
+                self.actions.save()
+            log.info("%s: DC health checks: %s", agent.get("hostname"), run["summary"])
+        elif rid and not self.dch.has(key, rid):
+            self.want_dch.add(agent.get("id") or "")
+
     def actions_for(self, agent: dict) -> dict:
         """For the reply to a report: the actions waiting for this device, each signed and bound to it, and the ids
         of any withdrawn (so an agent holding one it hasn't started drops it). Empty with the option off."""
@@ -4896,7 +4923,8 @@ class Monitor:
                 out.append({"id": a["id"], "action": a["action"], "mode": a["mode"], "warn": int(a.get("warn") or 0),
                             "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev)),
                             **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] == "app_update" else {}),
-                            **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {})})
+                            **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {}),
+                            **({"tests": list(a.get("tests") or [])} if a["action"] == "dc_health" else {})})
             except Exception as err:  # noqa: BLE001
                 log.warning("Couldn't sign an action: %s", err)
         res = {"actions": out} if out else {}
@@ -5129,6 +5157,10 @@ class Monitor:
             for a in self.actions.record(agent["host_key"], done, now):
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
+        dch = report.pop("dc_health", None) if isinstance(report, dict) else None   # DC health checks (Windows agent 1.0.107)
+        dch_id = str(report.pop("dc_health_id", "") or "")[:32] if isinstance(report, dict) else ""
+        if agent.get("host_key") and (dch or dch_id):
+            self._dc_health_in(agent, dch, dch_id, now)
         ioc_raw = report.pop("ioc", None) if isinstance(report, dict) else None  # compromise check (Windows agent 1.0.89)
         if isinstance(ioc_raw, dict) and isinstance(ioc_raw.get("rdp"), bool):
             agent["rdp_on"] = ioc_raw["rdp"]   # Remote Desktop turned on, for its Remote Desktop button (1.135)
@@ -9638,6 +9670,28 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
 
+    async def host_dc_health(req):
+        """A DC's health checks (1.138): the list it can run, and its last runs with their outcomes (admins)."""
+        key = req.match_info["key"]
+        h, a = _action_device(key)
+        if not h:
+            raise web.HTTPNotFound()
+        why = "" if monitor.opts.get("agent_actions") else "Actions are turned off (Configuration → Actions from Rollcall)"
+        w = actlib.why_not(a, "dc_health")
+        why = why or (w and w[0].upper() + w[1:])
+        why = why or ("" if actlib.is_dc(h.agent_report) else "It isn't a domain controller")
+        live = [_action_row(x) for x in monitor.actions.for_device(key) if x["action"] == "dc_health" and x["state"] not in actlib.FINAL]
+        return web.json_response({"name": h.name, "can": not why, "why": why, "waiting": live,
+                                  "tests": [{"key": k, "label": v[0], "command": v[1], "default": v[2]} for k, v in dchlib.TESTS.items()],
+                                  "runs": monitor.dch.summary(key)})
+
+    async def host_dc_health_run(req):
+        """One run with what each check printed, for the log view."""
+        run = monitor.dch.output(req.match_info["key"], req.match_info["id"])
+        if not run:
+            raise web.HTTPNotFound()
+        return web.json_response(run)
+
     async def actions_send(req):
         if not monitor.opts.get("agent_actions"):
             return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
@@ -9682,9 +9736,12 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             if body["action"] == "fix_undo" and not any(x["action"] == "fix_on" and x.get("fix") == fix and x["state"] == "done"
                                                         for x in monitor.actions.for_device(key)):
                 return web.json_response({"error": "It wasn't turned on from Rollcall here"}, status=400)
+        tests = body.get("tests") if body.get("action") == "dc_health" else None
+        if tests is not None and not isinstance(tests, list):
+            return web.json_response({"error": "Choose checks from the list"}, status=400)
         try:
             item = monitor.actions.add(key, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
-                                       int(body.get("hours") or 24), user["display"] or "an admin", app=app, fix=fix)
+                                       int(body.get("hours") or 24), user["display"] or "an admin", app=app, fix=fix, tests=tests)
         except (ValueError, TypeError) as err:
             return web.json_response({"error": str(err)}, status=400)
         if item["action"] == "fix_on" and item["fix"] not in monitor.agent_settings.setdefault("fixes_tested", {}):
@@ -12558,6 +12615,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
     app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
     app.router.add_get("/api/hosts/{key}/agent-logs", admin_only(host_agent_logs))
+    app.router.add_get("/api/hosts/{key}/dc-health", admin_only(host_dc_health))
+    app.router.add_get("/api/hosts/{key}/dc-health/{id}", admin_only(host_dc_health_run))
     app.router.add_route("GET", "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
     for _m in ("POST", "PUT", "PATCH", "DELETE"):
         app.router.add_route(_m, "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))
@@ -13389,6 +13448,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
                         log.warning("Couldn't sign the compromise check rules: %s", err)
             if agent["id"] in monitor.want_ioc:
                 resp["send_ioc"] = True
+            if agent["id"] in monitor.want_dch:
+                resp["send_dc_health"] = True
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["sfc"] = monitor.sfc_config(agent)  # Windows agent 1.0.59 on
             resp["service"] = monitor.service_config(agent)  # Windows agent 1.0.72 on: whether to run the agent service

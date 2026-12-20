@@ -72,7 +72,7 @@ class Demo:
     def __init__(self, session):
         self.ha = DemoHA(session)
         opts = dict(main.DEFAULTS)
-        opts.update({"admin_only_changes": False, "interval": 60, "ui_style": "new"})
+        opts.update({"admin_only_changes": False, "interval": 60, "ui_style": "new", "agent_actions": True})
         self.opts = opts
         (TMP / "hosts.json").write_text(json.dumps(json.loads((DEMO / "hosts.json").read_text())))
         views = [{"id": "servers", "name": "Servers", "rules": [{"field": "name", "op": "regex", "value": "^(DC|FS|WEB|VBR|NAS)"}]},
@@ -170,6 +170,18 @@ class Demo:
         h.ip = real
 
     def history(self):
+        # DC health checks on DC01: one run from yesterday, all fine, and one this morning with DC02 unreachable
+        import dchealth
+        sys.path.insert(0, str(ROOT / "tests"))
+        import test_dc_health as T
+        good = [{"key": "dcdiag", "out": T.DCDIAG_OK}, {"key": "replsummary", "out": T.REPLSUM_OK},
+                {"key": "showrepl", "out": "Repadmin: running command /showrepl against full DC localhost\n"},
+                {"key": "queue", "out": T.QUEUE}, {"key": "fsmo", "out": T.FSMO}, {"key": "time", "out": T.W32TM},
+                {"key": "dsgetdc", "out": T.NLTEST}]
+        self.m.dch.add("dc01", "1111111111111111", time.time() - 26 * 3600, good, by="admin")
+        bad = [dict(x) for x in good]
+        bad[0]["out"], bad[1]["out"], bad[2]["out"] = T.DCDIAG_BAD, T.REPLSUM_BAD, T.SHOWREPL_BAD
+        self.m.dch.add("dc01", "2222222222222222", time.time() - 2 * 3600, bad, by="admin")
         """A week of checks, every 10 minutes: up, with a few short drops, and CAM-DOOR down for the last 10 minutes."""
         now = time.time()
         for h in self.m.hosts.values():
@@ -332,6 +344,20 @@ async def _overview_window(page):
     await page.mouse.move(5, 5)
     await page.evaluate("document.activeElement && document.activeElement.blur()")
     await save(page, "overview-window", selector="#ovDlg")
+
+
+@shot("dc-health")
+async def _dc_health(page):
+    await device(page, "dc01", tab="roles")
+    await page.locator("[data-dch]:visible").first.click()
+    await page.wait_for_timeout(1200)
+    await page.mouse.move(0, 0)
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await save(page, "dc-health", selector="#dchDlg")
+    await page.locator("#dchDlg [data-dchout$=':replsummary']").first.click()
+    await page.wait_for_timeout(1200)
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await save(page, "dc-health-output", selector="#alogDlg")
 
 
 @shot("details")
