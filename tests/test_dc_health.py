@@ -178,6 +178,7 @@ def test_rollcall_keeps_each_run_and_sets_the_actions_line(tmp_path, monkeypatch
     from test_ip_change_and_acks import monitor
     m, _ = monitor(tmp_path, monkeypatch, [{"id": "dc01", "name": "DC01", "host": "10.0.1.10", "checks": []}])
     m.dch = D.DcHealth(tmp_path / "dch")
+    assert not (tmp_path / "dch").exists()   # nothing made until a run comes in
     m.actions = A.Actions(tmp_path / "acts.json")
     act = m.actions.add("dc01", "dc_health", "now", 0, 4, "admin", tests=["queue", "time"])
     agent = {"id": "a1", "host_key": "dc01", "hostname": "DC01"}

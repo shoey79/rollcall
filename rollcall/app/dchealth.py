@@ -255,8 +255,7 @@ class DcHealth:
     """The last few runs on each DC, with what each check printed: one JSON file per DC under the data folder."""
 
     def __init__(self, folder: Path):
-        self.folder = Path(folder)
-        self.folder.mkdir(parents=True, exist_ok=True)
+        self.folder = Path(folder)   # made when the first run is saved
 
     def _path(self, key: str) -> Path:
         return self.folder / (re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:120] + ".json")
@@ -279,6 +278,7 @@ class DcHealth:
         runs = [r for r in self.runs(key) if r["id"] != run["id"]] + [run]
         runs = sorted(runs, key=lambda r: r.get("at", 0))[-KEEP_RUNS:]
         p = self._path(key)
+        self.folder.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(runs))
         os.replace(tmp, p)
