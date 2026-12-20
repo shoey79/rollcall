@@ -56,7 +56,7 @@ SECTIONS = [
     ("display", "access", "Display", "What the dashboard shows under each device's name, and which address ranges are yours."),
     ("logging", "access", "Rollcall's own log and troubleshooting", "How much Rollcall writes to its log, and a test of how it looks names up."),
     ("access", "access", "Who can make changes", "Who can change things in the dashboard, beyond Home Assistant's administrators."),
-    ("api", "access", "Read-only API", "For other programs to read Rollcall's devices, checks, alerts, software and vulnerabilities, with an API key. Read only: nothing can be changed through it."),
+    ("api", "access", "API", "For other programs to read Rollcall's devices, checks, alerts, software and vulnerabilities, with an API key. A read and pause key can also pause and resume devices; nothing else can be changed through it."),
 ]
 _TAB = {key: tab for key, tab, _t, _i in SECTIONS}
 
@@ -304,7 +304,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "wg_rollcall_addr": ("Rollcall's address through the tunnel", "Where remote agents report to. WireGuard on Home Assistant: its address in the tunnel, e.g. 10.10.10.1. WireGuard elsewhere (a firewall, say): Home Assistant's address on your network, e.g. 192.168.1.20, and let the tunnel reach it."),
     "app_updates": ("Update apps from Rollcall", "An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only."),
     "app_update_allow": ("Apps that may be updated", "winget IDs, e.g. VideoLAN.VLC, 7zip.7zip, Notepad++.Notepad++. Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP and PuTTY."),
-    "api_enabled": ("Read-only API", "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below. Off: every API request is refused."),
+    "api_enabled": ("API", "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused."),
     "rdp_links": ("Remote Desktop buttons", "A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password."),
     "rdp_gateway": ("Remote Desktop Gateway", "Your RD Gateway's name, e.g. rdgw.example.local, added to the .rdp file so connections go through it. Leave empty to connect directly."),
     "ui_style": ("Dashboard style for new users", "\"classic\" is the dashboard as it has always been; \"new\" has a menu down the side, an Overview with charts, and a page for each device. Everyone can switch for themselves at the top of the dashboard, and their choice is kept; this is only where people start."),

@@ -11,6 +11,15 @@ docs, changelogs, commit messages or test data:
 - When a fix comes from a user's real log line, rewrite the example before it goes in
   the changelog or docs.
 
+## Commits
+
+- Commit as `shoey79 <55582766+shoey79@users.noreply.github.com>`, signed with the owner's Rollcall GPG key
+  (now 45990661D0DBBB8A9EF54516602390EE2F292CA1, made 20 Dec; the key before it was lost when a workspace was rebuilt
+  on 18 Dec, so 33 commits from 18-20 Dec went out as "Claude", signed with the workspace's own key).
+- The key lives only in the workspace. Before the first commit of a session, check `git config user.name`
+  and that the key is there. If it isn't, ask the owner before committing: he can attach his copy, or a new key is made
+  and he adds it to GitHub. Never fall back to the workspace's default identity without telling him.
+
 ## Changelog entries for GitHub issues
 
 - When a change comes from a GitHub issue or request, link the issue in its changelog entry and thank
@@ -92,3 +101,8 @@ agents (staged rollout as usual). So:
   `tests=` line from dchealth.TESTS; agent runs only its own $DcHealthTests, 10 min each; output sent once (dc_health_id,
   send_dc_health); dchealth.py parses each into a line; last 5 runs per DC; window from the AD section, output in alogDlg.
   tests/test_dc_health.py. Backups card hidden when no visible jobs (owner, 20 Dec).
+- Pause from the API (#26, tomvining; owner 20 Dec), 1.138.0-test.5: API keys "read" or "pause" (can); POST
+  /api/v1/devices/{key}/pause|resume, /api/v1/pause|resume (devices by key/name/host/address, group, all); API pauses
+  hold through restarts by default (hold). Pause also gets hold + reason in the dashboard (pauseDlg); maint_by /
+  maint_reason shown; last 20 pauses per device (pauses.json, "Pauses" on the device page). tests/test_api_pause.py.
+  Tabs are browser-side rules, so the API takes device lists/groups, not tabs. Comment on #26 when released.

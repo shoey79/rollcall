@@ -34,7 +34,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 7. [Known vulnerabilities](#known-vulnerabilities): CVE alerts for Windows, Linux, other Windows programs and WordPress, [WordPress sites](#wordpress-sites), and [offline use](#offline-use)
 8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens, the compromise check, actions from Rollcall
 9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging, pausing, backup windows, schedules
-10. [Administration](#administration): settings, what's new, who can change things, the read-only API, the database, export and import, hints for errors, security
+10. [Administration](#administration): settings, what's new, who can change things, the API, the database, export and import, hints for errors, security
 11. [Reference](#reference): every option, ports, sensors and events, files
 12. [Troubleshooting](#troubleshooting)
 
@@ -562,7 +562,7 @@ Rollcall reads the device at every check while it answers ping. The **SNMP** tab
   - **Services**: the state of each of its 21 services. A service that's dead or frozen goes amber; stopped is normal for features you don't use (POP3, FTP and so on).
   - **High availability**, when it's on: this unit's and its peer's state, and load balancing. A faulty unit goes amber.
 - **Addresses** (any SNMP device that has them, read every 5 minutes): each interface's IPv4 and IPv6 addresses, with how it got each one (set by hand, DHCP, or SLAAC from the line's own prefix), marked public or carrier-grade NAT. Loopback and link-local addresses are left out.
-  - **For dynamic DNS:** each interface's public or carrier-grade NAT address is also a Home Assistant sensor, e.g. `sensor.ping_monitor_fw01_ipv6_port5`, and is in the read-only API. When a line's prefix changes, the sensor changes within 5 minutes, so an automation can update a DNS record. Rollcall doesn't change DNS itself.
+  - **For dynamic DNS:** each interface's public or carrier-grade NAT address is also a Home Assistant sensor, e.g. `sensor.ping_monitor_fw01_ipv6_port5`, and is in the API. When a line's prefix changes, the sensor changes within 5 minutes, so an automation can update a DNS record. Rollcall doesn't change DNS itself.
 - **Dell iDRAC** (detected automatically): the server's overall health from the iDRAC, under **System**. A non-critical problem is amber; critical or non-recoverable is red. iDRAC7 and later also give storage health and whether the server is powered on (powered off is amber). An iDRAC6 only reports overall health and has no network interfaces to list, so it shows no Ports.
   - **iDRAC 7 and later: sensors and storage.** A **Server (iDRAC)** section shows the model, service tag and iDRAC firmware, with tiles for power draw, inlet and exhaust temperature and power supplies, then the RAID controller with each virtual and physical disk, the power supplies, fans (RPM), every temperature sensor with its warning and critical levels, and memory. They're read from the iDRAC every 5 minutes, over the SNMP you've already set up; no user name or password.
   - **Each part alerts on its own**, by name, e.g. **Drive Physical Disk 0:1:2: Critical**, **Temperature Inlet Temp: 39.5°C (limit 38°C)** or **Fan3**, at the iDRAC's own warning and critical levels, and can be acknowledged or ignored on its own like any SNMP problem. The overall **System** status only shows when nothing more particular says why.
@@ -1984,7 +1984,9 @@ Problems that clear themselves once fixed, such as a reading over its limit or a
 
 ### Pausing for reboots (maintenance mode)
 
-Choose **Pause** on a row, or in Details, before rebooting or working on a machine. You're asked for a time limit (default `maintenance_minutes`, 30). While paused, the machine is still pinged but shows blue **Paused** and sends no alerts:
+![The Pause window: time limit, reason, and staying paused through restarts](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/pause.png)
+
+Choose **Pause** on a row, or in Details, before rebooting or working on a machine. You're asked for a time limit (default `maintenance_minutes`, 30) and, if you like, a reason. While paused, the machine is still pinged but shows blue **Paused**, with who paused it and why, and sends no alerts:
 
 - When it has gone down and replies again, monitoring resumes by itself, with a "back online" message if `notify_recovery` is on.
 - If it isn't back by the time limit, it goes red and you're alerted.
@@ -1993,6 +1995,8 @@ Choose **Pause** on a row, or in Details, before rebooting or working on a machi
 - A restart is also spotted from the agent's uptime: if the device booted after the pause began, it counts as having gone down and come back. This covers devices that don't answer ping. The Windows agent (1.0.37 or later) also runs a minute after Windows starts, so this is noticed straight away rather than up to 5 minutes later.
 - If it never appeared to go down or restart, it resumes quietly at the time limit.
 - **Resume** ends the pause early.
+- **Stay paused through restarts until I resume it**: for updates that restart more than once. It stays paused however many times it goes down and comes back, until **Resume** or the time limit. If it's down at the time limit, you're alerted.
+- Each device's page lists its last pauses under **Pauses**: when, who, why, and how each ended (resumed, back up, or the time limit). A patching tool can pause and resume devices through the [API](#api).
 
 Paused time doesn't count towards uptime, and pauses survive an add-on restart. An agent isn't flagged for not reporting while its server is paused, and gets a full `agent_stale_minutes` after the pause ends. To pause a whole tab at once, see [Tabs](#tabs).
 
@@ -2081,12 +2085,23 @@ The add-on reads Home Assistant's user list to find out who's an admin. If it ca
 
 To hide the panel from some non-admins, remove it from their sidebar under their **Profile → Change the order and hide items from the sidebar**. That only hides it; anyone who can sign in could still open the view-only page by URL.
 
-### Read-only API
+### API
 
-Other programs (Grafana, a script, another dashboard) can read Rollcall's devices and alerts. Turn on **Read-only API** under **Settings → Dashboard and access** and make a key there: it's shown once, kept only as a fingerprint, and listed with who made it and when it was last used, with **Remove**.
+Other programs (Grafana, a script, another dashboard) can read Rollcall's devices and alerts, and a patching tool can pause and resume devices. Turn on **API** under **Settings → Dashboard and access** and make a key there: it's shown once, kept only as a fingerprint, and listed with what it can do, who made it and when it was last used, with **Remove**. A key is **Read only** or **Read and pause**.
 
 - It's on the agent port, so programs don't need a Home Assistant sign-in: `/api/v1/devices`, `/api/v1/devices/{key}` with its `history`, `software` and `vulnerabilities`, and `/api/v1/alerts`, sent with `Authorization: Bearer rc_…`. A device read over SNMP also lists its interfaces' `addresses`.
-- GET only, 120 requests a minute per key. Answers are built from a fixed list of fields, so passwords, tokens and keys never leave.
+- 120 requests a minute per key. Answers are built from a fixed list of fields, so passwords, tokens and keys never leave.
+- A device can be named by Rollcall's key for it, or its name, host name or address (`SRV01`, `srv01.contoso.local` or `10.0.1.5`).
+- **Pausing** (read and pause keys only; nothing else can be changed through the API), e.g. at the start and end of a patching window:
+  - `POST /api/v1/devices/{device}/pause` with `{"minutes": 180, "reason": "patching"}`, and `POST /api/v1/devices/{device}/resume`.
+  - `POST /api/v1/pause` and `POST /api/v1/resume` for several at once: `{"devices": ["SRV01", "SRV02"], ...}`, `{"group": "Servers", ...}` or `{"all": true, ...}`. The answer lists what was paused or resumed, and any names it didn't find.
+  - The time limit is 1 to 1440 minutes (default `maintenance_minutes`). An API pause stays paused through restarts until it's resumed or reaches the time limit; send `"hold": false` to have it resume by itself once the device is back, like the dashboard's Pause.
+  - The device shows "Paused by <key name>: <reason>", and the pause is listed under its **Pauses**.
+
+  ```
+  curl -X POST https://<Home Assistant>:<agent HTTPS port>/api/v1/pause -H "Authorization: Bearer rc_..." \
+       -H "Content-Type: application/json" -d '{"devices": ["SRV01", "SRV02"], "minutes": 180, "reason": "patching"}'
+  ```
 - Its Swagger page is at `/api/v1/docs` (served by Rollcall, nothing from the internet), and the OpenAPI description at `/api/v1/openapi.json`.
 
 ### The database

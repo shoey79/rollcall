@@ -346,6 +346,17 @@ async def _overview_window(page):
     await save(page, "overview-window", selector="#ovDlg")
 
 
+@shot("pause")
+async def _pause(page):
+    await device(page, "fs01")
+    await page.locator("[data-dpause]:visible").first.click()
+    await page.wait_for_timeout(500)
+    await page.fill("#pauseWhy", "patching")
+    await page.check("#pauseHold")
+    await page.mouse.move(0, 0)
+    await save(page, "pause", selector="#pauseDlg")
+
+
 @shot("dc-health")
 async def _dc_health(page):
     await device(page, "dc01", tab="roles")

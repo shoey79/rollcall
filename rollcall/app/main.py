@@ -155,6 +155,8 @@ SVC_ICONS = {
 MAINT_OK = 2  # value stored in checks.ok for checks made during maintenance
 _UPTIME_LOCK = threading.Lock()  # the Overview's uptime line, worked out one at a time (Monitor.uptime_range)
 MAINT_PATH = Path(os.environ.get("PM_MAINT", str(DB_PATH.parent / "maintenance.json")))
+PAUSES_PATH = Path(os.environ.get("PM_PAUSES", str(DB_PATH.parent / "pauses.json")))   # each device's last pauses (#26)
+PAUSES_KEEP = 20
 HOSTS_PATH = Path(os.environ.get("PM_HOSTS", str(DB_PATH.parent / "hosts.json")))
 WHATS_NEW_PATH = Path(os.environ.get("PM_WHATS_NEW", str(DB_PATH.parent / "whats_new.json")))
 # The changelog: copied into the image beside the app; in a checkout, the one in the add-on folder
@@ -2056,6 +2058,9 @@ class Host:
     maint_until: float | None = None   # set while paused for maintenance
     maint_seen_down: bool = False      # has it stopped replying (or restarted) since the pause began?
     maint_started: float | None = None # when the pause began
+    maint_hold: bool = False           # stays paused through restarts until resumed or the time limit (#26, 1.138)
+    maint_by: str = ""                 # who paused it: a person, or an API key's name
+    maint_reason: str = ""             # why, as they put it ("patching")
     ping_seen: float | None = None     # last time it really answered ping (not counted as up by its agent)
     maint_ended: float | None = None   # when the last pause ended (agent gets a fresh stale period)
     schedule: dict | None = None       # None: monitored all the time
@@ -2985,47 +2990,83 @@ class Monitor:
                 h.maint_until = float(m["until"])
                 h.maint_seen_down = bool(m.get("seen_down"))
                 h.maint_started = m.get("started")
+                h.maint_hold = bool(m.get("hold"))
+                h.maint_by, h.maint_reason = str(m.get("by") or ""), str(m.get("reason") or "")
                 h.status = MAINT
                 for s in h.services:
                     s.status, s.failures = UNKNOWN, 0
                 log.info("%s: maintenance restored, until %s", h.name, iso(h.maint_until))
 
     def _save_maint(self) -> None:
-        data = {h.key: {"until": h.maint_until, "seen_down": h.maint_seen_down, "started": h.maint_started}
+        data = {h.key: {"until": h.maint_until, "seen_down": h.maint_seen_down, "started": h.maint_started,
+                        "hold": h.maint_hold, "by": h.maint_by, "reason": h.maint_reason}
                 for h in self.hosts.values() if h.maint_until}
         try:
             MAINT_PATH.write_text(json.dumps(data))
         except Exception as err:  # noqa: BLE001
             log.warning("Could not write %s: %s", MAINT_PATH, err)
 
-    async def start_maintenance(self, h: Host, minutes: int) -> None:
+    def _load_pauses(self) -> None:
+        try:
+            raw = json.loads(PAUSES_PATH.read_text())
+            self.pauses = {k: [p for p in v if isinstance(p, dict)][-PAUSES_KEEP:] for k, v in raw.items() if isinstance(v, list)}
+        except (OSError, ValueError, AttributeError):
+            self.pauses = {}
+
+    def pause_note(self, h: Host, what: str, by: str = "", **extra) -> None:
+        """One line in the device's list of pauses: paused, resumed, or how a pause ended (#26)."""
+        if not hasattr(self, "pauses"):
+            self._load_pauses()
+        self.pauses.setdefault(h.key, []).append({"at": int(time.time()), "what": what, "by": by, **extra})
+        self.pauses[h.key] = self.pauses[h.key][-PAUSES_KEEP:]
+        try:
+            PAUSES_PATH.write_text(json.dumps(self.pauses))
+        except OSError as err:
+            log.warning("Could not write %s: %s", PAUSES_PATH, err)
+
+    def pauses_for(self, key: str) -> list:
+        if not hasattr(self, "pauses"):
+            self._load_pauses()
+        return list(reversed(self.pauses.get(key) or []))
+
+    def _end_pause(self, h: Host, now: float, how: str, by: str = "") -> None:
+        h.maint_until = None
+        h.maint_seen_down = False
+        h.maint_hold = False
+        h.maint_by = h.maint_reason = ""
+        h.maint_ended = now
+        self._save_maint()
+        self.pause_note(h, how, by)
+
+    async def start_maintenance(self, h: Host, minutes: int, hold: bool = False, by: str = "", reason: str = "") -> None:
         now = time.time()
         old = h.status
         h.maint_until = now + minutes * 60
         h.maint_seen_down = False
         h.maint_started = now
+        h.maint_hold = bool(hold)
+        h.maint_by, h.maint_reason = str(by or "")[:80], str(reason or "").strip()[:120]
         h.status = MAINT
         h.last_change = now
         h.down_since = None
         self._save_maint()
-        log.info("%s: paused for maintenance for %d min", h.name, minutes)
+        self.pause_note(h, "paused", h.maint_by, minutes=minutes, hold=h.maint_hold, reason=h.maint_reason)
+        log.info("%s: paused for maintenance for %d min%s%s", h.name, minutes, " (until resumed)" if hold else "",
+                 f" by {h.maint_by}" if h.maint_by else "")
         if old == RED:
             await self.dismiss(f"ping_monitor_{h.key}")
         await self.reset_services(h)
         await self.ha.fire("ping_monitor_status_changed", self._event(h, old, MAINT))
         self.publish_soon(h)
 
-    async def resume(self, h: Host) -> None:
+    async def resume(self, h: Host, by: str = "") -> None:
         """Manual resume: check straight away, starting the amber/red count fresh."""
         if not h.maint_until:
             return
-        h.maint_until = None
-        h.maint_seen_down = False
-        h.maint_ended = time.time()
         h.failures = 0
         h.next_due = 0
-        self._save_maint()
-        log.info("%s: maintenance ended manually", h.name)
+        self._end_pause(h, time.time(), "resumed", str(by or "")[:80])
+        log.info("%s: maintenance ended manually%s", h.name, f" by {by}" if by else "")
 
     def _event(self, h: Host, old: str, new: str) -> dict:
         return {"name": h.name, "host": h.host, "ip": h.ip, "old_status": old,
@@ -3347,7 +3388,7 @@ class Monitor:
                     h.maint_seen_down = True
                     self._save_maint()
                     log.info("%s: stopped answering during maintenance", h.name)
-                if alive and h.maint_seen_down:
+                if alive and h.maint_seen_down and not h.maint_hold:   # held: stays paused through more restarts
                     new, reason = GREEN, "maint_back"
                 elif now >= h.maint_until:
                     new = GREEN if ok else RED
@@ -3355,10 +3396,8 @@ class Monitor:
                 else:
                     new = MAINT
                 if new != MAINT:
-                    h.maint_until = None
-                    h.maint_seen_down = False
-                    h.maint_ended = now
-                    self._save_maint()
+                    self._end_pause(h, now, {"maint_back": "back up", "maint_quiet": "time limit",
+                                             "maint_timeout": "time limit, still down"}[reason])
                     log.info("%s: maintenance ended (%s)", h.name, reason)
             elif not on:
                 # Outside its schedule: keep an eye on it, but it isn't expected to be up.
@@ -3426,7 +3465,7 @@ class Monitor:
             h.startup_end = starting
             if prev_end and not starting and any(s.status == MAINT for s in h.agent_checks):
                 await self.reevaluate(h)  # allowance over: anything the agent still finds wrong alerts now
-            if h.maint_until and not h.maint_seen_down:
+            if h.maint_until and not h.maint_seen_down and not h.maint_hold:
                 h.next_due = min(h.next_due, now + 5)  # paused until it's back: check often, so a quick restart isn't missed
             if h.live_hold:
                 h.next_due = min(h.next_due, h.live_hold + 1)  # restarting, as its agent service said: down once the hold ends
@@ -8297,7 +8336,7 @@ class Monitor:
             self._save_hosts()
             await self.reevaluate(h)
         elif op == "pause":
-            await self.resume(h)
+            await self.resume(h, who or "")
         elif op == "ackc":
             await self.acknowledge_check(h, arg, who, True)
         elif op == "ack":
@@ -9155,6 +9194,7 @@ class Monitor:
                 "action1": self.a1_matches().get(h.key),
                 "action1_auto": self.a1_automations(h),
                 "backup": self.backup_view(h),
+                "pauses": self.pauses_for(h.key)[:10],
                 # Every service it has, and which are watched: for everyone (Settings), here, or picked automatically
                 "service_list": {"list": (self.service_list(h.agent_id).get("list") or []),
                                  "here": list((self.agent_settings["hosts"].get(h.key) or {}).get("watch") or []),
@@ -9298,6 +9338,7 @@ class Monitor:
                 "check_queued": bool(getattr(h, "check_asked", 0) > (h.last_check or 0) and time.time() - getattr(h, "check_asked", 0) < 120),
                 "entity_id": h.entity_id,
                 "maint_until": h.maint_until, "maint_seen_down": h.maint_seen_down,
+                "maint_hold": h.maint_hold, "maint_by": h.maint_by, "maint_reason": h.maint_reason,
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
                 ("Checked whenever it's on" if h.expect_off else None),
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
@@ -11338,7 +11379,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             raise web.HTTPBadRequest(text="minutes must be a whole number")
         if not 1 <= minutes <= 1440:
             raise web.HTTPBadRequest(text="minutes must be between 1 and 1440")
-        await monitor.start_maintenance(h, minutes)
+        user = await access.who(req)
+        await monitor.start_maintenance(h, minutes, hold=bool(body.get("hold")), by=user["display"] or "",
+                                        reason=str(body.get("reason") or ""))
         return web.json_response({"paused": h.key, "until": h.maint_until})
 
     async def _bulk_hosts(req) -> tuple[list, dict]:
@@ -11361,23 +11404,27 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             raise web.HTTPBadRequest(text="minutes must be a whole number")
         if not 1 <= minutes <= 1440:
             raise web.HTTPBadRequest(text="minutes must be between 1 and 1440")
+        user = await access.who(req)
         for h in hosts:
-            await monitor.start_maintenance(h, minutes)
+            await monitor.start_maintenance(h, minutes, hold=bool(body.get("hold")), by=user["display"] or "",
+                                            reason=str(body.get("reason") or ""))
         log.info("Paused %d device(s) together for %d min", len(hosts), minutes)
         return web.json_response({"paused": [h.key for h in hosts]})
 
     async def resume_bulk(req):
         hosts, _ = await _bulk_hosts(req)
         done = [h for h in hosts if h.maint_until]
+        user = await access.who(req)
         for h in done:
-            await monitor.resume(h)
+            await monitor.resume(h, user["display"] or "")
         return web.json_response({"resumed": [h.key for h in done]})
 
     async def resume(req):
         h = monitor.hosts.get(req.match_info["key"])
         if not h:
             raise web.HTTPNotFound()
-        await monitor.resume(h)
+        user = await access.who(req)
+        await monitor.resume(h, user["display"] or "")
         return web.json_response({"resumed": h.key})
 
     async def presets(_req):
@@ -11983,7 +12030,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         """The read-only API's keys (#25, 1.135): names, made when and by whom, last used. Never the keys."""
         ks = monitor.agent_settings.get("api_keys") or []
         return web.json_response({"on": bool(monitor.opts.get("api_enabled", False)), "http_port": AGENT_PORT, "https_port": AGENT_HTTPS_PORT,
-                                  "keys": [{k: x.get(k) for k in ("id", "name", "made", "by", "last_used")} for x in ks]})
+                                  "keys": [{k: x.get(k) for k in ("id", "name", "made", "by", "last_used")} | {"can": x.get("can") or "read"} for x in ks]})
 
     async def api_keys_add(req):
         try:
@@ -11991,14 +12038,15 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         except (json.JSONDecodeError, ValueError):
             body = {}
         name = str(body.get("name") or "").strip()[:60] or "API key"
+        can = "pause" if body.get("can") == "pause" else "read"   # read only, or read and pause (#26)
         ks = monitor.agent_settings.setdefault("api_keys", [])
         if len(ks) >= apiv1.MAX_KEYS:
             return web.json_response({"error": f"At most {apiv1.MAX_KEYS} keys: remove one first"}, status=400)
         key, digest = apiv1.new_key()
         user = await access.who(req)
-        ks.append({"id": secrets.token_hex(6), "name": name, "hash": digest, "made": int(time.time()), "by": user["display"] or ""})
+        ks.append({"id": secrets.token_hex(6), "name": name, "hash": digest, "made": int(time.time()), "by": user["display"] or "", "can": can})
         monitor._save_agent_settings()
-        log.info("%s made API key %r", user["display"] or "someone", name)
+        log.info("%s made API key %r (%s)", user["display"] or "someone", name, "read and pause" if can == "pause" else "read only")
         return web.json_response({"ok": True, "key": key})   # shown once, never again
 
     async def api_keys_remove(req):

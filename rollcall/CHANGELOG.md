@@ -14,6 +14,13 @@
 
 - **Each interface's addresses on SNMP devices**, IPv4 and IPv6 (e.g. a firewall's address on each internet line), on the device page, as Home Assistant sensors for the internet-facing ones, and in the read-only API.
 
+- **Pause and resume devices through the API**, e.g. from a patching tool at the start and end of its window ([#26](https://github.com/shoey79/rollcall/issues/26), thanks to [tomvining](https://github.com/tomvining) for the request):
+  - API keys are now **Read only** or **Read and pause**. Existing keys stay read only. Nothing else can be changed through the API.
+  - `POST /api/v1/devices/{device}/pause` and `/resume`, or `POST /api/v1/pause` and `/api/v1/resume` for a list of devices, a group or all of them. Devices can be named by name, host name or address.
+  - The device shows who paused it and why ("Paused by WSUS: patching").
+
+- **Pause can stay paused through restarts** until you resume it or it reaches the time limit, for updates that restart more than once. The Pause window also takes a reason, and each device's page lists its last pauses.
+
 - **DC health checks from Rollcall** (agent 1.0.107): **Health checks…** in a domain controller's Active Directory section runs the checks you tick (dcdiag, repadmin replication summary, errors and queue, FSMO roles, time across the DCs, finding a DC, and optionally DNS on every DC and full dcdiag). Each comes back as one line in plain words, with what the tool printed a click away in a log-style view. The last 5 runs are kept.
 
   ![DC health checks](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/dc-health.png)

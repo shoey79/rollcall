@@ -24,7 +24,7 @@ Rollcall is a Home Assistant add-on with its own sidebar dashboard. It started a
 - **Devices without an agent:** SNMP (switches, UPSs, printers, NAS units, firewalls, Cisco and Juniper), syslog (with email and attack tables for Sophos firewalls), Dell iDRAC and HPE iLO (paired with their servers by serial number), VMware vSphere and Aria, OPNsense, Jellyfin, Plex, Fire TV, Starlink, and any Home Assistant sensor or device, phones included through the Home Assistant app.
 - **Dashboard** in two looks (a side menu and a page for each device, or the classic one), with alerts, search across tabs, custom tabs and filters, notes on each device, a 24-hour history strip, uptime % and graphs, and a Remote Desktop button for Windows devices.
 - **Alerts** as phone notifications, Home Assistant notifications and email; acknowledging, maintenance mode and monitoring schedules; optional hints from AI for errors.
-- **Entities** for every device and check, for your own automations and cards, and a read-only API for other programs.
+- **Entities** for every device and check, for your own automations and cards, and an API for other programs to read from, and to pause devices for patching.
 
 ## Install
 
