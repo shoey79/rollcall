@@ -5907,7 +5907,7 @@ function Invoke-ActRdWeb($A, [string]$Type) {
     # (RDWeb/webclient-test). Production: publish to users (RDWeb/webclient) the version that's on the test page.
     $before = Get-RdWebClient
     if (-not $before) { return @{ state = 'failed'; detail = "The RD web client isn't installed here" } }
-    if (-not $before.module) { return @{ state = 'failed'; detail = 'The RDWebClientManagement module isn't installed for all users (Install-Module RDWebClientManagement -Scope AllUsers)' } }
+    if (-not $before.module) { return @{ state = 'failed'; detail = "The RDWebClientManagement module isn't installed for all users (Install-Module RDWebClientManagement -Scope AllUsers)" } }
     $tls = '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12'
     if ($Type -eq 'Test') {
         Set-ActionProgress $A 'Downloading the newest RD web client from Microsoft'
