@@ -1842,6 +1842,8 @@ In each case it's up again as soon as a report arrives. Port, web and certificat
 
 Each add-on release carries the latest agents. Under **Agents → Download and install**, tick **Update Windows agents automatically** and/or **Update Linux agents automatically**. At its next report, any agent older than the add-on's copy downloads it and replaces itself; the new version runs from the report after that. To update just one server, use **Update** next to it in the Approved list. Both are off by default, and the Agent column shows which servers are out of date.
 
+**Agent 2.0** (Rollcall 1.140): the Windows, Linux, router and firewall agents all moved to version 2.0.0, with one rule for what they can do: **agent 2.0 or later** for actions from Rollcall, system file repair and its weekly check, and fetching an agent's logs. An older agent keeps reporting and alerting as before; it just updates itself to 2.0 first (or, if it's too old to, is listed for reinstalling). The Windows agent service keeps its own version number (1.8.x).
+
 **New versions go to one device first.** With automatic updates on, a new agent version is sent to one device first, preferably a server. Every other agent only gets it once that device has reported on the new version, usually within 5–10 minutes. If it hasn't reported within 20 minutes of fetching the update, the rollout stops: no other agent is updated, you get a notification, and Agents shows the device concerned with two choices:
 - **Retry** tries it on a different device first.
 - **Update the rest** sends it to every agent anyway.
@@ -1851,7 +1853,7 @@ If the first device is switched off before it fetches the update, another one is
 An agent only installs an update if all of these pass; otherwise it keeps its current version and logs why:
 
 - It's signed with Rollcall's own key (RSA, 3072-bit). The add-on makes the key the first time it starts, keeps it in its data folder, and never sends it anywhere; each agent script carries only the public half, built in when you download it. So nothing on the network can sign an update, even someone able to read and change plain-HTTP reports (Windows agent 1.0.53, Linux agent 1.0.21 or later).
-- Before those versions, updates were signed with the agent's own token, which goes with every report. Over plain HTTP, someone able to read and change that traffic could have captured it and signed an update of their own. Agents older than those versions move to the new ones the old way once, so update them while they report over your own network or a VPN, not over the internet on plain HTTP.
+- Before those versions, updates were signed with the agent's own token, which goes with every report. From **Agent 2.0** (Rollcall 1.140) Rollcall no longer sends updates that way, so agents older than Windows 1.0.53 or Linux 1.0.21 can't update themselves. **Manage → Agents** lists them as too old to update; they keep reporting until you reinstall them with the install script or MSI. A reinstalled agent may ask to be approved again.
 - It's the version offered, and newer than the one running. Agents never downgrade.
 - It parses (PowerShell) or compiles (Python).
 

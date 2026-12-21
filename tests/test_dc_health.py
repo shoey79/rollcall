@@ -166,7 +166,7 @@ def test_the_action_is_signed_with_its_checks(tmp_path):
         acts.add("dc02", "dc_health", "now", 0, 4, "admin", tests=["rm"])
     assert "dc_health" in A.DC_ONLY and "dc_health" in A.ONE_AT_A_TIME
     agent = {"os": "Windows Server 2022", "os_family": "windows", "agent_version": "1.0.106"}
-    assert "1.0.107" in A.why_not(agent, "dc_health") and A.why_not({**agent, "agent_version": "1.0.107"}, "dc_health") == ""
+    assert "2.0.0" in A.why_not(agent, "dc_health") and A.why_not({**agent, "agent_version": "2.0.0"}, "dc_health") == ""
 
 
 def payload(rid, results):

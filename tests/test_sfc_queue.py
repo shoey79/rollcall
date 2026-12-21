@@ -94,7 +94,7 @@ def test_the_addon_takes_turns(tmp_path):
                 last[name] = sfc
             if last.get(name):
                 checks["sfc"] = last[name]
-            st, raw = call(addon.agent_url + "/agent/report", {**base, "agent_version": "1.0.74", "checks": checks},
+            st, raw = call(addon.agent_url + "/agent/report", {**base, "agent_version": "2.0.0", "checks": checks},
                            {"Authorization": "Bearer " + tok})
             assert st == 200, raw
             return json.loads(raw)["sfc"]

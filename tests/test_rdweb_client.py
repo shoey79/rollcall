@@ -171,11 +171,11 @@ def test_the_actions_are_only_for_a_server_with_the_web_client():
     import actions as A
     for k in ("rdweb_test", "rdweb_publish"):
         assert k in A.ACTIONS and k in A.OS_ACTIONS["windows"] and k not in A.OS_ACTIONS["linux"]
-        assert k in A.ONE_AT_A_TIME and k in A.RDWEB_ONLY and A.ACTION_MIN[k] == "1.0.110"
+        assert k in A.ONE_AT_A_TIME and k in A.RDWEB_ONLY
     assert A.has_rdweb({"checks": {"rdweb": {"packages": []}}}) and not A.has_rdweb({"checks": {}}) and not A.has_rdweb(None)
     win = {"os": "Windows Server 2022", "os_family": "windows"}
-    assert "1.0.110" in A.why_not({**win, "agent_version": "1.0.109"}, "rdweb_test")
-    assert A.why_not({**win, "agent_version": "1.0.110"}, "rdweb_publish") == ""
+    assert "2.0.0" in A.why_not({**win, "agent_version": "1.0.110"}, "rdweb_test")
+    assert A.why_not({**win, "agent_version": "2.0.0"}, "rdweb_publish") == ""
 
 
 def test_the_page_offers_the_right_button():

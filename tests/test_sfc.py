@@ -304,8 +304,8 @@ def test_repair_over_the_web(ui):
             ask = lambda who="editor": c.post("/api/hosts/k-rds01/agent/sfc", json={"repair": True}, headers=AS[who])  # noqa: E731
             assert (await ask("user")).status in (401, 403)
             r = await ask()
-            assert r.status == 400 and "1.0.68" in (await r.json())["error"]
-            m.agents.agents["a1"]["agent_version"] = "1.0.68"
+            assert r.status == 400 and "2.0.0" in (await r.json())["error"]   # Agent 2.0: one rule
+            m.agents.agents["a1"]["agent_version"] = "2.0.0"
             r = await ask()
             assert r.status == 400 and "nothing to repair" in (await r.json())["error"]
             h.agent_report["checks"]["sfc"] = {"state": "running"}
@@ -359,7 +359,7 @@ def test_ignore_over_the_web(ui):
     m, app, AS = ui
     h = m.hosts["k-rds01"]
     h.agent_id = "a1"
-    m.agents = SimpleNamespace(agents={"a1": {"host_key": "k-rds01", "os_family": "windows", "agent_version": "1.0.68"}}, pending={})
+    m.agents = SimpleNamespace(agents={"a1": {"host_key": "k-rds01", "os_family": "windows", "agent_version": "2.0.0"}}, pending={})
     h.agent_report = {"hostname": "RDS01", "checks": {"sfc": {"state": "violations", "files": ["LServer_PKConfig.xml", "scesrv.dll"], "count": 2}}}
     seen = []
 

@@ -42,8 +42,9 @@ ACTIONS = {
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 FIX_ACTIONS = ("fix_on", "fix_undo")
 NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the firmware they stay
-ACTION_MIN = {"app_update": "1.0.98", "fix_on": "1.0.101", "fix_undo": "1.0.101", "ad_sync": "1.0.105", "dc_health": "1.0.107",
-              "rdweb_test": "1.0.110", "rdweb_publish": "1.0.110"}   # Windows agents that know an action added later
+# Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
+# first agent version that knows it.
+ACTION_MIN: dict = {}
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -52,8 +53,8 @@ BATCH_MAX = 500          # devices in one "on many devices" request (1.131)
 KEEP_BATCHES = 100
 STATES = ("sent", "waiting", "running", "done", "failed", "expired", "cancelled")
 FINAL = ("done", "failed", "expired", "cancelled")
-MIN_AGENT = "1.0.87"     # the first Windows agent that runs them
-MIN_LINUX = "1.0.35"     # Linux 1.0.34 took them but systemd stopped its runner (1.132): 1.0.35 on
+MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in place of a version for each action
+MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish"),
@@ -114,6 +115,25 @@ def agent_os(agent: dict) -> str | None:
     return fam if fam in OS_ACTIONS else None
 
 
+# Agent 2.0 (1.140): agents older than these can only check an update with a key made from their token, which
+# Rollcall no longer sends. They keep reporting; updating them means reinstalling.
+UPDATE_FLOOR = {"windows": "1.0.53", "linux": "1.0.21"}
+
+
+def too_old_to_update(a: dict | None) -> bool:
+    """A Windows or Linux agent that can't update itself any more (not the router or firewall agents)."""
+    if not a or a.get("agent_kind") == "sh":
+        return False
+    v = a.get("agent_version")
+    return bool(v) and _ver(v) < _ver(UPDATE_FLOOR["linux" if a.get("os_family") == "linux" else "windows"])
+
+
+def needs(agent: dict | None) -> str:
+    """What to do about an agent older than 2.0, in words."""
+    return ("its agent is too old to update itself: reinstall it" if too_old_to_update(agent)
+            else f"its agent needs {MIN_AGENT} or later (it updates itself)")
+
+
 def agent_can(agent: dict) -> bool:
     """Windows agents from 1.0.87 and Linux agents from 1.0.35 know how (not the router agent)."""
     os_ = agent_os(agent)
@@ -128,7 +148,7 @@ def why_not(agent: dict | None, action: str = "") -> str:
     if not os_:
         return "not Windows or Linux"
     if not agent_can(agent):
-        return f"its agent needs {MIN_AGENT if os_ == 'windows' else MIN_LINUX} or later"
+        return needs(agent)
     if action and action not in OS_ACTIONS[os_]:
         return "not on Windows" if os_ == "windows" else "not on Linux"
     if action in ACTION_MIN and _ver(agent.get("agent_version")) < _ver(ACTION_MIN[action]):

@@ -64,12 +64,6 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-- Agent 2.0 (owner, 21 Dec: approved as broken down; agents that old must be reinstalled by hand; in progress):
-  retire the old update path (token-HMAC updates, legacy_until / "allow for a week" switch; Windows < 1.0.53 and
-  Linux < 1.0.21 listed "too old to update itself: reinstall"); drop old-agent workarounds (SFC 1.0.68/1.0.74, logs
-  service 1.8.2 / Linux 1.0.37, ACTION_MIN) into one "agent 2.0 or later" rule, keeping report-format tolerance;
-  renumber Windows, Linux, OpenWrt and FreeBSD agents to 2.0.0 (agent service stays 1.8.x unless he says), MSI 2.0.0.
-
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -98,3 +92,9 @@ agents (staged rollout as usual). So:
   Publish -Type Test -Latest) and rdweb_publish (Publish -Type Production -Version <the Test one, from the agent's own
   files>), RDWEB_ONLY (actlib.has_rdweb), one at a time; Invoke-ActRdWeb runs them with -EncodedCommand in a separate
   powershell.exe (Tls12, 15 min); buttons via actBtn in the RD web client section. tests/test_rdweb_client.py.
+- Agent 2.0 (owner, 21 Dec: approved as broken down), 1.140.0-test.2: all four agents 2.0.0 (agent service stays 1.8.x);
+  token-HMAC update reply and legacy_until / api/agents/legacy-updates gone; actlib.UPDATE_FLOOR / too_old_to_update
+  (Windows < 1.0.53, Linux < 1.0.21: never offered, /agent/update without sig=rsa -> 410, Agents "too_old" ->
+  reinstall, may need approving again); actlib.MIN_AGENT = MIN_LINUX = 2.0.0, ACTION_MIN empty (for actions added
+  after 2.0), actlib.needs() wording; SFC schedule/repair and the logs viewer use agent_can. Report-format tolerance kept.
+  test_update_signing_e2e step 1 rewritten (old agent refused, reinstalled fresh, approved again).

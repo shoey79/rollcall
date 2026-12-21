@@ -50,8 +50,8 @@ def test_rollcall_fetches_them(tmp_path):
     m, _ = monitor(tmp_path, mp, [{"id": "pc01", "name": "PC01", "host": "10.0.1.1", "checks": []},
                                   {"id": "pc02", "name": "PC02", "host": "10.0.1.2", "checks": []}])
     m.hosts["pc01"].agent_id, m.hosts["pc02"].agent_id = "a1", "a2"
-    m.hosts["pc01"].agent_report = {"os_family": "windows"}
-    m.hosts["pc02"].agent_report = {"os_family": "windows"}
+    m.hosts["pc01"].agent_report = {"os_family": "windows", "agent_version": "2.0.0"}
+    m.hosts["pc02"].agent_report = {"os_family": "windows", "agent_version": "1.0.60"}   # Agent 2.0: one rule
     m.live = {"a1": {"status": {"service": "1.8.2"}}, "a2": {"status": {"service": "1.8.1"}}}
     mp.setattr(m, "live_ws_for", lambda h: object())
     asked = []
@@ -71,7 +71,7 @@ def test_rollcall_fetches_them(tmp_path):
     s1, j1, s2, j2 = asyncio.run(go())
     mp.undo()
     assert s1 == 200 and j1["files"][0]["text"] == "hello\n" and asked == [("pc01", {"kind": "logs"})]
-    assert s2 == 409 and "1.8.2" in j2["error"]                       # an older service doesn't know how
+    assert s2 == 409 and "2.0.0" in j2["error"]                       # an older agent updates itself first
 
 
 def test_logs_come_gzipped_and_big_answers_fit():

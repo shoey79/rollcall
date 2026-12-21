@@ -148,8 +148,8 @@ def test_ad_sync_is_a_dc_only_one_at_a_time_action():
     assert "names.some(n => byName[n])" in PAGE and "if (actPick && !byName[actPick]) actPick = null;" in PAGE
     assert not A.is_dc({"time": {"role": "member"}}) and not A.is_dc(None)
     agent = {"os": "Windows Server 2022", "os_family": "windows", "agent_version": "1.0.104"}
-    assert "1.0.105" in A.why_not(agent, "ad_sync")
-    assert A.why_not({**agent, "agent_version": "1.0.105"}, "ad_sync") == ""
+    assert "2.0.0" in A.why_not(agent, "ad_sync")
+    assert A.why_not({**agent, "agent_version": "2.0.0"}, "ad_sync") == ""
     assert '["Active Directory", ["ad_sync"]]' in PAGE and 'actBtn(null, "ad_sync", "Force replication…")' in PAGE
     src = (APP / "main.py").read_text(encoding="utf-8")
     assert "if k not in actlib.ONE_AT_A_TIME]" in src and "it isn't a domain controller" in src

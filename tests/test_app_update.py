@@ -58,8 +58,8 @@ def test_signed_text_names_the_file(tmp_path):
     assert b["app"] == "7zip.7zip"
     with pytest.raises(ValueError, match="already"):
         acts.add("pc01", "app_update", "idle", 0, 24, "admin", app=app)
-    assert "1.0.98" in A.why_not({"os_family": "windows", "agent_version": "1.0.97"}, "app_update")
-    assert A.why_not({"os_family": "windows", "agent_version": "1.0.98"}, "app_update") == ""
+    assert "2.0.0" in A.why_not({"os_family": "windows", "agent_version": "1.0.98"}, "app_update")
+    assert A.why_not({"os_family": "windows", "agent_version": "2.0.0"}, "app_update") == ""
 
 
 def test_agent_side():

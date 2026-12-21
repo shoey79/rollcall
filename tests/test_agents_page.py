@@ -14,7 +14,7 @@ def test_long_explanations_are_behind_i_buttons():
                   "Sends uptime, CPU, memory, storage, interfaces",
                   "Older agents keep using the address that worked last",
                   "Turn on HTTPS and Rollcall makes its own certificate",
-                  "Their updates are checked with a key made from their token"):
+                  "can only check an update with a key made from their token"):
         at = AGENTS.index(words)
         assert AGENTS.rfind("more(", 0, at) > AGENTS.rfind(")}", 0, at) or AGENTS.rfind("more(", 0, at) > AGENTS.rfind("</p>", 0, at), words
 

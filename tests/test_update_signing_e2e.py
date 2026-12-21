@@ -3,8 +3,9 @@
 Each agent (Windows: Windows PowerShell 5.1 on Windows, PowerShell 7 elsewhere; Linux: Python) reports through a
 proxy that can act as an attacker on the network path, reading the agent's token and changing Rollcall's replies:
 
-1. The released agent (Windows 1.0.52, Linux 1.0.20, kept in tests/fixtures) moves to this version the old way
-   (HMAC keyed by its token), then keeps reporting.
+1. The released agent (Windows 1.0.52, Linux 1.0.20, kept in tests/fixtures) is too old to update itself from Agent 2.0
+   (1.140): it's offered nothing, asking anyway the old way is refused, and the Agents list says to reinstall it. It's
+   reinstalled with the current script over the same install (its data and approval kept) and keeps reporting.
 2. A later version (the add-on started from a copy with the agent's version raised) arrives signed with Rollcall's
    key and is installed; the agent reports on it.
 3. The proxy attacks: an update signed with the captured token (the old way), one signed with another key, a
@@ -28,6 +29,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -121,6 +123,11 @@ class Addon:
         assert st == 200, (path, st, body[:300])
         return json.loads(body or b"{}")
 
+    def script(self, os_name, server):
+        st, body = call(self.ui + f"/api/agents/script?os={os_name}&server={urllib.parse.quote(server)}", None, UI)
+        assert st == 200, (st, body[:300])
+        return body
+
     def enrol_key(self, os_name, server):
         st, body = call(f"{self.ui}/api/agents/script?os={os_name}&server={urllib.request.quote(server, safe='')}", headers=UI)
         assert st == 200, body[:300]
@@ -129,6 +136,7 @@ class Addon:
 
     def agent(self, hostname=None):
         rows = self.api("/api/agents")["agents"]
+        rows = sorted(rows, key=lambda r: 1 if r.get("too_old") else 0)   # after a reinstall: the new one, not the old one
         return rows[0] if hostname is None else next(r for r in rows if r["hostname"] == hostname)
 
     def approve_all(self):
@@ -251,6 +259,14 @@ class LinuxAgent:
         self.log_path = self.prefix / "var/lib/pingmonitor/agent.log"
         self.marker = tmp / "evil-ran"
 
+    def reinstall(self, script: bytes):
+        # as the install script does: under the current names (the old agent's files stay where they were)
+        self.installed = self.prefix / "usr/local/lib/rollcall/rollcall-agent.py"
+        self.log_path = self.prefix / "var/lib/rollcall/agent.log"
+        self.installed.parent.mkdir(parents=True, exist_ok=True)
+        self.installed.write_bytes(script)
+        self.installed.chmod(0o700)
+
     def install_released(self, server, enrol_key):
         text = (FIXTURES / "pingmonitor-agent-1.0.20.py").read_text()
         text = text.replace('SERVER = "__PM_SERVER__"', f'SERVER = "{server}"', 1).replace('ENROL_KEY = "__PM_ENROL_KEY__"', f'ENROL_KEY = "{enrol_key}"', 1)
@@ -282,6 +298,13 @@ class WindowsAgent:
         self.installed = self.data / "PingMonitorAgent.ps1"
         self.marker = tmp / "evil-ran"
         self.bin = tmp / "bin"
+
+    def reinstall(self, script: bytes):
+        # as the installer does: the current name in its own folder (the old agent's files stay where they were)
+        self.data = self.data.with_name("data-reinstalled")
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.installed = self.data / "RollcallAgent.ps1"
+        self.installed.write_bytes(b"\xef\xbb\xbf" + script.decode("utf-8-sig").replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
 
     def install_released(self, server, enrol_key):
         text = (FIXTURES / "PingMonitorAgent-1.0.52.ps1").read_text(encoding="utf-8-sig")
@@ -371,17 +394,20 @@ def scenario(agent, tmp: Path, made: list):
     aid = addon.agent()["id"]
     released = agent.version()
 
-    # ... moves to this version the old way (it only knows the token-keyed signature). Over plain HTTP that's only
-    # done when an admin allows it (review F5): first not, then allowed for the week
-    vt = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731  (1.0.100 is above 1.0.99)
-    if vt(agent.version()) < (vt("1.0.53") if agent.kind == "windows" else vt("1.0.21")):
-        addon.api(f"/api/agents/{aid}/update-now", {}, "POST")
-        run_and_check_report(agent, addon, proxy, "old way, not allowed")
-        assert agent.version() == released, "updated the old way over plain HTTP without an admin's go-ahead"
-        assert addon.agent()["legacy_update"] is True
-        addon.api("/api/agents/legacy-updates", {"allow": True}, "POST")
+    # ... is too old to update itself (Agent 2.0): it only knows the token-keyed signature, which Rollcall no longer sends
     addon.api(f"/api/agents/{aid}/update-now", {}, "POST")
-    run_and_check_report(agent, addon, proxy, "moving across")
+    run_and_check_report(agent, addon, proxy, "too old: offered nothing")
+    assert agent.version() == released, "an agent too old for Rollcall's key was updated"
+    assert addon.agent()["too_old"] is True
+    st, _ = call(addon.agent_url + "/agent/update?server=" + urllib.parse.quote(proxy.url), None,
+                 {"Authorization": "Bearer " + proxy.token})
+    assert st in (404, 410), st            # asked the old way (no sig=rsa): never a script
+    # ... so it's reinstalled with the current script, over the same install: its data and approval are kept
+    agent.reinstall(addon.script(agent.os_name, proxy.url))
+    agent.run()                             # under its new name it enrols afresh: approved again, as after a real reinstall
+    addon.approve_all()
+    run_and_check_report(agent, addon, proxy, "reinstalled")
+    aid = addon.agent()["id"]
     new = current_version(agent.kind)
     assert agent.version() == new, f"didn't move from {released} to {new}\n{agent.log()[-3000:]}"
     assert "__PM_UPDATE_KEY__" not in agent.installed.read_text(encoding="utf-8-sig"), "the update key wasn't built in"
@@ -392,7 +418,8 @@ def scenario(agent, tmp: Path, made: list):
     # 2. A later release, signed with Rollcall's key (same data folder, so the same key)
     addon.stop()
     made.remove(addon)
-    later = "1.0." + str(int(current_version(agent.kind).split(".")[2]) + 50)   # always above the agent being tested
+    cur = current_version(agent.kind).split(".")
+    later = ".".join(cur[:2] + [str(int(cur[2]) + 50)])   # always above the agent being tested (2.0.0 -> 2.0.50)
     nxt = Addon.__new__(Addon)
     nxt.data, nxt.proc, nxt.ui_port, nxt.agent_port, nxt.https_port = data, None, addon.ui_port, addon.agent_port, addon.https_port
     nxt.start(raised_copy(tmp, agent.kind, later))

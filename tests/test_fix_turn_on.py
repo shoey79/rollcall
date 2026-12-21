@@ -33,8 +33,8 @@ def test_actions_name_only_the_fix(tmp_path):
         acts.add("pc01", "fix_on", "now", 0, 24, "admin", fix="cert_padding")
     with pytest.raises(ValueError, match="can't be undone"):
         acts.add("pc01", "fix_undo", "now", 0, 24, "admin", fix="secure_boot")
-    assert "1.0.101" in A.why_not({"os_family": "windows", "agent_version": "1.0.100"}, "fix_on")
-    assert A.why_not({"os_family": "linux", "agent_version": "1.0.37"}, "fix_on") == "not on Linux"
+    assert A.why_not({"os_family": "windows", "agent_version": "1.0.100"}, "fix_on") == "its agent needs 2.0.0 or later (it updates itself)"
+    assert A.why_not({"os_family": "linux", "agent_version": "2.0.0"}, "fix_on") == "not on Linux"
 
 
 def test_rollcall_and_the_agent_agree():
@@ -135,7 +135,7 @@ def test_turned_on_list_and_what_the_agent_is_sent(tmp_path):
     m, _ = monitor(tmp_path, mp, [{"id": "pc01", "name": "PC01", "host": "10.0.1.1", "checks": []}])
     m.opts["agent_actions"] = True
     m.actions = A.Actions(tmp_path / "actions-own.json")     # its own, not shared with other tests
-    agent = {"os_family": "windows", "agent_version": "1.0.101", "host_key": "pc01", "token_hash": "ab" * 32}
+    agent = {"os_family": "windows", "agent_version": "2.0.0", "host_key": "pc01", "token_hash": "ab" * 32}
     acts = m.actions
     a = acts.add("pc01", "fix_on", "now", 0, 24, "admin", fix="cert_padding")
     acts.record("pc01", [{"id": a["id"], "state": "done", "detail": "Turned on"}])
@@ -162,7 +162,7 @@ def test_sending_needs_a_listed_fix_and_the_tested_tick(tmp_path):
     m.hosts["pc01"].agent_report = {"os_family": "windows", "workstation": True, "fixes": {"cert_padding": 0, "wow64": False}}
     m.opts["agent_actions"] = True
     m.actions = A.Actions(tmp_path / "actions-own.json")     # its own, not shared with other tests
-    m.agents = type("Ag", (), {"agents": {"a1": {"os_family": "windows", "agent_version": "1.0.101", "host_key": "pc01", "token_hash": "ab" * 32}}})()
+    m.agents = type("Ag", (), {"agents": {"a1": {"os_family": "windows", "agent_version": "2.0.0", "host_key": "pc01", "token_hash": "ab" * 32}}})()
     mp.setattr(m, "messages_now", lambda keys: asyncio.sleep(0, result=False))
     mp.setattr(main, "SUPERVISOR_TOKEN", "")
     app = main.build_app(m, main.Access({**main.DEFAULTS, "admin_only_changes": False}, m.ha), None)

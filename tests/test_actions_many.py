@@ -47,18 +47,18 @@ def test_many_devices_through_the_add_on(tmp_path):
     try:
         key = addon.enrol_key("windows", addon.agent_url)
         toks = {}
-        for name, fam, ver in (("PC01", "windows", "1.0.93"), ("PC02", "windows", "1.0.93"), ("PC03", "windows", "1.0.80"), ("WEB01", "linux", "1.0.33")):
+        for name, fam, ver in (("PC01", "windows", "2.0.0"), ("PC02", "windows", "2.0.0"), ("PC03", "windows", "1.0.80"), ("WEB01", "linux", "1.0.33")):
             tok = secrets.token_hex(32)
             call(addon.agent_url + "/agent/enrol", {"enrol_key": key, "token": tok, "hostname": name, "os": fam, "os_family": fam, "ips": ["127.0.0.1"]})
             toks[name] = tok
         addon.approve_all()
         for name, tok in toks.items():
             fam = "linux" if name == "WEB01" else "windows"
-            ver = {"PC03": "1.0.80", "WEB01": "1.0.33"}.get(name, "1.0.93")
+            ver = {"PC03": "1.0.80", "WEB01": "1.0.33"}.get(name, "2.0.0")
             call(addon.agent_url + "/agent/report", {"hostname": name, "os_family": fam, "agent_version": ver, "checks": {}}, {"Authorization": "Bearer " + tok})
         dev = addon.api("/api/actions/devices")
         by = {d["name"]: d for d in dev["devices"]}
-        assert by["PC01"]["why"] == "" and "1.0.87" in by["PC03"]["why"] and "1.0.35" in by["WEB01"]["why"], by
+        assert by["PC01"]["why"] == "" and "2.0.0" in by["PC03"]["why"] and "2.0.0" in by["WEB01"]["why"], by   # Agent 2.0: one rule
         keys = [d["key"] for d in dev["devices"]]
         st, raw = call(addon.ui + "/api/actions/many", {"keys": keys, "action": "defender_update", "mode": "now"}, UI, "POST")
         assert st == 400 and b"turned off" in raw                                     # off unless turned on
@@ -67,14 +67,14 @@ def test_many_devices_through_the_add_on(tmp_path):
         b = r["batch"]
         assert b["devices"] == 2 and {x["name"] for x in b["skipped"]} == {"PC03", "WEB01"} and b["counts"]["sent"] == 2, b
         # Each device's reply carries only its own action, signed for it
-        st, raw = call(addon.agent_url + "/agent/report", {"hostname": "PC01", "os_family": "windows", "agent_version": "1.0.93", "checks": {}},
+        st, raw = call(addon.agent_url + "/agent/report", {"hostname": "PC01", "os_family": "windows", "agent_version": "2.0.0", "checks": {}},
                        {"Authorization": "Bearer " + toks["PC01"]})
         mine = json.loads(raw).get("actions") or []
         assert len(mine) == 1 and mine[0]["action"] == "defender_update" and mine[0]["sig"]
         pc01 = next(x for x in b["items"] if x["name"] == "PC01")
         assert mine[0]["id"] == pc01["id"]
         # PC01 says it's done: the progress page counts it; the rest are withdrawn together
-        call(addon.agent_url + "/agent/report", {"hostname": "PC01", "os_family": "windows", "agent_version": "1.0.93", "checks": {},
+        call(addon.agent_url + "/agent/report", {"hostname": "PC01", "os_family": "windows", "agent_version": "2.0.0", "checks": {},
                                                  "actions_done": [{"id": pc01["id"], "state": "done", "detail": "Definitions updated"}]},
              {"Authorization": "Bearer " + toks["PC01"]})
         p = addon.api(f"/api/actions/batches/{b['id']}")

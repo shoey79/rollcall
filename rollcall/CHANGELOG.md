@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+> **⚠ BREAKING CHANGE: Agent 2.0.** Windows agents older than **1.0.53** and Linux agents older than **1.0.21** can no longer update themselves. They keep reporting, but they need **reinstalling** with the install script or MSI, and may ask to be approved again. **Manage → Agents** lists any you have. Every newer agent updates itself to 2.0.0 as usual. Actions from Rollcall, system file repair and fetching an agent's logs now need agent 2.0 or later.
+
+- **Agent 2.0.** The Windows, Linux, router and firewall agents are all now version 2.0.0, updating themselves as usual (one device first):
+  - **The old way of updating is gone.** Agents older than Windows 1.0.53 or Linux 1.0.21 could only check an update with a key made from their own token, so they needed HTTPS or an admin's go-ahead for a week. Rollcall no longer sends updates that way: those agents keep reporting, Manage → Agents lists them as too old to update, and they need reinstalling with the install script or MSI (a reinstalled agent may ask to be approved again). The week-long **allow their updates** switch is gone.
+  - **One rule for features:** actions from Rollcall, system file repair and its weekly check, and fetching an agent's logs all need agent 2.0 or later, in place of a different version for each. An older agent is told to update first (it does this itself).
+
 - **Update the RD web client from Rollcall** (Windows agent 1.0.110, Actions from Rollcall, admins): in an RD Web Access server's RD web client section, **Install … on the test page…** downloads the newest from Microsoft and publishes it to the test page only; then **Publish … to users…** gives users the version you tried there.
 
 ## 1.139.0 - 2026-12-21

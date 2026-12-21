@@ -8123,8 +8123,8 @@ function renderAgents() {
     (a.pending.filter(p => !p.replaces).length > 1 ? `<p><button type="button" id="agApproveAll">Approve all ${a.pending.filter(p => !p.replaces).length} new servers</button>${a.pending.some(p => p.replaces) ? ` <small class="muted">Requests that replace an existing agent need approving one at a time.</small>` : ""}</p>` : "")
     : `<p class="empty-note">None. Servers appear here within 5 minutes of the agent being installed. Check that the address and sender IP look right before approving.</p>`);
   // Agents too old to check an update with Rollcall's key: only updated over HTTPS, or for a week when allowed here
-  const legacy = a.agents.filter(x => x.legacy_update), legacyOn = (a.legacy_until || 0) * 1000 > Date.now();
-  if (legacy.length) html += `<p class="hint warn" style="margin:0 0 8px">⚠ ${legacy.length} agent${legacy.length > 1 ? "s are" : " is"} too old to check an update with Rollcall's own key (${esc(nameList(legacy.map(x => x.hostname)))}).${more("Their updates are checked with a key made from their token, which crosses the network with each report, so over plain HTTP they're only sent when you allow it.")} ${legacyOn ? `Allowed until ${new Date(a.legacy_until * 1000).toLocaleString()}. <button type="button" class="mini" data-legacy="0">Stop</button>` : `Reinstall them, or <button type="button" class="mini" data-legacy="1">allow their updates for a week</button> (once updated, they use Rollcall's key).`}</p>`;
+  const tooOld = a.agents.filter(x => x.too_old);   // Agent 2.0 (1.140): they can't update themselves any more
+  if (tooOld.length) html += `<p class="hint warn" style="margin:0 0 8px">⚠ ${tooOld.length} agent${tooOld.length > 1 ? "s are" : " is"} too old to update ${tooOld.length > 1 ? "themselves" : "itself"}: reinstall ${tooOld.length > 1 ? "them" : "it"} with the install script or MSI below (${esc(nameList(tooOld.map(x => x.hostname)))}).${more("Windows agents before 1.0.53 and Linux agents before 1.0.21 can only check an update with a key made from their token. From agent 2.0 Rollcall only sends updates signed with its own key. They keep reporting until reinstalled; after reinstalling, approve each one again if it asks.")}</p>`;
   const drift = a.agents.filter(x => x.via && x.expected && x.via !== x.expected);
   if (drift.length) html += `<p class="hint warn" style="margin:0 0 8px">⚠ ${drift.length} agent${drift.length > 1 ? "s" : ""} reported through the ${drift.length === drift.filter(x => x.via === "outside").length ? "external" : "other"} address, though ${drift.length > 1 ? "their" : "its"} own address says otherwise (marked ⚠ below).${more("Older agents keep using the address that worked last; they choose by network once updated.")}</p>`;
   {  // Out of date, whatever the reason (1.132): router and firewall agents never update themselves
@@ -8236,10 +8236,6 @@ document.getElementById("agBody").addEventListener("click", async e => {
     } finally { t.disabled = false; }
   } else if (t.dataset.updatenow) {
     await post("api/agents/" + encodeURIComponent(t.dataset.updatenow) + "/update-now");
-  } else if (t.dataset.legacy) {
-    const r = await fetch("api/agents/legacy-updates", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({allow: t.dataset.legacy === "1"})});
-    if (!r.ok) alert("That didn't work (" + r.status + ")");
-    await loadAgents(); load();
   } else if (t.dataset.approve) {
     await post("api/agents/approve/" + encodeURIComponent(t.dataset.approve));
   } else if (t.dataset.reject) {

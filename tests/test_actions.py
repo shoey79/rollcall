@@ -82,9 +82,14 @@ def test_signed_text_names_the_device():
     t = A.signed_text(a, A.device_tag(hashlib.sha256(b"tok").hexdigest()))
     assert t == (b"rollcall-action/1\nid=0123456789abcdef\ndevice=" + hashlib.sha256(b"tok").hexdigest()[:16].encode()
                  + b"\naction=restart\nmode=warn\nwarn=10\nexpires=1700000000\n")
-    assert A.agent_can({"os_family": "windows", "agent_version": "1.0.87"})
-    assert not A.agent_can({"os_family": "windows", "agent_version": "1.0.86"})
-    assert A.agent_can({"os_family": "linux", "agent_version": "9.0.0"}) and not A.agent_can({"os_family": "linux", "agent_version": "1.0.34"})  # Linux from 1.0.35 (1.0.34 had the systemd problem)
+    # Agent 2.0 (1.140): one rule for Windows and Linux
+    assert A.agent_can({"os_family": "windows", "agent_version": "2.0.0"})
+    assert not A.agent_can({"os_family": "windows", "agent_version": "1.0.110"})
+    assert A.agent_can({"os_family": "linux", "agent_version": "9.0.0"}) and not A.agent_can({"os_family": "linux", "agent_version": "1.0.37"})
+    assert A.needs({"os_family": "windows", "agent_version": "1.0.60"}) == "its agent needs 2.0.0 or later (it updates itself)"
+    assert A.needs({"os_family": "windows", "agent_version": "1.0.52"}) == "its agent is too old to update itself: reinstall it"
+    assert A.too_old_to_update({"os_family": "linux", "agent_version": "1.0.20"}) and not A.too_old_to_update({"os_family": "linux", "agent_version": "1.0.21"})
+    assert not A.too_old_to_update({"agent_kind": "sh", "agent_version": "1.0.1"})   # router agents never used the old way
     assert not A.agent_can({"os_family": "windows", "agent_kind": "sh", "agent_version": "9.0.0"})
 
 

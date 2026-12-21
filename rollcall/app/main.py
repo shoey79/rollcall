@@ -5825,8 +5825,8 @@ class Monitor:
         devices = []
         for h in list(self.hosts.values()):
             agent = self.agents.agents.get(h.agent_id) if h.agent_id and self.agents else None
-            if not agent or not h.agent_report or _vt(h.agent_report.get("agent_version")) < (1, 0, 74):
-                continue
+            if not agent or not h.agent_report or not actlib.agent_can({**agent, "agent_version": h.agent_report.get("agent_version")}):
+                continue   # agent 2.0 or later (1.140)
             if not self.sfc_config({**agent, "host_key": h.key}).get("on"):
                 continue
             sf = ((h.agent_report.get("checks") or {}).get("sfc")) or {}
@@ -7877,9 +7877,8 @@ class Monitor:
                   "freebsd": lambda: _sh_script_version(BSD_AGENT_SCRIPT)}.get(os_name, _script_version)()
         running = report.get("agent_version") or agent.get("agent_version")
         now = set(self.agent_settings.get("update_now") or [])
-        legacy = os_name in ("windows", "linux") and _vt(running or "0") < _vt("1.0.21" if os_name == "linux" else "1.0.53")
-        if legacy and agent.get("via") == "http" and time.time() > float(AGENT_TLS.state.get("legacy_until") or 0):
-            return None  # it would be refused over plain HTTP (review F5): not offered until an admin allows it
+        if os_name in ("windows", "linux") and actlib.too_old_to_update({**agent, "agent_version": running, "os_family": os_name}):
+            return None  # Agent 2.0: it can only check an update with its token, which Rollcall no longer sends; reinstall it
         if not latest or not running or _vt(latest) <= _vt(running):
             if agent["id"] in now:  # done
                 now.discard(agent["id"])
@@ -10114,7 +10113,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.json_response({
             "enabled": bool(monitor.opts.get("agent_actions")), "can": can,
             "why": "" if can else ("Only Windows and Linux agents can be asked to do things" if not actlib.agent_os(a)
-                                   else f"Its agent needs updating to {actlib.MIN_AGENT if actlib.agent_os(a) == 'windows' else actlib.MIN_LINUX} or later first"),
+                                   else actlib.needs(a)[0].upper() + actlib.needs(a)[1:]),
             "live": bool(a and agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live"),
             "os": actlib.agent_os(a) if a else None,
             "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()
@@ -11216,8 +11215,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             dm = (sf.get("dism") or {}).get("state")
             if not ag or ag.get("os_family") not in (None, "windows") or ag.get("agent_kind") == "sh":
                 return web.json_response({"error": "only a Windows agent can repair system files"}, status=400)
-            if _vt(ag.get("agent_version")) < (1, 0, 68):
-                return web.json_response({"error": "repair needs Windows agent 1.0.68 or later; it updates itself"}, status=400)
+            if not actlib.agent_can(ag):
+                return web.json_response({"error": f"Can't repair yet: {actlib.needs(ag)}"}, status=400)
             if sf.get("state") == "running":
                 return web.json_response({"error": "a check or repair is already running"}, status=409)
             left = [f for f in sf.get("files") or [] if not agentlib.sfc_ignored(f, monitor.opts.get("agent_sfc_ignore"),
@@ -11394,21 +11393,6 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.json_response({"ok": True})
 
     # -- Agents (admin) ---------------------------------------------------
-    def _legacy_agent(a) -> bool:
-        if a.get("agent_kind") == "sh":
-            return False
-        v = a.get("agent_version")
-        return bool(v) and _vt(v) < _vt("1.0.21" if a.get("os_family") == "linux" else "1.0.53")
-
-    async def agents_legacy(req):
-        """Allow old agents' updates (checked with their token) over plain HTTP for a week, or stop allowing it."""
-        body = await _json_body(req)
-        on = bool(body.get("allow"))
-        AGENT_TLS.set(legacy_until=time.time() + 7 * 86400 if on else 0)
-        user = await access.who(req)
-        log.info("Old agents' updates over plain HTTP %s by %s", "allowed for a week" if on else "stopped", user.get("display") or "an admin")
-        return web.json_response({"legacy_until": AGENT_TLS.state.get("legacy_until") or 0})
-
     def _agent_row(a):
         h = monitor.hosts.get(a.get("host_key") or "")
         return {"id": a["id"], "hostname": a["hostname"], "fqdn": a.get("fqdn"), "ips": a.get("ips") or [],
@@ -11422,7 +11406,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 "usign": bool(a.get("usign")),   # a router agent that can update itself (1.133)
                 "sigcheck": bool(a.get("sigcheck")),   # ...and a firewall agent (1.133)
                 # too old to check updates with Rollcall's key (review F5): only updated over HTTPS, or when allowed
-                "legacy_update": _legacy_agent(a)}
+                "too_old": actlib.too_old_to_update(a)}
 
     async def agents_list(_req):
         st = monitor.agents
@@ -11440,7 +11424,6 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                for p in st.pending.values()),
                               key=lambda r: r["requested_at"]),
             "latest_version": _script_version(),
-            "legacy_until": float(AGENT_TLS.state.get("legacy_until") or 0),
             "latest_linux_version": _linux_script_version(), "latest_sh_version": _sh_script_version(), "latest_bsd_version": _sh_script_version(BSD_AGENT_SCRIPT),
             "auto_update": {k: bool((monitor.agent_settings.get("auto_update") or {}).get(k)) for k in ("windows", "linux", "openwrt", "freebsd")},
             "rollout": {k: v for k, v in (monitor.agent_settings.get("rollout") or {}).items()
@@ -12510,11 +12493,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         ws = monitor.live_ws_for(h)
         if ws is None:
             return web.json_response({"error": f"{h.name}'s agent service isn't connected just now, so its logs can't be fetched"}, status=409)
-        svc = str(((monitor.live.get(h.agent_id) or {}).get("status") or {}).get("service") or "")
-        linux = (h.agent_report or {}).get("os_family") == "linux"
-        if _vt(svc) < ((1, 0, 37) if linux else (1, 8, 2)):
-            return web.json_response({"error": f"{h.name}'s agent needs updating first ({'Linux agent 1.0.37' if linux else 'agent service 1.8.2'} "
-                                               f"or later; it has {svc or 'an older one'})"}, status=409)
+        ag = monitor.agents.agents.get(h.agent_id) if monitor.agents and h.agent_id else None
+        if not actlib.agent_can({**(ag or {}), "agent_version": (h.agent_report or {}).get("agent_version")}):
+            return web.json_response({"error": f"{h.name}'s logs can't be fetched yet: {actlib.needs(ag)}"}, status=409)
         r = await monitor.probe_via(h, ws, {"kind": "logs"}, 45)   # a laptop over the internet can be slow (owner 19 Dec)
         if r is None:
             return web.json_response({"error": f"{h.name} didn't answer in time"}, status=504)
@@ -13161,7 +13142,6 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/agent/disk", editor_only(agent_disk))
     app.router.add_post("/api/hosts/{key}/agent/resources", editor_only(agent_resources))
     app.router.add_post("/api/agents/tls", admin_only(agents_tls))
-    app.router.add_post("/api/agents/legacy-updates", admin_only(agents_legacy))
     app.router.add_get("/api/messages", admin_only(messages_list))
     app.router.add_post("/api/messages", admin_only(messages_send))
     app.router.add_post("/api/messages/included", admin_only(messages_included))
@@ -13965,9 +13945,9 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     async def update(req):
         """A newer agent for an approved agent that has been offered one.
 
-        sig=rsa (Windows 1.0.53, Linux 1.0.21 on): JSON with the script and its signature by Rollcall's own key,
-        which agents check with the public key built into them. Otherwise (older agents, to move them onto that):
-        the script, with an HMAC keyed by the agent's token in a header, as before."""
+        JSON with the script and its signature by Rollcall's own key, which agents check with the public key built into
+        them (sig=rsa: Windows 1.0.53, Linux 1.0.21 on). Agent 2.0 (1.140): nothing else. Older agents checked an
+        update with a key made from their token; they're no longer sent one and must be reinstalled."""
         auth = req.headers.get("Authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         state, agent = store.lookup(token)
@@ -13983,23 +13963,16 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         body = build_agent_script(os_name, server, store.enrol_key, req.query.get("ignore_cert") == "1")
         log.info("Sending the %s agent update to %s", os_name.capitalize(), agent.get("hostname"))
         monitor.rollout_sent(agent, os_name)
-        if req.query.get("sig") == "rsa":
-            try:
-                signature = await asyncio.to_thread(SIGNER.sign, body)
-            except Exception as err:  # noqa: BLE001
-                log.warning("Couldn't sign the agent update: %s", err)
-                return web.json_response({"error": "no signing key"}, status=503)
-            return web.json_response({"script": base64.b64encode(body).decode(), "signature": signature})
-        # Older agents (Windows before 1.0.53, Linux before 1.0.21) check an update with a key made from their token,
-        # which they send with every report: over plain HTTP, someone on the path could make their own update (review
-        # F5). Only over HTTPS, or for a week when an admin allows it to move old agents across.
-        if _arrived_via(req) == "http" and time.time() > float(AGENT_TLS.state.get("legacy_until") or 0):
-            log.warning("Didn't send %s an update the old way (checked with its token) over plain HTTP: allow it for "
-                        "a week under Agents, or reinstall that agent", agent.get("hostname"))
-            return web.json_response({"error": "updates for this agent version need HTTPS, or an admin's go-ahead"}, status=403)
-        key = bytes.fromhex(agentlib.token_hash(token))
-        sig = hmac.new(key, body, hashlib.sha256).hexdigest()
-        return web.Response(body=body, content_type="application/octet-stream", headers={"X-Rollcall-Signature": sig})
+        if req.query.get("sig") != "rsa":
+            log.warning("Didn't send %s an update: its agent is too old to check one with Rollcall's key; reinstall it",
+                        agent.get("hostname"))
+            return web.json_response({"error": "this agent is too old to update itself: reinstall it"}, status=410)
+        try:
+            signature = await asyncio.to_thread(SIGNER.sign, body)
+        except Exception as err:  # noqa: BLE001
+            log.warning("Couldn't sign the agent update: %s", err)
+            return web.json_response({"error": "no signing key"}, status=503)
+        return web.json_response({"script": base64.b64encode(body).decode(), "signature": signature})
 
     async def router_update(req):
         """A newer router agent, for a router agent offered one (1.133). It sends its token in the body (OpenWrt's

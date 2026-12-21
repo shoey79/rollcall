@@ -48,9 +48,9 @@ def test_the_lists_match():
     src = (APP / "agent" / "rollcall-agent.py").read_text()
     for name in A.OS_ACTIONS["linux"]:
         assert f'"{name}"' in src.split("LINUX_ACTIONS = ")[1].split("\n")[0], name
-    assert A.why_not({"os_family": "linux", "agent_version": "1.0.35"}, "chrome_update") == "not on Linux"
-    assert A.why_not({"os_family": "linux", "agent_version": "1.0.34"}, "restart") == "its agent needs 1.0.35 or later"
-    assert A.why_not({"os_family": "windows", "agent_version": "1.0.94"}, "updates_security") == "not on Windows"
+    assert A.why_not({"os_family": "linux", "agent_version": "2.0.0"}, "chrome_update") == "not on Linux"
+    assert A.why_not({"os_family": "linux", "agent_version": "1.0.34"}, "restart") == "its agent needs 2.0.0 or later (it updates itself)"
+    assert A.why_not({"os_family": "windows", "agent_version": "2.0.0"}, "updates_security") == "not on Windows"
     assert A.why_not({"os_family": "linux", "agent_kind": "sh", "agent_version": "9"}) == "not Windows or Linux"
 
 
