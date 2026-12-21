@@ -72,11 +72,31 @@ Both styles show the same devices, tabs, checks and dialogs: switching changes o
 - **Red alerts, last 24 hours**, by hour, and how many have cleared.
 - **Uptime** of every device together: **24h** hour by hour, **7d** day by day, or **30d** day by day, from the buttons in the box (each person's choice is remembered). 30 days is offered only when **History** (`history_days`) keeps 30 days or more.
 - **Needs attention**: a tile for each kind of problem that some device has (restart needed, updates waiting, known vulnerabilities, disk space, certificates, backups, weak TLS, security, services stopped, agents not reporting), with how many devices. Kinds with none are left out. Click one to list those devices.
-- **Keep an eye on**: four cards, each shown once there's something it can show. Hide one with its **×**; **Show hidden cards** brings them back (each person's choice is remembered). Disks, Backups and Certificates are rings, like **Devices now**: click a line of the legend, or **Show all**, for a window listing every one, filtered by state; click one there to open that device at the right place.
+- **Keep an eye on**: the cards ticked in **Settings → Dashboard and access → Overview: Keep an eye on**, the same for everyone (Disks, Backups, Certificates and Failed sign-ins until you choose). Each shows once there's something it can show; in Settings, a card with nothing to show yet says what it needs. Hide one for yourself with its **×**; **Show hidden cards** brings them back (each person's choice is remembered). Disks, Backups, Certificates and the other ring cards are rings, like **Devices now**: click a line of the legend, or **Show all**, for a window listing every one, filtered by state; click one there to open that device at the right place.
   - **Disks**: every drive the agents report, by how soon it fills at the rate of the last 90 days (from the disk graphs' history): within 30 days, within 90, filling but not for months, not filling, or under a week of history (not counted in the percentage). A clean-up starts the rate again. Ignored drives are left out. Opening one shows its graph at 90 days.
   - **Backups**: every job's last run, as the device's Backups tab lists them (ignored ones aside): failed, warning or OK. With no jobs to show, or every job ignored, there's no card. In the window: how many VMs it backed up, when, which failed, and a square for each of its last 7 runs. Needs the agent on the Veeam server.
   - **Certificates** (**Certificates and licences** with a Sophos Firewall): when each expires: already, within 30 days, within 90, or later. Certificates in devices' own stores (agents), those HTTPS checks see, and a Sophos Firewall's licences and subscriptions. A certificate seen both ways counts once.
   - **Failed sign-ins**: the last 24 hours from the Windows agents, hour by hour, with accounts locked out. Editors and admins also see the three busiest accounts and where they came from.
+  - **Outages**: what stopped answering in the last 7 days (for 2 minutes or more), day by day, the longest first; one still down is shown first.
+  - **Restarts waiting**: Windows devices waiting to restart, why, and how long they've been up.
+  - **Replication**: Active Directory, SYSVOL and DFS Replication across the servers that run them; problems first, then a line for each that's fine.
+  - **Agents**: up to date, updating, behind, or not reporting (for longer than **agent_stale_minutes**), as each device's Agent version check says.
+  - **Known vulnerabilities**: devices by their worst, as their Vulnerabilities check says (known to be exploited, or scoring `vuln_min_score` or more), and the programs found on the most devices.
+  - **Spam and email threats** and **Attacks the firewall blocked**: the last 24 hours of a Sophos firewall's email protection, and its intrusion prevention and web server protection, from its syslog (see [Syslog](#syslog)), hour by hour. Editors and admins also see the top senders and sources.
+  - **Defender**: Windows devices whose Defender check needs attention or has a warning, and how many are fine.
+  - **Software versions**: the programs with a newer version out (Other programs' newer versions in Settings) and on how many devices.
+  - **Windows updates**: how long since each Windows device last installed updates: over 60 days, 30 to 60, within 30, or a restart waiting.
+  - **Windows and Linux versions**: out of support, ending within 6 months, or supported, from the same dates as End-of-life systems, and the releases out of support or ending soon.
+  - **Hardware and power**: hardware faults and warnings from iLO, SNMP (UPS, Dell iDRAC, NAS) and the agents' Hardware, Temperature and Storage checks.
+  - **Printer supplies**: toner, ink and drums from printers read over SNMP, lowest first.
+  - **DHCP scopes**: the scopes the agents on DHCP servers report, fullest first.
+  - **VPN tunnels**: a Sophos firewall's tunnels read over SNMP: up, partly up or down.
+
+  Acknowledged checks count as fine on every card, as they do everywhere else. The cards that need more work (outages, vulnerabilities, software) are worked out at most every 15 minutes.
+
+  ![More Keep an eye on cards: outages, restarts, replication, agents, vulnerabilities, email, attacks and more](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/overview-more.png)
+
+  ![Settings, Dashboard and access: a tick for each card](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/settings-overview.png)
 - **Your tabs**, each with a bar of its health: how many are up (every device that answers, including those with something to do), what the amber is (*3 need a restart*, or *need attention* when the reasons differ), and how many are down. Point at a bar to see each device's reason. Untick **Show its health on the Overview** in a tab's Edit to leave it out.
 
 ![The Overview's Keep an eye on cards: disks, backups and certificates as rings, and failed sign-ins](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/overview-cards.png)

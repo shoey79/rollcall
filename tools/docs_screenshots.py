@@ -72,7 +72,9 @@ class Demo:
     def __init__(self, session):
         self.ha = DemoHA(session)
         opts = dict(main.DEFAULTS)
-        opts.update({"admin_only_changes": False, "interval": 60, "ui_style": "new", "agent_actions": True})
+        opts.update({"admin_only_changes": False, "interval": 60, "ui_style": "new", "agent_actions": True,
+                     "overview_cards": ["disks", "backups", "outages", "restarts", "replication", "agents", "signins", "vulns", "email",
+                                        "firewall", "defender", "certs", "software", "patches", "support", "power", "printers", "dhcp", "vpn"]})
         self.opts = opts
         (TMP / "hosts.json").write_text(json.dumps(json.loads((DEMO / "hosts.json").read_text())))
         views = [{"id": "servers", "name": "Servers", "rules": [{"field": "name", "op": "regex", "value": "^(DC|FS|WEB|VBR|NAS)"}]},
@@ -334,6 +336,35 @@ async def _overview_cards(page):
     await sec.scroll_into_view_if_needed()
     await page.wait_for_timeout(500)
     await save(page, "overview-cards", selector="section.ov-sec:has(h2:text-is('Keep an eye on'))")
+
+
+@shot("overview-more")
+async def _overview_more(page):
+    await home(page)
+    await page.wait_for_timeout(1500)
+    await page.mouse.move(2, 2)
+    await save(page, "overview-more", selector="section.ov-sec:has(h2:text-is('Keep an eye on'))")
+
+
+@shot("settings-overview")
+async def _settings_overview(page):
+    await home(page)
+    await menu(page, "settingsBtn")
+    await page.locator("#stTabs >> text=Dashboard and access").first.click()
+    await page.wait_for_timeout(1500)
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await page.set_viewport_size({"width": 1400, "height": 1700})
+    await page.wait_for_timeout(600)
+    await save(page, "settings-overview", "dialog[open] .st-sec:has(h4:text-is('Overview: Keep an eye on'))")
+
+
+@shot("overview-more-window")
+async def _overview_more_window(page):
+    await home(page)
+    await page.locator("[data-ovopen='patches'][data-ovstate='ok']").first.click()
+    await page.wait_for_timeout(1200)
+    await page.mouse.move(5, 5)
+    await save(page, "overview-more-window", "#ovDlg")
 
 
 @shot("overview-window")

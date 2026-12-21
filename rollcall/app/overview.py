@@ -199,3 +199,117 @@ def signins(hosts: list, now: float, detail: bool = True) -> dict:
         out["top"] = [{**t, "locked": t["account"].lower() in locked} for t in sorted(top.values(), key=lambda t: -t["count"])[:3]]
         out["locked"] = sorted({l["account"] for l in locks.values()})[:5]
     return out
+
+
+# -- More cards (1.139, owner 21 Dec): chosen in Settings, Dashboard and access, for everyone ----------------------------
+#
+# Each is sent to the page in one of three shapes, so one renderer draws them all:
+#   ring:  {"kind": "ring", "states": [[state, label, tone]], "good": [state...], "counts", "total", "sub", "what", "rows"}
+#   stats: {"kind": "stats", "big": [[number, label, tone]], "bars": {"vals", "start", "step"}, "rows"}
+#   rows:  {"kind": "rows", "rows"}
+# rows: [{"key": device key, "name", "small", "right", "tag", "tone", "meter", "state", "pane", "sect"}], the card showing
+# the first few and its window all of them. tone: red, amber, blue, green or grey.
+
+# key: (group, title, what it shows (Settings and the card's note), what it needs when there's nothing to show)
+CARDS = {
+    "disks": ("Health", "Disks", "Drives by how soon they fill", "agents reporting their disks for a week"),
+    "backups": ("Health", "Backups", "Each backup job's last run", "an agent on a Veeam server"),
+    "outages": ("Health", "Outages", "What went down in the last 7 days, and for how long", ""),
+    "restarts": ("Health", "Restarts waiting", "Devices waiting to restart after updates or installs", "Windows agents"),
+    "replication": ("Health", "Replication", "Active Directory, SYSVOL and DFS replication", "agents on domain controllers or DFS servers"),
+    "agents": ("Health", "Agents", "Agents' versions, and any that have stopped reporting", "agents"),
+    "signins": ("Security", "Failed sign-ins", "Failed sign-ins and lockouts in the last 24 hours", "Windows agents"),
+    "vulns": ("Security", "Known vulnerabilities", "Devices by their worst known vulnerability", "agents, with vulnerability checks on"),
+    "email": ("Security", "Spam and email threats", "Spam and viruses the firewall's email protection caught in the last 24 hours",
+              "a Sophos firewall sending its Anti-Spam and Anti-Virus logs by syslog"),
+    "firewall": ("Security", "Attacks the firewall blocked", "Intrusion prevention and web server protection in the last 24 hours",
+                 "a Sophos firewall sending its IPS and WAF logs by syslog"),
+    "defender": ("Security", "Defender", "Detections, old definitions and protection turned off", "Windows agents"),
+    "certs": ("Security", "Certificates and licences", "When certificates and firewall licences expire", "agents or HTTPS checks"),
+    "software": ("Updates", "Software versions", "Installed programs with a newer version out", "agents, with Other programs' newer versions on"),
+    "patches": ("Updates", "Windows updates", "How long since each device last installed updates", "Windows agents"),
+    "support": ("Updates", "Windows and Linux versions", "Versions out of support, or ending within 6 months", "agents"),
+    "power": ("Network and hardware", "Hardware and power", "Hardware faults, temperatures, and UPSs on battery or low",
+              "SNMP on a UPS or server, an iLO, or agents on servers"),
+    "printers": ("Network and hardware", "Printer supplies", "Toner, ink and drums, lowest first", "printers read over SNMP"),
+    "dhcp": ("Network and hardware", "DHCP scopes", "The fullest DHCP scopes", "an agent on a DHCP server"),
+    "vpn": ("Network and hardware", "VPN tunnels", "Tunnels up and down on the firewalls", "a Sophos firewall read over SNMP"),
+}
+GROUPS = ["Health", "Security", "Updates", "Network and hardware"]
+DEFAULT = ["disks", "backups", "certs", "signins"]   # what the Overview showed before the setting (1.138)
+SHOW_ROWS = 4
+# SNMP and iLO findings that are about the hardware itself, for the Hardware and power card
+HARDWARE = re.compile(r"\b(ups|battery|batteries|power|psu|mains|fan|fans|temperature|temp|inlet|cpu|memory|dimm|disk|drive|drives|"
+                      r"raid|array|controller|voltage|hardware|chassis|server|ilo|idrac|nas|volume|storage|smart)\b", re.I)
+SUPPORT_SOON = 183 * DAY
+
+
+def chosen(opt) -> list:
+    """The cards ticked in Settings, in the order the Settings list has them. Not set yet: the four from 1.138."""
+    want = DEFAULT if opt is None else [str(x).strip().lower() for x in opt]
+    return [k for k in CARDS if k in want]
+
+
+def ring(states: list, good: list, items: list, sub: str, what: str, rows: list | None = None) -> dict | None:
+    """A ring card from items that each have a "state"; None when there are none."""
+    if not items:
+        return None
+    return {"kind": "ring", "states": states, "good": good, "counts": counts(items, "state"), "total": len(items),
+            "sub": sub, "what": what, "rows": rows if rows is not None else []}
+
+
+def outages(rows: list, now: float, since: float, min_s: int = 120) -> list:
+    """A device's outages from its history rows [(ts, ok)] (ok 0: no answer; 1 up; 2 paused or not checked):
+    [(start, end or None while still down)], those under min_s seconds left out (one missed ping)."""
+    out, start = [], None
+    for ts, ok in rows:
+        if ok == 0:
+            if start is None:
+                start = ts
+        elif start is not None:
+            if ts - start >= min_s:
+                out.append((start, ts))
+            start = None
+    if start is not None and now - start >= min_s:
+        out.append((start, None))
+    return [o for o in out if (o[1] or now) > since]
+
+
+def patch_state(days: float | None, pending: bool) -> str:
+    if pending:
+        return "restart"
+    if days is None:
+        return "unknown"
+    return "old" if days > 60 else "late" if days > 30 else "ok"
+
+
+def support_state(end: str | None, now: float) -> str:
+    """By the date a release's standard security updates end (YYYY-MM-DD): out, soon (within 6 months), ok, unknown."""
+    if not end:
+        return "unknown"
+    try:
+        from datetime import datetime, timezone
+        t = datetime.strptime(end[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return "unknown"
+    return "out" if t <= now else "soon" if t - now <= SUPPORT_SOON else "ok"
+
+
+def hours(events: list, now: float, n: int = 24, step: int = 3600) -> dict:
+    """Counts per hour (or step) for a card's bars, oldest first, the last ending now. events: [timestamp]."""
+    vals = [0] * n
+    for t in events:
+        i = n - 1 - int((now - t) // step)
+        if 0 <= i < n:
+            vals[i] += 1
+    return {"vals": vals, "start": now - n * step, "step": step}
+
+
+def worst_first(rows: list) -> list:
+    order = {"red": 0, "amber": 1, "blue": 2, "grey": 3, "green": 4}
+    return sorted(rows, key=lambda r: (order.get(r.get("tone") or "grey", 3), str(r.get("name") or "").lower()))
+
+
+def vkey(v) -> list:
+    """For comparing version strings: 10.2 after 9.8, and numbers before letters."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t.lower()) for t in re.split(r"(\d+)", str(v or "")) if t]

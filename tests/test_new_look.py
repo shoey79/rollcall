@@ -131,7 +131,8 @@ def test_choices_through_the_add_on(tmp_path):
         assert set(st["overview"]) == {"reds", "week", "uptime", "cards"} and len(st["overview"]["week"]) == 7
         # the cards under Needs attention (1.138): nothing to show with no agents
         assert st["overview"]["cards"] == {"disks": {"total": 0, "counts": {}, "licences": 0}, "backups": None,
-                                           "certs": {"total": 0, "counts": {}, "licences": 0}, "signins": None}
+                                           "certs": {"total": 0, "counts": {}, "licences": 0}, "signins": None,
+                                           "order": ["disks", "backups", "signins", "certs"]}   # the cards ticked in Settings (1.139)
         assert st["overview"]["uptime"]["ranges"] == ["24h", "7d"] and len(st["overview"]["uptime"]["24h"]) == 24   # History: 7 days
         code, body = call(addon.ui + "/api/ui", {"uptime_range": "24h"}, UI)
         assert code == 200 and json.loads(body)["uptime_range"] == "24h", body

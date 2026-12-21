@@ -383,6 +383,8 @@ dialog#detDlg.logwide{width:calc(100vw - 24px);max-width:none;height:calc(100vh 
 .el-opts{display:grid;grid-template-columns:minmax(170px,auto) 1fr 1fr;gap:6px 8px;margin:6px 0 2px 24px}
 @media (max-width:640px){.el-opts{grid-template-columns:1fr;margin-left:0}}
 .el-badge{font-size:11px;padding:1px 6px;border-radius:9px;background:var(--accent-soft,rgba(80,130,255,.15));color:var(--accent);margin-left:6px;font-weight:600}
+.st-ovgroup{margin:12px 0 0;font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.st-ovpick{margin-top:6px}.st-ovpick .st-nodata span{color:var(--muted)}
 .st-oslist{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px 18px;margin:8px 0 10px;font-weight:400}
 .st-oslist label{display:flex;align-items:flex-start;gap:8px;font-size:13.5px;cursor:pointer}
 .st-oslist label input{margin-top:2px}
@@ -915,6 +917,8 @@ body.ui-new #home[hidden]{display:none}
 .ov-chips button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:none;color:var(--text);font:inherit;font-size:13px;padding:4px 10px;border-radius:999px;cursor:pointer}
 .ov-chips button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .ov-chips .sw{width:9px;height:9px;border-radius:50%}
+.ov-meter{display:inline-block;width:70px;height:7px;border-radius:4px;background:color-mix(in srgb,var(--muted) 18%,transparent);vertical-align:middle;margin-right:8px;overflow:hidden}
+.ov-meter i{display:block;height:100%;border-radius:4px}
 .ov-tag{font-size:11px;color:var(--red);border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:4px}
 .ov-sec{display:flex;flex-direction:column;gap:10px}
 .ov-sec .hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -3129,6 +3133,8 @@ function stField(f) {
     input = `<input id="${id}" type="number" inputmode="numeric" min="${f.min}" max="${f.max}" step="1" value="${esc(v)}"${dis}>`;
   else if (OS_TICKS.includes(f.key) && (ST.meta.os_releases || []).length)
     input = osSkipField(v, id, dis);
+  else if (f.key === "overview_cards" && (ST.meta.ov_cards || []).length)
+    input = ovPickField(v, id, dis);
   else if (f.key === "agent_event_logs")
     input = elogField(v, id, dis);
   else if (f.key === "agent_watch_services" && (ST.meta.services_seen || []).length)
@@ -3147,8 +3153,10 @@ function stField(f) {
   }
   if (f.key === "voice_tts" && !v && (ST.meta.tts || []).length)
     sugg = `<div class="st-sugg">${ST.meta.tts.slice(0, 8).map(s => `<button type="button" data-setto="voice_tts" data-val="${esc(s)}" title="Use ${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
-  if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs" || input.includes("st-svclist"))  // holds labels of its own
-    return `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}"><span>${esc(f.label)}</span>${help}${input}${err}</div>`;
+  if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs" || input.includes("st-svclist") || input.includes("st-ovpick"))  // holds labels of its own
+    return input.includes("st-ovpick")   // the section's intro says it all
+      ? `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}">${input}${err}</div>`
+      : `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}"><span>${esc(f.label)}</span>${help}${input}${err}</div>`;
   return `<label class="${cls}" data-f="${f.key}" for="${id}">${esc(f.label)}${help}${input}${sugg}${err}</label>`;
 }
 // Email: only the fields for the way it's sent
@@ -3347,6 +3355,15 @@ document.getElementById("stBody").addEventListener("click", e => {
   if (!cur.some(x => elogParse(x).log.toLowerCase() === name.toLowerCase())) ST.vals.agent_event_logs = cur.concat([name + "|problems||"]);
   stRender(); stTotals();
 });
+// The Overview's cards (1.139, owner 21 Dec): a tick for each, in groups, for everyone. A card with nothing to show
+// here yet can still be ticked; it says what it needs and stays hidden until there is something.
+function ovPickField(v, id, dis) {
+  const on = new Set(v || []), groups = [...new Set(ST.meta.ov_cards.map(c => c.group))];
+  return groups.map(g => `<div class="st-ovgroup">${esc(g)}</div><div class="st-oslist st-ovpick">${ST.meta.ov_cards.filter(c => c.group === g).map(c =>
+    `<label${c.has ? "" : ' class="st-nodata"'}><input type="checkbox" id="${id}_${esc(c.key)}" data-ovcard="${esc(c.key)}"${on.has(c.key) ? " checked" : ""}${dis}>
+      <span>${esc(c.title)}<small>${esc(c.help)}${c.has ? "" : `. <i>Nothing to show yet: needs ${esc(c.needs)}.</i>`}</small></span></label>`).join("")}</div>`).join("")
+    + `<input type="hidden" id="${id}">`;
+}
 function osSkipValue(wrap, key0) {
   // Keep the saved order (so nothing looks changed that wasn't), then anything newly ticked or typed.
   const want = [...wrap.querySelectorAll("[data-osrel]")].filter(c => c.checked).map(c => c.dataset.osrel)
@@ -3359,7 +3376,8 @@ function stInput(e) {
   const el = e.target, wrap = el.closest("[data-f]");
   if (!wrap || !el.id || !el.id.startsWith("st_")) return;
   const f = ST.meta.fields.find(x => x.key === wrap.dataset.f);
-  const v = OS_TICKS.includes(f.key) && wrap.querySelector(".st-oslist") ? osSkipValue(wrap, f.key)
+  const v = f.key === "overview_cards" && wrap.querySelector(".st-ovpick") ? [...wrap.querySelectorAll("[data-ovcard]")].filter(c => c.checked).map(c => c.dataset.ovcard)
+    : OS_TICKS.includes(f.key) && wrap.querySelector(".st-oslist") ? osSkipValue(wrap, f.key)
     : f.key === "agent_event_logs" ? elogValue(wrap, el) : f.key === "agent_watch_services" && wrap.querySelector(".st-svclist") ? svcPickValue(wrap)
     : stParse(f, f.type === "bool" ? el.checked : el.value);
   ST.vals[f.key] = v;
@@ -10518,6 +10536,50 @@ const OV_STATES = {
     ["expired", "Expired", "var(--red)"], ["soon", "Within 30 days", "var(--amber)"], ["watch", "Within 90 days", "var(--blue)"],
     ["ok", "Over 90 days", "var(--green)"]]},
 };
+// The cards beyond the first four (1.139, owner 21 Dec), chosen in Settings: [title, the note beside it]
+const OV_MORE = {
+  outages: ["Outages", "last 7 days"], restarts: ["Restarts waiting", "after updates or installs"],
+  replication: ["Replication", "Active Directory, SYSVOL and DFS"], agents: ["Agents", "their versions, and when each last reported"],
+  vulns: ["Known vulnerabilities", "devices by their worst"], email: ["Spam and email threats", "last 24 hours, from the firewall's email protection"],
+  firewall: ["Attacks the firewall blocked", "last 24 hours, IPS and web server protection"], defender: ["Defender", "on each Windows device"],
+  software: ["Software versions", "programs with a newer version out"], patches: ["Windows updates", "since each device last installed updates"],
+  support: ["Windows and Linux versions", "their support dates"], power: ["Hardware and power", "iDRAC, iLO, UPS, SNMP and agents"],
+  printers: ["Printer supplies", "lowest first"], dhcp: ["DHCP scopes", "fullest first"], vpn: ["VPN tunnels", "on the firewalls"],
+};
+const OV_SHOW = 4;
+const ovTone = t => t ? `var(--${t === "grey" ? "grey" : t})` : "";
+function ovGenRow(x) {
+  const tone = ovTone(x.tone), j = x.check && JUMP[x.check];
+  const tag = x.tag ? `<span class="ov-tag"${tone ? ` style="color:${tone}"` : ""}>${esc(x.tag)}</span>` : "";
+  const meter = x.meter != null ? `<span class="ov-meter"><i style="width:${Math.max(2, Math.min(100, x.meter))}%;background:${tone || "var(--accent)"}"></i></span>` : "";
+  const inner = `<span class="nm">${esc(x.name)}${tag} <small>${esc(x.small || "")}</small></span><span class="rt">${meter}${esc(x.right || "")}</span>`;
+  return x.key ? `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}"${j ? ` data-ovpane="${esc(j[0])}"${j[1] ? ` data-ovsect="${esc(j[1])}"` : ""}` : ""}>${inner}</button>`
+    : `<div class="ov-row">${inner}</div>`;
+}
+function ovBars(b) {
+  const mx = Math.max(1, ...b.vals), med = [...b.vals].sort((a, c) => a - c)[Math.floor(b.vals.length / 2)], day = b.step >= 86400;
+  const spike = n => day ? n > 0 && n === mx : n >= 10 && n >= 3 * Math.max(1, med);
+  const at = i => b.start + i * b.step, lbl = t => day ? new Date(t * 1000).toLocaleDateString([], {weekday: "short"}) : ovTm(t);
+  return `<div class="ov-bars" style="height:44px">${b.vals.map((n, i) => `<span class="${spike(n) ? "r" : ""}" style="height:${Math.max(4, n / mx * 100)}%" title="${esc(lbl(at(i)))}: ${n}"></span>`).join("")}</div>
+    <div class="ov-axis"><span>${lbl(at(0))}</span><span>${day ? "Today" : "Now"}</span></div>`;
+}
+function ovGeneric(key, c) {
+  const all = c.all || c.rows || [], rows = c.rows || [];
+  const more = all.length > OV_SHOW || (c.kind === "ring" && all.length);
+  let body = "";
+  if (c.kind === "ring") {
+    OV_STATES[key] = {title: OV_MORE[key][0], what: c.what, good: c.good, sub: c.sub, states: c.states.map(([k, l, t]) => [k, l, ovTone(t)])};
+    body = ovRing(key, c);
+  } else if (c.kind === "stats") {
+    body = `<div style="display:flex;gap:22px;flex-wrap:wrap">${c.big.map(([n, l, t]) => `<div class="ov-big"><b${t ? ` style="color:${ovTone(t)}"` : ""}>${esc(n)}</b><span>${esc(l)}</span></div>`).join("")}</div>`
+      + (c.bars ? ovBars(c.bars) : "");
+  }
+  if (rows.length) body += `<div class="ov-list">${rows.slice(0, OV_SHOW).map(ovGenRow).join("")}</div>`;
+  else if (c.kind === "rows") body += `<div class="ov-note">${esc(c.empty || "Nothing to show.")}</div>`;
+  if (c.kind !== "ring" && all.length > OV_SHOW)
+    body += `<button type="button" class="linkbtn" style="color:var(--accent);margin-top:6px;align-self:flex-start;display:block;text-align:left" data-ovopen="${key}">Show all ${all.length}</button>`;
+  return body;
+}
 const ovTm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 const ovTmd = ts => Date.now() / 1000 - ts < 86400 ? ovTm(ts) : `${new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short"})}, ${ovTm(ts)}`;   // older than a day: with its date
 function ovRing(card, sum) {
@@ -10586,6 +10648,11 @@ function ovCardsHtml(c) {
           <span class="rt">${t.count}</span></button>`).join("")}</div>` : ""}`
         : `<div class="ov-note">No failed sign-ins in the last 24 hours.</div>`}</div>`]);
   }
+  for (const k of c.order || []) {
+    if (!OV_MORE[k] || !c[k]) continue;
+    cards.push([k, `<div class="ov-card">${head(k, OV_MORE[k][0], OV_MORE[k][1])}${ovGeneric(k, c[k])}</div>`]);
+  }
+  if (c.order) cards.sort((a, b) => c.order.indexOf(a[0]) - c.order.indexOf(b[0]));
   if (!cards.length) return "";
   const shown = cards.filter(x => !hidden.includes(x[0])), nHid = cards.length - shown.length;
   return `<section class="ov-sec"><div class="hd"><h2>Keep an eye on</h2>${nHid ? `<button type="button" class="linkbtn" data-ovshow="1">Show hidden cards (${nHid})</button>` : ""}</div>
@@ -10594,7 +10661,8 @@ function ovCardsHtml(c) {
 // A card's window: its full list, with a filter for each state
 let ovWin = {card: "", state: "", items: []};
 async function ovOpen(card, state) {
-  const def = OV_STATES[card];
+  const def = OV_STATES[card] || {title: (OV_MORE[card] || [card])[0], states: []};
+  if (!OV_STATES[card]) OV_STATES[card] = def;
   ovWin = {card, state: state || "", items: []};
   document.getElementById("ovDlgTitle").textContent = card === "certs" && (((data.overview || {}).cards || {}).certs || {}).licences ? "Certificates and licences" : def.title;
   document.getElementById("ovDlgBody").innerHTML = `<p class="empty-note">Loading…</p>`;
@@ -10607,12 +10675,12 @@ async function ovOpen(card, state) {
   ovRender();
 }
 function ovRender() {
-  const {card, state, items} = ovWin, def = OV_STATES[card], field = card === "backups" ? "level" : "state";
+  const {card, state, items} = ovWin, def = OV_STATES[card], field = card === "backups" ? "level" : "state", gen = !!OV_MORE[card];
   const n = k => items.filter(x => x[field] === k).length;
   const chips = `<div class="ov-chips"><button type="button" data-ovfilter="" class="${state ? "" : "on"}">All <b>${items.length}</b></button>${def.states.filter(([k]) => n(k)).map(([k, l, col]) =>
     `<button type="button" data-ovfilter="${k}" class="${state === k ? "on" : ""}"><span class="sw" style="background:${col}"></span>${l} <b>${n(k)}</b></button>`).join("")}</div>`;
   const list = items.filter(x => !state || x[field] === state);
-  document.getElementById("ovDlgBody").innerHTML = chips + (list.length ? `<div class="ov-list">${list.map(x => ovRow(card, x)).join("")}</div>` : `<p class="empty-note">None.</p>`);
+  document.getElementById("ovDlgBody").innerHTML = (def.states.length ? chips : "") + (list.length ? `<div class="ov-list">${list.map(x => gen ? ovGenRow(x) : ovRow(card, x)).join("")}</div>` : `<p class="empty-note">None.</p>`);
 }
 
 document.getElementById("ovDlg").addEventListener("click", e => {

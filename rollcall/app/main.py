@@ -4574,13 +4574,24 @@ class Monitor:
 
     def overview_summary(self, detail: bool = True, now: float | None = None) -> dict:
         """What the Overview's cards show (1.138.0-test.3, owner 20 Dec): a ring of counts for disks, backups and
-        certificates (the full lists are fetched when their window opens: overview_cards), and failed sign-ins whole."""
+        certificates (the full lists are fetched when their window opens: overview_cards), and failed sign-ins whole.
+        From 1.139 only the cards ticked in Settings (overview_cards), in "order", and the others in overview.py."""
+        want = ovlib.chosen(self.opts.get("overview_cards"))
+        first = {"disks", "backups", "certs", "signins"}
+        out = {"order": want}
+        more = [k for k in want if k not in first]
+        if more:
+            out.update(self.more_cards(more, detail, now))
+        if not first & set(want):
+            return out
         c = self.overview_cards(detail, now)
         ring = lambda items, field: None if items is None else {"total": len(items), "counts": ovlib.counts(items, field),  # noqa: E731
                                                                 "licences": sum(1 for i in items if i.get("source") == "licence")}
         # no card at all when there's nothing to show in it, e.g. every job ignored (owner, 20 Dec)
-        return {"disks": ring(c["disks"], "state"), "backups": ring(c["backups"] or None, "level"), "certs": ring(c["certs"], "state"),
-                "signins": c["signins"]}
+        old = {"disks": ring(c["disks"], "state"), "backups": ring(c["backups"] or None, "level"), "certs": ring(c["certs"], "state"),
+               "signins": c["signins"]}
+        out.update({k: v for k, v in old.items() if k in want})
+        return out
 
     def _licence_items(self, now: float) -> list:
         """Sophos Firewall licences and subscriptions with an expiry date, for the certificates card (snmp.py)."""
@@ -4591,6 +4602,345 @@ class Monitor:
                     out.append({"key": h.key, "device": h.name, "name": lic["name"], "expires": lic["expires"],
                                 "source": "licence", "used_by": [lic["status"]]})
         return out
+
+    # -- More Overview cards (1.139, owner 21 Dec): see overview.py's CARDS ------------------------------------------------
+    TONE = {RED: "red", AMBER: "amber", GREEN: "green"}
+    SLOW_CARDS = 900   # outages, vulnerabilities and software: worked out at most every 15 minutes
+
+    @staticmethod
+    def _chk(h: Host, key: str):
+        return next((sv for sv in h.agent_checks or [] if sv.key == f"agent_{key}"), None)
+
+    def _check_rows(self, keys: dict, now: float) -> tuple[list, list]:
+        """Each device's agent checks of these keys ({check key: name for the card}) as card rows, problems first;
+        and the devices that have any of them. An acknowledged check counts as fine, as everywhere else."""
+        rows, hosts = [], []
+        for h in self.hosts.values():
+            if h.removed or not h.agent_id:
+                continue
+            got = False
+            for k, what in keys.items():
+                sv = self._chk(h, k)
+                if not sv or sv.status not in (GREEN, AMBER, RED):
+                    continue
+                got = True
+                bad = sv.status in (AMBER, RED) and not sv.acked
+                rows.append({"key": h.key, "name": h.name, "small": f"{what}: {sv.detail or ''}".strip().rstrip(":")[:160],
+                             "tag": ("problem" if sv.status == RED else "warning") if bad else "fine",
+                             "tone": self.TONE[sv.status] if bad else "green", "state": sv.status if bad else GREEN, "check": k})
+            if got:
+                hosts.append(h)
+        return ovlib.worst_first(rows), hosts
+
+    def _slow_cards(self, now: float) -> dict:
+        hit = getattr(self, "_ov_slow", None)
+        if hit and 0 <= now - hit[0] < self.SLOW_CARDS:
+            return hit[1]
+        out = {"outages": [], "vulns": {}, "software": {}}
+        since = now - 7 * DAY
+        for h in list(self.hosts.values()):
+            if h.removed:
+                continue
+            try:
+                rows = self.store.rows(h.key, since - self.max_gap)
+            except sqlite3.Error:
+                continue
+            for a, b in ovlib.outages(rows, now, since):
+                out["outages"].append({"key": h.key, "name": h.name, "start": max(a, since), "end": b})
+        for h in list(self.hosts.values()):
+            if h.removed or not h.agent_id or not h.agent_report:
+                continue
+            try:
+                found = list(self.vuln_findings(h) or []) + list(self.extra_findings(h))
+            except Exception:  # noqa: BLE001 - one device's odd data mustn't stop the card
+                found = []
+            for f in found:
+                x = out["vulns"].setdefault(f.get("what") or "?", {"devices": set(), "exploited": False, "worst": 0.0, "fixed": ""})
+                x["devices"].add(h.key)
+                x["exploited"] = x["exploited"] or bool(f.get("exploited"))
+                x["worst"] = max(x["worst"], float(f.get("score") or 0))
+                x["fixed"] = x["fixed"] or str(f.get("fixed") or "")
+            try:
+                sw, newer = self.software(h.agent_id), self.software_newer(h.agent_id)
+            except Exception:  # noqa: BLE001
+                continue
+            apps = sw.get("apps") or []
+            for i, n in newer.items():
+                if not isinstance(i, int) or i >= len(apps):
+                    continue
+                a = apps[i]
+                name = str(a.get("name") or "?")
+                x = out["software"].setdefault(name.lower(), {"name": name, "devices": set(), "from": set(), "to": ""})
+                x["devices"].add(h.key)
+                x["from"].add(str(a.get("version") or ""))
+                x["to"] = max(x["to"], str(n.get("version") or ""), key=ovlib.vkey)
+            if newer:
+                out["software"].setdefault("\0devices", {"devices": set()})["devices"].add(h.key)
+        self._ov_slow = (now, out)
+        return out
+
+    def more_cards(self, want: list, detail: bool = True, now: float | None = None) -> dict:
+        """The cards beyond the first four that are ticked in Settings: {key: card, or None with nothing to show}.
+        Kept for 30 seconds: every open dashboard asks every 10."""
+        now = now or time.time()
+        ck = (detail, tuple(want))
+        hit = (getattr(self, "_ov_more", None) or {}).get(ck)
+        if hit and 0 <= now - hit[0] < 30:
+            return hit[1]
+        got = self._more_cards(want, detail, now)
+        kept = {k: v for k, v in (getattr(self, "_ov_more", None) or {}).items() if 0 <= now - v[0] < 30}
+        self._ov_more = {**kept, ck: (now, got)}
+        return got
+
+    def overview_choices(self, now: float | None = None) -> list:
+        """Every card for Settings, with whether it has anything to show here now (greyed with what it needs if not)."""
+        now = now or time.time()
+        c = self.overview_cards(False, now)
+        has = {"disks": bool(c["disks"]), "backups": bool(c["backups"]), "certs": bool(c["certs"]), "signins": c["signins"] is not None}
+        more = self.more_cards([k for k in ovlib.CARDS if k not in has], False, now)
+        has.update({k: v is not None for k, v in more.items()})
+        return [{"key": k, "group": g, "title": t, "help": hp, "needs": nd, "has": has.get(k, False)}
+                for k, (g, t, hp, nd) in ovlib.CARDS.items()]
+
+    def _more_cards(self, want: list, detail: bool, now: float) -> dict:
+        out: dict = {}
+        hosts = [h for h in self.hosts.values() if not h.removed]
+        agent_hosts = [h for h in hosts if h.agent_id and h.agent_report]
+        win = [h for h in agent_hosts if (h.agent_report.get("os_family") or "windows") != "linux"]
+        slow = self._slow_cards(now) if {"outages", "vulns", "software"} & set(want) else {}
+        stale = max(float(self.opts.get("agent_stale_minutes", 15)), 12) * 60
+        names = {h.key: h.name for h in hosts}
+
+        if "outages" in want:
+            evs = sorted(slow["outages"], key=lambda e: -((e["end"] or now) - e["start"]))
+            fmt = lambda s: f"{int(s // 3600)}h {int(s % 3600 // 60)}m" if s >= 3600 else f"{max(1, int(s // 60))}m"  # noqa: E731
+            per: dict = {}
+            for e in evs:
+                x = per.setdefault(e["key"], {"key": e["key"], "name": e["name"], "n": 0, "secs": 0, "last": 0, "open": False})
+                x["n"] += 1
+                x["secs"] += (e["end"] or now) - e["start"]
+                x["last"] = max(x["last"], e["start"])
+                x["open"] = x["open"] or e["end"] is None
+            rows = [{"key": x["key"], "name": x["name"], "at": x["last"],
+                     "small": ("down now" if x["open"] else f"down {x['n']} time{'s' if x['n'] != 1 else ''}"),
+                     "right": fmt(x["secs"]), "tone": "red" if x["open"] else "", "tag": "down" if x["open"] else ""}
+                    for x in sorted(per.values(), key=lambda x: (not x["open"], -x["secs"]))]
+            days = ovlib.hours([e["start"] for e in evs], now, 7, DAY)
+            out["outages"] = {"kind": "stats", "big": [[str(len(evs)), "outages", ""], [fmt(sum(x["secs"] for x in per.values())) if per else "0m", "down in all", ""]],
+                              "bars": days, "rows": rows} if hosts else None
+
+        if "restarts" in want:
+            rows = []
+            for h in win:
+                r = h.agent_report
+                if not r.get("pending_reboot"):
+                    continue
+                up = float(r.get("uptime_s") or 0) / DAY
+                rows.append({"key": h.key, "name": h.name, "check": "updates", "small": "; ".join(str(x) for x in (r.get("reboot_reasons") or [])[:2]) or "restart waiting",
+                             "right": f"up {int(up)} day{'s' if int(up) != 1 else ''}", "up": up})
+            rows.sort(key=lambda x: -x["up"])
+            out["restarts"] = {"kind": "stats", "big": [[str(len(rows)), "waiting", "amber" if rows else ""],
+                                                        [f"{int(rows[0]['up'])} days" if rows else "–", "up longest", ""]],
+                               "rows": rows} if win else None
+
+        if "replication" in want:
+            rows, has = self._check_rows({"ad": "Active Directory", "sysvol": "SYSVOL", "dfsr": "DFS Replication"}, now)
+            if has:
+                bad = [r for r in rows if r["tone"] != "green"]
+                fine = []
+                for k, what in (("ad", "Active Directory"), ("sysvol", "SYSVOL"), ("dfsr", "DFS Replication")):
+                    n = [r for r in rows if r["check"] == k]
+                    if n and not any(r["tone"] != "green" for r in n):
+                        fine.append({"name": what, "small": f"{len(n)} server{'s' if len(n) != 1 else ''}", "tag": "no errors", "tone": "green"})
+                out["replication"] = {"kind": "rows", "rows": bad + fine, "all": rows}
+            else:
+                out["replication"] = None
+
+        if "agents" in want:
+            items = []
+            for h in [h for h in hosts if h.agent_id]:
+                ver = self._chk(h, "version")
+                if h.agent_seen and now - h.agent_seen > stale:
+                    st, why = "gone", f"last report {self._ago(now - h.agent_seen)} ago"
+                elif ver and ver.status == AMBER:
+                    st, why = "behind", ver.detail or ""
+                elif ver and str(ver.detail or "").startswith("Updating"):
+                    st, why = "updating", ver.detail or ""
+                else:
+                    st, why = "ok", (ver.detail if ver else "") or ""
+                items.append({"key": h.key, "name": h.name, "small": why[:160], "state": st, "check": "version",
+                              "tone": {"gone": "red", "behind": "amber", "updating": "blue", "ok": "green"}[st]})
+            out["agents"] = ovlib.ring([["gone", "Not reporting", "red"], ["behind", "Behind", "amber"], ["updating", "Updating", "blue"],
+                                        ["ok", "Up to date", "green"]], ["ok"], items, "up to date", "agents",
+                                       ovlib.worst_first([i for i in items if i["state"] != "ok"]))
+            if out["agents"]:
+                out["agents"]["all"] = ovlib.worst_first(items)
+
+        if "vulns" in want:
+            items = []
+            for h in agent_hosts:
+                sv = self._chk(h, "vulns")
+                if not sv or sv.status not in (GREEN, AMBER, RED):
+                    continue
+                st = "exploited" if sv.status == RED else "high" if sv.status == AMBER else "none"
+                items.append({"key": h.key, "name": h.name, "small": (sv.detail or "")[:160], "state": st, "check": "vulns",
+                              "tone": {"exploited": "red", "high": "amber", "none": "green"}[st]})
+            ms = float(self.opts.get("vuln_min_score", 9))
+            top = sorted(((k, v) for k, v in (slow.get("vulns") or {}).items()), key=lambda kv: (not kv[1]["exploited"], -len(kv[1]["devices"]), -kv[1]["worst"]))
+            rows = [{"name": k, "small": f"on {len(v['devices'])} device{'s' if len(v['devices']) != 1 else ''}" + (f" · fixed in {v['fixed']}" if v["fixed"] and k != "Windows" else ""),
+                     "right": f"{v['worst']:.1f}" if v["worst"] else "", "tag": "exploited" if v["exploited"] else "", "tone": "red" if v["exploited"] else ""}
+                    for k, v in top]
+            out["vulns"] = ovlib.ring([["exploited", "Known to be exploited", "red"], ["high", f"Scoring {ms:g} or more", "amber"],
+                                       ["none", "None found", "green"]], ["none"], items, "none found", "devices", rows)
+            if out["vulns"]:
+                out["vulns"]["all"] = ovlib.worst_first(items)
+
+        if "software" in want:
+            sw = slow.get("software") or {}
+            behind = len((sw.get("\0devices") or {}).get("devices") or ())
+            apps = sorted((v for k, v in sw.items() if k != "\0devices"), key=lambda v: (-len(v["devices"]), v["name"].lower()))
+            rows = [{"name": v["name"], "small": f"{', '.join(sorted(x for x in v['from'] if x)[:2])} → {v['to']}",
+                     "right": f"{len(v['devices'])} device{'s' if len(v['devices']) != 1 else ''}"} for v in apps]
+            have = [h for h in agent_hosts if (self.software(h.agent_id).get("apps"))]
+            out["software"] = {"kind": "stats", "big": [[str(len(apps)), "programs with a newer version", "amber" if apps else ""],
+                                                        [str(behind), f"of {len(have)} devices", ""]],
+                               "rows": rows} if have and self.opts.get("software_updates", True) and (apps or self.winget) else None
+
+        if "patches" in want:
+            items = []
+            for h in win:
+                r = h.agent_report
+                lp = str(r.get("last_patch") or "")
+                days = agentlib._days_since(lp if "T" in lp else (lp + "T00:00:00" if lp else None), now)
+                st = ovlib.patch_state(days, bool(r.get("pending_reboot")))
+                items.append({"key": h.key, "name": h.name, "state": st, "check": "updates", "right": f"{int(days)} days" if days is not None else "",
+                              "small": (f"last updates {lp[:10]}" if lp else "not known") + (", restart waiting" if r.get("pending_reboot") else ""),
+                              "tone": {"old": "red", "late": "amber", "restart": "blue", "ok": "green", "unknown": "grey"}[st], "days": days or 0})
+            items.sort(key=lambda i: -i["days"])
+            out["patches"] = ovlib.ring([["old", "Over 60 days", "red"], ["late", "30 to 60 days", "amber"], ["restart", "Restart waiting", "blue"],
+                                         ["ok", "Within 30 days", "green"], ["unknown", "Not known", "grey"]], ["ok"], items, "patched", "devices")
+            if out["patches"]:
+                out["patches"]["all"] = items
+
+        if "support" in want:
+            items, rels = [], {}
+            for h in agent_hosts:
+                rel = oslife.group(h.agent_report)
+                if not rel:
+                    continue
+                end = oslife.end(rel)
+                st = ovlib.support_state(end, now)
+                items.append({"key": h.key, "name": h.name, "state": st, "small": rel + (f" · support {'ended' if st == 'out' else 'ends'} {end}" if end else ""),
+                              "tone": {"out": "red", "soon": "amber", "ok": "green", "unknown": "grey"}[st]})
+                x = rels.setdefault(rel, {"n": 0, "end": end, "st": st})
+                x["n"] += 1
+            rows = [{"name": rel, "small": (f"support {'ended' if x['st'] == 'out' else 'ends'} {x['end']}" if x["end"] else "end of support not known"),
+                     "right": f"{x['n']} device{'s' if x['n'] != 1 else ''}", "tag": {"out": "out of support", "soon": "ending soon"}.get(x["st"], ""),
+                     "tone": {"out": "red", "soon": "amber"}.get(x["st"], "")}
+                    for rel, x in sorted(rels.items(), key=lambda kv: ({"out": 0, "soon": 1, "ok": 2, "unknown": 3}[kv[1]["st"]], -kv[1]["n"]))
+                    if x["st"] in ("out", "soon")]
+            out["support"] = ovlib.ring([["out", "Out of support", "red"], ["soon", "Ends within 6 months", "amber"], ["ok", "Supported", "green"],
+                                         ["unknown", "Not known", "grey"]], ["ok"], items, "supported", "devices", rows)
+            if out["support"]:
+                out["support"]["all"] = ovlib.worst_first(items)
+
+        if "defender" in want:
+            rows, has = self._check_rows({"defender": "Defender"}, now)
+            n = lambda t: sum(1 for r in rows if r["tone"] == t)  # noqa: E731
+            out["defender"] = {"kind": "stats", "big": [[str(n("red")), "need attention", "red" if n("red") else ""],
+                                                        [str(n("amber")), "warnings", "amber" if n("amber") else ""], [str(n("green")), "fine", ""]],
+                               "rows": [r for r in rows if r["tone"] != "green"], "all": rows} if has else None
+
+        if "email" in want or "firewall" in want:
+            fws = [h.key for h in hosts if (self.fw.has(h.key) if getattr(self, "fw", None) else {})]
+        if "email" in want:
+            m = self.fw.last_day("mail", now, fws) if fws else None
+            if m is not None and (m["total"] or any(self.fw.has(k).get("mail") for k in fws)):
+                virus = sum(n for t, n in m["types"].items() if "virus" in t.lower())
+                rows = [{"key": x["host"], "name": x["what"] if detail else "A sender",
+                         "small": f"to {x['to']} {'person' if x['to'] == 1 else 'people'} · {'Virus' if 'virus' in x['type'].lower() else 'Spam'}",
+                         "right": str(x["count"]), "tone": "red" if "virus" in x["type"].lower() else ""} for x in m["top"]] if detail else []
+                out["email"] = {"kind": "stats", "big": [[f"{m['total'] - virus:,}", "spam", ""], [str(virus), "viruses", "red" if virus else ""]],
+                                "bars": ovlib.hours(m["times"], now), "rows": rows}
+            else:
+                out["email"] = None
+        if "firewall" in want:
+            a = self.fw.last_day("attack", now, fws) if fws else None
+            if a is not None and (a["total"] or any(self.fw.has(k).get("attack") for k in fws)):
+                rows = [{"key": x["host"], "name": x["what"] + (f" ({x['country']})" if x.get("country") else ""),
+                         "small": f"{x['type']}: {x['msg']}"[:120] + (f" · to {x['dst']}" if x.get("dst") else ""), "right": str(x["count"])}
+                        for x in a["top"]] if detail else []
+                out["firewall"] = {"kind": "stats", "big": [[f"{a['types'].get('IPS', 0):,}", "IPS", ""], [f"{a['types'].get('WAF', 0):,}", "web attacks", ""]],
+                                   "bars": ovlib.hours(a["times"], now), "rows": rows}
+            else:
+                out["firewall"] = None
+
+        if "power" in want:
+            rows, has = [], False
+            for h in hosts:
+                for i in (getattr(h, "snmp_items", None) or []) + (getattr(h, "ilo_items", None) or []):
+                    if not ovlib.HARDWARE.search(f"{i.get('what') or ''} {i.get('detail') or ''}"):
+                        continue   # ports, VPN tunnels and printer supplies have cards of their own
+                    has = True
+                    if i.get("level") in ("crit", "warn") and not i.get("acked") and not i.get("ignored"):
+                        rows.append({"key": h.key, "name": h.name, "small": f"{i.get('what') or ''} {i.get('detail') or ''}".strip()[:160],
+                                     "tag": "fault" if i["level"] == "crit" else "warning", "tone": "red" if i["level"] == "crit" else "amber"})
+                d = getattr(h, "snmp_data", None) or {}
+                if (d.get("ups") or d.get("dell") or d.get("nas")) and not getattr(h, "snmp_items", None):
+                    has = True
+            crows, chosts = self._check_rows({"hardware": "Hardware", "temps": "Temperature", "storage": "Storage"}, now)
+            has = has or bool(chosts)
+            rows += [r for r in crows if r["tone"] != "green"]
+            out["power"] = {"kind": "rows", "rows": ovlib.worst_first(rows),
+                            "empty": "No hardware faults, and every UPS on mains"} if has else None
+
+        if "printers" in want:
+            rows = []
+            for h in hosts:
+                prn = (getattr(h, "snmp_data", None) or {}).get("printer") or {}
+                for x in prn.get("supplies") or []:
+                    if x.get("pct") is None or x.get("receptacle"):
+                        continue
+                    pct = x["pct"]
+                    lim = int(self.opts.get("printer_supply_warn", 10))
+                    rows.append({"key": h.key, "name": f"{h.name} {x.get('colour') or ''} {x.get('type') or x.get('name') or ''}".replace("  ", " ").strip(),
+                                 "small": (x.get("name") or "")[:80], "meter": pct, "right": f"{pct}%",
+                                 "tone": "red" if pct <= max(1, lim // 2) else "amber" if pct <= lim else "green"})
+            rows.sort(key=lambda r: r["meter"])
+            out["printers"] = {"kind": "rows", "rows": rows} if rows else None
+
+        if "dhcp" in want:
+            rows = []
+            for h in agent_hosts:
+                for sc in (h.agent_report.get("checks") or {}).get("dhcp") or []:
+                    if not isinstance(sc, dict) or not sc.get("active", True) or sc.get("in_use_pct") is None:
+                        continue
+                    pct = round(float(sc["in_use_pct"]))
+                    rows.append({"key": h.key, "name": f"{sc.get('scope') or ''} {sc.get('name') or ''}".strip(), "check": "dhcp",
+                                 "small": f"{h.name} · {sc.get('free', 0)} free", "meter": pct, "right": f"{pct}%",
+                                 "tone": "red" if pct >= 95 else "amber" if pct >= 85 else "blue" if pct >= 50 else "green"})
+            rows.sort(key=lambda r: -r["meter"])
+            out["dhcp"] = {"kind": "rows", "rows": rows} if rows else None
+
+        if "vpn" in want:
+            items = []
+            for h in hosts:
+                for v in ((getattr(h, "snmp_data", None) or {}).get("vpn") or {}).get("tunnels") or []:
+                    if not v.get("active"):
+                        continue
+                    st = "up" if v.get("up") else "partial" if v.get("partial") else "down"
+                    items.append({"key": h.key, "name": v.get("name") or "?", "small": f"{h.name} · {v.get('type') or 'VPN'} · {v.get('status') or ''}".strip(" ·"),
+                                  "state": st, "tone": {"up": "green", "partial": "amber", "down": "red"}[st]})
+            out["vpn"] = ovlib.ring([["down", "Down", "red"], ["partial", "Partly up", "amber"], ["up", "Up", "green"]], ["up"], items,
+                                    "up", "tunnels", ovlib.worst_first([i for i in items if i["state"] != "up"]))
+            if out["vpn"]:
+                out["vpn"]["all"] = ovlib.worst_first(items)
+        return {k: out.get(k) for k in want if k in out}
+
+    @staticmethod
+    def _ago(secs: float) -> str:
+        secs = max(0, int(secs))
+        return f"{secs // 86400} days" if secs >= 2 * 86400 else f"{secs // 3600} hours" if secs >= 7200 else f"{max(1, secs // 60)} min"
 
     def uptime_range(self, rng: str, now: float | None = None) -> list[dict]:
         """See _uptime_range: one at a time, so dashboards opening together share the work instead of each doing it."""
@@ -9954,11 +10304,14 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def overview_list(req):
         """One Overview card's full list, for its window: disks, backups or certs (everyone who can see the Overview)."""
         card = req.query.get("card", "")
-        if card not in ("disks", "backups", "certs"):
-            return web.json_response({"error": "card is disks, backups or certs"}, status=400)
         user = await access.who(req)
-        c = await asyncio.to_thread(monitor.overview_cards, bool(user["can_edit"]))
-        return web.json_response({"card": card, "items": c[card] or []})
+        if card in ("disks", "backups", "certs"):
+            c = await asyncio.to_thread(monitor.overview_cards, bool(user["can_edit"]))
+            return web.json_response({"card": card, "items": c[card] or []})
+        if card not in ovlib.CARDS or card == "signins" or card not in ovlib.chosen(monitor.opts.get("overview_cards")):
+            return web.json_response({"error": "no such card on the Overview"}, status=400)
+        got = (await asyncio.to_thread(monitor.more_cards, [card], bool(user["can_edit"]))).get(card) or {}
+        return web.json_response({"card": card, "items": got.get("all") or got.get("rows") or []})
 
     async def status(req):
         snap = monitor.snapshot()
@@ -10053,6 +10406,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "can_admin": await access.is_admin(req),
             "notify_services": notify,
             "os_releases": monitor.os_releases(),
+            "ov_cards": await asyncio.to_thread(monitor.overview_choices),
             "services_seen": monitor.services_seen(),
             "event_logs": monitor.elogs.catalog(set(monitor.hosts)),  # the logs the agents' computers have
             "ssl_files": live.ssl_files() if live else [],

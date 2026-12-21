@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **More Overview cards, chosen in Settings** (Dashboard and access, Overview: Keep an eye on), for everyone. Each person can still hide a card for themselves, and a card with nothing to show stays hidden:
+  - Health: **Outages** (last 7 days), **Restarts waiting**, **Replication** (Active Directory, SYSVOL, DFS), **Agents**.
+  - Security: **Known vulnerabilities**, **Spam and email threats** and **Attacks the firewall blocked** (from a Sophos firewall's syslog), **Defender**.
+  - Updates: **Software versions**, **Windows updates**, **Windows and Linux versions** (end of support).
+  - Network and hardware: **Hardware and power**, **Printer supplies**, **DHCP scopes**, **VPN tunnels**.
+  - Disks, Backups, Certificates and Failed sign-ins are ticked to start with, so the Overview looks the same until you choose.
+
 - **RD web client versions** (Windows agent 1.0.108): on an RD Web Access server, the Software tab shows which Remote Desktop web client version users get, what's on the test page and the newest from Microsoft. When users get an older one, it turns amber with "update available" (never an alert; Ignore turns it off), with the commands to update.
 
 ## 1.138.0 - 2026-12-20

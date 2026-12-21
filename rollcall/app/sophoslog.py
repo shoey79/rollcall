@@ -156,6 +156,43 @@ class EventStore:
         days = sorted(per_day.items())
         return {"rows": out, "total": n, "per_day": days, "top": top.most_common(10), "top2": top2.most_common(10), "hidden": hidden}
 
+    def last_day(self, kind: str, now: float | None = None, hosts: list | None = None) -> dict:
+        """Every firewall's mail or attack events in the last 24 hours together, for the Overview's cards (1.139):
+        their times, how many of each type (Anti-Spam, Anti-Virus; IPS, WAF), and the top senders or sources."""
+        self.flush()
+        now = now or time.time()
+        sql = "SELECT host, ts, data FROM fw_events WHERE kind = ? AND ts >= ?"
+        args: list = [kind, now - DAY]
+        if hosts is not None:
+            if not hosts:
+                return {"times": [], "types": {}, "top": [], "total": 0}
+            sql += f" AND host IN ({','.join('?' * len(hosts))})"
+            args += list(hosts)
+        times, types, top = [], Counter(), {}
+        for host, ts, data in self.conn().execute(sql, args).fetchall():
+            try:
+                d = json.loads(data)
+            except ValueError:
+                continue
+            times.append(ts)
+            t = str(d.get("kind") or "").strip()
+            types[t] += 1
+            if kind == "mail":
+                k = (d.get("sender") or "(no sender)").strip().lower()
+                x = top.setdefault(k, {"what": d.get("sender") or "(no sender)", "count": 0, "to": set(), "type": t, "host": host})
+                if d.get("recipient"):
+                    x["to"].add(str(d["recipient"]).lower())
+            else:
+                k = d.get("src_ip") or "?"
+                x = top.setdefault(k, {"what": k, "count": 0, "msg": d.get("message") or "", "type": t, "host": host,
+                                       "country": d.get("src_country") or "", "dst": d.get("dst_ip") or ""})
+            x["count"] += 1
+        tops = sorted(top.values(), key=lambda x: -x["count"])[:20]
+        for x in tops:
+            if "to" in x:
+                x["to"] = len(x["to"])
+        return {"times": times, "types": dict(types), "top": tops, "total": len(times)}
+
     def rename(self, old: str, new: str) -> None:
         self.flush()
         self.db.execute("UPDATE fw_events SET host = ? WHERE host = ?", (new, old))

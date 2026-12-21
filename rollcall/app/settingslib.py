@@ -53,6 +53,7 @@ SECTIONS = [
     ("ups", "limits", "UPS", "Runtime and load limits for UPSs read over SNMP."),
     ("printers", "limits", "Printers", "When toner, ink and other supplies count as low."),
     ("hints", "hints", "Hints from AI", "Optional suggestions for errors the built-in hints don't cover."),
+    ("overview", "access", "Overview: Keep an eye on", "The cards on the Overview, for everyone. Anyone can still hide a card for themselves with its ×. A card with nothing to show stays hidden."),
     ("display", "access", "Display", "What the dashboard shows under each device's name, and which address ranges are yours."),
     ("logging", "access", "Rollcall's own log and troubleshooting", "How much Rollcall writes to its log, and a test of how it looks names up."),
     ("access", "access", "Who can make changes", "Who can change things in the dashboard, beyond Home Assistant's administrators."),
@@ -196,6 +197,7 @@ _SPEC: dict[str, tuple] = {
     "app_updates": ("programs", "bool", None),
     "app_update_allow": ("programs", "strs", None),
     "api_enabled": ("api", "bool", None),
+    "overview_cards": ("overview", "strs", None),
     "editors": ("access", "strs", None),
 }
 
@@ -304,6 +306,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "wg_rollcall_addr": ("Rollcall's address through the tunnel", "Where remote agents report to. WireGuard on Home Assistant: its address in the tunnel, e.g. 10.10.10.1. WireGuard elsewhere (a firewall, say): Home Assistant's address on your network, e.g. 192.168.1.20, and let the tunnel reach it."),
     "app_updates": ("Update apps from Rollcall", "An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only."),
     "app_update_allow": ("Apps that may be updated", "winget IDs, e.g. VideoLAN.VLC, 7zip.7zip, Notepad++.Notepad++. Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP and PuTTY."),
+    "overview_cards": ("Overview cards", "The cards under Keep an eye on in the Overview (new look), for everyone: disks, backups, outages, restarts, replication, agents, signins, vulns, email, firewall, defender, certs, software, patches, support, power, printers, dhcp, vpn. Tick them in Rollcall's Settings. Anyone can still hide a card for themselves with its ×, and a card with nothing to show stays hidden."),
     "api_enabled": ("API", "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused."),
     "rdp_links": ("Remote Desktop buttons", "A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password."),
     "rdp_gateway": ("Remote Desktop Gateway", "Your RD Gateway's name, e.g. rdgw.example.local, added to the .rdp file so connections go through it. Leave empty to connect directly."),
@@ -337,7 +340,7 @@ LABELS: dict[str, tuple[str, str]] = {
 
 AI_KEYS = ("claude_hints", "ai_provider", "claude_api_key", "claude_model", "openai_api_key", "openai_model", "gemini_api_key",
            "gemini_model", "claude_hints_per_day")
-ACCESS_KEYS = ("admin_only_changes", "editors", "messages", "agent_actions") + AI_KEYS  # only real Home Assistant admins may change these
+ACCESS_KEYS = ("admin_only_changes", "editors", "messages", "agent_actions", "overview_cards") + AI_KEYS  # only real Home Assistant admins may change these
 AGENT_PORT_KEYS = ("agent_ssl", "agent_certfile", "agent_keyfile")
 MAX_ITEMS, MAX_ITEM_LEN = 500, 200
 EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")

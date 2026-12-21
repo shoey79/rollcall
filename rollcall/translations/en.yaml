@@ -317,6 +317,9 @@ configuration:
   api_enabled:
     name: API
     description: "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused."
+  overview_cards:
+    name: Overview cards
+    description: "The cards under Keep an eye on in the Overview (new look), for everyone: disks, backups, outages, restarts, replication, agents, signins, vulns, email, firewall, defender, certs, software, patches, support, power, printers, dhcp, vpn. Tick them in Rollcall's Settings. Anyone can still hide a card for themselves with its ×, and a card with nothing to show stays hidden."
   rdp_links:
     name: Remote Desktop buttons
     description: "A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password."
