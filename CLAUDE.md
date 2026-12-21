@@ -96,7 +96,7 @@ agents (staged rollout as usual). So:
   go.microsoft.com/fwlink/?linkid=2005418, read with the browser feeds only when a server has it; never older than
   installed); check "rdweb" amber on update, ignore "update:RD web client"; section in the Software tab.
   tests/test_rdweb_client.py. Maybe later: a signed action to install and publish to Test, then Production.
-- More Overview cards (owner, 21 Dec: everyone, all of them), 1.139.0-test.2: option overview_cards (strs, default the
+- More Overview cards (owner, 21 Dec: everyone, all of them), 1.139.0-test.3 (test.2 couldn't save Settings: overview_cards missing from DEFAULTS): option overview_cards (strs, default the
   old four; ACCESS_KEYS), Settings "Overview: Keep an eye on" (ovPickField, meta ov_cards from overview_choices: has
   data or what it needs). overview.CARDS registry; main.more_cards (30 s cache; outages/vulns/software in _slow_cards,
   15 min) builds ring/stats/rows cards from agent checks, history, sophoslog.last_day, snmp_items/ilo_items, SNMP

@@ -77,3 +77,12 @@ if __name__ == "__main__":
     for t in tests:
         t()
         print("ok", t.__name__)
+
+
+def test_every_option_is_sent_back_to_home_assistant():
+    # The dashboard saves only options in main.DEFAULTS; one missing from it is left out of every save, and Home
+    # Assistant then turns the whole save down ("Missing option 'overview_cards'", owner, 21 Dec)
+    import main
+    want = {k: v for k, v in config["options"].items() if k != "hosts" and k not in settingslib.HA_ONLY}
+    assert set(want) <= set(main.DEFAULTS), set(want) - set(main.DEFAULTS)
+    assert {k: main.DEFAULTS[k] for k in want} == want

@@ -330,6 +330,7 @@ DEFAULTS = {
     "ip_ranges": [],
     "rdp_links": True,
     "api_enabled": False,
+    "overview_cards": ["disks", "backups", "certs", "signins"],   # the Overview's cards (1.139)
     "app_updates": False,
     "app_update_allow": [],
     "wg_endpoint": "",
