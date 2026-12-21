@@ -163,3 +163,73 @@ def test_the_agent_is_still_ascii_and_newer():
     ver = tuple(int(x) for x in re.search(r"\$AgentVersion = '([\d.]+)'", src).group(1).split("."))
     assert all(ord(ch) < 128 for ch in src) and ver >= (1, 0, 108)
     assert "$rdw = Measure-Step 'rd web client' { Get-RdWebClient }" in src
+
+
+# -- The buttons (1.140, owner 21 Dec): install the newest on the test page, then publish it to users ------------------
+
+def test_the_actions_are_only_for_a_server_with_the_web_client():
+    import actions as A
+    for k in ("rdweb_test", "rdweb_publish"):
+        assert k in A.ACTIONS and k in A.OS_ACTIONS["windows"] and k not in A.OS_ACTIONS["linux"]
+        assert k in A.ONE_AT_A_TIME and k in A.RDWEB_ONLY and A.ACTION_MIN[k] == "1.0.110"
+    assert A.has_rdweb({"checks": {"rdweb": {"packages": []}}}) and not A.has_rdweb({"checks": {}}) and not A.has_rdweb(None)
+    win = {"os": "Windows Server 2022", "os_family": "windows"}
+    assert "1.0.110" in A.why_not({**win, "agent_version": "1.0.109"}, "rdweb_test")
+    assert A.why_not({**win, "agent_version": "1.0.110"}, "rdweb_publish") == ""
+
+
+def test_the_page_offers_the_right_button():
+    assert 'actBtn(null, "rdweb_test", `Install ${L.version} on the test page…`)' in PAGE
+    assert 'actBtn(null, "rdweb_publish", `Publish ${onTest} to users…`)' in PAGE
+
+
+ACT = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
+foreach ($n in 'Invoke-ActRdWeb', 'Limit-Text') {
+  $f = $ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true)
+  . ([scriptblock]::Create($f.Extent.Text))
+}
+$RdWebSeconds = 900
+$script:states = @()
+$script:ran = @()
+function Set-ActionProgress($A, $D) { }
+function Request-Report { }
+function Write-AgentLog($t) { }
+function Get-RdWebClient { $s = $script:states[0]; if ($script:states.Count -gt 1) { $script:states = @($script:states[1..($script:states.Count - 1)]) }; $s }
+function Invoke-ToolCapture($Exe, $Arguments, $Seconds) {
+  $i = [array]::IndexOf($Arguments, '-EncodedCommand')
+  $script:ran += [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Arguments[$i + 1]))
+  @{ missing = $false; out = "done"; code = 0; ms = 5; timedout = $false }
+}
+function P($v, $pub) { [pscustomobject]@{ version = $v; published = $pub } }
+$a = [pscustomobject]@{ id = '1' }
+$out = [ordered]@{}
+$script:states = @($null);                                                                  $out.none = Invoke-ActRdWeb $a 'Test'
+$script:states = @([pscustomobject]@{ module = $null; packages = @() });                    $out.nomod = Invoke-ActRdWeb $a 'Test'
+$script:states = @([pscustomobject]@{ module = '1.0.4'; packages = @((P '1.0.24.0' @('Production'))) }, [pscustomobject]@{ module = '1.0.4'; packages = @((P '2.1.0.0' @('Test')), (P '1.0.24.0' @('Production'))) })
+$out.test = Invoke-ActRdWeb $a 'Test'
+$script:states = @([pscustomobject]@{ module = '1.0.4'; packages = @((P '1.0.24.0' @('Production'))) }); $out.notest = Invoke-ActRdWeb $a 'Production'
+$script:states = @([pscustomobject]@{ module = '1.0.4'; packages = @((P '2.1.0.0' @('Test')), (P '1.0.24.0' @('Production'))) }, [pscustomobject]@{ module = '1.0.4'; packages = @((P '2.1.0.0' @('Test', 'Production'))) })
+$out.publish = Invoke-ActRdWeb $a 'Production'
+$out.ran = $script:ran
+$out | ConvertTo-Json -Depth 4 -Compress
+"""
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_the_agent_runs_microsofts_commands_and_publishes_what_was_tested(tmp_path):
+    f = tmp_path / "a.ps1"
+    f.write_text(ACT.replace("__AGENT__", str(AGENT)))
+    p = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)],
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr[-3000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out["none"]["state"] == "failed" and "isn't installed" in out["none"]["detail"]
+    assert out["nomod"]["state"] == "failed" and "Install-Module RDWebClientManagement -Scope AllUsers" in out["nomod"]["detail"]
+    assert out["test"] == {"state": "done", "detail": "2.1.0.0 is on the test page (/RDWeb/webclient-test). Try it, then publish it to users"}
+    assert out["notest"]["state"] == "failed" and out["notest"]["detail"] == "Nothing is on the test page to publish"
+    assert out["publish"] == {"state": "done", "detail": "Users now get 2.1.0.0"}
+    test_cmd, pub_cmd = out["ran"]
+    assert "Tls12" in test_cmd and "Install-RDWebClientPackage;" in test_cmd and "Publish-RDWebClientPackage -Type Test -Latest" in test_cmd
+    assert "Publish-RDWebClientPackage -Type Production -Version 2.1.0.0;" in pub_cmd and "Install-RDWebClientPackage" not in pub_cmd

@@ -10119,7 +10119,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "os": actlib.agent_os(a) if a else None,
             "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()
                      if (not a or not actlib.agent_os(a) or k in actlib.OS_ACTIONS[actlib.agent_os(a)])
-                     and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))],
+                     and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))
+                     and (k not in actlib.RDWEB_ONLY or actlib.has_rdweb(h.agent_report))],
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
 
@@ -10156,6 +10157,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         why = actlib.why_not(a, str(body.get("action") or ""))
         if not why and body.get("action") in actlib.DC_ONLY and not actlib.is_dc(h.agent_report):
             why = "it isn't a domain controller"
+        if not why and body.get("action") in actlib.RDWEB_ONLY and not actlib.has_rdweb(h.agent_report):
+            why = "it doesn't have the RD web client"
         if why:
             return web.json_response({"error": f"This device can't do that: {why}"}, status=400)
         user = await access.who(req)

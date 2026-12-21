@@ -64,7 +64,11 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-- Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
+- Agent 2.0 (owner, 21 Dec: approved as broken down; agents that old must be reinstalled by hand; in progress):
+  retire the old update path (token-HMAC updates, legacy_until / "allow for a week" switch; Windows < 1.0.53 and
+  Linux < 1.0.21 listed "too old to update itself: reinstall"); drop old-agent workarounds (SFC 1.0.68/1.0.74, logs
+  service 1.8.2 / Linux 1.0.37, ACTION_MIN) into one "agent 2.0 or later" rule, keeping report-format tolerance;
+  renumber Windows, Linux, OpenWrt and FreeBSD agents to 2.0.0 (agent service stays 1.8.x unless he says), MSI 2.0.0.
 
 ## Built, waiting for release
 
@@ -90,4 +94,7 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- RD web client update buttons (owner, 21 Dec), 1.140.0-test.1, agent 1.0.110: actions rdweb_test (Install-RDWebClientPackage;
+  Publish -Type Test -Latest) and rdweb_publish (Publish -Type Production -Version <the Test one, from the agent's own
+  files>), RDWEB_ONLY (actlib.has_rdweb), one at a time; Invoke-ActRdWeb runs them with -EncodedCommand in a separate
+  powershell.exe (Tls12, 15 min); buttons via actBtn in the RD web client section. tests/test_rdweb_client.py.

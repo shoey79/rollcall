@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Update the RD web client from Rollcall** (Windows agent 1.0.110, Actions from Rollcall, admins): in an RD Web Access server's RD web client section, **Install … on the test page…** downloads the newest from Microsoft and publishes it to the test page only; then **Publish … to users…** gives users the version you tried there.
+
 ## 1.139.0 - 2026-12-21
 
 - **Cancel in the Pause window works whatever is typed in it** ([#27](https://github.com/shoey79/rollcall/issues/27), thanks to [tomvining](https://github.com/tomvining) for the report). A time limit of 0 stopped it closing. No window's Cancel or Close depends on what's typed any more.

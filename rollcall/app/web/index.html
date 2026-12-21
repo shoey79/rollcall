@@ -5442,11 +5442,17 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         return `<tr><td>${pub.includes("Production") && behind ? `<b class="old">${esc(p.version)}</b>` : esc(p.version)}</td><td>${where}</td></tr>`;
       });
       const upd = chk && chk.status !== "green";
+      // The buttons (1.140): install the newest on the test page; then publish what's on the test page to users
+      const pubAs = k => ((rw.packages || []).find(p => (p.published || []).includes(k)) || {}).version;
+      const onTest = pubAs("Test"), forUsers = pubAs("Production");
+      const btns = (L.version && (!onTest || verLt(onTest, L.version)) && (!forUsers || verLt(forUsers, L.version)) ? actBtn(null, "rdweb_test", `Install ${L.version} on the test page…`) : "")
+        + (onTest && (!forUsers || verLt(forUsers, onTest)) ? actBtn(null, "rdweb_publish", `Publish ${onTest} to users…`) : "");
       html += sect("RD web client", `<p class="${upd ? "old" : "muted"}" style="margin:0 0 8px">${esc(chk ? chk.detail : "")}${upd ? " " + ignBtn("update", "RD web client", "RD web client updates") : ""}</p>`
+        + (btns ? `<p style="margin:0 0 8px">${btns}</p>` : "")
         + (rows.length ? tbl(["Version", "Published to"], rows) : "")
         + `<p class="hint">Newest: <b>${esc(L.version || "not known yet")}</b>${L.from === "your servers" ? " (the newest on your servers; Microsoft's list hasn't been read)" : L.version ? " (Microsoft's list)" : ""}.
           Management module (RDWebClientManagement): ${esc(rw.module || "not found")}.
-          To update, in an elevated PowerShell on this server: <code>Install-RDWebClientPackage</code>, then <code>Publish-RDWebClientPackage -Type Test -Latest</code> and try <code>/RDWeb/webclient-test/</code>; when it works, <code>Publish-RDWebClientPackage -Type Production -Latest</code>.</p>`);
+          ${btns ? "Or by hand, " : "To update by hand, "}in an elevated PowerShell on this server: <code>Install-RDWebClientPackage</code>, then <code>Publish-RDWebClientPackage -Type Test -Latest</code> and try <code>/RDWeb/webclient-test/</code>; when it works, <code>Publish-RDWebClientPackage -Type Production -Latest</code>.</p>`);
     }
     if (!sw || !sw.apps) html += sect("Installed software", `<p class="empty-note">${r.agent_version ? `Not reported yet. It needs ${linux ? "Linux agent 1.0.14" : "Windows agent 1.0.33"} or later, and arrives with the next report after the agent updates.` : ""}</p>`);
     else {

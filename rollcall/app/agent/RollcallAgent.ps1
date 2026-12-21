@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.109'
+$AgentVersion = '1.0.110'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5254,6 +5254,8 @@ $ActionList = @{
     fix_undo        = @('now')
     ad_sync         = @('now')
     dc_health       = @('now')
+    rdweb_test      = @('now')
+    rdweb_publish   = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5897,6 +5899,42 @@ function Invoke-ActDcHealth($A) {
     return @{ state = 'done'; detail = "Ran $($tests.Count) check(s); Rollcall shows how each went" }
 }
 
+$RdWebSeconds = 900   # downloading and publishing the web client
+
+function Invoke-ActRdWeb($A, [string]$Type) {
+    # The RD web client (1.140, owner 21 Dec), with Microsoft's own RDWebClientManagement commands, in a separate
+    # PowerShell with a time limit. Test: install the newest from Microsoft and publish it on the test page
+    # (RDWeb/webclient-test). Production: publish to users (RDWeb/webclient) the version that's on the test page.
+    $before = Get-RdWebClient
+    if (-not $before) { return @{ state = 'failed'; detail = "The RD web client isn't installed here" } }
+    if (-not $before.module) { return @{ state = 'failed'; detail = 'The RDWebClientManagement module isn't installed for all users (Install-Module RDWebClientManagement -Scope AllUsers)' } }
+    $tls = '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12'
+    if ($Type -eq 'Test') {
+        Set-ActionProgress $A 'Downloading the newest RD web client from Microsoft'
+        $cmd = "`$ErrorActionPreference = 'Stop'; `$ProgressPreference = 'SilentlyContinue'; $tls; Import-Module RDWebClientManagement; " +
+               "Install-RDWebClientPackage; Publish-RDWebClientPackage -Type Test -Latest; Get-RDWebClientPackage | Format-Table -AutoSize | Out-String -Width 200"
+    } else {
+        $v = @($before.packages | Where-Object { @($_.published) -contains 'Test' } | ForEach-Object { [string]$_.version }) | Select-Object -First 1
+        if (-not $v -or $v -notmatch '^\d+(\.\d+){1,3}$') { return @{ state = 'failed'; detail = 'Nothing is on the test page to publish' } }
+        Set-ActionProgress $A "Publishing $v to users"
+        $cmd = "`$ErrorActionPreference = 'Stop'; Import-Module RDWebClientManagement; Publish-RDWebClientPackage -Type Production -Version $v; " +
+               "Get-RDWebClientPackage | Format-Table -AutoSize | Out-String -Width 200"
+    }
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $r = Invoke-ToolCapture 'WindowsPowerShell\v1.0\powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc) $RdWebSeconds
+    Write-AgentLog ("RD web client ($Type): " + (Limit-Text ([string]$r.out) 2000))
+    if ($r.timedout) { return @{ state = 'failed'; detail = "Stopped after $([int]($RdWebSeconds / 60)) minutes without finishing" } }
+    $after = Get-RdWebClient
+    $got = @($after.packages | Where-Object { @($_.published) -contains $(if ($Type -eq 'Test') { 'Test' } else { 'Production' }) } | ForEach-Object { [string]$_.version }) | Select-Object -First 1
+    if ($r.code -ne 0) {
+        $line = @(([string]$r.out) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+        return @{ state = 'failed'; detail = Limit-Text ("It didn't finish: " + $(if ($line) { $line[0].Trim() } else { "exit code $($r.code)" })) 250 }
+    }
+    Request-Report
+    if ($Type -eq 'Test') { return @{ state = 'done'; detail = "$got is on the test page (/RDWeb/webclient-test). Try it, then publish it to users" } }
+    return @{ state = 'done'; detail = "Users now get $got" }
+}
+
 function Get-DcHealthReport($State, $Report) {
     # For the report: the last run's id always (so Rollcall can ask for it), its output only until Rollcall has it
     if (-not (Test-Path -LiteralPath $DcHealthPath)) { return }
@@ -5961,6 +5999,8 @@ function Invoke-RollcallActions {
                         'fix_undo' { Invoke-ActFixUndo $next }
                         'ad_sync' { Invoke-ActAdSync $next }
                         'dc_health' { Invoke-ActDcHealth $next }
+                        'rdweb_test' { Invoke-ActRdWeb $next 'Test' }
+                        'rdweb_publish' { Invoke-ActRdWeb $next 'Production' }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }
