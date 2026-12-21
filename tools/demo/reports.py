@@ -31,6 +31,10 @@ def windows(name: str, ip: str, **over) -> dict:
     for c in r["checks"].get("certs", {}).get("certs", []):
         c["subject"] = f"CN={name}.contoso.local"
         c["names"] = [f"{name}.contoso.local"]
+    if name == "WEB01":   # the RD web client: users on an older one, the newest on the test page (1.139)
+        r["checks"]["rdweb"] = {"packages": [{"version": "2.1.0.0", "published": ["Test"]},
+                                             {"version": "1.0.24.0", "published": ["Production"]}],
+                                "module": "1.0.4", "production_set": True, "test_set": True}
     if name == "WEB01":
         z = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
         base = r["checks"]["certs"]["certs"][0]

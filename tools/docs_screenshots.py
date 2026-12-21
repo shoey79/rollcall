@@ -346,6 +346,15 @@ async def _overview_window(page):
     await save(page, "overview-window", selector="#ovDlg")
 
 
+@shot("rdweb")
+async def _rdweb(page):
+    await device(page, "web01", side="Software")
+    sec = page.locator(".sect:has(> h3:text-is('RD web client')):visible").first
+    await sec.scroll_into_view_if_needed()
+    await page.wait_for_timeout(500)
+    await save(page, "rdweb", selector=".sect:has(> h3:text-is('RD web client')):visible")
+
+
 @shot("pause")
 async def _pause(page):
     await device(page, "fs01")

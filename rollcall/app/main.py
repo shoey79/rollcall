@@ -86,6 +86,7 @@ import vmware as vmlib
 import opnsense as opnlib
 import oslife
 import privfile
+import rdweb as rdweblib
 import wordpress as wplib
 import action1 as a1lib
 import voice as voicelib
@@ -179,6 +180,7 @@ AGENT_SCRIPT = Path(__file__).parent / "agent" / "RollcallAgent.ps1"
 LINUX_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.py"
 SH_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.sh"  # OpenWrt / BusyBox: no Python needed
 BSD_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent-freebsd.sh"  # pfSense / OPNsense / FreeBSD
+RDWEB_FEED_PATH = Path(os.environ.get("PM_RDWEB_FEED", str(DB_PATH.parent / "rdweb_versions.json")))  # newest RD web client (1.139)
 BROWSER_FEED_PATH = Path(os.environ.get("PM_BROWSER_FEED", str(DB_PATH.parent / "browser_versions.json")))  # newest Chrome/Edge
 WINGET_PATH = Path(os.environ.get("PM_WINGET", str(DB_PATH.parent / "winget-source2.msix")))  # the winget catalogue, refreshed daily
 VULN_DIR = Path(os.environ.get("PM_VULNS", str(DB_PATH.parent / "vulns")))  # vulnerability data, refreshed daily
@@ -6673,7 +6675,52 @@ class Monitor:
                         BROWSER_FEED_PATH.write_text(json.dumps(got))
                     except OSError:
                         pass
+                if self._rdweb_servers():   # only asked for when a server here has the web client
+                    await self._read_rdweb_catalog()
             await asyncio.sleep(6 * 3600)
+
+    def _rdweb_servers(self) -> list:
+        return [h for h in self.hosts.values() if isinstance(((h.agent_report or {}).get("checks") or {}).get("rdweb"), dict)]
+
+    async def _read_rdweb_catalog(self) -> None:
+        """Microsoft's catalogue of Remote Desktop web client packages, the one Install-RDWebClientPackage uses."""
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=60)) as session:
+                async with session.get(rdweblib.CATALOG_URL) as r:
+                    if r.status != 200:
+                        raise RuntimeError(f"HTTP {r.status}")
+                    got = rdweblib.from_catalog(await r.json(content_type=None))
+        except Exception as err:  # noqa: BLE001
+            log.info("RD web client: couldn't read Microsoft's catalogue (%s)", err)
+            return
+        if got and got != self.__dict__.get("rdweb_feed"):
+            self.rdweb_feed = {**got, "at": int(time.time())}
+            try:
+                RDWEB_FEED_PATH.write_text(json.dumps(self.rdweb_feed))
+            except OSError:
+                pass
+            for h in self._rdweb_servers():
+                asyncio.create_task(self.reevaluate(h))
+
+    def rdweb_latest(self, also: dict | None = None) -> dict | None:
+        """The newest RD web client: Microsoft's catalogue when it could be read, and never older than the newest
+        installed on any server here."""
+        fd = self.__dict__.get("rdweb_feed")
+        if fd is None:
+            try:
+                fd = self.rdweb_feed = json.loads(RDWEB_FEED_PATH.read_text())
+            except (OSError, ValueError):
+                fd = self.rdweb_feed = {}
+        seen = [p.get("version") for h in self._rdweb_servers()
+                for p in (((h.agent_report or {}).get("checks") or {}).get("rdweb") or {}).get("packages") or []]
+        seen += [p.get("version") for p in (also or {}).get("packages") or [] if isinstance(p, dict)]
+        v = rdweblib.newest(fd.get("version"), *seen)
+        if not v:
+            return None
+        out = {"version": v, "from": "Microsoft" if v == fd.get("version") else "your servers"}
+        if fd.get("min_module") and v == fd.get("version"):
+            out["min_module"] = fd["min_module"]
+        return out
 
     def software_newer(self, agent_id: str | None) -> dict:
         """{index into the agent's list: {"version", "id"?}} for programs with a newer version available:
@@ -8683,6 +8730,9 @@ class Monitor:
             others = [(o.name, (((o.agent_report or {}).get("checks") or {}).get("backups") or {}).get("jobs") or [])
                       for o in self.hosts.values() if o is not h and o.agent_report]
             bk["jobs"] = agentlib.policy_computers(bk.get("jobs") or [], others)
+        rw = (report.get("checks") or {}).get("rdweb")
+        if isinstance(rw, dict):   # the newest web client, for its "update available" (1.139)
+            rw["latest"] = self.rdweb_latest(rw)
         result = evaluate(self._without(report, self._unwatched_now(h, None if reeval or restoring else received)),
                           self.opts, now=received, settings=settings)
         prev_up = (h.agent_report or {}).get("uptime_s")

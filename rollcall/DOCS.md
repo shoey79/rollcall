@@ -957,6 +957,14 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 | **Network** (adapters you tick) | A ticked adapter disabled, or its link slower than when it was ticked (e.g. 1 Gb/s down to 100 Mb/s) | A ticked adapter disconnected or gone (two reports) |
 | **Events** | Alert-worthy events in the last 24 h | |
 
+**RD web client** (Windows agent 1.0.108): on an RD Web Access server with the Remote Desktop web client, the **Software** tab shows each web client version installed, which one users get (`/RDWeb/webclient`) and which is on the test page (`/RDWeb/webclient-test`), the newest version, and the RDWebClientManagement module's version. The newest comes from Microsoft's list of web client packages, the one `Install-RDWebClientPackage` downloads from, read every 6 hours when Rollcall is online and a server has the web client, and is never older than the newest installed on your servers.
+
+![The RD web client section: users get an older version, the newest is on the test page](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/rdweb.png)
+
+- **RD web client** turns amber with "update available" when users get an older version than the newest. It says when the newest is already on the test page, and when the newer client needs a newer RDWebClientManagement module first. Amber only, never an alert; **Ignore** turns it off for that server.
+- To update, in an elevated PowerShell on the server: `Install-RDWebClientPackage`, then `Publish-RDWebClientPackage -Type Test -Latest` and try the test page; when it works, `Publish-RDWebClientPackage -Type Production -Latest`.
+- Remote Desktop clients on PCs (the Remote Desktop app and Windows App) are in the newer-versions check of the installed software list; Remote Desktop Connection (mstsc) is updated with Windows.
+
 **Browser updates:** at the top of the **Software** tab, Chrome and Edge, each with its version, the latest version (from Google's and Microsoft's release feeds: for Chrome the newest offered to at least a fifth of people, with a newer one still going out to a few shown as rolling out; the winget catalogue when offline, and then never older than the newest on your devices; "behind" or "up to date"), whether it updates itself, the policy that decides it and its update task. Chrome and Edge update themselves from scheduled tasks (and services), and Group Policy or Intune can change that with **Update policy override** (`UpdateDefault`, or the browser's own `Update{…}`, which wins):
 - **Manual updates only** (2): it only updates when someone opens its About page. **Amber.** Choose **Always allow updates** or **Automatic silent updates only**, or remove the setting.
 - **Updates disabled** (0): **fine** where the Configuration Manager client is installed (Rollcall takes it that Software Center updates it), **amber** where it isn't. `AutoUpdateCheckPeriodMinutes` = 0 is **amber** too.

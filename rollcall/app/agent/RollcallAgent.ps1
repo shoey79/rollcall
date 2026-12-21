@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.107'
+$AgentVersion = '1.0.108'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1713,6 +1713,47 @@ function Get-BrowserFile([string[]]$Relative) {
         }
     }
     return $null
+}
+
+function Get-RdWebClient {
+    # The Remote Desktop web client (1.139, owner 21 Dec): the packages the RDWebClientManagement module has
+    # installed, which one IIS publishes to users (RDWeb/webclient) and for testing (RDWeb/webclient-test), and the
+    # module's own version. Read from files only; the module isn't loaded. Nothing here when it isn't installed.
+    $root = Join-Path $env:ProgramFiles 'RemoteDesktopWeb\Internal\Clients'
+    if (-not (Test-Path -LiteralPath $root)) { return $null }
+    $published = @{}
+    $cfg = Join-Path $env:windir 'System32\inetsrv\config\applicationHost.config'
+    if (Test-Path -LiteralPath $cfg) {
+        try {
+            [xml]$x = Get-Content -LiteralPath $cfg -Raw -ErrorAction Stop
+            foreach ($app in @($x.SelectNodes('//application'))) {
+                if ([string]$app.path -ne '/RDWeb' -and [string]$app.path -ne '/rdweb') { continue }
+                foreach ($vd in @($app.SelectNodes('virtualDirectory'))) {
+                    $kind = switch -Regex ([string]$vd.path) { '^/webclient$' { 'Production' } '^/webclient-test$' { 'Test' } default { $null } }
+                    if ($kind) { $published[$kind] = [Environment]::ExpandEnvironmentVariables([string]$vd.physicalPath).Replace('/', '\').TrimEnd('\').ToLowerInvariant() }
+                }
+            }
+        } catch { }
+    }
+    $packages = @()
+    foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+        $mf = Join-Path $d.FullName 'manifest.json'
+        if (-not (Test-Path -LiteralPath $mf)) { continue }
+        try { $m = Get-Content -LiteralPath $mf -Raw -ErrorAction Stop | ConvertFrom-Json } catch { continue }
+        $v = [string]$m.version
+        if (-not $v) { continue }
+        $content = (Join-Path $d.FullName 'content').Replace('/', '\').TrimEnd('\').ToLowerInvariant()
+        $as = @()
+        foreach ($k in 'Production', 'Test') { if ($published[$k] -and $published[$k] -eq $content) { $as += $k } }
+        $packages += [ordered]@{ version = $v.Substring(0, [Math]::Min(40, $v.Length)); published = $as }
+    }
+    $module = $null
+    try {
+        $mod = Get-Module -ListAvailable -Name RDWebClientManagement -ErrorAction Stop | Sort-Object Version -Descending | Select-Object -First 1
+        if ($mod) { $module = [string]$mod.Version }
+    } catch { }
+    return [ordered]@{ packages = @($packages | Select-Object -First 20); module = $module;
+                       production_set = [bool]$published['Production']; test_set = [bool]$published['Test'] }
 }
 
 function Get-BrowserUpdates {
@@ -4763,6 +4804,10 @@ function Get-Report($State, [string[]]$ExtraWatch) {
         $tasks = Measure-Step 'scheduled tasks' { Get-TaskReport }
         if ($tasks -and $tasks.total) { $report.checks.tasks = $tasks }
     } catch { Add-CollectorError 'scheduled tasks' $_ }
+    try {
+        $rdw = Measure-Step 'rd web client' { Get-RdWebClient }
+        if ($rdw) { $report.checks.rdweb = $rdw }
+    } catch { Add-CollectorError 'rd web client' $_ }
     try {
         $br = @(Measure-Step 'browser updates' { Get-BrowserUpdates })
         if ($br.Count) { $report.checks.browsers = $br }
