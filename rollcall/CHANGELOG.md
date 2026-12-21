@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Failed logons with no account name** now say so ("No account name") instead of showing "?" or nothing, on a device's Security tab and the Failed sign-ins card. Windows leaves the name out of some, such as for a disabled account. Windows agent 1.0.109 also says which account asked for the logon, or finds the name from the account's SID when the event has one. Exchange trying a mailbox whose account is disabled (`MSExchangeMailboxAssistants.exe`) is pointed out as expected, with Filter… to stop counting it.
+
 - **More Overview cards, chosen in Settings** (Dashboard and access, Overview: Keep an eye on), for everyone. Each person can still hide a card for themselves, and a card with nothing to show stays hidden:
   - Health: **Outages** (last 7 days), **Restarts waiting**, **Replication** (Active Directory, SYSVOL, DFS), **Agents**.
   - Security: **Known vulnerabilities**, **Spam and email threats** and **Attacks the firewall blocked** (from a Sophos firewall's syslog), **Defender**.

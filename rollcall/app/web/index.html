@@ -5222,8 +5222,9 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     html += ackBar("security", "security alert(s) (events or failed-logon bursts)");
     detLogons = fl;
     html += sect("Failed logons (last 24 h, and any not acknowledged)", tbl(["Reported", "Count", "Top accounts"], fl.map((x, i) =>
-      `<tr class="${x.filtered >= x.count ? "dim" : alertCls(x, "security")}"><td>${x.received ? when(new Date(x.received * 1000).toISOString()) : "—"}</td><td>${x.count}${x.filtered ? `<br><small class="muted">${x.filtered} filtered</small>` : ""}</td><td>${(x.top || []).map((t, j) => `<div class="lgrow${t.filtered ? " dim" : ""}" data-lgrow="${i}:${j}"><span>${esc(t.account)} from ${esc(t.source)}${t.machine ? ` (${esc(t.machine)})` : ""} (${t.count})`
+      `<tr class="${x.filtered >= x.count ? "dim" : alertCls(x, "security")}"><td>${x.received ? when(new Date(x.received * 1000).toISOString()) : "—"}</td><td>${x.count}${x.filtered ? `<br><small class="muted">${x.filtered} filtered</small>` : ""}</td><td>${(x.top || []).map((t, j) => `<div class="lgrow${t.filtered ? " dim" : ""}" data-lgrow="${i}:${j}"><span>${esc(failedAcct(t))}${t.source ? ` from ${esc(t.source)}` : ""}${t.machine ? ` (${esc(t.machine)})` : ""} (${t.count})`
         + (t.reason || t.type || t.via ? `<br><small class="muted">${esc([t.reason, t.type && t.type + " logon", t.via].filter(Boolean).join(" · "))}</small>` : "")
+        + (failedHint(t) ? `<br><small class="muted">${esc(failedHint(t))}</small>` : "")
         + (t.filtered ? `<br><small class="muted">Filtered${t.filtered !== "filter" ? ": " + esc(t.filtered) : ""}</small>` : "")
         + `</span>${t.filtered ? "" : `<button type="button" class="mini edit-only" data-lgflt="${i}:${j}" title="Don't count expected failed logons like these">Filter…</button>`}</div>`).join("")}</td></tr>`)) ||
       `<p class="empty-note">None.</p>`);
@@ -10537,6 +10538,12 @@ const OV_STATES = {
     ["ok", "Over 90 days", "var(--green)"]]},
 };
 // The cards beyond the first four (1.139, owner 21 Dec), chosen in Settings: [title, the note beside it]
+// A failed logon's account (1.139): Windows leaves the name out of some (a NULL SID, e.g. a disabled account), so say
+// so, with who asked for it when the agent knows (1.0.109). Exchange's mailbox assistants trying a mailbox whose
+// account is disabled is common and expected; it gets a line of its own.
+const failedAcct = t => t.account || (t.asked_by ? `No account name (asked by ${t.asked_by})` : "No account name (Windows didn't record it)");
+const failedHint = t => !t.account && /disabled/i.test(t.reason || "") && /MSExchange/i.test(t.via || "")
+  ? "Exchange trying a mailbox whose account is disabled, such as a leaver's, shared or room mailbox. Expected: Filter… stops counting these." : "";
 const OV_MORE = {
   outages: ["Outages", "last 7 days"], restarts: ["Restarts waiting", "after updates or installs"],
   replication: ["Replication", "Active Directory, SYSVOL and DFS"], agents: ["Agents", "their versions, and when each last reported"],
@@ -10644,7 +10651,7 @@ function ovCardsHtml(c) {
         <div class="ov-bars" style="height:44px">${g.hours.map((n, i) => `<span class="${spike(n) ? "r" : ""}" style="height:${Math.max(4, n / mx * 100)}%" title="${esc(hr(i))}: ${n}"></span>`).join("")}</div>
         <div class="ov-axis"><span>${ovTm(nowS - 86400)}</span><span>Now</span></div>
         ${(g.top || []).length ? `<div class="ov-list">${g.top.map(t => `<button type="button" class="ov-row" data-ovjump="${esc(t.key)}" data-ovpane="security" data-ovsect="Failed logons">
-          <span class="nm">${esc(t.account)}${t.locked ? `<span class="ov-tag">locked out</span>` : ""} <small>${esc(t.source ? `from ${t.source}` : "")} on ${esc(t.device)}</small></span>
+          <span class="nm">${esc(failedAcct(t))}${t.locked ? `<span class="ov-tag">locked out</span>` : ""} <small>${esc([t.source && `from ${t.source}`, t.source !== t.device && `on ${t.device}`, failedHint(t) && "Exchange, disabled mailbox account"].filter(Boolean).join(" · "))}</small></span>
           <span class="rt">${t.count}</span></button>`).join("")}</div>` : ""}`
         : `<div class="ov-note">No failed sign-ins in the last 24 hours.</div>`}</div>`]);
   }

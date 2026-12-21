@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '1.0.108'
+$AgentVersion = '1.0.109'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1049,12 +1049,23 @@ function Get-SecurityReport($State, [DateTime]$Since) {
                 '0xc000006d' = 'bad user name or authentication information'; '0xc000006e' = 'account restriction'; '0xc0000192' = 'NetLogon service not started' }
             $types = @{ '2' = 'interactive'; '3' = 'network'; '4' = 'batch'; '5' = 'service'; '7' = 'unlock'; '8' = 'network (clear text)'
                 '9' = 'new credentials'; '10' = 'remote desktop'; '11' = 'cached' }
+            $sidNames = @{}
             $rows = foreach ($e in $failed) {
                 $f = Get-EventFields $e
                 $user = [string]$f['TargetUserName']; $dom = [string]$f['TargetDomainName']
                 # A user name that already includes a domain was sent like that by the client: show it as received
                 $account = if ($user -match '\\|@' -and $dom -and $dom -ne '-') { "$user (with domain $dom)" }
                            else { ((@($dom, $user) | Where-Object { $_ -and $_ -ne '-' }) -join '\') }
+                # No name (1.139): Windows often leaves it out, e.g. when the account is disabled (NULL SID). Use the
+                # account's SID if the event has one; if not, say which account asked for the logon (often a service)
+                $sid = [string]$f['TargetUserSid']
+                if (-not $account -and $sid -match '^S-1-5-' ) {
+                    if (-not $sidNames.ContainsKey($sid)) {
+                        try { $sidNames[$sid] = (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value } catch { $sidNames[$sid] = $sid }
+                    }
+                    $account = $sidNames[$sid]
+                }
+                $askedBy = if ($account) { '' } else { (@([string]$f['SubjectDomainName'], [string]$f['SubjectUserName']) | Where-Object { $_ -and $_ -ne '-' }) -join '\' }
                 $code = ([string]$(if ($f['SubStatus'] -and $f['SubStatus'] -notmatch '^0x0+$') { $f['SubStatus'] } else { $f['Status'] })).ToLower()
                 [pscustomobject]@{
                     account = $account
@@ -1063,12 +1074,14 @@ function Get-SecurityReport($State, [DateTime]$Since) {
                     type    = if ($types[[string]$f['LogonType']]) { $types[[string]$f['LogonType']] } else { [string]$f['LogonType'] }
                     via     = (@([string]$f['AuthenticationPackageName'], ([string]$f['ProcessName'] -split '\\')[-1]) | Where-Object { $_ -and $_ -ne '-' }) -join ', '
                     machine = [string]$f['WorkstationName']
+                    asked_by = $askedBy
                 }
             }
             $report.failed_logons.top = @($rows | Group-Object account, source, reason | Sort-Object Count -Descending |
                 Select-Object -First 5 | ForEach-Object {
                     $g = $_.Group[0]
                     [ordered]@{ account = $g.account; source = $g.source; count = $_.Count; reason = $g.reason; type = $g.type; via = $g.via
+                                asked_by = $g.asked_by
                                 machine = if ($g.machine -and $g.machine -ne '-' -and $g.machine -ne $g.source) { $g.machine } else { '' } }
                 })
         }

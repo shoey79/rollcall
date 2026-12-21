@@ -159,5 +159,7 @@ def test_the_agent_reads_packages_and_what_iis_publishes(tmp_path):
 
 def test_the_agent_is_still_ascii_and_newer():
     src = AGENT.read_text(encoding="utf-8")
-    assert all(ord(ch) < 128 for ch in src) and "$AgentVersion = '1.0.108'" in src
+    import re
+    ver = tuple(int(x) for x in re.search(r"\$AgentVersion = '([\d.]+)'", src).group(1).split("."))
+    assert all(ord(ch) < 128 for ch in src) and ver >= (1, 0, 108)
     assert "$rdw = Measure-Step 'rd web client' { Get-RdWebClient }" in src

@@ -184,8 +184,9 @@ def signins(hosts: list, now: float, detail: bool = True) -> dict:
             for t in f.get("top") or []:
                 if t.get("filtered"):
                     continue
-                k = (str(t.get("account") or "?"), str(t.get("source") or ""))
-                x = top.setdefault(k, {"account": k[0], "source": k[1], "count": 0, "device": h["name"], "key": h["key"]})
+                k = (str(t.get("account") or ""), str(t.get("source") or ""))   # "": Windows didn't record the name (1.139)
+                x = top.setdefault(k, {"account": k[0], "source": k[1], "count": 0, "device": h["name"], "key": h["key"],
+                                       "reason": str(t.get("reason") or ""), "via": str(t.get("via") or ""), "asked_by": str(t.get("asked_by") or "")})
                 x["count"] += int(t.get("count") or 0)
         for s in h.get("security") or []:
             if s.get("id") == 4740 and now - (s.get("_rx") or 0) < DAY:
@@ -196,7 +197,7 @@ def signins(hosts: list, now: float, detail: bool = True) -> dict:
     out = {"total": total, "hours": hours, "lockouts": len(locks), "devices": devices}
     if detail:
         locked = {l["account"].lower() for l in locks.values()}
-        out["top"] = [{**t, "locked": t["account"].lower() in locked} for t in sorted(top.values(), key=lambda t: -t["count"])[:3]]
+        out["top"] = [{**t, "locked": bool(t["account"]) and t["account"].lower() in locked} for t in sorted(top.values(), key=lambda t: -t["count"])[:3]]
         out["locked"] = sorted({l["account"] for l in locks.values()})[:5]
     return out
 

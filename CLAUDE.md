@@ -102,3 +102,7 @@ agents (staged rollout as usual). So:
   15 min) builds ring/stats/rows cards from agent checks, history, sophoslog.last_day, snmp_items/ilo_items, SNMP
   printer and VPN data, DHCP scopes; summary sends only ticked cards with "order"; api/overview/list serves their
   windows. Page: OV_MORE, ovGeneric, ovGenRow (rows jump via JUMP[check]). tests/test_overview_more.py.
+- Failed logons with no account name (owner, 21 Dec), 1.139.0-test.4, agent 1.0.109: 4625 with a NULL SID has no name
+  (e.g. disabled account; Exchange's MSExchangeMailboxAssistants.exe every few hours). Agent: name from TargetUserSid
+  when it isn't NULL, else asked_by = Subject account; server keeps asked_by; overview.signins groups it as "" with
+  reason/via/asked_by; page failedAcct()/failedHint() ("No account name", Exchange note). tests/test_failed_logon_names.py.
