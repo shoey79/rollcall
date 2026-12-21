@@ -64,6 +64,11 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
+- **PARKED (owner, 21 Dec: "leave it for now", he's finding the review that raised it):** agent HTTPS uses one key for
+  both Rollcall's CA (ca.pem, what router agents trust) and the served certificate (agenttls.py). Splitting it: new CA
+  with its own key, same HTTPS key (Windows/Linux pins unchanged), router (and check firewall) agents re-downloaded;
+  a breaking change, so pair it with one.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
