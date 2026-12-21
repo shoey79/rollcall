@@ -64,6 +64,14 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
+- RD web client versions (owner, 21 Dec; not started): on servers with the RD Web Access role, the agent reports the
+  Remote Desktop web client's versions (installed packages, and which is published as Production and Test, via the
+  RDWebClientManagement module, or the files under RDWeb if the module isn't there) and the module's own version.
+  Rollcall looks up the newest web client (the feed Install-RDWebClientPackage downloads from) and shows "update
+  available" in amber, never an alert, like the browser versions; on the device page and in the Software tab. Maybe
+  later: a signed action to install the newest and publish it as Test, then Production. RD clients on PCs (Remote
+  Desktop MSI, Windows App) are already in the Software tab's newer-versions check (winget); mstsc updates with Windows.
+
 - Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
 
 ## Built, waiting for release
