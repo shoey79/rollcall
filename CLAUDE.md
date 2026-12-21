@@ -90,22 +90,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- RD web client versions (owner, 21 Dec), 1.139.0-test.1, agent 1.0.108: Get-RdWebClient reads
-  Program Files\RemoteDesktopWeb\Internal\Clients\*\manifest.json and applicationHost.config (/RDWeb app,
-  /webclient = Production, /webclient-test = Test) and the module version; rdweb.py (catalogue
-  go.microsoft.com/fwlink/?linkid=2005418, read with the browser feeds only when a server has it; never older than
-  installed); check "rdweb" amber on update, ignore "update:RD web client"; section in the Software tab.
-  tests/test_rdweb_client.py. Maybe later: a signed action to install and publish to Test, then Production.
-- More Overview cards (owner, 21 Dec: everyone, all of them), 1.139.0-test.3 (test.2 couldn't save Settings: overview_cards missing from DEFAULTS): option overview_cards (strs, default the
-  old four; ACCESS_KEYS), Settings "Overview: Keep an eye on" (ovPickField, meta ov_cards from overview_choices: has
-  data or what it needs). overview.CARDS registry; main.more_cards (30 s cache; outages/vulns/software in _slow_cards,
-  15 min) builds ring/stats/rows cards from agent checks, history, sophoslog.last_day, snmp_items/ilo_items, SNMP
-  printer and VPN data, DHCP scopes; summary sends only ticked cards with "order"; api/overview/list serves their
-  windows. Page: OV_MORE, ovGeneric, ovGenRow (rows jump via JUMP[check]). tests/test_overview_more.py.
-- Failed logons with no account name (owner, 21 Dec), 1.139.0-test.4, agent 1.0.109: 4625 with a NULL SID has no name
-  (e.g. disabled account; Exchange's MSExchangeMailboxAssistants.exe every few hours). Agent: name from TargetUserSid
-  when it isn't NULL, else asked_by = Subject account; server keeps asked_by; overview.signins groups it as "" with
-  reason/via/asked_by; page failedAcct()/failedHint() ("No account name", Exchange note). tests/test_failed_logon_names.py.
-- Pause window Cancel and no time limit (#27, tomvining; owner 21 Dec), 1.139.0-test.5: every <form method="dialog"> is
-  novalidate (0 in pauseMin blocked Cancel); "No time limit" (open: true; API until_resumed) sets maint_open,
-  maint_hold, maint_until 10 years on; shown as "no time limit". Reply on #27 when released.
+(none)
