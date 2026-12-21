@@ -30,7 +30,7 @@ MAX_DEVICES = 1000
 log = logging.getLogger("rollcall")
 
 DEVICE_FIELDS = ("key", "name", "host", "ip", "status", "group", "model", "subtitle", "last_check", "last_change",
-                 "latency_ms", "off_schedule", "maint_until", "maint_hold", "maint_by", "maint_reason", "expect_off", "ip_range",
+                 "latency_ms", "off_schedule", "maint_until", "maint_hold", "maint_open", "maint_by", "maint_reason", "expect_off", "ip_range",
                  "vm_host", "notes")
 SERVICE_FIELDS = ("key", "label", "kind", "status", "detail", "last_check", "last_change", "target")
 ADDRESS_FIELDS = ("name", "address", "version", "prefix", "origin", "kind")   # an SNMP device's interface addresses (1.138)
@@ -91,6 +91,7 @@ def openapi(base: str) -> dict:
     pause_body = {"type": "object", "properties": {
         "minutes": {"type": "integer", "minimum": 1, "maximum": MAX_MINUTES, "description": "Time limit. If it isn't back by then, it alerts."},
         "reason": {"type": "string", "maxLength": 120, "description": "Shown with the pause, e.g. 'patching'"},
+        "until_resumed": {"type": "boolean", "default": False, "description": "No time limit: paused until resumed, through any restarts. minutes is then left out."},
         "hold": {"type": "boolean", "default": True, "description": "Stay paused through restarts until resumed or the time limit. "
                                                                        "false: resume by itself once it has gone down and come back, like the dashboard's Pause."}}}
     which = {"devices": {"type": "array", "items": {"type": "string"}, "description": "Keys, names, host names or addresses"},
@@ -236,6 +237,8 @@ def add_routes(app: web.Application, monitor) -> None:
         return match(hs, refs)
 
     def settings(b: dict) -> tuple[int, bool, str]:
+        if b.get("until_resumed") is True:   # no time limit (#27): paused until resumed, through any restarts
+            return 0, True, str(b.get("reason") or "").strip()[:120]
         raw = b.get("minutes")
         try:
             minutes = int(monitor.opts.get("maintenance_minutes", 30) if raw is None else raw)
@@ -254,9 +257,11 @@ def add_routes(app: web.Application, monitor) -> None:
         for d in found:
             h = monitor.hosts.get(d["key"])
             if h:
-                await monitor.start_maintenance(h, minutes, hold=hold, by=k.get("name") or "API key", reason=reason)
-                out.append({"key": h.key, "name": h.name, "until": int(h.maint_until), "hold": h.maint_hold})
-        log.info("API key %r paused %d device(s) for %d min%s", k.get("name"), len(out), minutes, f": {reason}" if reason else "")
+                await monitor.start_maintenance(h, minutes, hold=hold, by=k.get("name") or "API key", reason=reason,
+                                                open_ended=minutes == 0)
+                out.append({"key": h.key, "name": h.name, "until": None if h.maint_open else int(h.maint_until), "hold": h.maint_hold})
+        log.info("API key %r paused %d device(s) %s%s", k.get("name"), len(out), "with no time limit" if minutes == 0 else f"for {minutes} min",
+                 f": {reason}" if reason else "")
         return out
 
     async def do_resume(k: dict, found: list) -> list:

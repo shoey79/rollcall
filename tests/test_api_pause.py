@@ -120,3 +120,50 @@ def test_the_page_has_the_pause_window_and_key_permission():
     assert '<dialog id="pauseDlg">' in PAGE and "Stay paused through restarts until I resume it" in PAGE
     assert 'id="apiKeyCan"' in PAGE and "Read and pause" in PAGE
     assert 'sect("Pauses"' in PAGE and "maint_by" in PAGE
+
+
+def test_cancel_always_closes_a_window():
+    # #27 (thanks to Tom): 0 in the Pause window's time limit stopped Cancel, as the browser checked the form first.
+    # Every window's form skips the browser's checks; each window checks its own values before acting.
+    import re
+    assert PAGE.count('<form method="dialog"') == PAGE.count('<form method="dialog" novalidate') + PAGE.count('<form method="dialog" id="stForm" novalidate')
+    assert not re.search(r'<form method="dialog">', PAGE)
+
+
+def test_a_pause_with_no_time_limit(mon, monkeypatch):
+    m = mon
+    answers = {}
+
+    async def fake_ping(ip, *a, **k):
+        return answers.get(ip, True), 1.0
+
+    async def fake_resolve(h):
+        return h
+    monkeypatch.setattr(main, "ping", fake_ping)
+    monkeypatch.setattr(main, "resolve", fake_resolve)
+    h = m.hosts["srv02"]
+    h.ip = h.host
+    asyncio.run(m.check(h))
+    asyncio.run(m.start_maintenance(h, 0, by="admin", reason="decommissioning", open_ended=True))
+    assert h.maint_open and h.maint_hold and h.maint_until > time.time() + 365 * 86400
+    for up in (False, True, False, True):
+        answers["10.0.1.6"] = up
+        asyncio.run(m.check(h))
+    assert h.status == main.MAINT and h.maint_open
+    assert json.loads(main.MAINT_PATH.read_text())["srv02"]["open"] is True
+    assert m.pauses_for("srv02")[0] == {**m.pauses_for("srv02")[0], "what": "paused", "open": True, "reason": "decommissioning"}
+    asyncio.run(m.resume(h, "admin"))
+    assert not h.maint_open and not h.maint_until
+    assert "No time limit: paused until I resume it" in PAGE and "Paused with no time limit" in PAGE
+
+
+def test_the_api_can_pause_until_resumed(mon):
+    m = mon
+    m.opts["api_enabled"] = True
+    rw, rw_h = apiv1.new_key()
+    m.agent_settings["api_keys"] = [{"id": "k2", "name": "WSUS", "hash": rw_h, "made": 1, "can": "pause"}]
+    o = run_api(m, [("POST", "/api/v1/devices/SRV01/pause", rw, {"until_resumed": True, "reason": "rebuild"}),
+                    ("GET", "/api/v1/devices/SRV01", rw, None)])
+    assert o[0][0] == 200 and o[0][1]["until"] is None and o[0][1]["hold"] is True
+    assert o[1][1]["maint_open"] is True and m.hosts["srv01"].maint_open
+    assert "until_resumed" in json.dumps(apiv1.openapi("http://x"))

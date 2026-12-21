@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Cancel in the Pause window works whatever is typed in it** ([#27](https://github.com/shoey79/rollcall/issues/27), thanks to [tomvining](https://github.com/tomvining) for the report). A time limit of 0 stopped it closing. No window's Cancel or Close depends on what's typed any more.
+
+- **Pause with no time limit**, until someone presses Resume ([#27](https://github.com/shoey79/rollcall/issues/27), thanks to [tomvining](https://github.com/tomvining) for the request): a tick in the Pause window, or `"until_resumed": true` through the API. It holds through restarts, and the device says "no time limit" while it's paused.
+
 - **Failed logons with no account name** now say so ("No account name") instead of showing "?" or nothing, on a device's Security tab and the Failed sign-ins card. Windows leaves the name out of some, such as for a disabled account. Windows agent 1.0.109 also says which account asked for the logon, or finds the name from the account's SID when the event has one. Exchange trying a mailbox whose account is disabled (`MSExchangeMailboxAssistants.exe`) is pointed out as expected, with Filter… to stop counting it.
 
 - **More Overview cards, chosen in Settings** (Dashboard and access, Overview: Keep an eye on), for everyone. Each person can still hide a card for themselves, and a card with nothing to show stays hidden:

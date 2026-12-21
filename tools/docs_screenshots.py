@@ -392,9 +392,12 @@ async def _pause(page):
     await page.locator("[data-dpause]:visible").first.click()
     await page.wait_for_timeout(500)
     await page.fill("#pauseWhy", "patching")
-    await page.check("#pauseHold")
+    await page.check("#pauseHold")   # the no-time-limit tick is left off, so the time limit shows
     await page.mouse.move(0, 0)
     await save(page, "pause", selector="#pauseDlg")
+    await page.check("#pauseOpen")
+    await page.wait_for_timeout(200)
+    await save(page, "pause-open", selector="#pauseDlg")
 
 
 @shot("dc-health")

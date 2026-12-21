@@ -106,3 +106,6 @@ agents (staged rollout as usual). So:
   (e.g. disabled account; Exchange's MSExchangeMailboxAssistants.exe every few hours). Agent: name from TargetUserSid
   when it isn't NULL, else asked_by = Subject account; server keeps asked_by; overview.signins groups it as "" with
   reason/via/asked_by; page failedAcct()/failedHint() ("No account name", Exchange note). tests/test_failed_logon_names.py.
+- Pause window Cancel and no time limit (#27, tomvining; owner 21 Dec), 1.139.0-test.5: every <form method="dialog"> is
+  novalidate (0 in pauseMin blocked Cancel); "No time limit" (open: true; API until_resumed) sets maint_open,
+  maint_hold, maint_until 10 years on; shown as "no time limit". Reply on #27 when released.

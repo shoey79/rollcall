@@ -783,7 +783,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
 .subh{margin:12px 0 4px;font-size:13px;font-weight:600}
 .rdform{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.rdform label{display:flex;flex-direction:column;font-size:11px;color:var(--muted);gap:2px}.rdform input{width:110px}.rdform label:first-child input{width:160px}.rdform .unit{color:var(--muted);font-size:12px;padding-bottom:6px}
 @media (max-width:760px){.secflt{max-width:calc(100vw - 84px);position:sticky;left:0;white-space:normal}.secflt .rdform label{flex:1 1 100%}.secflt .rdform input,.secflt .rdform select{width:100%!important}}
-#pauseDlg label{display:block;margin:0 0 10px}#pauseDlg label input:not([type=checkbox]){display:block;margin-top:4px}
+#pauseDlg label{display:block;margin:0 0 10px}#pauseDlg label.off{opacity:.45}#pauseDlg .hint{margin:0 0 12px}#pauseDlg label input:not([type=checkbox]){display:block;margin-top:4px}
 #pauseDlg label.chk{display:flex;gap:8px;align-items:center}#pauseDlg label.chk input{width:auto;margin:0}
 .secflt .chk{display:flex;gap:6px;align-items:center;margin:0 0 8px;font-size:13px}.secflt .rdform input{width:190px}.secflt code{background:var(--chip,rgba(127,127,127,.15));padding:0 3px;border-radius:3px}
 .ckchip{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
@@ -1106,7 +1106,7 @@ body.home-on #qf{display:none!important}
 </main>
 
 <dialog id="detDlg" class="wide" tabindex="-1">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><button type="button" class="dv-back nl-only" id="detBack" title="Back to the list (Esc)">← Back</button><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div></div>
     <nav class="dtabs" id="detTabs" role="tablist" hidden></nav>
     <div class="dlg-body" id="detBody"></div>
@@ -1115,7 +1115,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="agDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Agents</h2><div class="sub">Agents for Windows, Linux, OpenWrt routers and pfSense, OPNsense and FreeBSD firewalls. Each works out what the server runs and reports disk space, storage health, services, logs, security and updates. Agents send reports; they never take instructions, apart from updates and messages that you turn on.</div></div>
     <div class="dlg-body" id="agBody"></div>
     <div class="dlg-foot"><div><button type="button" id="agRefresh" title="Load the agents' latest reports and versions">Refresh</button> <small class="muted" id="agRefreshed"></small></div><div><button class="primary">Close</button></div></div>
@@ -1123,7 +1123,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="dbDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Database</h2><div class="sub">Rollcall's history, readings and syslog messages, and everything else in its data folder on Home Assistant's disk.</div></div>
     <div class="dlg-body" id="dbBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div class="actions"><button type="button" id="dbCheck">Check now</button><button type="button" id="dbCompact" hidden>Compact now…</button></div><div><button type="button" id="dbRefresh">Refresh</button><button class="primary">Close</button></div></div>
@@ -1131,7 +1131,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="colDlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Edit columns</h2><div class="sub">Status and Name always come first. Tick the columns you want, and use the arrows to order them.</div></div>
     <div class="dlg-body"><ul class="plain collist" id="colList"></ul>
       <fieldset class="colfor"><legend>Use these columns</legend>
@@ -1143,7 +1143,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="wnDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="wnTitle">What's new</h2><div class="sub" id="wnSub"></div></div>
     <div class="dlg-body" id="wnBody"></div>
     <p class="ckwn" id="wnCk" hidden></p>
@@ -1152,7 +1152,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="ckDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Get more from Rollcall</h2><div class="sub">What Rollcall can do that isn't in use here yet. Rows tick themselves as things are set up; <b>Not needed</b> hides one for good (it can be shown again).</div>
       <div class="ckprog"><div class="ckbar"><div id="ckBarIn"></div></div><span id="ckCount"></span></div>
       <div class="cktabs" role="tablist" id="ckTabs"></div></div>
@@ -1162,28 +1162,28 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="msgDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Messages</h2><div class="sub">A short message on the screens of agent devices you include, under the heading <b>Message from the Rollcall Administrator</b>. It's shown at each device's next report, within about 5 minutes.</div></div>
     <div class="dlg-body" id="msgBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="actDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="actTitle">Actions</h2><div class="sub">Ask this device's agent to do one of a fixed list of things. Each is signed for this device only, and listed below with who asked.</div></div>
     <div class="dlg-body" id="actBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="manyDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="manyTitle">Actions on many devices</h2><div class="sub">One action for many Windows and Linux agent devices at once. Each device is sent its own, signed for it alone, as when you ask one device; then follow how far each has got.</div></div>
     <div class="dlg-body" id="manyBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div><button type="button" id="manyHist">Earlier requests</button></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="lgDlg" class="wide lgdlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Search logs</h2><div class="sub">Every device's logs at once: Windows events, other event logs (AppLocker and the like), security events, Defender, syslog and the firewall. Newest first.</div></div>
     <div class="dlg-body" id="lgBody">
       <div id="lgSaved" class="lgsaved"></div>
@@ -1210,7 +1210,7 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 <dialog id="exDlg" class="wide lgdlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Ignores and exceptions</h2><div class="sub">Everything switched off, ignored or acknowledged, on every device and in Settings, with who did it and when where Rollcall recorded it. Longest-standing first; click a heading to sort by it.</div></div>
     <div class="dlg-body"><div class="swsearch"><input type="search" id="exQ" placeholder="Filter: a device, a check, a person…" autocomplete="off" spellcheck="false" aria-label="Filter"></div>
       <div class="expick"><details id="exDevs"><summary id="exDevSum">Devices: all</summary><div class="expop" id="exDevPop"></div></details>
@@ -1220,14 +1220,14 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 <dialog id="swDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Find software</h2><div class="sub">Which devices with an agent have a program installed, and which version. Searches program names and publishers.</div></div>
     <div class="dlg-body"><div class="swsearch"><input type="search" id="swQ" placeholder="e.g. TeamViewer, Chrome, Adobe" autocomplete="off" aria-label="Program or publisher"><button type="button" class="primary" id="swGo">Search</button></div><div id="swOut"></div></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="alDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Tools</h2><div class="sub" id="alSub">Rollcall's own log, and tools for looking into a problem, run from Rollcall or from a device's agent service on another network.</div></div>
     <div class="dtabs tltabs" role="tablist" id="tlTabs">
       <button type="button" class="dtab on" data-tl="log">Log</button><button type="button" class="dtab" data-tl="ping">Ping</button><button type="button" class="dtab" data-tl="trace">Traceroute</button><button type="button" class="dtab" data-tl="port">Port</button><button type="button" class="dtab" data-tl="web">Web page</button><button type="button" class="dtab" data-tl="lookup">DNS</button><button type="button" class="dtab" data-tl="whois">Whois</button><button type="button" class="dtab" data-tl="snmp">SNMP</button><button type="button" class="dtab" data-tl="wake">Wake-on-LAN</button><button type="button" class="dtab" data-tl="subnet">Subnet</button><button type="button" class="dtab" data-tl="mac">MAC maker</button>
@@ -1256,7 +1256,7 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 <dialog id="discDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Discover devices</h2><div class="sub">Scan your network for devices that aren't in Rollcall yet. Each one gets a guess at what it is and which checks would suit it; <b>Add</b> fills in the form for you.</div></div>
     <div class="dlg-body" id="discBody"></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
@@ -1264,7 +1264,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="ovDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="ovDlgTitle"></h2></div>
     <div class="dlg-body" id="ovDlgBody"></div>
     <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
@@ -1272,7 +1272,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="bkDlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Export / import</h2><div class="sub">Move everything to another install of this add-on, e.g. when switching to the GitHub version.</div></div>
     <div class="dlg-body">
       <div class="bk">
@@ -1309,7 +1309,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="offDlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Offline data</h2><div class="sub">For a Rollcall without the internet: the vulnerability lists and the winget catalogue, made on one that has it.</div></div>
     <div class="dlg-body">
       <div id="offState"><p class="empty-note">Loading…</p></div>
@@ -1331,7 +1331,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="fixDlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="fixTitle">Turn on a fix</h2><div class="sub" id="fixSub"></div></div>
     <div class="dlg-body" id="fixBody"></div>
     <div class="dlg-foot"><div class="hint" id="fixNote"></div><div><button value="cancel">Cancel</button> <button type="button" class="primary" id="fixGo" disabled>Turn on</button></div></div>
@@ -1339,21 +1339,22 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="pauseDlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="pauseTitle">Pause alerts</h2><div class="sub" id="pauseSub"></div></div>
     <div class="dlg-body">
       <p id="pauseText" class="hint"></p>
-      <label>Time limit (minutes) <input id="pauseMin" type="number" min="1" max="1440" style="max-width:100px"></label>
-      <label>Reason <input id="pauseWhy" maxlength="120" placeholder="e.g. patching"></label>
-      <label class="chk"><input type="checkbox" id="pauseHold"> Stay paused through restarts until I resume it</label>
+      <label id="pauseMinLbl">Time limit (minutes) <input id="pauseMin" type="number" min="1" max="1440" style="max-width:100px"></label>
+      <label class="chk"><input type="checkbox" id="pauseOpen"> No time limit: paused until I resume it</label>
+      <label class="chk" id="pauseHoldLbl"><input type="checkbox" id="pauseHold"> Stay paused through restarts until I resume it</label>
       <p class="hint" id="pauseHoldHint"></p>
+      <label>Reason <input id="pauseWhy" maxlength="120" placeholder="e.g. patching"></label>
     </div>
     <div class="dlg-foot"><div class="hint" id="pauseErr"></div><div><button type="button" id="pauseGo" class="primary">Pause</button> <button value="cancel">Cancel</button></div></div>
   </form>
 </dialog>
 
 <dialog id="dchDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2>DC health checks</h2><div class="sub" id="dchSub"></div></div>
     <div class="dlg-body" id="dchBody"></div>
     <div class="dlg-foot"><div class="hint" id="dchNote"></div><div><button type="button" id="dchGo">Run checks</button> <button class="primary">Close</button></div></div>
@@ -1361,7 +1362,7 @@ body.home-on #qf{display:none!important}
 </dialog>
 
 <dialog id="alogDlg" class="wide">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="alogTitle">Agent logs</h2><div class="sub" id="alogSub"></div></div>
     <div class="dlg-body">
       <div class="row-inline" style="gap:8px;flex-wrap:wrap"><span id="alogTabs"></span>
@@ -1715,7 +1716,7 @@ function maintNote(h) {
   const until = new Date(h.maint_until * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   const phase = h.maint_hold ? "Paused until resumed" : h.maint_seen_down ? "Down, waiting for reply" : "Waiting for it to go down";
   const who = h.maint_by ? `<br>by ${esc(h.maint_by)}${h.maint_reason ? ": " + esc(h.maint_reason) : ""}` : h.maint_reason ? `<br>${esc(h.maint_reason)}` : "";
-  return `<div class="note">${phase}<br>until ${until}${who}</div>`;
+  return `<div class="note">${phase}<br>${h.maint_open ? "no time limit" : `until ${until}`}${who}</div>`;
 }
 function cmpVer(a, b) {
   const p = v => String(v || "").match(/\d+/g)?.slice(0, 3).map(Number) || [];
@@ -3805,16 +3806,27 @@ document.getElementById("rows").addEventListener("click", async e => {
 function askPause(title, sub) {
   const dlg = document.getElementById("pauseDlg"), $ = id => document.getElementById(id);
   $("pauseTitle").textContent = title; $("pauseSub").textContent = sub || "";
-  $("pauseMin").value = data.maintenance_minutes; $("pauseWhy").value = ""; $("pauseHold").checked = false; $("pauseErr").textContent = "";
+  $("pauseMin").value = data.maintenance_minutes; $("pauseWhy").value = ""; $("pauseHold").checked = false; $("pauseOpen").checked = false;
+  $("pauseErr").textContent = "";
   const hint = () => {
+    const open = $("pauseOpen").checked;
+    $("pauseMin").disabled = $("pauseHold").disabled = open;
+    $("pauseMinLbl").classList.toggle("off", open); $("pauseHoldLbl").classList.toggle("off", open);
+    if (open) $("pauseHold").checked = true;
     $("pauseText").textContent = "Still pinged, but no alerts.";
-    $("pauseHoldHint").textContent = $("pauseHold").checked
+    $("pauseHoldHint").textContent = open
+      ? "No alerts until you press Resume, however long that is. It's listed as Paused until then."
+      : $("pauseHold").checked
       ? "Stays paused however many times it restarts, until you press Resume or the time limit. Use this for updates that restart more than once."
       : "Resumes by itself once it has gone down and come back. If it isn't back by the time limit, you'll be alerted.";
   };
-  hint(); $("pauseHold").onchange = hint;
+  hint(); $("pauseHold").onchange = hint; $("pauseOpen").onchange = hint;
   return new Promise(done => {
     $("pauseGo").onclick = () => {
+      if ($("pauseOpen").checked) {
+        dlg.onclose = null; dlg.close();
+        return done({open: true, reason: $("pauseWhy").value.trim(), hold: true});
+      }
       const minutes = parseInt($("pauseMin").value, 10);
       if (!(minutes >= 1 && minutes <= 1440)) { $("pauseErr").textContent = "Enter a number of minutes between 1 and 1440."; return; }
       dlg.onclose = null; dlg.close();
@@ -3875,7 +3887,7 @@ function renderDetActions() {
   if (!h) { el.innerHTML = ""; return; }
   el.innerHTML = `<button type="button" data-dcheck ${isChecking(h) ? "disabled" : ""}>${checkLabel(h)}</button>` +
     (h.maint_until
-      ? `<button type="button" class="edit-only" data-dresume title="Resume monitoring and alerts now">Resume</button><small class="muted">Paused${h.maint_by ? ` by ${esc(h.maint_by)}` : ""}${h.maint_reason ? `: ${esc(h.maint_reason)}` : ""} until ${esc(new Date(h.maint_until * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}${h.maint_hold ? " (through restarts)" : ""}</small>`
+      ? `<button type="button" class="edit-only" data-dresume title="Resume monitoring and alerts now">Resume</button><small class="muted">Paused${h.maint_by ? ` by ${esc(h.maint_by)}` : ""}${h.maint_reason ? `: ${esc(h.maint_reason)}` : ""}${h.maint_open ? ", no time limit" : ` until ${esc(new Date(h.maint_until * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}${h.maint_hold ? " (through restarts)" : ""}`}</small>`
       : `<button type="button" class="edit-only" data-dpause title="Pause alerts, e.g. for a reboot">Pause</button>`) +
     `<button type="button" class="edit-only" data-dedit title="Change this device's checks and settings">Edit</button>` +
     (actAllowed(h) ? `<button type="button" data-dact title="Ask this device to install updates, restart, update its browsers…">Actions</button>` : "") +
@@ -4612,7 +4624,7 @@ function renderDetails(d) {
   // Its last pauses (#26, 1.138): who, why, and how each ended
   if (d.pauses && d.pauses.length) {
     const dm = t => new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
-    const what = p => p.what === "paused" ? `Paused for ${p.minutes} min${p.hold ? ", through restarts" : ""}${p.reason ? `: ${esc(p.reason)}` : ""}`
+    const what = p => p.what === "paused" ? `${p.open ? "Paused with no time limit" : `Paused for ${p.minutes} min${p.hold ? ", through restarts" : ""}`}${p.reason ? `: ${esc(p.reason)}` : ""}`
       : p.what === "resumed" ? "Resumed" : p.what === "back up" ? "Ended: back up" : p.what === "time limit, still down" ? "Ended: time limit, still down" : "Ended: time limit";
     html += sect("Pauses", tbl(["When", "What", "By"], d.pauses.map(p => `<tr><td>${esc(dm(p.at))}</td><td>${what(p)}</td><td>${esc(p.by || "")}</td></tr>`)));
   }

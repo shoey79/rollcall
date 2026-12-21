@@ -2016,6 +2016,8 @@ Problems that clear themselves once fixed, such as a reading over its limit or a
 
 ![The Pause window: time limit, reason, and staying paused through restarts](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/pause.png)
 
+![With No time limit ticked, the time limit is greyed out](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/pause-open.png)
+
 Choose **Pause** on a row, or in Details, before rebooting or working on a machine. You're asked for a time limit (default `maintenance_minutes`, 30) and, if you like, a reason. While paused, the machine is still pinged but shows blue **Paused**, with who paused it and why, and sends no alerts:
 
 - When it has gone down and replies again, monitoring resumes by itself, with a "back online" message if `notify_recovery` is on.
@@ -2025,6 +2027,7 @@ Choose **Pause** on a row, or in Details, before rebooting or working on a machi
 - A restart is also spotted from the agent's uptime: if the device booted after the pause began, it counts as having gone down and come back. This covers devices that don't answer ping. The Windows agent (1.0.37 or later) also runs a minute after Windows starts, so this is noticed straight away rather than up to 5 minutes later.
 - If it never appeared to go down or restart, it resumes quietly at the time limit.
 - **Resume** ends the pause early.
+- **No time limit: paused until I resume it**: for a device that's being rebuilt, moved or taken out of service. It stays paused, through any restarts, until someone presses **Resume**, and is listed as **Paused**, "no time limit", until then.
 - **Stay paused through restarts until I resume it**: for updates that restart more than once. It stays paused however many times it goes down and comes back, until **Resume** or the time limit. If it's down at the time limit, you're alerted.
 - Each device's page lists its last pauses under **Pauses**: when, who, why, and how each ended (resumed, back up, or the time limit). A patching tool can pause and resume devices through the [API](#api).
 
@@ -2125,6 +2128,7 @@ Other programs (Grafana, a script, another dashboard) can read Rollcall's device
 - **Pausing** (read and pause keys only; nothing else can be changed through the API), e.g. at the start and end of a patching window:
   - `POST /api/v1/devices/{device}/pause` with `{"minutes": 180, "reason": "patching"}`, and `POST /api/v1/devices/{device}/resume`.
   - `POST /api/v1/pause` and `POST /api/v1/resume` for several at once: `{"devices": ["SRV01", "SRV02"], ...}`, `{"group": "Servers", ...}` or `{"all": true, ...}`. The answer lists what was paused or resumed, and any names it didn't find.
+  - `{"until_resumed": true}` in place of `minutes`: no time limit, paused until resumed (also through restarts).
   - The time limit is 1 to 1440 minutes (default `maintenance_minutes`). An API pause stays paused through restarts until it's resumed or reaches the time limit; send `"hold": false` to have it resume by itself once the device is back, like the dashboard's Pause.
   - The device shows "Paused by <key name>: <reason>", and the pause is listed under its **Pauses**.
 
