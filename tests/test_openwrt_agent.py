@@ -558,9 +558,9 @@ def test_router_updates_itself_only_with_rollcalls_signature(openwrt):
         run(env, script=script)
         addon.approve_all()
         addon.api("/api/agents/auto-update", {"os": "openwrt", "enabled": True}, "POST")
-        run(env, script=script)                                        # reports 1.0.6 with usign: offered 1.0.7
+        run(env, script=script)                                        # reports 1.0.6 with usign: offered 2.0.0
         log = (tmp / "agent.log").read_text()
-        assert "Updated to agent 1.0.7 (signed by Rollcall)" in log, log[-2000:]
+        assert "Updated to agent 2.0.0 (signed by Rollcall)" in log, log[-2000:]
         assert 'AGENT_VERSION="2.0.0"' in script.read_text() and "USIGN_KEY='RW" in script.read_text()
         run(env, script=script)
         assert addon.agent()["version"] == "2.0.0"
