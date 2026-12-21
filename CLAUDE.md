@@ -64,6 +64,16 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
+- More "Keep an eye on" cards (owner, 21 Dec; mock-ups sent, waiting for his choice): chosen with tick boxes in a new
+  "Overview: Keep an eye on" section of Settings, Dashboard and access (admins), grouped Health / Security / Updates /
+  Network and hardware; each person can still hide one with its x; a card with no data stays hidden, and its tick is
+  greyed out with what it needs. Proposed: Outages (7 days), Restarts waiting, Replication (AD, SYSVOL, DFS), Agents,
+  Known vulnerabilities (ring by worst, KEV tagged), Spam and email threats (Sophos email log), Attacks the firewall
+  blocked (IPS, WAF), Defender, Software versions (winget newer versions), Windows updates (patch age ring), Windows
+  and Linux versions (end of support), Hardware and power (iDRAC/iLO/OMSA, UPS), Printer supplies, DHCP scopes, VPN
+  tunnels; plus the existing Disks, Backups, Certificates and licences, Failed sign-ins. Open: settings for everyone
+  (as mocked) or each admin choosing their own.
+
 - Agent 2.0: suggested pairing it with retiring the pre-1.0.53 update path; owner (19 Dec) still deciding.
 
 ## Built, waiting for release
