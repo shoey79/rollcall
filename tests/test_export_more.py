@@ -69,7 +69,10 @@ def test_a_new_install_gets_everything(tmp_path):
                                      headers={**UI, "Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=60) as r:
             sealed = r.read()
-        zs = zipfile.ZipFile(io.BytesIO(sealed))
+            assert 'filename="rollcall-export-' in r.headers["Content-Disposition"] and '.rcx"' in r.headers["Content-Disposition"]
+        # 1.140: the whole file is locked, so nothing in it reads without the passphrase
+        assert sealed.startswith(b"ROLLCALL-EXPORT-ENC1\n") and b"manifest.json" not in sealed and b"7-Zip" not in sealed
+        zs = zipfile.ZipFile(io.BytesIO(_unlocked(sealed, "correct horse battery", tmp_path)))
         assert "sealed.json" in zs.namelist() and "secrets.json" not in zs.namelist()
         for n in ("firetv_adbkey", "update_key.pem", "agent_tls_key.pem"):
             assert n not in zs.namelist(), n
@@ -103,6 +106,14 @@ def test_a_new_install_gets_everything(tmp_path):
         assert json.loads((root / "agent_tls" / "state.json").read_text())["plain_http"] is False
     finally:
         b.stop()
+
+
+def _unlocked(blob: bytes, passphrase: str, tmp: Path) -> bytes:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rollcall" / "app"))
+    import exportcrypt
+    (tmp / "x.rcx").write_bytes(blob)
+    exportcrypt.unlock_file(tmp / "x.rcx", tmp / "x.zip", passphrase)
+    return (tmp / "x.zip").read_bytes()
 
 
 def main_data(addon) -> Path:

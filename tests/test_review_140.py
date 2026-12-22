@@ -80,13 +80,20 @@ def test_r1_restore_puts_the_key_back(tmp_path, monkeypatch):
                                      headers={**UI, "Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=60) as r:
             sealed = r.read()
+        with urllib.request.urlopen(urllib.request.Request(a.ui + "/api/export", headers=UI), timeout=60) as r:
+            plain = r.read()
     finally:
         a.stop()
-    for passphrase, want in (("correct horse battery", "old"), ("", "own")):
+    # with the passphrase the export's key comes back; a plain export has none, so the install keeps its own;
+    # and since 1.140 a locked export can't be imported without its passphrase at all
+    for blob, passphrase, want in ((sealed, "correct horse battery", "old"), (plain, "", "own")):
         b = Addon(tmp_path / f"new-{want}").start()
         try:
             own = json.loads((main_data(b) / "agents.json").read_text())["enrol_key"]
-            code, body = imp(b, upload(b, sealed, UI), passphrase, UI)
+            if want == "old":
+                code, body = imp(b, upload(b, blob, UI), "", UI)
+                assert code == 400 and "locked" in body, body
+            code, body = imp(b, upload(b, blob, UI), passphrase, UI)
             assert code == 200, body
         finally:
             b.stop()

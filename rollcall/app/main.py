@@ -59,6 +59,7 @@ import webproxy
 import patchfix
 import wgremote
 import agenttls
+import exportcrypt
 import routersign
 import wingetidx
 import browserver
@@ -10836,9 +10837,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 return web.json_response({"error": "Choose a passphrase of at least 10 characters"}, status=400)
         with monitor.io.doing("an export"):
             data = await asyncio.to_thread(make_backup, os.environ.get("PM_VERSION"), passphrase)
-        name = time.strftime("rollcall-export-%Y%m%d-%H%M.zip")
-        log.info("Exported data (%d KB)", len(data) // 1024)
-        return web.Response(body=data, content_type="application/zip",
+            if passphrase:   # the whole export locked with it, not just the secrets (1.140, owner 22 Dec)
+                data = await asyncio.to_thread(exportcrypt.lock, data, passphrase)
+        name = time.strftime("rollcall-export-%Y%m%d-%H%M") + (".rcx" if passphrase else ".zip")
+        log.info("Exported data (%d KB%s)", len(data) // 1024, ", locked with a passphrase" if passphrase else "")
+        return web.Response(body=data, content_type="application/octet-stream" if passphrase else "application/zip",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     # Home Assistant's ingress proxy refuses large request bodies (HTTP 413), so the
@@ -10893,12 +10896,23 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                         path.unlink(missing_ok=True)
                         return web.json_response({"error": _too_large(written, restore_room())}, status=400)
                     await asyncio.to_thread(f.write, piece)
+        # A locked export (1.140): unlocked with its passphrase into a file beside it first, a piece at a time
+        staged_from = path
+        if await asyncio.to_thread(exportcrypt.is_locked, path):
+            staged_from = path.with_name(path.stem + "-open.zip")
+            try:
+                await asyncio.to_thread(exportcrypt.unlock_file, path, staged_from,
+                                        unquote(req.headers.get("X-Rollcall-Passphrase", "")), restore_room())
+            except ValueError as err:
+                path.unlink(missing_ok=True)
+                return web.json_response({"error": str(err)}, status=400)
         try:
-            manifest = await asyncio.to_thread(stage_restore, path)
+            manifest = await asyncio.to_thread(stage_restore, staged_from)
         except ValueError as err:
             return web.json_response({"error": str(err)}, status=400)
         finally:
             path.unlink(missing_ok=True)
+            staged_from.unlink(missing_ok=True)
         log.info("Import staged (%s hosts, %s agents, exported from version %s); restarting to apply it",
                  manifest.get("hosts"), manifest.get("agents"), manifest.get("addon_version"))
         # Passwords and keys, if the export has them sealed: opened with the passphrase before anything changes

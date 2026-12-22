@@ -106,3 +106,8 @@ agents (staged rollout as usual). So:
   state "ca" both/new (new installs start "new"), bundle in TLS_CA with TLS_CA_ID reported as tls_ca_id, same-version
   offer when ca_stale, Monitor.ca_waiting/ca_check (auto switch when none waiting, "Move now…" ca_switch), ca key in
   KEY_FILES; R7 rollout_sent only after a signed update (and on the router sig part). tests/test_review_140.py.
+- Whole-export encryption (owner, 22 Dec: "proceed with whole export encryption, just don't build any additional tools";
+  security review 1.140 "backup as a whole is not encrypted"), 1.140.0-test.4: exportcrypt.py (MAGIC, scrypt n=2**15,
+  AES-256-GCM 1 MB pieces, nonce prefix|counter|last, header as AAD); export with a passphrase -> .rcx locked whole
+  (sealed.json still inside); import_data unlocks to <upload>-open.zip a piece at a time before stage_restore.
+  tests/test_export_lock.py. No outside unlock tool, by design.
