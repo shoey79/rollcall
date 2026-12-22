@@ -45,8 +45,8 @@ Remove each line once it's released.
   doesn't include it (owner, 11 Dec).
   Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
   (green/amber/red) opening a list of this computer's user-fixable issues, in plain words, with Resolve buttons; things
-  only IT can fix say "IT has been told"; nothing sensitive ever shown (security, passwords found, domain, vulnerability
-  detail). A small per-user tray program; actions done by the existing agent service (SYSTEM), which accepts only
+  only IT can fix say "IT has been told"; nothing sensitive ever shown (security, domain, vulnerability detail), except
+  password files below. A small per-user tray program; actions done by the existing agent service (SYSTEM), which accepts only
   "action X for issue Y" from a fixed list in the agent, checked against a signed per-device list from Rollcall. Off by
   default; on per tab/device with chosen actions; workstations only (never RDS/shared servers); every press reported and
   listed on the device ("jsmith started Windows updates"); rate-limited. Stages:
@@ -55,6 +55,17 @@ Remove each line once it's released.
      Chrome/Edge updaters (then close and reopen), Defender definitions / quick scan.
   3. Software: open Software Center at the app, winget for known apps, admin-approved download links only.
   (Optional later: Rollcall messages shown in the icon's window.)
+  Added (owner, 22 Dec; mock-ups updated in the "Rollcall Self Service mock-ups" design):
+  - Targeted rollout: admins choose which computers get the tray program (whole tabs, groups or single computers);
+    the agent installs it on those and removes it from any taken off; one pilot computer tries each new version first,
+    as agent updates do; optional "add new computers on these tabs automatically". RD/shared servers never offered.
+  - Passwords in files: the user is told, as admins are, which of their files hold passwords: where they are, never
+    what's in them (no contents, no redacted values), with "Show files" (opens the folder). ONLY files in the signed-in
+    user's own profile; anything elsewhere (shared folders, other profiles, system locations) is for admins only.
+  - Tools tab: Windows' own tools in one place, each one button run by the agent service, only those IT turns on, each
+    press limited and listed: quick virus scan, update virus protection, check for updates (Windows and Software
+    Center), get the latest settings from IT (policy refresh), fix the network connection (renew address, clear DNS
+    cache), check system files (SFC scan only; repairs left to IT), restart.
   How each app is updated (owner, 11 Dec): the agent reads the app's own update policy (e.g. Google Update turned off by
   GPO/Intune) and asks the ConfigMgr client (root\ccm\ClientSDK: CCM_SoftwareUpdate for third-party catalogue updates,
   CCM_Application for app deployments) what's available. Self-updater off and published in Software Center: "Install
