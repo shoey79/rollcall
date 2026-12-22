@@ -88,26 +88,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- RD web client update buttons (owner, 21 Dec), 1.140.0-test.1, agent 1.0.110: actions rdweb_test (Install-RDWebClientPackage;
-  Publish -Type Test -Latest) and rdweb_publish (Publish -Type Production -Version <the Test one, from the agent's own
-  files>), RDWEB_ONLY (actlib.has_rdweb), one at a time; Invoke-ActRdWeb runs them with -EncodedCommand in a separate
-  powershell.exe (Tls12, 15 min); buttons via actBtn in the RD web client section. tests/test_rdweb_client.py.
-- Agent 2.0 (owner, 21 Dec: approved as broken down), 1.140.0-test.2: all four agents 2.0.0 (agent service stays 1.8.x);
-  token-HMAC update reply and legacy_until / api/agents/legacy-updates gone; actlib.UPDATE_FLOOR / too_old_to_update
-  (Windows < 1.0.53, Linux < 1.0.21: never offered, /agent/update without sig=rsa -> 410, Agents "too_old" ->
-  reinstall, may need approving again); actlib.MIN_AGENT = MIN_LINUX = 2.0.0, ACTION_MIN empty (for actions added
-  after 2.0), actlib.needs() wording; SFC schedule/repair and the logs viewer use agent_can. Report-format tolerance kept.
-  test_update_signing_e2e step 1 rewritten (old agent refused, reinstalled fresh, approved again).
-- Security review of 1.140 fixes (owner, 22 Dec: "all to be done and tested", R5 editors and above, R6 too),
-  1.140.0-test.3, router/firewall agents 2.0.1: R1 enrol_key only in sealed.json (open_blob "enrol_key"; restore
-  without it keeps the install's own); R2 shell agents never plain HTTP once tls_used (set whether or not usign/openssl);
-  R3 TLS_STATE_PER_MIN 240, TLS_STATE_ADDRESSES 4096 (LRU); R4 MANIFEST_MAX / JSON_ENTRY_MAX via _zip_json_bytes;
-  R5 /api/hosts/{key}/syslog and /ha editor_only, page hides Logs/HA tabs for viewers; R6 agenttls ca_key.pem + ca2.pem,
-  state "ca" both/new (new installs start "new"), bundle in TLS_CA with TLS_CA_ID reported as tls_ca_id, same-version
-  offer when ca_stale, Monitor.ca_waiting/ca_check (auto switch when none waiting, "Move now…" ca_switch), ca key in
-  KEY_FILES; R7 rollout_sent only after a signed update (and on the router sig part). tests/test_review_140.py.
-- Whole-export encryption (owner, 22 Dec: "proceed with whole export encryption, just don't build any additional tools";
-  security review 1.140 "backup as a whole is not encrypted"), 1.140.0-test.4: exportcrypt.py (MAGIC, scrypt n=2**15,
-  AES-256-GCM 1 MB pieces, nonce prefix|counter|last, header as AAD); export with a passphrase -> .rcx locked whole
-  (sealed.json still inside); import_data unlocks to <upload>-open.zip a piece at a time before stage_restore.
-  tests/test_export_lock.py. No outside unlock tool, by design.
+(none)

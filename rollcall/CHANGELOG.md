@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.140.0 - 2026-12-22
 
 > **⚠ BREAKING CHANGES**
 >
