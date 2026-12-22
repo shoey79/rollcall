@@ -142,6 +142,7 @@ def test_r3_many_agents_behind_one_address_and_a_hard_cap(tmp_path, monkeypatch)
     m.agents = agentlib.AgentStore(tmp_path / "agents.json", tmp_path / "reports")
     monkeypatch.setattr(main, "AGENT_TLS", agenttls.AgentTLS(tmp_path / "tls"))
     monkeypatch.setattr(main, "TLS_STATE_ADDRESSES", 50)
+    monkeypatch.setattr(main, "SIGNER", SimpleNamespace(sign=lambda b: "c2ln"))   # (CI has no signing key)
     app = _agent_app(m)
     seen = next(c.cell_contents for r in app.router.routes() if getattr(r.handler, "__name__", "") == "tls_state"
                 for c in (r.handler.__closure__ or []) if isinstance(c.cell_contents, dict))
