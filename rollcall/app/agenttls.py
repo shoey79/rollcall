@@ -13,6 +13,12 @@ addresses agents use (remade, same key, when a new one turns up).
 
 Pinning the key, not the certificate, means the certificate can be remade (new addresses, or near its end in 25
 years) without agents noticing.
+
+Separate authority key (1.140, security review R6): until then the authority (ca.pem) was made with the HTTPS key
+itself. Now it has its own key (ca_key.pem) and certificate (ca2.pem); the HTTPS key, and so the pin, stays the same.
+Router and firewall agents move in two steps: first they're sent a copy trusting both authorities ("both"), and once
+every one that trusts an authority has it, Rollcall issues its certificate from the new one ("new") and they're sent a
+copy trusting only that. A new install starts on "new".
 """
 from __future__ import annotations
 
@@ -52,7 +58,8 @@ class AgentTLS:
     def __init__(self, folder: Path):
         self.dir = Path(folder)
         self.key_path, self.cert_path, self.state_path = self.dir / "key.pem", self.dir / "cert.pem", self.dir / "state.json"
-        self.ca_path = self.dir / "ca.pem"  # never reissued: what the router agent trusts (review F1)
+        self.ca_path = self.dir / "ca.pem"  # never reissued: what the router agent trusts (review F1); the HTTPS key's
+        self.ca2_path, self.ca_key_path = self.dir / "ca2.pem", self.dir / "ca_key.pem"   # its own key (review R6)
         self.state = {"https": False, "plain_http": True}
         try:
             self.state.update(json.loads(self.state_path.read_text()))
@@ -92,21 +99,57 @@ class AgentTLS:
         return self.state_path.exists()
 
     # -- key and certificate -------------------------------------------------------
-    def key(self):
+    def _load_or_make_key(self, path: Path):
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import ec
+        if path.exists():
+            return serialization.load_pem_private_key(path.read_bytes(), password=None)
+        k = ec.generate_private_key(ec.SECP256R1())
+        self.dir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path.with_suffix(".tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        os.replace(path.with_suffix(".tmp"), path)
+        return k
+
+    def key(self):
         if self._key is None:
-            if self.key_path.exists():
-                self._key = serialization.load_pem_private_key(self.key_path.read_bytes(), password=None)
-            else:
-                k = ec.generate_private_key(ec.SECP256R1())
-                self.dir.mkdir(parents=True, exist_ok=True)
-                fd = os.open(self.key_path.with_suffix(".tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-                os.replace(self.key_path.with_suffix(".tmp"), self.key_path)
-                self._key = k
+            self._key = self._load_or_make_key(self.key_path)
         return self._key
+
+    def ca_key(self):
+        """The authority's own key (1.140, review R6): signs certificates only, never used for HTTPS."""
+        return self._load_or_make_key(self.ca_key_path)
+
+    # -- which authority (1.140, review R6) ------------------------------------------
+    @property
+    def ca_phase(self) -> str:
+        """"both": the certificate is still from the old authority (the HTTPS key's own); agents are sent both.
+        "new": it's from the authority with its own key; agents are sent only that."""
+        return "new" if self.state.get("ca") == "new" else "both"
+
+    def ca_bundle(self, phase: str | None = None) -> str:
+        """What router and firewall agents are told to trust, for a phase (now, if not given)."""
+        phase = phase or self.ca_phase
+        try:
+            new = self.ca2_path.read_text().strip() if self.ca2_path.exists() else ""
+            old = self.ca_path.read_text().strip() if self.ca_path.exists() and phase == "both" else ""
+        except OSError:
+            return ""
+        return "\n".join(p for p in (old, new) if p)
+
+    @staticmethod
+    def bundle_id(bundle: str) -> str:
+        """A short name for what an agent trusts, built into its copy and sent back in its reports."""
+        return hashlib.sha256(bundle.strip().encode()).hexdigest()[:16] if bundle.strip() else ""
+
+    def ca_id(self, phase: str | None = None) -> str:
+        return self.bundle_id(self.ca_bundle(phase))
+
+    def switch_ca(self) -> None:
+        """Issue Rollcall's certificate from the authority with its own key from now on (the HTTPS key stays)."""
+        self.ensure_ca()
+        self.set(ca="new")   # ensure_cert then remakes the certificate from it, with the same names
 
     def pin(self) -> str:
         """base64 SHA-256 of the key's SubjectPublicKeyInfo: what agents check."""
@@ -134,8 +177,9 @@ class AgentTLS:
         from cryptography.x509.oid import NameOID
         want = {"localhost", "127.0.0.1"} | {str(h).strip().lower().strip("[]") for h in hosts if str(h).strip()}
         have = set(self.names())
-        ca = self.ensure_ca()
-        if self.cert_path.exists() and want <= have and self._issued_by_ca():
+        self.ensure_ca()
+        ca, issuer_key = self._issuer()
+        if self.cert_path.exists() and want <= have and self._issued_by_ca(ca):
             return False
         names = sorted(want | have)[:100]
         sans = []
@@ -149,8 +193,8 @@ class AgentTLS:
                 if all(c.isalnum() or c in "-." for c in n):
                     sans.append(x509.DNSName(n))
         now = datetime.datetime.now(datetime.timezone.utc)
-        # The certificate Rollcall serves: its names, issued by its own authority (same key, so agents that pin the
-        # key see no change), and sent with the authority so the router agent can check it against the one it trusts
+        # The certificate Rollcall serves: its names, for the HTTPS key (so agents that pin the key see no change),
+        # issued by the current authority and sent with it, so router agents can check it against the ones they trust
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Rollcall agents")])
         pub = self.key().public_key()
         cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(ca.subject).public_key(pub)
@@ -159,28 +203,21 @@ class AgentTLS:
                 .add_extension(x509.SubjectAlternativeName(list(dict.fromkeys(sans))), critical=False)
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
                 .add_extension(x509.SubjectKeyIdentifier.from_public_key(pub), critical=False)
-                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(pub), critical=False)
-                .sign(self.key(), hashes.SHA256()))
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
+                .sign(issuer_key, hashes.SHA256()))
         tmp = self.cert_path.with_suffix(".tmp")
-        tmp.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + self.ca_path.read_bytes())
+        tmp.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + ca.public_bytes(serialization.Encoding.PEM))
         os.replace(tmp, self.cert_path)
         return True
 
-    def ensure_ca(self):
-        """Rollcall's own certificate authority for agent HTTPS: made once with the same key and never reissued, so a
-        router agent that trusts it never needs a new one (review F1). Lasts 25 years."""
+    def _make_ca(self, path: Path, name: str, key):
         from cryptography import x509
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.x509.oid import NameOID
-        if self.ca_path.exists():
-            try:
-                return x509.load_pem_x509_certificate(self.ca_path.read_bytes())
-            except ValueError:
-                pass
         now = datetime.datetime.now(datetime.timezone.utc)
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Rollcall agents CA")])
-        pub = self.key().public_key()
-        ca = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(pub)
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+        pub = key.public_key()
+        ca = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(pub)
               .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
               .not_valid_after(now + datetime.timedelta(days=365 * 25))
               .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
@@ -188,28 +225,58 @@ class AgentTLS:
                                            key_encipherment=False, data_encipherment=False, key_agreement=False,
                                            encipher_only=False, decipher_only=False), critical=True)
               .add_extension(x509.SubjectKeyIdentifier.from_public_key(pub), critical=False)
-              .sign(self.key(), hashes.SHA256()))
+              .sign(key, hashes.SHA256()))
         self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.ca_path.with_suffix(".tmp")
+        tmp = path.with_suffix(".tmp")
         tmp.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
-        os.replace(tmp, self.ca_path)
+        os.replace(tmp, path)
         return ca
 
-    def _issued_by_ca(self) -> bool:
-        """False for a certificate from before 1.99 (self-signed, no authority): it's remade once."""
+    def _load_ca(self, path: Path):
+        from cryptography import x509
+        try:
+            return x509.load_pem_x509_certificate(path.read_bytes()) if path.exists() else None
+        except ValueError:
+            return None
+
+    def ensure_ca(self):
+        """Rollcall's certificate authorities for agent HTTPS, each made once and never reissued, so a router agent
+        that trusts one never needs a new one (review F1). Lasts 25 years. Since 1.140 (review R6) the one in use has
+        its own key (ca2.pem); the old one, made with the HTTPS key, is kept only while agents move off it. A new
+        install has only the new one. Returns the authority certificates are issued from now."""
+        new = self._load_ca(self.ca2_path)
+        if new is not None and self.ca_key_path.exists() and new.public_key().public_numbers() != self.ca_key().public_key().public_numbers():
+            new = None   # (restored without its key: an export without a passphrase) made again with this install's key
+        if new is None:
+            fresh = not self.ca_path.exists() and not self.cert_path.exists()
+            new = self._make_ca(self.ca2_path, "Rollcall agents CA 2", self.ca_key())
+            if fresh and self.state.get("ca") != "new":
+                self.set(ca="new")   # nothing trusts the old one yet: start on the new one
+        return self._issuer()[0]
+
+    def _issuer(self):
+        """The authority certificates are issued from now, and its key."""
+        if self.ca_phase == "new":
+            return self._load_ca(self.ca2_path), self.ca_key()
+        old = self._load_ca(self.ca_path)
+        if old is None:   # (an install with only the new one is on "new")
+            old = self._make_ca(self.ca_path, "Rollcall agents CA", self.key())
+        return old, self.key()
+
+    def _issued_by_ca(self, ca=None) -> bool:
+        """False for a certificate from before 1.99 (self-signed, no authority), or not from the authority in use now
+        (1.140): it's remade."""
         from cryptography import x509
         try:
             cert = x509.load_pem_x509_certificate(self.cert_path.read_bytes())
-            return cert.issuer != cert.subject
+            return cert.issuer != cert.subject and (ca is None or cert.issuer == ca.subject)
         except (OSError, ValueError):
             return False
 
     def cert_pem(self) -> str:
-        """What the router agent trusts: the authority, which never changes (not the served certificate, which does)."""
-        try:
-            return self.ca_path.read_text() if self.ca_path.exists() else ""
-        except OSError:
-            return ""
+        """What router and firewall agents trust: the authorities (never the served certificate, which changes), as
+        the phase has it (1.140, review R6)."""
+        return self.ca_bundle()
 
     def context(self) -> ssl.SSLContext:
         ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)

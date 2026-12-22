@@ -15,13 +15,14 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.0"
+AGENT_VERSION="2.0.1"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
 # Rollcall's own HTTPS certificate authority, built in when the script is downloaded with HTTPS on. Only this is
 # trusted; a certificate in a reply never replaces it.
 TLS_CA='__PM_TLS_CA__'
+TLS_CA_ID=''   # which authorities those are, as Rollcall named them (2.0.1): sent back in reports
 # Rollcall's public key (1.0.2), the one Windows and Linux agents check updates with. This agent checks it with the
 # openssl command, which pfSense, OPNsense and FreeBSD all have: it takes an update, or word that Rollcall's HTTPS is
 # off or has moved, only when Rollcall signed it.
@@ -228,9 +229,9 @@ updates() {
 
 build_report() {
     started=$(date +%s)
-    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","platform":"freebsd","ps_version":%s,"collected":"%s","tls_capable":true,"tls_ca":%s,"sigcheck":%s,' \
+    printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","platform":"freebsd","ps_version":%s,"collected":"%s","tls_capable":true,"tls_ca":%s,"tls_ca_id":"%s","sigcheck":%s,' \
         "$AGENT_VERSION" "$(js "sh ($PRODUCT)" 60)" "$(utc)" "$(case "$TLS_CA" in *"BEGIN CERTIFICATE"*) echo true ;; *) [ -s "$PEM" ] && echo true || echo false ;; esac)" \
-        "$(sig_ok && echo true || echo false)"
+        "$TLS_CA_ID" "$(sig_ok && echo true || echo false)"
     system_info || err "system info failed"
     printf '"disks":[%s],' "$(disks)"
     printf '"services":{"watched":[],"stopped_auto":[]},'
@@ -307,8 +308,9 @@ addresses() {   # the addresses to try: Rollcall's HTTPS first; plain HTTP after
             if [ -s "$PEM" ] && [ -s "$TLSPORT" ]; then
                 h=${SRV#http://}; h=${h%%/*}; case "$h" in \[*) h=${h%%]*}]; ;; *) h=${h%%:*} ;; esac
                 echo "https://$h:$(cat "$TLSPORT")"
-                [ -f "$DIR/tls_used" ] && sig_ok && continue
-            fi ;;
+            fi
+            [ -f "$DIR/tls_used" ] && continue   # (2.0.1, review R2) never plain HTTP once HTTPS has been used
+            ;;
         esac
         echo "$SRV"
     done
@@ -371,12 +373,15 @@ send() {
     build_report > "$TMP.body"
     { printf '{"agent_token":"%s",' "$token"; tail -c +2 "$TMP.body"; } > "$TMP.json"
     deliver
-    if [ "$code" = 000 ] && [ -f "$DIR/tls_used" ] && sig_ok; then
-        https_state && deliver
+    if [ "$code" = 000 ] && [ -f "$DIR/tls_used" ]; then
+        if sig_ok; then
+            https_state && deliver
+        fi
+        [ "$code" = 000 ] && log "WARN Rollcall's HTTPS didn't answer. This agent has used it, so it won't send its token over plain HTTP.$(sig_ok || echo " It can't check Rollcall's signature, so it can't be told HTTPS was turned off or moved: if it was, download the agent again from Rollcall (Agents).")"
     fi
     case "$code" in
         200) log "Report sent to $SRV"
-             if [ -n "$CA" ] && sig_ok && [ ! -f "$DIR/tls_used" ]; then
+             if [ -n "$CA" ] && [ ! -f "$DIR/tls_used" ]; then
                  echo 1 > "$DIR/tls_used"
                  log "Reported over Rollcall's HTTPS: from now on this agent uses only that (plain HTTP only if Rollcall says, signed, that HTTPS is off)"
              fi
@@ -406,6 +411,7 @@ install() {
     mkdir -p "$CROND" && printf '# Rollcall agent: a report every 5 minutes\n*/5\t*\t*\t*\t*\troot\t/bin/sh %s/agent.sh\n' "$DIR" > "$CROND/rollcall" \
         && chmod 644 "$CROND/rollcall" || { echo "Couldn't add the cron job in $CROND"; exit 1; }
     have curl || echo "Note: curl isn't installed, so reports can't be sent. On FreeBSD: pkg install curl"
+    rm -f "$DIR/tls_used" "$TLSPORT"   # (2.0.1) installed again by hand: what it learnt about HTTPS starts again
     echo "Installed in $DIR: it reports every 5 minutes. Sending the first report now..."
     sh "$DIR/agent.sh"; tail -1 "$LOG"
 }

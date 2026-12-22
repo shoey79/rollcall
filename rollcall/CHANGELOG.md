@@ -2,11 +2,25 @@
 
 ## Unreleased
 
-> **⚠ BREAKING CHANGE: Agent 2.0.** Windows agents older than **1.0.53** and Linux agents older than **1.0.21** can no longer update themselves. They keep reporting, but they need **reinstalling** with the install script or MSI, and may ask to be approved again. **Manage → Agents** lists any you have. Every newer agent updates itself to 2.0.0 as usual. Actions from Rollcall, system file repair and fetching an agent's logs now need agent 2.0 or later.
+> **⚠ BREAKING CHANGES**
+>
+> - **Agent 2.0.** Windows agents older than **1.0.53** and Linux agents older than **1.0.21** can no longer update themselves. They keep reporting, but they need **reinstalling** with the install script or MSI, and may ask to be approved again. **Manage → Agents** lists any you have. Every newer agent updates itself to 2.0 as usual. Actions from Rollcall, system file repair and fetching an agent's logs now need agent 2.0 or later.
+> - **Router and firewall agents without usign or openssl** (the ones that can't check Rollcall's signature, and so can't update themselves) need **downloading again** from **Manage → Agents** to move to Rollcall's new certificate authority. Until they are, Rollcall keeps using the old one, unless an admin presses **Move now…**. Once they've used HTTPS they also stop falling back to plain HTTP: if you turn Rollcall's HTTPS off or change its port, download them again.
+> - **Read-only users** no longer see a device's syslog messages or its Home Assistant readings, only the status of those checks.
+> - **Exports** keep the enrolment key only when you choose a passphrase. Without one, the install you import into keeps its own key, so download scripts and installers again from there to enrol new devices.
 
 - **Agent 2.0.** The Windows, Linux, router and firewall agents are all now version 2.0.0, updating themselves as usual (one device first):
   - **The old way of updating is gone.** Agents older than Windows 1.0.53 or Linux 1.0.21 could only check an update with a key made from their own token, so they needed HTTPS or an admin's go-ahead for a week. Rollcall no longer sends updates that way: those agents keep reporting, Manage → Agents lists them as too old to update, and they need reinstalling with the install script or MSI (a reinstalled agent may ask to be approved again). The week-long **allow their updates** switch is gone.
   - **One rule for features:** actions from Rollcall, system file repair and its weekly check, and fetching an agent's logs all need agent 2.0 or later, in place of a different version for each. An older agent is told to update first (it does this itself).
+
+- **Security review of 1.140: the fixes.** An independent review found no critical or high-severity problems, and these smaller ones, all fixed:
+  - **The enrolment key is no longer in exports in the clear.** It was in the agents file as plain text, so a passphrase didn't protect it. It now goes in only with a passphrase, locked with it, like the private keys. Imported without it, an install keeps its own key.
+  - **Router and firewall agents never go back to plain HTTP once they've used HTTPS** (router and firewall agents 2.0.1). Before, one without usign or openssl still fell back if HTTPS stopped answering, so someone on the network who blocked HTTPS could make it send its token in the clear. One that can't check Rollcall's signature now waits for HTTPS instead, and its log says to download it again if Rollcall's HTTPS was turned off or moved.
+  - **Rollcall's certificate authority has its own key.** It was made with the HTTPS key itself, so that one key did both jobs. Now the authority has a separate key used only to sign certificates, and the HTTPS key, which Windows and Linux agents check, stays the same. Router and firewall agents that can check Rollcall's signature move across by themselves in two steps; **Manage → Agents** lists any still to move, and Rollcall switches once there are none (or when an admin presses **Move now…**).
+  - **Read-only users can't see raw syslog or Home Assistant readings.** A device's Logs tab and Home Assistant tab are for admins and editors, as the Home Assistant controls already were.
+  - **A crafted export can't use up memory when imported.** The manifest and each JSON file in it are read with a size limit, whatever size the zip claims.
+  - **Many agents behind one address can recover together.** The "is HTTPS on?" question allowed 20 a minute from one address, so a site with more agents behind one NAT could be turned away; it now allows 240, and Rollcall keeps at most 4,096 addresses in its count.
+  - **A staged agent update counts as sent only when it really goes out.** A refused or unsigned request marked the pilot as having had it, so the rollout could later time out and stop.
 
 - **Update the RD web client from Rollcall** (Windows agent 1.0.110, Actions from Rollcall, admins): in an RD Web Access server's RD web client section, **Install … on the test page…** downloads the newest from Microsoft and publishes it to the test page only; then **Publish … to users…** gives users the version you tried there.
 

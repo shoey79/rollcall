@@ -64,11 +64,6 @@ Remove each line once it's released.
   override on the Self-service tab: detect / updates itself / Software Center only / never by users.
   Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
 
-- **PARKED (owner, 21 Dec: "leave it for now", he's finding the review that raised it):** agent HTTPS uses one key for
-  both Rollcall's CA (ca.pem, what router agents trust) and the served certificate (agenttls.py). Splitting it: new CA
-  with its own key, same HTTPS key (Windows/Linux pins unchanged), router (and check firewall) agents re-downloaded;
-  a breaking change, so pair it with one.
-
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
@@ -103,3 +98,11 @@ agents (staged rollout as usual). So:
   reinstall, may need approving again); actlib.MIN_AGENT = MIN_LINUX = 2.0.0, ACTION_MIN empty (for actions added
   after 2.0), actlib.needs() wording; SFC schedule/repair and the logs viewer use agent_can. Report-format tolerance kept.
   test_update_signing_e2e step 1 rewritten (old agent refused, reinstalled fresh, approved again).
+- Security review of 1.140 fixes (owner, 22 Dec: "all to be done and tested", R5 editors and above, R6 too),
+  1.140.0-test.3, router/firewall agents 2.0.1: R1 enrol_key only in sealed.json (open_blob "enrol_key"; restore
+  without it keeps the install's own); R2 shell agents never plain HTTP once tls_used (set whether or not usign/openssl);
+  R3 TLS_STATE_PER_MIN 240, TLS_STATE_ADDRESSES 4096 (LRU); R4 MANIFEST_MAX / JSON_ENTRY_MAX via _zip_json_bytes;
+  R5 /api/hosts/{key}/syslog and /ha editor_only, page hides Logs/HA tabs for viewers; R6 agenttls ca_key.pem + ca2.pem,
+  state "ca" both/new (new installs start "new"), bundle in TLS_CA with TLS_CA_ID reported as tls_ca_id, same-version
+  offer when ca_stale, Monitor.ca_waiting/ca_check (auto switch when none waiting, "Move now…" ca_switch), ca key in
+  KEY_FILES; R7 rollout_sent only after a signed update (and on the router sig part). tests/test_review_140.py.

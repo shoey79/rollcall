@@ -6063,7 +6063,7 @@ function deviceSources(h) {
   if (h && !h.agent) out.push(["overview", "Overview"]);
   if (h && h.agent) out.push(["agent", "Agent details"]);
   if (h && h.snmp) out.push(["snmp", "SNMP"]);
-  if (h && h.syslog) out.push(["logs", "Logs"]);
+  if (h && h.syslog && data.can_edit === true) out.push(["logs", "Logs"]);
   if (h && h.ilo) out.push(["ilo", "iLO"]);
   if (h && h.services.some(x => x.kind === "jellyfin")) out.push(["jellyfin", "Jellyfin"]);
   if (h && h.services.some(x => x.kind === "vmware")) out.push(["vmware", "VMware"]);
@@ -6071,7 +6071,7 @@ function deviceSources(h) {
   if (h && h.services.some(x => x.kind === "plex")) out.push(["plex", "Plex"]);
   if (h && h.services.some(x => x.kind === "starlink")) out.push(["starlink", "Starlink"]);
   if (h && h.services.some(x => x.kind === "firetv")) out.push(["firetv", "Fire TV"]);
-  if (h && h.ha_device) out.push(["ha", "Home Assistant"]);
+  if (h && h.ha_device && data.can_edit === true) out.push(["ha", "Home Assistant"]);
   return out;
 }
 function srcBadge(h, kind) {
@@ -6174,8 +6174,9 @@ async function openOverview(key) {
   openDetDlg();
   const get = async url => { try { const r = await fetch(url, {cache: "no-store"}); return r.ok ? await r.json() : null; } catch (e) { return null; } };
   const base = "api/hosts/" + encodeURIComponent(key);
-  const [sn, lg, ha, kb] = await Promise.all([h.snmp ? get(base + "/snmp") : null, h.syslog ? get(base + "/syslog?sev=4&limit=6") : null,
-    h.ha_device ? get(base + "/ha") : null, h.known_bad && data.can_edit === true ? get(base + "/known-bad?days=" + kbDays) : null]);
+  const ed = data.can_edit === true;   // logs and Home Assistant data are for editors (1.140, review R5)
+  const [sn, lg, ha, kb] = await Promise.all([h.snmp ? get(base + "/snmp") : null, h.syslog && ed ? get(base + "/syslog?sev=4&limit=6") : null,
+    h.ha_device && ed ? get(base + "/ha") : null, h.known_bad && data.can_edit === true ? get(base + "/known-bad?days=" + kbDays) : null]);
   if (detMode !== "overview" || detKey !== key) return;  // moved on while loading
   renderOverview(data.hosts.find(x => x.key === key) || h, sn, lg, ha, kb);
 }
@@ -8003,6 +8004,7 @@ function tlsHtml(t) {
       + (admin ? `<button type="button" class="danger" data-tls="off">Turn HTTPS off</button>` : ""); return `<h4 class="subh" style="margin-top:14px">HTTPS</h4>${body}`; }
     body = `<p>✓ <b>HTTPS is on</b>, on port ${t.port} with Rollcall's own key (<code>${esc((t.pin || "").slice(0, 12))}…</code>). ${t.agents_https} agent${t.agents_https === 1 ? "" : "s"} use${t.agents_https === 1 ? "s" : ""} it.
         ${left.length || (rd.quiet || []).length ? `</p><p class="hint" style="white-space:pre-line">${esc(tlsNotReady(rd))}\nAgents move at their next report; older agents once they're updated (Windows 1.0.54, Linux 1.0.22, router 1.0.3). Agents behind a reverse proxy with its own certificate stay on it, and need plain HTTP.` : ""}</p>
+      ${caHtml(t, admin)}
       <p>Plain HTTP on port ${t.http_port}: <b>${t.plain_http ? "on" : "off"}</b>.</p>
       ${admin ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${t.plain_http ? `<button type="button" data-tls="plain-off"${left.length ? ` data-left="${left.length}"` : ""}>Turn off plain HTTP</button>` : `<button type="button" data-tls="plain-on">Turn plain HTTP back on</button>`}
         <button type="button" class="danger" data-tls="off">Turn HTTPS off</button></div>` : ""}
@@ -8010,9 +8012,20 @@ function tlsHtml(t) {
   }
   return `<h4 class="subh" style="margin-top:14px">HTTPS</h4>${body}`;
 }
+// Moving to Rollcall's authority with its own key (1.140, security review R6): only router and firewall agents trust it
+function caHtml(t, admin) {
+  if (t.ca_phase !== "both") return "";
+  const w = t.ca_waiting || [], stuck = w.filter(x => !x.can_update);
+  return `<p>Rollcall is moving its HTTPS certificate to an authority with its own key. Windows and Linux agents aren't affected.
+    ${w.length ? `Still to move: ${w.length} router or firewall agent${w.length === 1 ? "" : "s"} (${esc(w.map(x => x.name).join(", "))}).
+      Rollcall moves by itself once none are left.` : "Rollcall moves at the next check."}
+    ${stuck.length ? ` ${esc(stuck.map(x => x.name).join(", "))} can't update ${stuck.length === 1 ? "itself" : "themselves"}: download ${stuck.length === 1 ? "it" : "them"} again from below.` : ""}</p>
+    ${admin && w.length ? `<p><button type="button" data-tls="ca-switch" data-waiting="${esc(w.map(x => x.name).join(", "))}">Move now…</button></p>` : ""}`;
+}
 document.getElementById("agBody") && document.getElementById("agBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-tls]"); if (!b) return;
   const act = b.dataset.tls;
+  if (act === "ca-switch" && !confirm(`Move to the new authority now?\n\nThese agents will stop reporting until they're downloaded again: ${b.dataset.waiting}.`)) return;
   if (act === "plain-off") {
     if (!b.dataset.left && !confirm("Turn off plain HTTP on the agent port?\n\nA reverse proxy that forwards to it over plain HTTP (e.g. a firewall's web server protection) will stop working too.")) return;
     b.disabled = true;
@@ -8022,7 +8035,7 @@ document.getElementById("agBody") && document.getElementById("agBody").addEventL
   }
   if (act === "off" && !confirm("Turn HTTPS off? Agents go back to plain HTTP (it's turned back on).")) return;
   b.disabled = true;
-  const body = act === "on" ? {https: true} : act === "off" ? {https: false} : {plain_http: act === "plain-on"};
+  const body = act === "ca-switch" ? {ca_switch: true} : act === "on" ? {https: true} : act === "off" ? {https: false} : {plain_http: act === "plain-on"};
   const r = await fetch("api/agents/tls", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { alert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }

@@ -132,7 +132,7 @@ def test_report(openwrt):
     assert p.returncode == 0, p.stderr
     r = json.loads(p.stdout)
     assert "agent_token" not in r                                     # --report never shows the token
-    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == "2.0.0" and r["tls_capable"] is False and r["usign"] is False
+    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == "2.0.1" and r["tls_capable"] is False and r["usign"] is False
     assert r["hostname"] == "Lab-Router" and r["os"].startswith("OpenWrt 23.05.5 r24106") and r["os_id"] == "openwrt"
     assert r["hw_model"] == "Test Router Model X" and r["roles"] == ["Router (OpenWrt)"] and r["errors"] == []
     assert isinstance(r["cpu_pct"], float) and r["mem_total_mb"] > 0 and len(r["load"]) == 3 and r["uptime_s"] > 0
@@ -353,7 +353,7 @@ def test_router_moves_to_rollcalls_own_https(openwrt):
         assert not pem.exists() and "hasn't got its certificate built in" in (tmp / "agent.log").read_text()
         run(env, script=script)
         assert addon.agent()["sent_to"] == addon.agent_url  # still plain HTTP
-        ca = (tmp / "addon" / "agent_tls" / "ca.pem").read_text().strip()
+        ca = (tmp / "addon" / "agent_tls" / "ca2.pem").read_text().strip()
         script.write_text(script.read_text().replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1))   # downloaded again
         run(env, script=script)
         assert pem.exists() and (tmp / "rollcall" / "tls_port").read_text().strip() == str(addon.https_port), (tmp / "agent.log").read_text()
@@ -364,10 +364,18 @@ def test_router_moves_to_rollcalls_own_https(openwrt):
         assert addon.agent()["sent_to"] == f"https://127.0.0.1:{addon.https_port}"
         assert pem.stat().st_mtime_ns == stamp        # not written again: unchanged
         addon.api("/api/agents/tls", {"https": False}, "POST")
-        run(env, script=script)                       # HTTPS doesn't answer now: plain HTTP is next
+        run(env, script=script)                       # HTTPS doesn't answer now
         run(env, script=script)
-        # Review F1: nothing in a reply turns HTTPS off or replaces the certificate; it just isn't answering
+        # Review F1: nothing in a reply turns HTTPS off or replaces the certificate; it just isn't answering.
+        # 1.140 review R2: and without usign it no longer falls back to plain HTTP: it waits, and says what to do
         assert pem.exists() and pem.stat().st_mtime_ns == stamp
+        assert addon.agent()["sent_to"] == f"https://127.0.0.1:{addon.https_port}"
+        log = (tmp / "agent.log").read_text()
+        assert "won't send its token over plain HTTP" in log and "download the agent again" in log, log[-1500:]
+        # downloaded again and installed by hand: what it learnt about HTTPS starts again (as --install does)
+        (tmp / "rollcall" / "tls_used").unlink()
+        (tmp / "rollcall" / "tls_port").unlink()
+        run(env, script=script)
         assert addon.agent()["sent_to"] == addon.agent_url
     finally:
         addon.stop()
@@ -387,7 +395,7 @@ def test_router_trusts_only_the_built_in_authority(openwrt):
     try:
         st, body = call(f"{addon.ui}/api/agents/script?os=openwrt&server={addon.agent_url}", headers=UI)
         assert st == 200 and b"TLS_CA='-----BEGIN CERTIFICATE-----" in body, body[:400]
-        ca = (tmp / "addon" / "agent_tls" / "ca.pem").read_text().strip()
+        ca = (tmp / "addon" / "agent_tls" / "ca2.pem").read_text().strip()
         assert ca.encode() in body
         script = tmp / "agent.sh"
         script.write_bytes(body)
@@ -460,7 +468,7 @@ def test_real_openwrt_moves_to_https_when_it_can(tmp_path):
     addon = _addon(tmp_path).start()
     try:
         url = f"http://host.docker.internal:{addon.agent_port}"
-        ca = (tmp_path / "addon" / "agent_tls" / "ca.pem").read_text().strip()   # built in, as a download with HTTPS on has (1.132)
+        ca = (tmp_path / "addon" / "agent_tls" / "ca2.pem").read_text().strip()   # built in, as a download with HTTPS on has (1.132)
         script = AGENT.read_text().replace('SERVER="__PM_SERVER__"', f'SERVER="{url}"', 1) \
             .replace('ENROL_KEY="__PM_ENROL_KEY__"', f'ENROL_KEY="{addon.enrol_key("windows", url)}"', 1) \
             .replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1)
@@ -552,18 +560,18 @@ def test_router_updates_itself_only_with_rollcalls_signature(openwrt):
     _with_usign(env, tmp)
     addon = _addon(tmp).start()
     try:
-        older = lambda t: t.replace('AGENT_VERSION="2.0.0"', 'AGENT_VERSION="1.0.6"', 1)   # noqa: E731
+        older = lambda t: t.replace('AGENT_VERSION="2.0.1"', 'AGENT_VERSION="1.0.6"', 1)   # noqa: E731
         script = _installed(tmp, addon, older)
         assert "USIGN_KEY='RW" in script.read_text()                  # the router key, built in
         run(env, script=script)
         addon.approve_all()
         addon.api("/api/agents/auto-update", {"os": "openwrt", "enabled": True}, "POST")
-        run(env, script=script)                                        # reports 1.0.6 with usign: offered 2.0.0
+        run(env, script=script)                                        # reports 1.0.6 with usign: offered 2.0.1
         log = (tmp / "agent.log").read_text()
-        assert "Updated to agent 2.0.0 (signed by Rollcall)" in log, log[-2000:]
-        assert 'AGENT_VERSION="2.0.0"' in script.read_text() and "USIGN_KEY='RW" in script.read_text()
+        assert "Updated to agent 2.0.1 (signed by Rollcall)" in log, log[-2000:]
+        assert 'AGENT_VERSION="2.0.1"' in script.read_text() and "USIGN_KEY='RW" in script.read_text()
         run(env, script=script)
-        assert addon.agent()["version"] == "2.0.0"
+        assert addon.agent()["version"] == "2.0.1"
 
         # Someone on the way swapping the update: usign refuses it and the agent stays as it is
         script.write_text(older(script.read_text()))

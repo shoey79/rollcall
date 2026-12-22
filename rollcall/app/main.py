@@ -5158,6 +5158,44 @@ class Monitor:
         except Exception as err:  # noqa: BLE001
             log.warning("Couldn't update the agent HTTPS certificate: %s", err)
 
+    # -- Rollcall's authority with its own key (1.140, security review R6) ---------------------------------
+    def ca_stale(self, agent: dict, report: dict | None = None, os_name: str | None = None) -> bool:
+        """A router or firewall agent with Rollcall's authority built in, but not the authorities it should trust now."""
+        report = report or {}
+        if not AGENT_TLS.on or (os_name or agent_os_key(agent, report)) not in ("openwrt", "freebsd"):
+            return False
+        has_ca = report.get("tls_ca") if "tls_ca" in report else agent.get("tls_ca")
+        cid = report.get("tls_ca_id") if "tls_ca_id" in report else agent.get("tls_ca_id")
+        return bool(has_ca) and (cid or "") != AGENT_TLS.ca_id()
+
+    def ca_waiting(self) -> list[dict]:
+        """Router and firewall agents that don't yet trust Rollcall's new authority (only while it's moving)."""
+        if not AGENT_TLS.on or AGENT_TLS.ca_phase != "both":
+            return []
+        out = []
+        for a in (self.agents.agents.values() if self.agents else []):
+            if self.ca_stale(a):
+                can = bool(a.get("usign") or a.get("sigcheck"))
+                out.append({"id": a["id"], "name": a.get("hostname") or "?", "can_update": can})
+        return sorted(out, key=lambda x: x["name"].lower())
+
+    async def ca_check(self, force: bool = False) -> bool:
+        """Move to the new authority once no router or firewall agent is left trusting only the old one (or when an
+        admin says so). Windows and Linux agents check the HTTPS key, which stays, so they notice nothing."""
+        if not AGENT_TLS.on or AGENT_TLS.ca_phase != "both" or getattr(self, "_ca_switching", False):
+            return False
+        if not force and self.ca_waiting():
+            return False
+        self._ca_switching = True   # (several reports can ask at once)
+        try:
+            await asyncio.to_thread(AGENT_TLS.switch_ca)
+        finally:
+            self._ca_switching = False
+        log.info("Agent HTTPS: Rollcall's certificate now comes from its authority with its own key%s",
+                 " (an admin chose to switch now)" if force else "")
+        await self.tls_refresh()
+        return True
+
     TLS_ACTIVE_DAYS = 2      # an agent quiet for longer can't be judged: listed, but it doesn't hold the prompt back
     TLS_LOST_AFTER = 30 * 60  # after plain HTTP goes off, an agent that was reporting and hasn't since: say so
 
@@ -5628,6 +5666,11 @@ class Monitor:
         if report.get("agent_kind") == "sh":
             agent["usign"] = report.get("usign") is True   # router agent 1.0.7 on: can check an update itself
             agent["sigcheck"] = report.get("sigcheck") is True   # firewall agent 1.0.2 on: the same, with openssl
+            agent["tls_ca"] = report.get("tls_ca") is True   # it has Rollcall's authority built in
+            cid = str(report.get("tls_ca_id") or "")   # which authorities (2.0.1 on; 1.140, review R6)
+            agent["tls_ca_id"] = cid[:16] if re.fullmatch(r"[0-9a-f]{0,16}", cid) else ""
+            if AGENT_TLS.on and AGENT_TLS.ca_phase == "both" and not self.ca_stale(agent):
+                asyncio.create_task(self.ca_check())   # maybe the last one to move
         apps, ahash = report.pop("apps", None), str(report.pop("apps_hash", "") or "")[:64]
         sec = report.get("secrets") if isinstance(report.get("secrets"), dict) else None
         if sec is not None:
@@ -7879,6 +7922,10 @@ class Monitor:
         now = set(self.agent_settings.get("update_now") or [])
         if os_name in ("windows", "linux") and actlib.too_old_to_update({**agent, "agent_version": running, "os_family": os_name}):
             return None  # Agent 2.0: it can only check an update with its token, which Rollcall no longer sends; reinstall it
+        if latest and running and _vt(latest) <= _vt(running) and self.ca_stale(agent, report, os_name):
+            # (1.140, review R6) the same version, built for other authorities: sent again, as an update would be
+            if agent["id"] in now or (self.agent_settings.get("auto_update") or {}).get(os_name):
+                return {"version": latest}
         if not latest or not running or _vt(latest) <= _vt(running):
             if agent["id"] in now:  # done
                 now.discard(agent["id"])
@@ -10855,7 +10902,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("Import staged (%s hosts, %s agents, exported from version %s); restarting to apply it",
                  manifest.get("hosts"), manifest.get("agents"), manifest.get("addon_version"))
         # Passwords and keys, if the export has them sealed: opened with the passphrase before anything changes
-        sealed, secrets_note = {}, None
+        sealed, secrets_note, restore_enrol_key = {}, None, None
         if (RESTORE_DIR / "sealed.json").exists():   # 1.132 on: keys, device passwords and the Configuration tab's
             passphrase = unquote(req.headers.get("X-Rollcall-Passphrase", ""))
             if passphrase:
@@ -10870,6 +10917,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     entries = json.loads((RESTORE_DIR / "hosts.json").read_text())
                     privfile.write(RESTORE_DIR / "hosts.json", json.dumps(merge_host_secrets(entries, opened["hosts"]), indent=2))
                 sealed = opened["options"]
+                restore_enrol_key = opened["enrol_key"]
                 if not sealed:
                     secrets_note = "keys and device passwords restored"
             else:
@@ -10886,6 +10934,16 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     return web.json_response({"error": str(err)}, status=400)
             else:
                 secrets_note = "not restored (the export has them, locked: enter its passphrase to bring them over)"
+        # The enrolment key (1.140, review R1): exports from 1.140 on have it only sealed. Without it (no passphrase, or
+        # an export without one), this install keeps its own; installers made before then won't enrol new devices.
+        if (RESTORE_DIR / "agents.json").exists():
+            try:
+                ag = json.loads((RESTORE_DIR / "agents.json").read_text())
+                if isinstance(ag, dict) and (restore_enrol_key or not ag.get("enrol_key")):
+                    ag["enrol_key"] = restore_enrol_key or (monitor.agents.enrol_key if monitor.agents else secrets.token_urlsafe(24))
+                    privfile.write(RESTORE_DIR / "agents.json", json.dumps(ag, indent=2))
+            except (OSError, ValueError):
+                pass
         options_note = None
         to_apply = {}
         if req.query.get("options") == "1" and (RESTORE_DIR / "options.json").exists():
@@ -11445,7 +11503,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 "plain_http": AGENT_TLS.plain_http, "port": port or AGENT_HTTPS_PORT, "port_off": not port, "http_port": AGENT_PORT,
                 "pin": AGENT_TLS.pin() if AGENT_TLS.on else "", "names": AGENT_TLS.names() if AGENT_TLS.on else [],
                 "agents_https": len(rd["https"]), "agents_http": sorted(a.get("hostname") or "?" for a in plain),
-                "readiness": rd}
+                "readiness": rd,
+                # moving to the authority with its own key (1.140, review R6)
+                "ca_phase": AGENT_TLS.ca_phase if AGENT_TLS.on else "", "ca_waiting": monitor.ca_waiting()}
 
     async def agents_tls(req):
         """Turn Rollcall's own HTTPS for agents on or off, or plain HTTP off once agents have moved (admins only)."""
@@ -11456,6 +11516,14 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": "The agent port isn't running (see the log)"}, status=503)
         if monitor.opts.get("agent_ssl"):
             return web.json_response({"error": "The agent port already uses HTTPS with your own certificate (Settings → Agents → Agent port)"}, status=400)
+        if body.get("ca_switch") is True:   # move to the new authority now, whoever still waits (review R6)
+            if not AGENT_TLS.on or AGENT_TLS.ca_phase != "both":
+                return web.json_response({"error": "Rollcall's HTTPS already uses its new authority"}, status=400)
+            waiting = [w["name"] for w in monitor.ca_waiting()]
+            await monitor.ca_check(force=True)
+            log.info("%s moved agent HTTPS to the new authority; still to download again: %s", user["display"] or "an admin",
+                     ", ".join(waiting) or "none")
+            return web.json_response({"ok": True, "tls": _tls_info()})
         try:
             if "https" in body:
                 on = body["https"] is True
@@ -11463,6 +11531,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     await asyncio.to_thread(AGENT_TLS.ensure_cert, monitor.tls_hosts())
                     AGENT_TLS.set(https=True)
                     await listener.set_builtin(True)
+                    await monitor.ca_check()
                 else:
                     AGENT_TLS.state.pop("plain_off_at", None)
                     AGENT_TLS.set(https=False, plain_http=True)
@@ -13059,7 +13128,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/icons", editor_only(icon_upload))
     app.router.add_delete("/api/icons/{file}", editor_only(icon_delete))
     app.router.add_get("/icons/{file}", icon_file)
-    app.router.add_get("/api/hosts/{key}/syslog", host_syslog)
+    app.router.add_get("/api/hosts/{key}/syslog", editor_only(host_syslog))   # raw logs: editors (1.140, review R5)
     app.router.add_get("/api/hosts/{key}/firewall-events", editor_only(host_fw_events))
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
     app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
@@ -13124,7 +13193,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/import/chunk", admin_only(import_chunk))
     app.router.add_get("/api/ha/entities", editor_only(ha_entities))
     app.router.add_get("/api/ha/devices", editor_only(ha_devices))
-    app.router.add_get("/api/hosts/{key}/ha", host_ha)
+    app.router.add_get("/api/hosts/{key}/ha", editor_only(host_ha))   # a linked device's entities: editors (review R5)
     app.router.add_post("/api/hosts/{key}/ha/action", editor_only(host_ha_action))
     app.router.add_put("/api/views", editor_only(views_put))
     app.router.add_post("/api/check/{key}", check_now)  # harmless, so open to all viewers
@@ -13321,7 +13390,8 @@ def backup_files() -> dict[str, Path]:
             "update_key.pem": UPDATE_KEY_PATH, "router_key.json": ROUTER_KEY_PATH,
             # built-in HTTPS: the same key, so agents keep trusting it after a restore
             "agent_tls_key.pem": AGENT_TLS.key_path, "agent_tls_cert.pem": AGENT_TLS.cert_path, "agent_tls.json": AGENT_TLS.state_path,
-            "agent_tls_ca.pem": AGENT_TLS.ca_path,
+            "agent_tls_ca.pem": AGENT_TLS.ca_path, "agent_tls_ca2.pem": AGENT_TLS.ca2_path,
+            "agent_tls_ca_key.pem": AGENT_TLS.ca_key_path,   # the authority's own key (1.140, review R6): sealed
             # 1.130 (owner, 11 Dec, moving to a new install): who gets messages and what was sent, the Fire TV pairing
             # key (or each TV asks to allow Rollcall again), backup windows, the last network scan, What's new seen
             "messages.json": MESSAGES_PATH, "actions.json": ACTIONS_PATH, "firetv_adbkey": FIRETV_KEY.path, "backup_windows.json": BW_PATH,
@@ -13367,7 +13437,7 @@ def open_secrets(blob: bytes, passphrase: str) -> dict:
 # Private keys and device passwords (1.132, security review R1/F-02): never in an export in the clear. With a
 # passphrase they go in sealed.json with the Configuration tab's ones; without one they're left out, and an import
 # keeps the install's own (the same keys, if it's the same install; agents need downloading again on a new one).
-KEY_FILES = ("update_key.pem", "router_key.json", "agent_tls_key.pem", "firetv_adbkey")
+KEY_FILES = ("update_key.pem", "router_key.json", "agent_tls_key.pem", "agent_tls_ca_key.pem", "firetv_adbkey")
 HOST_SECRETS = ("ilo_pass", "snmp_community", "opnsense_key", "opnsense_secret", "vmware_pass", "jellyfin_key", "plex_token",
                 "starlink_cookie")
 V3_SECRETS = ("auth_pass", "priv_pass")
@@ -13432,8 +13502,10 @@ def open_blob(blob: bytes, passphrase: str) -> dict:
         raise ValueError("That passphrase doesn't open the keys and passwords in this export")
     except Exception:  # noqa: BLE001
         raise ValueError("The keys and passwords in this export are damaged")
+    ek = out.get("enrol_key")
     return {"options": {k: str(v) for k, v in (out.get("options") or {}).items() if k in SECRET_OPTIONS and isinstance(v, str)},
-            "files": files, "hosts": out.get("hosts") if isinstance(out.get("hosts"), dict) else {}}
+            "files": files, "hosts": out.get("hosts") if isinstance(out.get("hosts"), dict) else {},
+            "enrol_key": ek if isinstance(ek, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", ek) else None}
 
 
 def make_backup(version: str | None, passphrase: str = "") -> bytes:
@@ -13457,6 +13529,16 @@ def make_backup(version: str | None, passphrase: str = "") -> bytes:
                 except ValueError:
                     clean = []
                 z.writestr(name, json.dumps(clean, indent=2))
+                continue
+            if name == "agents.json":   # the enrolment key only sealed, never in the plain file (1.140, review R1)
+                try:
+                    ag = json.loads(path.read_text())
+                except ValueError:
+                    ag = {}
+                key = ag.pop("enrol_key", None) if isinstance(ag, dict) else None
+                if passphrase and isinstance(key, str) and key:
+                    sealed["enrol_key"] = key
+                z.writestr(name, json.dumps(ag, indent=2))
                 continue
             z.write(path, name)
         for f in sorted(AGENT_REPORTS.glob("*.json")) if AGENT_REPORTS.exists() else []:
@@ -13491,7 +13573,8 @@ def make_backup(version: str | None, passphrase: str = "") -> bytes:
         if passphrase:
             z.writestr("sealed.json", seal_blob(sealed, passphrase))
             counts["secrets"] = len(sealed["options"])
-            counts["sealed"] = {"keys": sorted(sealed["files"]), "device_passwords": len(sealed["hosts"])}
+            counts["sealed"] = {"keys": sorted(sealed["files"]) + (["enrolment key"] if sealed.get("enrol_key") else []),
+                                "device_passwords": len(sealed["hosts"])}
         else:
             counts["left_out"] = "private keys and passwords (exported without a passphrase)"
         try:
@@ -13526,6 +13609,24 @@ def _too_large(need: int, room: int) -> str:
     return f"The export is too large (over {gb(RESTORE_MAX)})"
 
 
+
+# Size limits when an import is checked (1.140, security review R4): a JSON file is read whole to check it, so each
+# has a ceiling, read a piece at a time, whatever size the zip claims. Far above anything real (a large install's
+# hosts.json is a few MB).
+TLS_STATE_PER_MIN, TLS_STATE_ADDRESSES = 240, 4096   # /agent/tls-state limits (review R3)
+MANIFEST_MAX = 64 * 1024
+JSON_ENTRY_MAX = 64 * 1024 * 1024
+
+
+def _zip_json_bytes(z: zipfile.ZipFile, name: str, limit: int) -> bytes:
+    if z.getinfo(name).file_size > limit:
+        raise ValueError(f"{name} in the export is too large")
+    with z.open(name) as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{name} in the export is too large")
+    return data
+
 def stage_restore(src) -> dict:
     """Check an export (a file, or bytes) and unpack it to be applied at the next start. Returns its manifest.
     Each file is copied out a piece at a time, counting what's really written (review F11)."""
@@ -13536,7 +13637,7 @@ def stage_restore(src) -> dict:
     with z:
         names = z.namelist()
         try:
-            manifest = json.loads(z.read("manifest.json"))
+            manifest = json.loads(_zip_json_bytes(z, "manifest.json", MANIFEST_MAX))
         except (KeyError, ValueError):
             raise ValueError("That isn't an export file from this add-on (no manifest)")
         if manifest.get("format") != BACKUP_FORMAT:
@@ -13553,12 +13654,14 @@ def stage_restore(src) -> dict:
         if declared > room:
             raise ValueError(_too_large(declared, room))
         for n in names:
-            if n.endswith(".json") and n not in ("secrets.json", "sealed.json"):   # (those are checked when they're opened)
+            if n.endswith(".json"):   # each read with a size limit, never whole whatever it says (review R4)
                 try:
-                    json.loads(z.read(n))
-                except ValueError:
-                    raise ValueError(f"{n} in the export is damaged")
-        if "agents.json" in names and not json.loads(z.read("agents.json")).get("enrol_key"):
+                    data = _zip_json_bytes(z, n, JSON_ENTRY_MAX)
+                    if n not in ("secrets.json", "sealed.json"):   # (those are checked when they're opened)
+                        json.loads(data)
+                except ValueError as err:
+                    raise ValueError(str(err) if "too large" in str(err) else f"{n} in the export is damaged")
+        if "agents.json" in names and not isinstance(json.loads(_zip_json_bytes(z, "agents.json", JSON_ENTRY_MAX)), dict):
             raise ValueError("agents.json in the export is damaged")
         shutil.rmtree(RESTORE_DIR, ignore_errors=True)
         RESTORE_DIR.mkdir(parents=True)
@@ -13676,8 +13779,9 @@ def build_agent_script(os_name: str, server: str, enrol_key: str, ignore_cert: b
         text = text.replace('SERVER="__PM_SERVER__"', f'SERVER="{server}"', 1)
         text = text.replace('ENROL_KEY="__PM_ENROL_KEY__"', f'ENROL_KEY="{enrol_key}"', 1)
         ca = AGENT_TLS.cert_pem().strip() if AGENT_TLS.on else ""
-        if "BEGIN CERTIFICATE" in ca and "'" not in ca:  # the one certificate it trusts, built in (review F1)
+        if "BEGIN CERTIFICATE" in ca and "'" not in ca:  # the authorities it trusts, built in (review F1, R6)
             text = text.replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1)
+            text = text.replace("TLS_CA_ID=''", f"TLS_CA_ID='{AGENT_TLS.bundle_id(ca)}'", 1)
         if os_name == "freebsd":   # Rollcall's key, for updates and signed HTTPS answers it checks with openssl (1.133)
             try:
                 text = text.replace("RC_KEY='__PM_RC_KEY__'", f"RC_KEY='{SIGNER.public_pem()}'", 1)
@@ -13961,8 +14065,6 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             raise web.HTTPBadRequest(text="invalid server address")
         server = ",".join(monitor.agent_servers()) or server  # the addresses set under Agents, if any
         body = build_agent_script(os_name, server, store.enrol_key, req.query.get("ignore_cert") == "1")
-        log.info("Sending the %s agent update to %s", os_name.capitalize(), agent.get("hostname"))
-        monitor.rollout_sent(agent, os_name)
         if req.query.get("sig") != "rsa":
             log.warning("Didn't send %s an update: its agent is too old to check one with Rollcall's key; reinstall it",
                         agent.get("hostname"))
@@ -13972,6 +14074,10 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         except Exception as err:  # noqa: BLE001
             log.warning("Couldn't sign the agent update: %s", err)
             return web.json_response({"error": "no signing key"}, status=503)
+        # Recorded only now, when a signed update really goes back (1.140, review R7): a refused or unsigned request
+        # mustn't count as the pilot having had it
+        log.info("Sending the %s agent update to %s", os_name.capitalize(), agent.get("hostname"))
+        monitor.rollout_sent(agent, os_name)
         return web.json_response({"script": base64.b64encode(body).decode(), "signature": signature})
 
     async def router_update(req):
@@ -13997,18 +14103,19 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if body.get("part") == "sig":
             try:   # the router agent checks with usign, the firewall agent with openssl and Rollcall's own key
                 sig = await asyncio.to_thread(ROUTER_KEY.sign if os_name == "openwrt" else SIGNER.sign, script)
-                return web.Response(text=sig, content_type="text/plain")
             except Exception as err:  # noqa: BLE001
                 log.warning("Couldn't sign the router agent update: %s", err)
                 return web.json_response({"error": "no signing key"}, status=503)
+            # The signature is asked for last: only then has it had all of the update (1.140, review R7)
+            monitor.rollout_sent(agent, os_name)
+            return web.Response(text=sig, content_type="text/plain")
         log.info("Sending the %s agent update to %s", "router" if os_name == "openwrt" else "firewall", agent.get("hostname"))
-        monitor.rollout_sent(agent, os_name)
         return web.Response(body=script, content_type="text/plain")
 
     async def ping_view(_req):
         return web.json_response({"ok": True, "service": "ping-monitor-agent-api"})
 
-    tls_state_seen: dict[str, list[float]] = {}
+    tls_state_seen: dict[str, list[float]] = {}   # address -> its requests in the last minute, least recent first
 
     async def tls_state(req):
         """Whether Rollcall's HTTPS is on, and its port and key, signed with the agent's own random number (1.132,
@@ -14019,14 +14126,19 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         nonce = req.query.get("nonce", "")
         if not re.match(r"^[0-9a-f]{32}$", nonce):
             return web.json_response({"error": "bad request"}, status=400)
+        # Limits (1.140, security review R3): per address high enough for a site's agents behind one NAT recovering at
+        # once (the answer is small, signed and holds nothing secret), and a hard cap on how many addresses are kept
         ip, now = req.remote or "", time.time()
         seen = [t for t in tls_state_seen.get(ip, []) if now - t < 60]
-        if len(seen) >= 20:
+        if len(seen) >= TLS_STATE_PER_MIN:
             return web.json_response({"error": "too many"}, status=429)
-        tls_state_seen[ip] = seen + [now]
-        if len(tls_state_seen) > 2000:
+        tls_state_seen.pop(ip, None)
+        tls_state_seen[ip] = seen + [now]   # (re-added, so the dict stays in order of last use)
+        if len(tls_state_seen) > TLS_STATE_ADDRESSES:
             for k in [k for k, v in tls_state_seen.items() if not v or now - v[-1] >= 60]:
                 tls_state_seen.pop(k, None)
+            while len(tls_state_seen) > TLS_STATE_ADDRESSES:   # still full of recent ones: the least recently used go
+                tls_state_seen.pop(next(iter(tls_state_seen)))
         port = int(getattr(monitor, "tls_public_port", AGENT_HTTPS_PORT) or 0)
         on = monitor.tls_builtin() and port > 0
         pin = AGENT_TLS.pin() if on else ""
@@ -14418,6 +14530,7 @@ async def main() -> None:
             try:
                 await asyncio.to_thread(AGENT_TLS.ensure_cert, monitor.tls_hosts())
                 await agent_listener.set_builtin(True)
+                await monitor.ca_check()   # no router or firewall agent left on the old authority: move now (review R6)
             except Exception as err:  # noqa: BLE001
                 log.error("Agent HTTPS could not start on port %d: %s", AGENT_HTTPS_PORT, err)
         live = LiveSettings(monitor, access, agent_listener)

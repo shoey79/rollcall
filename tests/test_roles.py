@@ -38,6 +38,7 @@ ADMIN_ONLY |= {("GET", "/api/api-keys"), ("POST", "/api/api-keys"), ("DELETE", "
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
                "/api/ha/devices", "/api/ha/entities", "/api/settings",
                "/api/hosts/{key}/firewall-events",  # Sophos mail details are personal data
+               "/api/hosts/{key}/syslog", "/api/hosts/{key}/ha",  # raw logs and HA readings (1.140, review R5)
                "/api/hosts/{key}/known-bad",  # which inside addresses talked to known-bad ones (1.134)
                "/api/hosts/{key}/rdp",  # Remote Desktop files: editors and admins (1.135)
                "/api/hosts/{key}/event-logs",  # event text can name users, files and commands
