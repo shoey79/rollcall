@@ -19,6 +19,7 @@ import re
 import sqlite3
 import time
 from collections import Counter, deque
+import dbprune
 
 HEADER = "rollcall-agent-logs/1"
 MAX_LOGS = 20
@@ -342,8 +343,12 @@ class LogStore:
 
     def prune(self, before: float) -> None:
         self.flush()
-        self.db.execute("DELETE FROM elog_events WHERE ts < ?", (before,))
-        self.db.commit()
+        dbprune.prune(self.db, "elog_events", before)
+
+    def prune_steps(self, before: float):
+        """The same, a committed batch per step, for the hourly clean-up to give other work a turn between."""
+        self.flush()
+        return dbprune.steps(self.db, "elog_events", before)
 
 
 def alerting(events: list[dict], opts: dict) -> list[dict]:

@@ -15,6 +15,7 @@ import re
 import sqlite3
 import time
 from collections import Counter, deque
+import dbprune
 
 DAY = 86400
 _WANTED = re.compile(r'log_type="?(?:anti-?spam|anti-?virus|idp|waf|web server protection)\b', re.I)
@@ -205,5 +206,9 @@ class EventStore:
 
     def prune(self, before: float) -> None:
         self.flush()
-        self.db.execute("DELETE FROM fw_events WHERE ts < ?", (before,))
-        self.db.commit()
+        dbprune.prune(self.db, "fw_events", before)
+
+    def prune_steps(self, before: float):
+        """The same, a committed batch per step, for the hourly clean-up to give other work a turn between."""
+        self.flush()
+        return dbprune.steps(self.db, "fw_events", before)

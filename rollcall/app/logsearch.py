@@ -20,6 +20,7 @@ from collections import Counter, deque
 
 import eventlogs
 import sophoslog
+import dbprune
 
 DAY = 86400
 SCAN = 20000  # most rows read from each source per search, newest first
@@ -108,8 +109,12 @@ class AgentLog:
 
     def prune(self, before: float) -> None:
         self.flush()
-        self.db.execute("DELETE FROM agent_log WHERE ts < ?", (before,))
-        self.db.commit()
+        dbprune.prune(self.db, "agent_log", before)
+
+    def prune_steps(self, before: float):
+        """The same, a committed batch per step, for the hourly clean-up to give other work a turn between."""
+        self.flush()
+        return dbprune.steps(self.db, "agent_log", before)
 
 
 def _ts(s: str) -> float | None:

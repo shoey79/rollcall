@@ -3218,10 +3218,12 @@ class Monitor:
             if now - last_prune >= 3600:
                 last_prune = now
                 self.store.prune(now - int(self.opts["history_days"]) * DAY)
-                self.logs.prune(now - int(self.opts["history_days"]) * DAY)
-                self.fw.prune(now - int(self.opts["history_days"]) * DAY)
-                self.elogs.prune(now - int(self.opts["history_days"]) * DAY)
-                self.agentlog.prune(now - int(self.opts["history_days"]) * DAY)
+                for logstore in (self.logs, self.fw, self.elogs, self.agentlog):  # a batch at a time: page and agents keep a turn
+                    try:
+                        for _n in logstore.prune_steps(now - int(self.opts["history_days"]) * DAY):
+                            await asyncio.sleep(0)
+                    except sqlite3.Error as e:
+                        log.warning("Couldn't tidy old log messages: %s", e)
                 try:
                     self.metrics.rollup(now, int(self.opts.get("metrics_days") or 365))
                 except sqlite3.Error as e:

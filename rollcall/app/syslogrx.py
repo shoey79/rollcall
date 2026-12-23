@@ -8,6 +8,7 @@ import re
 import sqlite3
 import time
 from collections import deque
+import dbprune
 
 log = logging.getLogger("rollcall.syslog")
 
@@ -169,8 +170,12 @@ class LogStore:
 
     def prune(self, before: float) -> None:
         self.flush()
-        self.db.execute("DELETE FROM syslog WHERE ts < ?", (before,))
-        self.db.commit()
+        dbprune.prune(self.db, "syslog", before)
+
+    def prune_steps(self, before: float):
+        """The same, a committed batch per step, for the hourly clean-up to give other work a turn between."""
+        self.flush()
+        return dbprune.steps(self.db, "syslog", before)
 
 
 def matches(m: dict, words: list[str]) -> str | None:
