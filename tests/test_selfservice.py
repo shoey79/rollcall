@@ -273,11 +273,11 @@ Ask 'S-1-5-21-1-1002' 'cccccccccccccccc' 'net_fix'
 Ask 'S-1-5-21-1-1002' '' 'show_files'
 Invoke-SelfServiceRequests
 $out.queued = @($script:acts | ForEach-Object { "$($_.action):$($_.by_user):$($_.source)" })
-$out.presses = @(Use-SsPresses $null | ForEach-Object { "$($_.kind):$($_.state):$($_.detail)" })
+$out.presses = @((Use-SsPresses $null) | ForEach-Object { "$($_.kind):$($_.state):$($_.detail)" })
 Ask 'S-1-5-21-1-1001' 'aaaaaaaaaaaaaaaa' 'restart'
 Ask 'S-1-5-21-1-1001' 'bbbbbbbbbbbbbbbb' 'net_fix'
 Invoke-SelfServiceRequests
-$out.second = @(Use-SsPresses $null | Select-Object -Last 2 | ForEach-Object { "$($_.kind):$($_.state):$($_.detail)" })
+$out.second = @((Use-SsPresses $null) | Select-Object -Last 2 | ForEach-Object { "$($_.kind):$($_.state):$($_.detail)" })
 $out.left = @(Get-ChildItem -Recurse -File (Get-SsRoot) -Filter *.json | Where-Object { $_.Directory.Name -eq 'requests' }).Count
 $j = Get-Content -Raw (Join-Path (Get-SsRoot) 'S-1-5-21-1-1001/status.json') | ConvertFrom-Json
 $k = Get-Content -Raw (Join-Path (Get-SsRoot) 'S-1-5-21-1-1002/status.json') | ConvertFrom-Json

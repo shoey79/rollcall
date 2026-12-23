@@ -6193,7 +6193,7 @@ function Use-SsPresses([scriptblock]$Change) {
     try {
         $list = New-Object Collections.ArrayList
         if (Test-Path -LiteralPath $SsPressPath) {
-            try { foreach ($p in @([IO.File]::ReadAllText($SsPressPath) | ConvertFrom-Json)) { if ($p) { $h = @{}; foreach ($n in $p.PSObject.Properties) { $h[$n.Name] = $n.Value }; [void]$list.Add($h) } } } catch { }
+            try { $raw = [IO.File]::ReadAllText($SsPressPath) | ConvertFrom-Json; foreach ($p in @($raw)) { if ($p) { $h = @{}; foreach ($n in $p.PSObject.Properties) { $h[$n.Name] = $n.Value }; [void]$list.Add($h) } } } catch { }
         }
         if ($Change) {
             & $Change $list
@@ -6207,7 +6207,7 @@ function Use-SsPresses([scriptblock]$Change) {
 function Update-SsPressStates {
     # How each press's action got on, from the actions file
     if (-not (Test-Path -LiteralPath $ActionsPath)) { return }
-    $acts = @{}; foreach ($a in @(Use-ActionsFile $null)) { if ($a.source -eq 'self') { $acts[[string]$a.id] = $a } }
+    $acts = @{}; foreach ($a in @((Use-ActionsFile $null) | ForEach-Object { $_ })) { if ($a.source -eq 'self') { $acts[[string]$a.id] = $a } }
     if (-not $acts.Count) { return }
     $null = Use-SsPresses { param($list) foreach ($p in $list) {
         $a = $acts[[string]$p.id]
@@ -6220,7 +6220,7 @@ function Get-SelfServiceReport {
     $tray = ''; if (Test-Path -LiteralPath (Get-SsExe)) { $tray = $TrayVersion }
     if (-not $tray -and -not (Test-Path -LiteralPath $SsPressPath)) { return $null }
     Update-SsPressStates
-    $ps = @(Use-SsPresses $null | Select-Object -Last 20 | ForEach-Object { [ordered]@{ id = [string]$_.id; kind = [string]$_.kind; at = [double]$_.at; user = [string]$_.user
+    $ps = @((Use-SsPresses $null) | Select-Object -Last 20 | ForEach-Object { [ordered]@{ id = [string]$_.id; kind = [string]$_.kind; at = [double]$_.at; user = [string]$_.user
         state = [string]$_.state; detail = [string]$_.detail; what = [string]$_.what } })
     return [ordered]@{ tray = $tray; presses = $ps }
 }
@@ -6232,7 +6232,7 @@ function Write-SelfServiceStatus($State, $P) {
     $root = Get-SsRoot
     if (-not (Test-Path -LiteralPath $root)) { return }
     Update-SsPressStates
-    $presses = @(Use-SsPresses $null)
+    $presses = @((Use-SsPresses $null) | ForEach-Object { $_ })
     $used = @{}; foreach ($x in $presses) { $used[[string]$x.id] = $true }
     $offerKind = @{}; foreach ($o in @($P.offers)) { if ($o) { $offerKind[[string]$o.id] = [string]$o.kind } }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -6304,7 +6304,7 @@ function Invoke-SelfServiceRequests {
             elseif (-not $o) { $no = 'That is no longer offered. Check again.' }
             elseif (-not $SsKinds.ContainsKey([string]$o.kind) -or $SsKinds[[string]$o.kind] -ne [string]$o.action) { $no = 'This agent does not do that' }
             if (-not $no) {
-                $presses = @(Use-SsPresses $null)
+                $presses = @((Use-SsPresses $null) | ForEach-Object { $_ })
                 if (@($presses | Where-Object { $_.id -eq [string]$o.id }).Count) { $no = 'Already asked for' }
                 elseif (@($presses | Where-Object { $_.id -and ([double]$_.at) -gt ($now - 3600) }).Count -ge [int]$P.limit) { $no = "Asked too many times in the last hour (up to $([int]$P.limit)): try again later" }
                 else { $g = Test-ActionGood $o ([string]$state.token); if ($g) { $no = $g } }
