@@ -114,13 +114,19 @@ def rules_blob() -> tuple[str, str]:
 _OWN_DIR = re.compile(r"\\programdata\\(rollcall|pingmonitor)\\", re.I)
 _OWN_STEP = re.compile(r"^\\?rollcall user step [0-9a-f]{8}$", re.I)
 _OWN_STEP_CMD = re.compile(r"(\\taskkill\.exe|\\chrome\.exe|\\msedge\.exe)\b", re.I)
+# The Self Service icon (agent 2.1): the agent builds it into Program Files (only SYSTEM and administrators can change
+# it) and starts it from the sign-in list and a task for the Users group (owner, 23 Dec: its task was listed as new and
+# unsigned). Only that one program, run with nothing after it.
+_OWN_TRAY = re.compile(r'^\s*"?[a-z]:\\program files\\rollcall\\rollcalltray\.exe"?\s*$', re.I)
 
 
 def own(e: dict) -> bool:
     """Rollcall's own agent: its scheduled tasks and service run from its folder (which only SYSTEM and
     administrators can change), and the few-second tasks it uses to close and reopen a browser (owner, 11 Dec: the
-    check listed the agent's own tasks when it changed them)."""
+    check listed the agent's own tasks when it changed them), and the Self Service icon (_OWN_TRAY)."""
     if e["kind"] in ("service", "task") and _OWN_DIR.search(e.get("cmd") or ""):
+        return True
+    if e["kind"] in ("task", "run") and _OWN_TRAY.match(e.get("cmd") or ""):
         return True
     return e["kind"] == "task" and bool(_OWN_STEP.match(e["name"])) and bool(_OWN_STEP_CMD.search(e.get("cmd") or ""))
 
@@ -487,7 +493,7 @@ class Store:
             elif safe:
                 new.pop(key, None)
         svc_names = {i["n"].lower() for i in ioc["items"] if i["k"] == "service"}
-        for k in [k for k, e in new.items() if e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], svc_names, e.get("cmd") or "")))]:
+        for k in [k for k, e in new.items() if e["kind"] in ("service", "task", "run") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], svc_names, e.get("cmd") or "")))]:
             new.pop(k)  # listed before Rollcall knew its own, or a per-user copy of a service
         for k, e in new.items():
             e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip", "badfile") and k not in cur
@@ -652,7 +658,7 @@ def findings(d: dict, everywhere=()) -> list:
     # these: owner, 11 Dec): Rollcall's own tasks and service, and per-user copies of a service whose template is known
     services = {k.split("|", 2)[1] for k in list(d.get("known") or {}) + list(d.get("new") or {}) if k.startswith("service|")}
     new = {k: e for k, e in (d.get("new") or {}).items()
-           if not (e["kind"] in ("service", "task") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], services, e.get("cmd") or ""))))}
+           if not (e["kind"] in ("service", "task", "run") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], services, e.get("cmd") or ""))))}
     burst = {k for k, e in new.items() if sum(1 for o in new.values() if abs(o["first"] - e["first"]) <= BURST) >= BURST_N}
     for k, e in new.items():
         if e["kind"] not in ("wdigest", "access", "state") and pattern_hit(everywhere, e):

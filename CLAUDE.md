@@ -93,6 +93,8 @@ agents (staged rollout as usual). So:
 - Self Service icon straight away (owner, 23 Dec: "On (tray program 1.0.0)" but no icon), 1.141.0-test.5, agent 2.1.1,
   tray 1.0.1: Register-TrayTask (task "(self-service icon)", principal GroupId S-1-5-32-545, runs the tray in each signed-in
   session) + Start-TrayForSignedIn when turned on or the tray is rebuilt (old tray stopped first); removed with the rest.
+- Compromise check leaves out the Self Service icon (owner, 23 Dec), 1.141.0-test.6: compromise._OWN_TRAY (exactly
+  <drive>:\Program Files\Rollcall\RollcallTray.exe, task or run); own items of kind run cleared too.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

@@ -495,3 +495,22 @@ def test_microsoft_store_programs_count_as_signed(tmp_path):
     assert not C.ms_store_program({"c": r"C:\Program Files\WindowsApps\X_1_x64__8wekyb3d8bbwe\..\..\Temp\a.exe"})
     assert not C.ms_store_program({"c": r"C:\Temp\X_1_x64__8wekyb3d8bbwe\a.exe"})
     assert C.ms_store_program({"p": r"C:\Program Files\WindowsApps\Microsoft.Foo_1_x64__cw5n1h2txyewy\foo.exe", "c": ""})
+
+
+def test_the_self_service_icon_doesnt_count(tmp_path):
+    """Owner, 23 Dec: the Self Service icon's task was listed as a new scheduled task with an unsigned program. Only
+    that program in Program Files\\Rollcall, run with nothing after it."""
+    s = C.Store(tmp_path)
+    s.update("a1", listing(), "h1", now=1000)
+    tray = r"C:\Program Files\Rollcall\RollcallTray.exe"
+    mine = [{"k": "task", "n": r"\Rollcall Agent (self-service icon)", "c": tray, "x": "Users", "s": ""},
+            {"k": "run", "n": "Rollcall Self Service", "c": f'"{tray}"', "x": "HKLM", "s": ""}]
+    fake = [{"k": "task", "n": r"\Rollcall Agent (self-service icon)", "c": tray + " -e evil", "x": "Users", "s": ""},
+            {"k": "run", "n": "Rollcall Self Service", "c": r"C:\Users\Public\RollcallTray.exe", "x": "HKCU", "s": ""}]
+    d = s.update("a1", listing(items=listing()["items"] + mine + fake), "h2", now=2000)
+    assert len(C.findings(d)) == 2
+    # One listed before this change: cleared at the next list
+    d["new"]["task|\\rollcall agent (self-service icon)|x"] = {"kind": "task", "name": r"\Rollcall Agent (self-service icon)", "cmd": tray, "extra": "", "first": 1500}
+    d["new"]["run|rollcall self service|x"] = {"kind": "run", "name": "Rollcall Self Service", "cmd": f'"{tray}"', "extra": "", "first": 1500}
+    d = s.update("a1", listing(items=listing()["items"] + mine + fake), "h3", now=3000)
+    assert len(C.findings(d)) == 2

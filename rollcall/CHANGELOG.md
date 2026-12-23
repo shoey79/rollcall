@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The compromise check no longer lists the Self Service icon** as a new, unsigned scheduled task or sign-in program. Rollcall builds the icon program into `Program Files\Rollcall`, which only administrators can change. Only that program, run with nothing after it, is left out, and any it already listed are cleared.
+
 - **Self Service: the icon appears straight away** (Windows agent 2.1.1, tray 1.0.1). It used to appear only when a user next signed in. Now it's started for anyone already signed in when Self Service is turned on for their computer, and again after the tray program is updated.
 
 - **Faster, calmer start-up.** Rollcall now answers agents, the dashboard and syslog first. Only then does it start its checks, spread over up to a minute rather than all at once, and its background work (software, browser and vulnerability lists, uptime). The clean-up of old history and the daily database check wait until Rollcall has been up for two minutes and answering promptly for one. Reading the agent versions at start no longer reads the whole Windows agent script once per agent.
