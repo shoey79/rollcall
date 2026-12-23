@@ -222,7 +222,7 @@ def test_page_and_agent_wiring():
     assert 'id="ssBtn"' in PAGE and 'fetch("api/selfservice"' in PAGE and 'data-ssallow' in PAGE and 'data-ssapp' in PAGE
     assert 'html += sect("Self Service"' in PAGE
     a = AGENT.read_text()
-    assert "$AgentVersion = '2.1.0'" in a and "'selfservice' { Invoke-SelfServiceRequests; return }" in a
+    assert "$AgentVersion = '2.1.1'" in a and "'selfservice' { Invoke-SelfServiceRequests; return }" in a
     assert "Receive-SelfService $state $res.body.self_service" in a and "$report.self_service = $ssr" in a
     assert "if ($i.profile -and ([string]$i.profile) -ne $prof) { continue }" in a     # someone else's files: never shown
     assert "Where-Object { $_.source -ne 'self' }" in a                                # presses aren't Rollcall's actions
@@ -350,3 +350,40 @@ def test_tray_program_builds_on_windows_as_the_agent_builds_it(tmp_path):
     p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-3000:]
     assert json.loads(p.stdout.strip().splitlines()[-1]) == {"ok": True, "level": "green", "fixable": 0, "issues": 0, "tools": 0, "software": 0}
+
+
+def test_icon_starts_for_people_already_signed_in():
+    """The agent (SYSTEM) can't open the icon on a desktop itself: a task for the Users group, run when Self Service is
+    turned on or the tray is updated, starts it in each signed-in user's session (one copy per session)."""
+    a = AGENT.read_text()
+    assert "<GroupId>S-1-5-32-545</GroupId>" in a and '$SsTrayTaskName = "$TaskName (self-service icon)"' in a
+    assert "if (-not $State.ss_on -or $fresh) { Start-TrayForSignedIn }" in a
+    assert "/Delete /TN $SsTrayTaskName" in a
+    assert 'new Mutex(true, "Local\\\\RollcallTray", out fresh)' in a
+
+
+TRAYTASK = r"""
+$ErrorActionPreference = 'Stop'
+$TaskName = 'Rollcall Test __N__'; $SsTrayTaskName = "$TaskName (self-service icon)"; $DataPath = '__DIR__'
+function Write-AgentLog($m) { Write-Output "LOG: $m" }
+$ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
+foreach ($n in 'Register-TrayTask', 'Start-TrayForSignedIn') {
+  $f = $ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true)
+  . ([scriptblock]::Create($f.Extent.Text))
+}
+Register-TrayTask 'C:\Windows\System32\cmd.exe'
+$x = [xml](& schtasks.exe /Query /TN $SsTrayTaskName /XML | Out-String)
+Write-Output ("GROUP: " + $x.Task.Principals.Principal.GroupId)
+Start-TrayForSignedIn
+$null = & schtasks.exe /Delete /TN $SsTrayTaskName /F
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows Task Scheduler")
+def test_icon_task_registers_on_windows(tmp_path):
+    import uuid
+    f = tmp_path / "t.ps1"
+    f.write_text(TRAYTASK.replace("__AGENT__", str(AGENT)).replace("__DIR__", str(tmp_path)).replace("__N__", uuid.uuid4().hex[:8]))
+    p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr[-3000:] + p.stdout[-2000:]
+    assert "GROUP: S-1-5-32-545" in p.stdout and "couldn't create" not in p.stdout

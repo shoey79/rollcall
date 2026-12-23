@@ -90,6 +90,9 @@ agents (staged rollout as usual). So:
   settled() = up SETTLE_SECONDS 120 + watchdog.calm_for() >= 60; hourly clean-up (start_cleanup, background task) and
   db_health_tick only when settled; history_days cut cleans up in the background; _agent_versions cached by mtime.
   tests/test_startup_order.py.
+- Self Service icon straight away (owner, 23 Dec: "On (tray program 1.0.0)" but no icon), 1.141.0-test.5, agent 2.1.1,
+  tray 1.0.1: Register-TrayTask (task "(self-service icon)", principal GroupId S-1-5-32-545, runs the tray in each signed-in
+  session) + Start-TrayForSignedIn when turned on or the tray is rebuilt (old tray stopped first); removed with the rest.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

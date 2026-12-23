@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.0'
+$AgentVersion = '2.1.1'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6040,7 +6040,7 @@ function Invoke-RollcallActions {
 # press is picked up in seconds; each report run picks up any left too. Every press goes to Rollcall in the report.
 # Not on servers, and gone again (program, task, folders) as soon as Rollcall says it's off here.
 # ---------------------------------------------------------------------------
-$TrayVersion = '1.0.0'
+$TrayVersion = '1.0.1'
 $SsKinds = @{
     restart = 'restart'; updates = 'updates_install'; chrome = 'chrome_update'; edge = 'edge_update'
     defender_update = 'defender_update'; defender_scan = 'defender_scan'; updates_check = 'updates_scan'
@@ -6048,6 +6048,7 @@ $SsKinds = @{
 }
 $SsLocalKinds = @('show_files', 'open_sc', 'refresh')   # done by the tray program itself: only recorded
 $SsTaskName = "$TaskName (self-service)"
+$SsTrayTaskName = "$TaskName (self-service icon)"
 $SsEventSource = 'Rollcall Self Service'
 $SsEventId = 1001
 $SsPolicyPath = Join-Path $DataPath 'selfservice.json'
@@ -6114,10 +6115,14 @@ function Install-SelfService($State) {
     $exe = Get-SsExe; $dir = Split-Path $exe -Parent; $ver = Join-Path $dir 'tray.version'
     if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
     $have = ''; if (Test-Path -LiteralPath $ver) { $have = ([IO.File]::ReadAllText($ver)).Trim() }
+    $fresh = $false
     if (-not (Test-Path -LiteralPath $exe) -or $have -ne $TrayVersion) {
+        Get-Process -Name RollcallTray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
         Build-TrayExe $exe
         [IO.File]::WriteAllText($ver, $TrayVersion)
         Write-AgentLog "Self Service: built the tray program $TrayVersion"
+        $fresh = $true
     }
     $run = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
     if ((Get-ItemProperty -Path $run -Name 'Rollcall Self Service' -ErrorAction SilentlyContinue).'Rollcall Self Service' -ne "`"$exe`"") {
@@ -6128,7 +6133,39 @@ function Install-SelfService($State) {
     if (-not (Test-Path -LiteralPath $root)) { $null = New-Item -ItemType Directory -Path $root -Force }
     if (-not $State.ss_on) { Set-SsAcl $root @('*S-1-5-32-545:(RX)') }   # users can open the folder, nothing in it but their own
     Register-SelfServiceTask
-    if (-not $State.ss_on) { $State.ss_on = $true; Save-State $State; Write-AgentLog 'Self Service is on here: the Rollcall icon appears when each user next signs in' }
+    Register-TrayTask $exe
+    if (-not $State.ss_on -or $fresh) { Start-TrayForSignedIn }
+    if (-not $State.ss_on) { $State.ss_on = $true; Save-State $State; Write-AgentLog 'Self Service is on here: the Rollcall icon is started for anyone signed in, and for each user as they sign in' }
+}
+
+# The agent runs as SYSTEM and can't open a program on someone's desktop itself. A task whose principal is the
+# Users group (S-1-5-32-545), run only when they're signed in, starts the tray in the session of each signed-in user
+# when it's run. The tray allows one copy per session (Local\RollcallTray), so running it again is harmless.
+function Register-TrayTask([string]$Exe) {
+    $ErrorActionPreference = 'Continue'
+    $null = & schtasks.exe /Query /TN $SsTrayTaskName 2>&1
+    if ($LASTEXITCODE -eq 0) { return }
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals><Principal id="Users"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>true</Enabled></Settings>
+  <Actions Context="Users"><Exec><Command>$Exe</Command></Exec></Actions>
+</Task>
+"@
+    $f = Join-Path $DataPath 'selfservice-tray-task.xml'
+    [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
+    $null = & schtasks.exe /Create /TN $SsTrayTaskName /XML $f /F 2>&1
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    if ($code -ne 0) { Write-AgentLog "Self Service: couldn't create the task that starts the icon for signed-in users (schtasks exit code $code); it starts at their next sign-in" }
+}
+
+function Start-TrayForSignedIn {
+    $ErrorActionPreference = 'Continue'
+    $null = & schtasks.exe /Run /TN $SsTrayTaskName 2>&1
+    if ($LASTEXITCODE -eq 0) { Write-AgentLog 'Self Service: started the Rollcall icon for anyone signed in' }
 }
 
 function Register-SelfServiceTask {
@@ -6162,6 +6199,7 @@ function Remove-SelfService($State, [string]$Why) {
     Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Rollcall Self Service' -ErrorAction SilentlyContinue
     Get-Process -Name RollcallTray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     $null = & schtasks.exe /Delete /TN $SsTaskName /F 2>&1
+    $null = & schtasks.exe /Delete /TN $SsTrayTaskName /F 2>&1
     $exe = Get-SsExe
     foreach ($p in @($exe, (Join-Path (Split-Path $exe -Parent) 'tray.version'))) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
     $dir = Split-Path $exe -Parent
