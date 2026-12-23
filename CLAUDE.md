@@ -82,6 +82,9 @@ agents (staged rollout as usual). So:
   report (self_service), actions_done skips source=self. Mock-ups: "Rollcall Self Service mock-ups" design.
   test.2 (owner, 23 Dec): selection easier to manage (Add tab / Remove tab, Clear all, Undo changes, search, chosen
   only; unsaved ticks kept through re-draws, ssDraft).
+- Fix: hourly log clean-up in batches (owner's Rollcall stuck for minutes after a start, 23 Dec), 1.141.0-test.3:
+  dbprune.py (committed batches of 5000 by rowid), prune_steps on the four log stores, _tick awaits between batches.
+  tests/test_dbprune.py.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.
