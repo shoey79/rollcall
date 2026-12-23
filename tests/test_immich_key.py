@@ -113,3 +113,18 @@ def test_the_version_in_the_header_counts(tmp_path, monkeypatch):
     assert m.immich_key_view(h)["agent_can"] is True
     m.agents.agents["a1"]["agent_version"] = "2.0.1"
     assert m.immich_key_view(h)["agent_can"] is False
+
+
+def test_the_device_details_carry_it(tmp_path, monkeypatch):
+    """Owner, 23 Dec: no Set button, "None": the state was in the dashboard's list, not the device details the Immich
+    section reads."""
+    main, m, h = setup_monitor(tmp_path, monkeypatch)
+    import types
+    m.agents = types.SimpleNamespace(agents={"a1": {"id": "a1", "os_family": "linux", "agent_version": "2.0.2"}}, pending={})
+    h.agent_report["immich_key_id"] = agents.immich_key_id(KEY)
+    d = m.details(h, True)
+    assert d["immich_key"]["agent_can"] is True and d["immich_key"]["agent_has"] is True
+    assert KEY not in json.dumps(d, default=str)
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text()
+    snap = src[src.index("    def snapshot(self) -> dict:"):]
+    assert "immich_key_view" not in snap[:snap.index("\n    def ", 10)]

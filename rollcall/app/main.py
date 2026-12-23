@@ -9994,6 +9994,7 @@ class Monitor:
                   "updates_from": "package manager" if (self.agents.agents.get(h.agent_id) or {}).get("os_family") == "linux"
                   else ("winget" if self.winget else None), "winget": self.winget_info}
         return {"key": h.key, "name": h.name, "agent": self._agent_summary(h), "report": r, "history": hist,
+                "immich_key": self.immich_key_view(h),   # the device's Immich section (1.141): whether set, never the key
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
                 "fixes": [{**f, **({"tested": self.agent_settings.get("fixes_tested", {})[f["key"]]}
@@ -10174,7 +10175,6 @@ class Monitor:
                 "ha_device": h.ha_device, "ha_device_name": h.ha_device_name, "ha_more": h.ha_more,
                 "ilo": any(s.kind == "ilo" for s in h.services), "ilo_user": h.ilo_user, "ilo_pass_set": bool(h.ilo_pass),
                 "jellyfin_url": h.jf_url, "jellyfin_key_set": bool(h.jf_key), "jellyfin": h.jf_data,
-                "immich_key": self.immich_key_view(h),
                 "notes": h.notes, "notes_by": h.notes_by, "notes_at": h.notes_at,
                 "opnsense_url": h.op_url, "opnsense_key_set": bool(h.op_key), "opnsense": h.op_data,
                 "vmware_url": h.vm_url, "vmware_user": h.vm_user, "vmware_pass_set": bool(h.vm_pass),

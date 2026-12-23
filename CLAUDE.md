@@ -111,6 +111,7 @@ agents (staged rollout as usual). So:
   reading (MB free <-> % used via syslogreadings.mem_total_mb, cached 1 h); snmp_acks forgotten after ACK_GONE (3) readings.
 - Fix (owner, 23 Dec: "needs Linux agent 2.0.2" on 2.0.2), 1.141.0-test.10: immich_key_view also takes the agent record's
   version and OS (the last report can be from just before the agent updated itself).
+- Fix (owner, 23 Dec: still no Set button), 1.141.0-test.11: immich_key_view was in snapshot(), not details(); moved.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.
