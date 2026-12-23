@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The Immich API key can be set on the dashboard** (Linux agent 2.0.2). Admins can now set, change or remove it in the device's **Immich** section, instead of only when installing the agent. Rollcall sends the key only to that device's agent, signed and over HTTPS, and only when the agent's own key differs. The agent reports a fingerprint of the key it has, never the key itself. The key is never shown again, and in exports it's kept with the other passwords and keys, behind the export passphrase. The install option still works; a key set on the dashboard replaces it.
+
 - **CyberPanel** (Linux agent 2.0.1; [#28](https://github.com/shoey79/rollcall/issues/28), thanks to [tomvining](https://github.com/tomvining) for the request). On a server running CyberPanel, the **Software** tab shows its version, OpenLiteSpeed's version and how many sites it serves. A new **CyberPanel** check turns amber when a newer CyberPanel is out, using the latest version from cyberpanel.net. Its sites are searched for WordPress too, so they get the WordPress checks.
 
 - **The compromise check no longer lists the Self Service icon** as a new, unsigned scheduled task or sign-in program. Rollcall builds the icon program into `Program Files\Rollcall`, which only administrators can change. Only that program, run with nothing after it, is left out, and any it already listed are cleared.

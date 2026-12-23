@@ -3101,3 +3101,28 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     if report.get("agent_kind") != "sh":  # the OpenWrt agent doesn't read a journal or event log
         checks.append(_check("events", "Journal" if linux else "Events", OK, f"{errs} new error(s) since last report"))
     return {"checks": checks, "notable": notable}
+
+
+# The Immich API key, set on the dashboard (1.141): the agent reports which key it has only as this fingerprint, and
+# takes a new one only signed by Rollcall with the reply's serial.
+IMMICH_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{16,256}$")
+
+
+def immich_key_id(key: str) -> str:
+    """A fingerprint of the key ("" for none): the first 16 hex characters of its SHA-256."""
+    import hashlib
+    return hashlib.sha256(key.encode()).hexdigest()[:16] if key else ""
+
+
+def immich_key_text(key: str) -> bytes:
+    """What's signed: the key's whole SHA-256 (the key itself is in the reply, over HTTPS)."""
+    import hashlib
+    return ("rollcall-immich-key/1\nsha256=%s\n" % hashlib.sha256(key.encode()).hexdigest()).encode()
+
+
+def version_at_least(v, want: str) -> bool:
+    def t(x):
+        m = re.match(r"^\s*(\d+(?:\.\d+)*)", str(x or ""))
+        return tuple(int(p) for p in m.group(1).split(".")) if m else ()
+    have = t(v)
+    return bool(have) and have >= t(want)

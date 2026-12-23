@@ -1349,6 +1349,16 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 
+<dialog id="imKeyDlg">
+  <form method="dialog" novalidate>
+    <div class="dlg-head"><h2>Immich API key</h2></div>
+    <div class="dlg-body">
+      <label>API key <input id="imKeyIn" type="password" maxlength="256" autocomplete="new-password" spellcheck="false"></label>
+      <p class="hint">Made by an Immich admin (Immich → Account Settings → API Keys) with <code>server.statistics</code>, <code>server.storage</code>, <code>job.read</code> (or <code>queue.read</code>) and <code>systemMetadata.read</code>. Rollcall sends it only to this device's agent, signed and over HTTPS, and the agent only to Immich. It isn't shown again.</p>
+    </div>
+    <div class="dlg-foot"><div class="hint" id="imKeyErr"></div><div><button type="button" id="imKeyGo" class="primary">Save</button> <button value="cancel">Cancel</button></div></div>
+  </form>
+</dialog>
 <dialog id="pauseDlg">
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="pauseTitle">Pause alerts</h2><div class="sub" id="pauseSub"></div></div>
@@ -2732,6 +2742,45 @@ document.getElementById("detBody").addEventListener("change", async e => {
   const f = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/details", {cache: "no-store"}).catch(() => null);
   if (f && f.ok) lastDetails = await f.json();
   renderDetails(lastDetails);
+});
+// The Immich API key (1.141): set here by admins and sent to the device's Linux agent, signed, over HTTPS. Never shown.
+function immichKeyRow(ik) {
+  const st = ik.set ? (ik.in_step === false ? "Set here; goes to the agent with its next report" : "Set here")
+    : ik.managed ? (ik.agent_has ? "Removed here; removed from the agent with its next report" : "None (removed here)")
+    : ik.agent_has ? "Given when the agent was installed" : "None";
+  const btns = !data.can_admin ? "" : !ik.agent_can ? ` <small class="muted">(setting it here needs Linux agent 2.0.2 or later)</small>`
+    : ` <button type="button" class="mini" data-imkey="set">${ik.set || ik.agent_has ? "Change…" : "Set…"}</button>`
+      + (ik.set || ik.agent_has ? ` <button type="button" class="mini" data-imkey="remove">Remove</button>` : "");
+  return `<div><span>API key</span>${esc(st)}${btns}</div>`;
+}
+async function immichKeySend(body) {
+  const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/immich_key", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return j.error || "That didn't work (" + r.status + ")";
+  const f = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/details", {cache: "no-store"}).catch(() => null);
+  if (f && f.ok) lastDetails = await f.json();
+  renderDetails(lastDetails);
+  return "";
+}
+document.getElementById("detBody").addEventListener("click", async e => {
+  const b = e.target.closest("[data-imkey]"); if (!b) return;
+  if (b.dataset.imkey === "remove") {
+    if (!confirm("Remove the Immich API key? The agent stops using it with its next report, and job queues and library statistics stop showing.")) return;
+    const err = await immichKeySend({remove: true}); if (err) alert(err);
+    return;
+  }
+  const dlg = document.getElementById("imKeyDlg");
+  document.getElementById("imKeyIn").value = ""; document.getElementById("imKeyErr").textContent = "";
+  dlg.showModal(); document.getElementById("imKeyIn").focus();
+});
+document.getElementById("imKeyGo").addEventListener("click", async () => {
+  const k = document.getElementById("imKeyIn").value.trim(), out = document.getElementById("imKeyErr");
+  if (!/^[A-Za-z0-9_-]{16,256}$/.test(k)) { out.textContent = "That doesn't look like an Immich API key."; return; }
+  const btn = document.getElementById("imKeyGo"); btn.disabled = true;
+  const err = await immichKeySend({key: k}); btn.disabled = false;
+  if (err) { out.textContent = err; return; }
+  document.getElementById("imKeyIn").value = "";
+  document.getElementById("imKeyDlg").close();
 });
 // A server and its iDRAC or iLO, paired: each says which is the other's
 function mgmtLine(h) {
@@ -4994,12 +5043,13 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       <div><span>Version</span>${esc(im.version || "—")}${im.latest ? (cmpVer(im.latest, im.version) > 0
         ? ` <b class="old">· v${esc(im.latest)} available</b> <a href="https://github.com/immich-app/immich/releases/tag/v${esc(im.latest)}" target="_blank" rel="noopener">release notes</a> ${ignBtn("update", "immich", "Immich updates")}`
         : ` <small class="muted">· up to date</small>`) : ""}${im.latest_source ? `<br><small class="muted">latest release from ${esc(im.latest_source)}</small>` : ""}</div>
+      ${immichKeyRow(d.immich_key || {})}
       ${stt.photos != null ? `<div><span>Library</span>${stt.photos.toLocaleString()} photos, ${(stt.videos || 0).toLocaleString()} videos (${stt.usage_gb} GB)</div>` : ""}
       ${sto.size ? `<div><span>Storage</span>${esc(sto.free)} free of ${esc(sto.size)} (${sto.used_pct}% used)</div>` : ""}</div>` +
       (im.api_error ? `<p class="hint old">${esc(im.api_error)}</p>` : "") +
       ((im.queues || []).length ? tbl(["Job queue", "Active", "Waiting", "Failed", ""], im.queues.map(q =>
         `<tr class="${q.failed || q.paused ? "hl" : ""}"><td>${esc(q.name)}</td><td>${q.active}</td><td>${q.waiting + (q.delayed || 0)}</td><td>${q.failed}</td><td>${q.paused ? "Paused" : ""}</td></tr>`))
-        : im.ping && !im.api_error ? `<p class="hint">Add an Immich admin API key when installing (<code>--immich-api-key</code>) to see job queues and library statistics.</p>` : ""));
+        : im.ping && !im.api_error ? `<p class="hint">Add an Immich admin API key (<b>API key</b> above, admins) to see job queues and library statistics.</p>` : ""));
   }
   if (c.rds) html += sect("Remote Desktop sessions", `<p class="empty-note">${c.rds.active} active, ${c.rds.disconnected} disconnected</p>`);
   flush("security");  // Defender is protection, not a server role: it sits with its detections

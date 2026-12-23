@@ -31,7 +31,8 @@ ADMIN_ONLY = {("GET", "/api/export"), ("POST", "/api/export"), ("POST", "/api/hi
               ("POST", "/api/database/compact"), ("POST", "/api/agents/tls"), ("POST", "/api/agents/legacy-updates"),
               ("POST", "/api/whats-new/seen"), ("POST", "/api/offline/import"),
               ("GET", "/api/checklist"), ("POST", "/api/checklist/skip"),
-              ("POST", "/api/tools/allow")}   # Tools (1.131): which agent services run them, admins only   # Get more from Rollcall (1.120): admins only
+              ("POST", "/api/tools/allow"),
+              ("POST", "/api/hosts/{key}/immich_key")}   # the Immich API key (1.141): admins only   # Tools (1.131): which agent services run them, admins only   # Get more from Rollcall (1.120): admins only
 ADMIN_ONLY_PREFIX = ("/api/messages", "/api/actions", "/api/selfservice")
 ADMIN_ONLY |= {("GET", "/api/api-keys"), ("POST", "/api/api-keys"), ("DELETE", "/api/api-keys/{id}"), ("GET", "/api/hosts/{key}/agent-logs"), ("GET", "/api/wg"), ("POST", "/api/wg"), ("DELETE", "/api/wg/{id}"), ("GET", "/api/hosts/{key}/web/{target}/{path}"), ("POST", "/api/hosts/{key}/web/{target}/{path}"), ("PUT", "/api/hosts/{key}/web/{target}/{path}"), ("PATCH", "/api/hosts/{key}/web/{target}/{path}"), ("DELETE", "/api/hosts/{key}/web/{target}/{path}")}  # API keys, WireGuard PCs, device web pages (1.135)
 # GET routes that show what only someone who can make changes should see

@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.1"
+AGENT_VERSION = "2.0.2"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1148,6 +1148,7 @@ def build_report(state, conf):
     if os.path.isfile(CP_VERSION_FILE):
         roles.append("CyberPanel")
     r["roles"] = roles
+    r["immich_key_id"] = immich_key_id(conf.get("immich_api_key") or "")  # which key it has, never the key (2.0.2)
     r["events"] = {"counts": {}, "recent": []}
     with step("journal"):
         r["events"] = event_report(state)
@@ -2351,6 +2352,39 @@ def newer(a, b):
 SHA256_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 
 
+def immich_key_id(key):
+    """A fingerprint of the Immich API key ("" for none), so Rollcall can tell whether to send a new one."""
+    return hashlib.sha256(key.encode()).hexdigest()[:16] if key else ""
+
+
+def immich_key_text(key):
+    return ("rollcall-immich-key/1\nsha256=%s\n" % hashlib.sha256(key.encode()).hexdigest()).encode()
+
+
+def take_immich_key(conf, ik, tail, path=None):
+    """The Immich API key set (or removed) on the dashboard (2.0.2): only signed by Rollcall with this reply's serial,
+    kept in the settings file that only root can read. True when it changed."""
+    path = path or CONFIG_PATH
+    if not isinstance(ik, dict) or not isinstance(ik.get("key"), str):
+        return False
+    key = ik["key"]
+    if key and not re.match(r"^[A-Za-z0-9_\-]{16,256}$", key):
+        log("WARN Rollcall sent an Immich API key that doesn't look like one; kept the one this agent has")
+        return False
+    if not rollcall_signed(immich_key_text(key) + tail, ik.get("sig")):
+        log("WARN Rollcall's Immich API key didn't have a good signature; kept the one this agent has")
+        return False
+    disk = load_json(path, {})
+    if key:
+        disk["immich_api_key"] = conf["immich_api_key"] = key
+    else:
+        disk.pop("immich_api_key", None)
+        conf.pop("immich_api_key", None)
+    save_json(path, disk, 0o600)
+    log("Immich API key %s from Rollcall" % ("set" if key else "removed"))
+    return True
+
+
 def rollcall_signed(data, signature):
     """True if signature (base64) is Rollcall's signature of data: RSASSA-PKCS1-v1_5 with SHA-256, checked with the
     public key built into this script. The whole expected padded block is built and compared byte for byte (RFC 8017),
@@ -2863,6 +2897,8 @@ def agent_run(conf, report_only=False):
         if pushed != state.get("servers"):
             log("Rollcall's addresses are now: " + ", ".join(pushed))
         state["servers"] = pushed
+    if with_serial and signed and (body or {}).get("immich_key") is not None:
+        take_immich_key(conf, body["immich_key"], tail)
     if signed:
         state["route"] = clean_route((body or {}).get("route"))  # None: not set under Agents (any more)
         if not state["route"]:

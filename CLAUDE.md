@@ -100,6 +100,11 @@ agents (staged rollout as usual). So:
   virtualhost vhRoot + vhost.conf docRoot) in wordpress_sites; server cyberpanel.py, CP_FEED_PATH, _read_cp_latest
   (cyberpanel.net/version.txt, with the RD web catalogue), cp_latest, check "cyberpanel" (Ignore update:CyberPanel),
   Software tab section. Replied on #28 (owner approved). tests/test_cyberpanel.py.
+- Immich API key on the dashboard (owner, 23 Dec: "Sure"), 1.141.0-test.8, Linux agent 2.0.2: Host im_key/im_key_managed
+  (hosts.json immich_key in HOST_SECRETS, immich_key_managed); POST /api/hosts/{key}/immich_key admin only; immich_key_reply
+  (only managed, Linux >= 2.0.2, fingerprint differs, via https/own_cert, signed immich_key_text + serial); agent reports
+  immich_key_id, take_immich_key (signed with serial, CONFIG_PATH 0600). Device Immich section: API key row + imKeyDlg.
+  tests/test_immich_key.py.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

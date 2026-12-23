@@ -2129,6 +2129,8 @@ class Host:
     jf_url: str = ""                   # Jellyfin's address ("" = http://<host>:8096)
     jf_key: str = ""                   # Jellyfin API key: only ever sent to jf_url, never shown again
     jf_data: dict | None = None        # its latest reading
+    im_key: str = ""                   # Immich API key for this device's Linux agent (1.141): sent only to that agent, signed, over HTTPS
+    im_key_managed: bool = False       # set (or removed) here: the agent keeps whatever it was installed with until then
     notes: str = ""                    # the admins' own notes on this device (plain text)
     notes_by: str = ""                 # who last changed them, and when
     notes_at: float | None = None
@@ -2439,6 +2441,8 @@ class Monitor:
                 **({"vmware_ignore": h.vm_ignore} if h.vm_ignore else {}),
                 **({"jellyfin_url": h.jf_url} if h.jf_url else {}),
                 **({"jellyfin_key": h.jf_key} if h.jf_key else {}),
+                **({"immich_key": h.im_key} if h.im_key else {}),
+                **({"immich_key_managed": True} if h.im_key_managed else {}),
                 **({"plex_url": h.px_url} if h.px_url else {}),
                 **({"plex_token": h.px_key} if h.px_key else {}),
                 **({"starlink_source": h.sl_source} if h.sl_source != "local" else {}),
@@ -2497,6 +2501,8 @@ class Monitor:
         h.vm_ignore = [str(x)[:200] for x in entry.get("vmware_ignore") or [] if str(x).strip()][:200]
         h.jf_url = str(entry.get("jellyfin_url") or "")[:300]
         h.jf_key = str(entry.get("jellyfin_key") or "")[:128]
+        h.im_key = str(entry.get("immich_key") or "")[:256]
+        h.im_key_managed = entry.get("immich_key_managed") is True
         h.px_url = str(entry.get("plex_url") or "")[:300]
         h.px_key = str(entry.get("plex_token") or "")[:128]
         h.sl_source = "account" if entry.get("starlink_source") == "account" else "local"
@@ -7316,6 +7322,35 @@ class Monitor:
             for h in self._rdweb_servers():
                 asyncio.create_task(self.reevaluate(h))
 
+    # The Immich API key, set on the dashboard (1.141; owner, 23 Dec): it used to be given only when the Linux agent was
+    # installed. Admins set it on the device; Rollcall sends it in that agent's reply, signed with the reply's serial,
+    # only over HTTPS and only when the agent's own differs (the agent says which it has by a fingerprint, never the key).
+    IMMICH_KEY_MIN = "2.0.2"
+
+    def immich_key_view(self, h: Host) -> dict:
+        r = h.agent_report or {}
+        fp = r.get("immich_key_id")
+        return {"set": bool(h.im_key), "managed": h.im_key_managed, "found": isinstance((r.get("checks") or {}).get("immich"), dict),
+                "agent_has": None if not isinstance(fp, str) else bool(fp),
+                "in_step": None if not h.im_key_managed or not isinstance(fp, str) else fp == agentlib.immich_key_id(h.im_key),
+                "agent_can": bool(h.agent_id) and r.get("os_family") == "linux" and agentlib.version_at_least(r.get("agent_version"), self.IMMICH_KEY_MIN)}
+
+    def immich_key_reply(self, agent: dict, body: dict, via: str, serial) -> dict:
+        """{"immich_key": {"key", "sig"}} when this agent's key should change, else {}."""
+        h = self.hosts.get(agent.get("host_key") or "")
+        if not h or not h.im_key_managed or agent.get("os_family") != "linux" or not isinstance(serial, int):
+            return {}
+        if not agentlib.version_at_least(body.get("agent_version") or agent.get("agent_version"), self.IMMICH_KEY_MIN):
+            return {}
+        if body.get("immich_key_id") == agentlib.immich_key_id(h.im_key):
+            return {}
+        if via not in ("https", "own_cert"):
+            if not h.__dict__.get("_im_http_said"):
+                h.__dict__["_im_http_said"] = True
+                log.warning("%s: the Immich API key wasn't sent, as this agent reports over plain HTTP; it's sent once the agent uses HTTPS", h.name)
+            return {}
+        return {"immich_key": {"key": h.im_key, "sig": SIGNER.sign(agentlib.immich_key_text(h.im_key) + f"serial={serial}\n".encode())}}
+
     def _cp_servers(self) -> list:
         return [h for h in self.hosts.values() if isinstance(((h.agent_report or {}).get("checks") or {}).get("cyberpanel"), dict)]
 
@@ -10067,6 +10102,7 @@ class Monitor:
                 "ha_device": h.ha_device, "ha_device_name": h.ha_device_name, "ha_more": h.ha_more,
                 "ilo": any(s.kind == "ilo" for s in h.services), "ilo_user": h.ilo_user, "ilo_pass_set": bool(h.ilo_pass),
                 "jellyfin_url": h.jf_url, "jellyfin_key_set": bool(h.jf_key), "jellyfin": h.jf_data,
+                "immich_key": self.immich_key_view(h),
                 "notes": h.notes, "notes_by": h.notes_by, "notes_at": h.notes_at,
                 "opnsense_url": h.op_url, "opnsense_key_set": bool(h.op_key), "opnsense": h.op_data,
                 "vmware_url": h.vm_url, "vmware_user": h.vm_user, "vmware_pass_set": bool(h.vm_pass),
@@ -10447,6 +10483,26 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
 
     async def selfservice_get(_req):
         return web.json_response(monitor.self_service_page())
+
+    async def immich_key_set(req):
+        """Set or remove a device's Immich API key (admins). Never sent back."""
+        key = req.match_info["key"]
+        h = monitor.hosts.get(key)
+        if not h or not h.agent_id:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        user = await access.who(req)
+        if body.get("remove") is True:
+            h.im_key, h.im_key_managed = "", True
+            log.info("%s removed the Immich API key for %s", user["display"] or "an admin", h.name)
+        else:
+            k = str(body.get("key") or "").strip()
+            if not agentlib.IMMICH_KEY_RE.match(k):
+                return web.json_response({"error": "That doesn't look like an Immich API key (letters, numbers, - and _, 16 to 256)"}, status=400)
+            h.im_key, h.im_key_managed = k, True
+            log.info("%s set the Immich API key for %s", user["display"] or "an admin", h.name)
+        monitor._save_hosts()
+        return web.json_response({"ok": True, "immich_key": monitor.immich_key_view(h)})
 
     async def selfservice_set(req):
         body = await _json_body(req)
@@ -13504,6 +13560,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/messages/{id}/cancel", admin_only(messages_cancel))
     app.router.add_get("/api/selfservice", admin_only(selfservice_get))     # Self Service (1.141): admins only
     app.router.add_post("/api/selfservice", admin_only(selfservice_set))
+    app.router.add_post("/api/hosts/{key}/immich_key", admin_only(immich_key_set))
     app.router.add_get("/api/actions", admin_only(actions_list))  # actions from Rollcall (1.130): admins only
     app.router.add_post("/api/actions", admin_only(actions_send))
     app.router.add_post("/api/actions/{id}/cancel", admin_only(actions_cancel))
@@ -13728,7 +13785,7 @@ def open_secrets(blob: bytes, passphrase: str) -> dict:
 # keeps the install's own (the same keys, if it's the same install; agents need downloading again on a new one).
 KEY_FILES = ("update_key.pem", "router_key.json", "agent_tls_key.pem", "agent_tls_ca_key.pem", "firetv_adbkey")
 HOST_SECRETS = ("ilo_pass", "snmp_community", "opnsense_key", "opnsense_secret", "vmware_pass", "jellyfin_key", "plex_token",
-                "starlink_cookie")
+                "starlink_cookie", "immich_key")
 V3_SECRETS = ("auth_pass", "priv_pass")
 SEALED_FORMAT = "rollcall-sealed/1"
 
@@ -14348,6 +14405,10 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             monitor.messages_follow_up(agent)
         resp.update(monitor.actions_for(agent))  # Windows agent 1.0.87 on: signed, for this device only
         resp.update(monitor.self_service_for(agent))  # Windows agent 2.1.0 on (1.141): on or off, and signed offers
+        try:
+            resp.update(monitor.immich_key_reply(agent, body, _arrived_via(req), resp.get("sig_serial")))  # Linux agent 2.0.2 on
+        except Exception as err:  # noqa: BLE001
+            log.warning("Couldn't sign the Immich API key for the agent: %s", err)
         return web.json_response(resp)
 
     async def update(req):
