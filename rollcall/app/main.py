@@ -3122,11 +3122,7 @@ class Monitor:
         if "log_level" in changed:
             logging.getLogger().setLevel(getattr(logging, str(self.opts["log_level"]).upper(), logging.INFO))
         if "history_days" in changed and int(changed["history_days"]) < int(old.get("history_days") or 0):
-            self.store.prune(now - int(self.opts["history_days"]) * DAY)
-            self.logs.prune(now - int(self.opts["history_days"]) * DAY)
-            self.fw.prune(now - int(self.opts["history_days"]) * DAY)
-            self.elogs.prune(now - int(self.opts["history_days"]) * DAY)
-            self.agentlog.prune(now - int(self.opts["history_days"]) * DAY)
+            self.start_cleanup(now, rollup=False)   # in the background, a batch at a time
             notes.append("older history has been removed")
         for keys, attr, loop in (({"wordpress_checks", "wordfence_api_key"}, "_wp_task", self.wp_loop),
                                  ({"action1_region", "action1_client_id", "action1_client_secret", "action1_org"}, "_a1_task", self.a1_loop),
@@ -3182,8 +3178,65 @@ class Monitor:
         return notes
 
     # -- scheduling -------------------------------------------------------
+    SETTLE_SECONDS = 120   # up this long, and
+    CALM_SECONDS = 60      # not held up for this long, before clean-ups and other housekeeping start
+
+    def mark_up(self, dog=None) -> None:
+        """Called once agents, the dashboard and syslog are being answered."""
+        self.up_at = time.monotonic()
+        self.dog = dog
+        log.info("Rollcall is up; checks start now, clean-ups once it has settled (about %d s)", self.SETTLE_SECONDS)
+
+    def settled(self) -> bool:
+        """Up for SETTLE_SECONDS and answering promptly for the last CALM_SECONDS (from the watchdog)."""
+        up = getattr(self, "up_at", None)
+        if up is None:
+            return False
+        if time.monotonic() - up < self.SETTLE_SECONDS:
+            return False
+        dog = getattr(self, "dog", None)
+        ok = dog is None or dog.calm_for() >= self.CALM_SECONDS
+        if ok and not getattr(self, "_settled_said", False):
+            self._settled_said = True
+            log.info("Rollcall has settled; clean-ups and housekeeping start now")
+        return ok
+
+    def spread_first_checks(self, now: float) -> None:
+        """Devices loaded at start are all due; spread their first checks from when monitoring starts, not all at once
+        (up to a minute in all, at most 0.2 s apart)."""
+        hosts = [h for h in self.hosts.values() if not h.checking]
+        step = min(0.2, 60.0 / max(len(hosts), 1))
+        for i, h in enumerate(sorted(hosts, key=lambda x: x.next_due)):
+            h.next_due = max(h.next_due, now + i * step)
+
+    def start_cleanup(self, now: float, rollup: bool = True) -> None:
+        """Old history out, in the background, a batch at a time (one at once)."""
+        if getattr(self, "_cleanup_task", None) and not self._cleanup_task.done():
+            return
+        self._cleanup_task = asyncio.create_task(self._cleanup(now, rollup))
+
+    async def _cleanup(self, now: float, rollup: bool) -> None:
+        before = now - int(self.opts["history_days"]) * DAY
+        try:
+            self.store.prune(before)
+        except sqlite3.Error as e:
+            log.warning("Couldn't tidy the check history: %s", e)
+        for logstore in (self.logs, self.fw, self.elogs, self.agentlog):  # a batch at a time: page and agents keep a turn
+            try:
+                for _n in logstore.prune_steps(before):
+                    await asyncio.sleep(0)
+            except sqlite3.Error as e:
+                log.warning("Couldn't tidy old log messages: %s", e)
+        if rollup:
+            await asyncio.sleep(0)
+            try:
+                self.metrics.rollup(now, int(self.opts.get("metrics_days") or 365))
+            except sqlite3.Error as e:
+                log.warning("Couldn't tidy the metrics history: %s", e)
+
     async def run(self) -> None:
         last_publish = last_prune = 0.0
+        self.spread_first_checks(time.time())
         while True:
             try:
                 last_publish, last_prune = await self._tick(last_publish, last_prune)
@@ -3211,23 +3264,14 @@ class Monitor:
                 except Exception:  # noqa: BLE001
                     log.exception("System file check turns: carrying on")
                 await self.email_summary_tick(now)
-                await self.db_health_tick(now)
+                if self.settled():   # the daily database check reads the whole file: only once Rollcall has settled
+                    await self.db_health_tick(now)
                 await self.backup_retry_tick(now)
                 if not self._pub_all or self._pub_all.done():  # in the background: a slow Home Assistant mustn't hold up checks
                     self._pub_all = asyncio.create_task(self._publish_all())
-            if now - last_prune >= 3600:
+            if now - last_prune >= 3600 and self.settled():   # the first clean-up only once Rollcall has settled
                 last_prune = now
-                self.store.prune(now - int(self.opts["history_days"]) * DAY)
-                for logstore in (self.logs, self.fw, self.elogs, self.agentlog):  # a batch at a time: page and agents keep a turn
-                    try:
-                        for _n in logstore.prune_steps(now - int(self.opts["history_days"]) * DAY):
-                            await asyncio.sleep(0)
-                    except sqlite3.Error as e:
-                        log.warning("Couldn't tidy old log messages: %s", e)
-                try:
-                    self.metrics.rollup(now, int(self.opts.get("metrics_days") or 365))
-                except sqlite3.Error as e:
-                    log.warning("Couldn't tidy the metrics history: %s", e)
+                self.start_cleanup(now)
             for h in list(self.hosts.values()):
                 if h.alert_held and now - h.alert_held[1] >= self.PARENT_WAIT:
                     await self.settle_held(h, now)
@@ -14051,21 +14095,35 @@ def agent_os_key(agent: dict, report: dict | None = None) -> str:
     return "linux" if (r.get("os_family") or agent.get("os_family")) == "linux" else "windows"
 
 
+_VERSIONS: dict = {}
+
+
+def _agent_versions() -> tuple[str | None, str | None]:
+    """(service, script) versions from the Windows agent in this add-on, read again only when the file changes:
+    it was read whole for every agent at start (hundreds of KB each time)."""
+    try:
+        st = AGENT_SCRIPT.stat()
+    except OSError:
+        return None, None
+    key = (str(AGENT_SCRIPT), st.st_mtime_ns, st.st_size)
+    if _VERSIONS.get("key") != key:
+        try:
+            text = AGENT_SCRIPT.read_text(encoding="utf-8")
+        except OSError:
+            return None, None
+        m1 = re.search(r"^\$ServiceVersion = '([^']+)'", text, re.M)
+        m2 = re.search(r"\$AgentVersion = '([^']+)'", text)
+        _VERSIONS.update(key=key, v=(m1.group(1) if m1 else None, m2.group(1) if m2 else None))
+    return _VERSIONS["v"]
+
+
 def _service_version() -> str | None:
     """The agent service version the Windows agent in this add-on builds."""
-    try:
-        m = re.search(r"^\$ServiceVersion = '([^']+)'", AGENT_SCRIPT.read_text(encoding="utf-8"), re.M)
-        return m.group(1) if m else None
-    except OSError:
-        return None
+    return _agent_versions()[0]
 
 
 def _script_version() -> str | None:
-    try:
-        m = re.search(r"\$AgentVersion = '([^']+)'", AGENT_SCRIPT.read_text(encoding="utf-8"))
-        return m.group(1) if m else None
-    except OSError:
-        return None
+    return _agent_versions()[1]
 
 
 def _arrived_via(req) -> str:
@@ -14698,16 +14756,6 @@ async def main() -> None:
             TZ = ZoneInfo("UTC")
         log.info("Schedules use the %s time zone", TZ)
         await monitor.attach_agents(AgentStore(AGENTS_PATH, AGENT_REPORTS))
-        monitor._winget_task = asyncio.create_task(monitor.winget_loop())
-        monitor._browser_task = asyncio.create_task(monitor.browser_feed_loop())
-        monitor._bad_task = asyncio.create_task(monitor.badlist_loop())
-        monitor._io_task = asyncio.create_task(monitor.io_loop())
-        monitor._vload_task = asyncio.create_task(monitor.load_vulns())
-        monitor._uptime_task = asyncio.create_task(monitor.uptime_loop())
-        monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
-        monitor._wp_task = asyncio.create_task(monitor.wp_loop())
-        monitor._a1_task = asyncio.create_task(monitor.a1_loop())
-        monitor._tp_task = asyncio.create_task(monitor.tp_loop())
         access = Access(opts, ha)
         monitor.whats_new = wnlib.WhatsNew(WHATS_NEW_PATH, CHANGELOG_PATH, os.environ.get("PM_VERSION"), not new_install)
         if access.enabled:
@@ -14765,6 +14813,18 @@ async def main() -> None:
             monitor._syslog_flusher = asyncio.create_task(flusher())
         except Exception as err:  # noqa: BLE001
             log.error("Syslog receiver could not start on UDP port %d: %s", SYSLOG_PORT, err)
+        # Agents, the dashboard and syslog are answered from here: only now the background work and checks start
+        monitor._winget_task = asyncio.create_task(monitor.winget_loop())
+        monitor._browser_task = asyncio.create_task(monitor.browser_feed_loop())
+        monitor._bad_task = asyncio.create_task(monitor.badlist_loop())
+        monitor._io_task = asyncio.create_task(monitor.io_loop())
+        monitor._vload_task = asyncio.create_task(monitor.load_vulns())
+        monitor._uptime_task = asyncio.create_task(monitor.uptime_loop())
+        monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
+        monitor._wp_task = asyncio.create_task(monitor.wp_loop())
+        monitor._a1_task = asyncio.create_task(monitor.a1_loop())
+        monitor._tp_task = asyncio.create_task(monitor.tp_loop())
+        monitor.mark_up(watchdog)
         await monitor.run()
 
 

@@ -26,6 +26,7 @@ class Watchdog:
         self.beat = time.monotonic()
         self.loop_thread = threading.get_ident()
         self.stalled_since: float | None = None
+        self.calm_since = time.monotonic()   # when it last recovered from being held up (or started)
         self.stop = threading.Event()
 
     async def heartbeat(self) -> None:
@@ -35,8 +36,16 @@ class Watchdog:
             if self.stalled_since is not None:
                 self.log.warning("Rollcall was held up for %.0f s; it's answering again", now - self.stalled_since)
                 self.stalled_since = None
+                self.calm_since = now
             self.beat = now
             await asyncio.sleep(0.5)
+
+    def calm_for(self) -> float:
+        """How long the add-on has been answering promptly: 0 while it's held up."""
+        now = time.monotonic()
+        if self.stalled_since is not None or now - self.beat > self.stall:
+            return 0.0
+        return now - self.calm_since
 
     def where(self) -> str:
         """The event loop's current stack, innermost last, as the add-on's own lines where possible."""

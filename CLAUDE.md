@@ -85,6 +85,11 @@ agents (staged rollout as usual). So:
 - Fix: hourly log clean-up in batches (owner's Rollcall stuck for minutes after a start, 23 Dec), 1.141.0-test.3:
   dbprune.py (committed batches of 5000 by rowid), prune_steps on the four log stores, _tick awaits between batches.
   tests/test_dbprune.py.
+- Start-up order (owner, 23 Dec: "not starting checks until fully started, no clear-down until happy"), 1.141.0-test.4:
+  background loops created after the listeners, then monitor.mark_up(watchdog) and run(); spread_first_checks (<=60 s);
+  settled() = up SETTLE_SECONDS 120 + watchdog.calm_for() >= 60; hourly clean-up (start_cleanup, background task) and
+  db_health_tick only when settled; history_days cut cleans up in the background; _agent_versions cached by mtime.
+  tests/test_startup_order.py.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

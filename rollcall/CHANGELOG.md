@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Faster, calmer start-up.** Rollcall now answers agents, the dashboard and syslog first. Only then does it start its checks, spread over up to a minute rather than all at once, and its background work (software, browser and vulnerability lists, uptime). The clean-up of old history and the daily database check wait until Rollcall has been up for two minutes and answering promptly for one. Reading the agent versions at start no longer reads the whole Windows agent script once per agent.
+
 - **Fixed: Rollcall could stop answering for minutes after a start** (a spinning page, agents timing out). The hourly clean-up of old syslog, firewall and event-log messages deleted them all in one go, which on a large history held everything else up, and a restart began it again. It now deletes a batch at a time, keeping each batch, with the page and agents served in between.
 
 - **Self Service** (Windows agent 2.1.0): a Rollcall icon by the clock on the Windows workstations you choose (**Manage → Self Service**, admins; off until turned on, never on servers). Users see what they can fix on their own computer in plain words, with one button each: a waiting restart, Windows updates, Chrome and Edge, virus protection. A Software tab shows how each out-of-date app can be updated, and a Tools tab has Windows' own tools in one place. Files holding passwords are listed only to the user whose profile they're in, by where they are, never what's in them. Every button press is a single-use action Rollcall has signed for that computer, limited per hour, and IT sees each one.
