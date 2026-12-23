@@ -386,6 +386,46 @@ async def _rdweb(page):
     await save(page, "rdweb", selector=".sect:has(> h3:text-is('RD web client')):visible")
 
 
+@shot("selfservice")
+async def _selfservice(page):
+    """Manage > Self Service. The demo has no workstations, so its computers are shown as workstations here."""
+    await home(page)
+    hosts = await page.evaluate("data.hosts.map(h => ({key: h.key, name: h.name}))")
+    comps = [{"key": h["key"], "name": h["name"], "group": "Office 2" if i % 2 else "", "workstation": True, "chosen": False,
+              "why": "", "tray": "1.0.0"} for i, h in enumerate(hosts[:8])]
+    info = {"cfg": {"on": True, "groups": [], "hosts": [comps[0]["key"]], "allow": ["restart", "updates", "chrome", "edge", "defender_update",
+                                                                                     "defender_scan", "updates_check", "gp_refresh", "net_fix", "sfc_scan", "software"],
+                    "limit": 5, "apps": {}},
+            "allow": [{"key": k, "label": v} for k, v in main.sslib.ALLOW], "groups": ["Office 2"], "computers": comps, "on_count": 1,
+            "fixed_week": 41, "failed_week": 6, "min_agent": "2.1.0",
+            "gap": [{"name": "Google Chrome", "to": "158.0", "below": 24, "in_sc": 0, "how": "sc"},
+                    {"name": "Adobe Acrobat Reader", "to": "25.3", "below": 11, "in_sc": 11, "how": "detect"}],
+            "presses": [{"key": comps[0]["key"], "name": comps[0]["name"], "user": "jsmith", "at": time.time() - 600, "kind": "updates",
+                         "words": "installed Windows updates", "state": "done", "detail": ""}]}
+    await page.route("**/api/selfservice", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(info)))
+    await menu(page, "ssBtn")
+    await page.wait_for_selector("#ssBody #ssOn")
+    if os.environ.get("SS_CLICK"):   # (a check of the selection buttons, not part of the picture)
+        n = "() => document.querySelectorAll('#ssBody [data-sshost]:checked').length"
+        got = {"start": await page.evaluate(n)}
+        await page.uncheck("[data-ssallow=defender_scan]")
+        opts = await page.evaluate("[...document.querySelectorAll('#ssTab option')].map(o => o.value).filter(Boolean)")
+        await page.select_option("#ssTab", opts[0])
+        await page.click("[data-sstab=add]"); got["added"] = await page.evaluate(n)
+        got["note"] = await page.inner_text("#ssNote")
+        await page.click("[data-sstab=remove]"); got["removed"] = await page.evaluate(n)
+        got["scan_still_off"] = not await page.is_checked("[data-ssallow=defender_scan]")
+        await page.click("[data-sstab=add]")
+        await page.click("#ssClear"); got["cleared"] = await page.evaluate(n)
+        await page.click("#ssUndo"); got["undone"] = await page.evaluate(n)
+        await page.fill("#ssFind", "DC0"); got["found"] = await page.evaluate("document.querySelectorAll('#ssBody [data-sshost]').length")
+        got["focus_kept"] = await page.evaluate("document.activeElement.id")
+        await page.fill("#ssFind", ""); await page.check("#ssOnly"); got["only"] = await page.evaluate("document.querySelectorAll('#ssBody [data-sshost]').length")
+        print("SS_CLICK", json.dumps(got))
+        return
+    await save(page, "selfservice", selector="#ssDlg")
+
+
 @shot("pause")
 async def _pause(page):
     await device(page, "fs01")

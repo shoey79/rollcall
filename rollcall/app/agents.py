@@ -800,7 +800,16 @@ class Ignore:
 # Security filters: expected, low-risk security events that shouldn't alert
 # --------------------------------------------------------------------------
 SEC_FILTER_FIELDS = ("account", "group", "by")
-LOGON_FILTER_FIELDS = ("account", "source", "reason")  # a failed-logon filter ("kind": "logon")
+LOGON_FILTER_FIELDS = ("account", "source", "reason", "process")  # a failed-logon filter ("kind": "logon"); process: 1.141
+
+
+def logon_process(t: dict) -> str:
+    """The program that asked for a failed logon (MSExchangeMailboxAssistants.exe), from the end of the group's "via"
+    (the agent sends "Kerberos, MSExchangeMailboxAssistants.exe"): what a filter's process matches (owner, 23 Dec)."""
+    if t.get("process"):
+        return str(t["process"])
+    last = str(t.get("via") or "").split(",")[-1].strip()
+    return last if last.lower().endswith(".exe") else ""
 
 
 def _pretty_account(value) -> str:
@@ -855,7 +864,7 @@ def clean_sec_filter(raw) -> dict:
 
 def _clean_logon_filter(raw: dict) -> dict:
     """A failed-logon filter: {"kind": "logon", "account": "CONTOSO\\PC01", "source": "::1",
-    "reason": "user name doesn't exist", "note": "..."}. Each part given has to match."""
+    "reason": "user name doesn't exist", "process": "app.exe", "note": "..."}. Each part given has to match."""
     out = {"kind": "logon"}
     for k in (*LOGON_FILTER_FIELDS, "note"):
         v = str(raw.get(k) or "").strip()
@@ -863,14 +872,15 @@ def _clean_logon_filter(raw: dict) -> dict:
             raise ValueError("patterns are up to 128 ordinary characters, the note up to 80")
         out[k] = v if k == "note" or v.strip("*?") else ""
     if not any(out[k] for k in LOGON_FILTER_FIELDS):
-        raise ValueError("a failed-logon filter needs an account, source or reason to match")
+        raise ValueError("a failed-logon filter needs an account, source, reason or process to match")
     return out
 
 
 def logon_filter_matches(f: dict, t: dict) -> bool:
     if f.get("kind") != "logon":
         return False
-    return all(_wild(f[k]).match(str(t.get(k) or "").strip()) for k in LOGON_FILTER_FIELDS if f.get(k))
+    return all(_wild(f[k]).match((logon_process(t) if k == "process" else str(t.get(k) or "")).strip())
+               for k in LOGON_FILTER_FIELDS if f.get(k))
 
 
 def apply_logon_filters(entry: dict, filters: list, threshold: int) -> None:
@@ -878,6 +888,8 @@ def apply_logon_filters(entry: dict, filters: list, threshold: int) -> None:
     the threshold. The agent sends the five busiest groups, so expected noise is always among them."""
     filtered = 0
     for t in entry.get("top") or []:
+        if logon_process(t):
+            t["process"] = logon_process(t)   # for the page: what a filter's process box starts with
         hit = next((f for f in filters or [] if logon_filter_matches(f, t)), None)
         if hit:
             t["filtered"], t["filter_id"] = hit.get("note") or "filter", hit.get("id") or ""

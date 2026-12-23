@@ -27,7 +27,7 @@ def security(result):
 
 def test_cleaning_a_logon_filter():
     f = A.clean_sec_filter({"kind": "logon", "account": " CONTOSO\\SRV01 ", "source": "::1", "reason": "*", "note": "gateway"})
-    assert f == {"kind": "logon", "account": "CONTOSO\\SRV01", "source": "::1", "reason": "", "note": "gateway"}
+    assert f == {"kind": "logon", "account": "CONTOSO\\SRV01", "source": "::1", "reason": "", "process": "", "note": "gateway"}
     with pytest.raises(ValueError, match="needs an account"):
         A.clean_sec_filter({"kind": "logon", "account": "*", "source": ""})
     # A logon filter never hides a security event, and an event filter never hides failed logons
@@ -61,3 +61,23 @@ def test_removing_the_filter_counts_them_again():
     assert not entry["alert"] and entry["filtered"] == 30
     A.apply_logon_filters(entry, [], 20)
     assert entry["alert"] and entry["filtered"] == 0 and not any("filtered" in t for t in entry["top"])
+
+
+def test_filter_by_the_process_that_asked(tmp_path=None):
+    """1.141 (owner, 23 Dec): the process behind a failed logon is a filter option, so a group with no account name
+    (a disabled mailbox Exchange keeps trying) can be filtered without covering failed logons by anyone."""
+    import agents as A
+    t = {"account": "", "asked_by": "CONTOSO\\EXCH01$", "source": "EXCH01", "reason": "account disabled", "count": 3,
+         "via": "Kerberos, MSExchangeMailboxAssistants.exe"}
+    other = {"account": "", "source": "EXCH01", "reason": "account disabled", "count": 4, "via": "NTLM, svchost.exe"}
+    f = A.clean_sec_filter({"kind": "logon", "source": "EXCH01", "process": "MSExchangeMailboxAssistants.exe"})
+    assert f["process"] == "MSExchangeMailboxAssistants.exe"
+    assert A.logon_filter_matches(f, t) and not A.logon_filter_matches(f, other)
+    assert A.logon_process(other) == "svchost.exe" and A.logon_process({"via": "Kerberos"}) == ""
+    assert A.clean_sec_filter({"kind": "logon", "process": "MSExchange*"})["process"] == "MSExchange*"   # alone is enough
+    entry = {"count": 7, "top": [t, other]}
+    A.apply_logon_filters(entry, [f], 5)
+    assert entry["filtered"] == 3 and t["process"] == "MSExchangeMailboxAssistants.exe" and "filtered" not in other
+    page = (Path(__file__).resolve().parents[1] / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    assert '<label>Process<input data-f="process"' in page and 'value="${esc(t.process || "")}"' in page
+    assert "With no account or process, this covers failed logons by anyone." in page

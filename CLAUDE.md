@@ -80,6 +80,11 @@ agents (staged rollout as usual). So:
   SID + SYSTEM/Admins; passwords only for the matching profile), Invoke-SelfServiceRequests (requests\ only the SID can
   write; offer known, unused, signed, hourly limit, then queued in actions.json with source=self), presses in the
   report (self_service), actions_done skips source=self. Mock-ups: "Rollcall Self Service mock-ups" design.
+  test.2 (owner, 23 Dec): selection easier to manage (Add tab / Remove tab, Clear all, Undo changes, search, chosen
+  only; unsaved ticks kept through re-draws, ssDraft).
+- Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
+  logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
+  and process are both empty. tests/test_logon_filter.py.
   Design notes kept from the request (owner, 11 and 22 Dec; actions are run by the actions task, not the service):
     Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
     (green/amber/red) opening a list of this computer's user-fixable issues, in plain words, with Resolve buttons; things

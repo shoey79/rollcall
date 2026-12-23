@@ -1080,7 +1080,7 @@ Other hardware RAID controllers aren't covered; use the vendor's own alerting.
 
 **Failed logons** are grouped by account and source. Each group shows Windows' reason (e.g. "user name doesn't exist", "wrong password", "account locked out"), the logon type, the method (NTLM, Kerberos) and the client's device name. A user name sent with the domain already in it reads e.g. `contoso\svc_backup (with domain CONTOSO)`, which usually means a saved credential is typed wrongly.
 
-**No account name**: Windows leaves the name out of some failed logons (the account shows as NULL SID), for example when the account is disabled. Rollcall says *No account name* and, from Windows agent 1.0.109, which account asked for the logon (often the server's own account, for a service on it), or the account's name from its SID when the event has one. A common case is Exchange's mailbox assistants (`MSExchangeMailboxAssistants.exe`, Kerberos, "account disabled") trying a mailbox whose account is disabled, such as a leaver's, shared or room mailbox, a few times a day. That's expected: Rollcall points it out, and **Filter…** stops counting it.
+**No account name**: Windows leaves the name out of some failed logons (the account shows as NULL SID), for example when the account is disabled. Rollcall says *No account name* and, from Windows agent 1.0.109, which account asked for the logon (often the server's own account, for a service on it), or the account's name from its SID when the event has one. A common case is Exchange's mailbox assistants (`MSExchangeMailboxAssistants.exe`, Kerberos, "account disabled") trying a mailbox whose account is disabled, such as a leaver's, shared or room mailbox, a few times a day. That's expected: Rollcall points it out, and **Filter…** stops counting it. The filter starts with that process filled in, so it covers only what Exchange asks for, not failed logons by anyone.
 
 **Details** shows system info, CPU and memory, roles, disk bars, role services, other stopped services, IIS app pools, AD replication partners, DHCP scopes, Hyper-V VMs, printers, RDS sessions, Defender status, the last 24 hours of System and Application errors (the whole message, agent 1.0.71 on: a long one shows its first line, click it for the rest), and how long each agent run takes (**Agent run**: total time, CPU, peak memory and a breakdown by step). Hyper-V VMs show their uptime, CPU, memory and checkpoints (agent 1.0.58 on; checkpoints older than a week are highlighted). Failed logons and security events are at the top of the **Security** tab, with BitLocker, certificates and the Administrators group; LAPS is on the **Domain** tab, and known vulnerabilities on the **Vulnerabilities** tab. Security events and the Administrators group are shown to admins only.
 
@@ -1492,6 +1492,7 @@ On the **Security** tab, choose **Filter…** next to an event (admins and edito
 | Account | The account in the failed logon | `CONTOSO\SRV01`, `*\scanner` |
 | From | The address or device it came from | `::1` (the server itself), `192.168.1.*` |
 | Reason | Windows' reason | `user name doesn't exist`, `wrong password` |
+| Process | The program that asked for the logon (1.141) | `MSExchangeMailboxAssistants.exe`, `MSExchange*` |
 
 Matching failed logons stay listed, greyed out with the note, and the count shows how many were filtered. They don't count towards `agent_failed_logons`, so they no longer turn Security red; failed logons that don't match still do, and the Security check names only those. They're listed under **Security filters** with the event filters.
 
@@ -1945,6 +1946,8 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 
 ### Self Service
 
+![The Self Service window: on or off, which computers, what users can do](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/selfservice.png)
+
 **Manage → Self Service** (admins) puts a Rollcall icon by the clock on the Windows workstations you choose (Windows agent 2.1.0 or later). It's off until you turn it on, and never goes on a server, Remote Desktop and shared servers included.
 
 - **What users see.** The icon is green when there's nothing to do and amber when there's something they can fix (red when a restart has waited over a week). Clicking it opens a window with three tabs:
@@ -1952,7 +1955,7 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
   - **Software:** each out-of-date app and how they can update it: **Install from Software Center** when it's published there, **Update** when Rollcall can update it, "An update is on its way from IT" when it's yours to publish, or "IT has been told".
   - **Tools:** Windows' own tools, one button each, only those you allow: a quick virus scan, updating virus protection, checking for updates, getting the latest settings from IT (policy refresh), fixing the network connection (a new address, saved names cleared), checking system files (a check only: repairs are left to you) and restarting.
 - **Files holding passwords** are listed to the user only when they're in that user's own profile, by where they are, never what's in them, with a **Show files** button. Files anywhere else (shares, other profiles, system folders) stay for admins only.
-- **Which computers:** whole groups (new members get it by themselves), single computers, or every workstation on a tab at once. A computer taken off loses the icon, its task and its folders at its next report.
+- **Which computers:** whole groups (new members get it by themselves), single computers, or every workstation on a tab at once (**Add tab** and **Remove tab**). **Clear all** takes every computer off, **Undo changes** goes back to what's saved, and you can search or show only those chosen. Nothing changes until you save. A computer taken off loses the icon, its task and its folders at its next report.
 - **What users can do:** tick the actions and tools allowed, and set how many presses an hour each computer may make (5 to start with).
 - **How it stays safe.** Rollcall decides everything, and signs it with its own key: with each report reply it sends the computer's list, and one single-use, signed offer for each thing its user may do. A press only queues one of those offers, which the agent checks and runs exactly as it runs an action from Rollcall. The tray program runs as the user with no special rights; each user's list is in a folder only they (and the system) can read, and their requests go in a folder only they can write to.
 - **What IT sees:** every press, on the computer's page and in the Self Service window ("jsmith on PC01 installed Windows updates", and how it went), and **Updates users can't get yet**: each out-of-date app, how many computers are below it, how many have it in Software Center, and how users may update it (Detect, Updates itself, Software Center only, Never by users).
