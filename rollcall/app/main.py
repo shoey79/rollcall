@@ -55,6 +55,7 @@ import badlist as badlib
 import knownbad
 import apiv1
 import appupdate
+import selfservice as sslib
 import webproxy
 import patchfix
 import wgremote
@@ -199,6 +200,7 @@ CLAUDE_HINTS_PATH = Path(os.environ.get("PM_CLAUDE_HINTS", str(DB_PATH.parent / 
 DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_health.json")))  # the last database check
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
+SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
 DCH_DIR = Path(os.environ.get("PM_DCH", str(DB_PATH.parent / "dchealth")))  # each DC's last health checks (1.138)
 FIRETV_KEY = ftlib.Key(Path(os.environ.get("PM_FIRETV_KEY", str(DB_PATH.parent / "firetv" / "adbkey"))))  # Rollcall's ADB key
 AGENT_TLS = agenttls.AgentTLS(Path(os.environ.get("PM_AGENT_TLS", str(DB_PATH.parent / "agent_tls"))))
@@ -2301,6 +2303,8 @@ class Monitor:
         self.agents: AgentStore | None = None  # set by attach_agents()
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
+        self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
+        self.ss_apps: dict = {}                      # app updates resolved for Self Service offers: "pkg|version" -> spec
         self.started = time.time()  # agents get a full stale period after a restart
         self.agent_settings = {"global_ignore": [], "hosts": {}}
         try:
@@ -5375,6 +5379,157 @@ class Monitor:
             res["actions_cancel"] = gone
         return res
 
+    # -- Self Service (1.141, owner 22 Dec): selfservice.py has the rules --------------------------------------------
+    SS_MIN_AGENT = "2.1.0"
+
+    def ss_host(self, agent: dict):
+        return self.hosts.get(agent.get("host_key") or "") if agent.get("host_key") else None
+
+    def self_service_why(self, agent: dict) -> str:
+        """'' when this agent's computer gets Self Service, else why not, in words."""
+        h = self.ss_host(agent)
+        if not h:
+            return "not on the dashboard"
+        if actlib.agent_os(agent) != "windows":
+            return "only for Windows workstations"
+        if actlib._ver(agent.get("agent_version")) < actlib._ver(self.SS_MIN_AGENT):
+            return f"its agent needs {self.SS_MIN_AGENT} or later (it updates itself)"
+        return sslib.why_not(self.ss.cfg, h.agent_report, h.key, h.name, h.group or "")
+
+    def self_service_for(self, agent: dict) -> dict:
+        """For the reply to a report from a Windows agent 2.1.0 on: on (signed), what its user can fix, its tools and
+        software, and one signed, single-use offer per action allowed; or off, so the agent takes the tray program off."""
+        if actlib.agent_os(agent) != "windows" or actlib._ver(agent.get("agent_version")) < actlib._ver(self.SS_MIN_AGENT):
+            return {}
+        h, why = self.ss_host(agent), self.self_service_why(agent)
+        if why or not h:
+            return {"self_service": {"on": False}}
+        cfg, now, dev = self.ss.cfg, time.time(), actlib.device_tag(agent.get("token_hash"))
+        allow = set(cfg.get("allow") or [])
+        report = h.agent_report or {}
+        latest = self.browser_latest()
+        stuck = set(agentlib.browsers_stuck(report, now))
+        old = [b["name"] for b in (report.get("checks") or {}).get("browsers") or []
+               if isinstance(b, dict) and b.get("name") in latest
+               and actlib._ver(b.get("version")) < actlib._ver((latest.get(b["name"]) or {}).get("version"))]
+        found = (self.secret_findings(agent.get("id")) or {}).get("findings") or []
+        items = sslib.issues(report, h.__dict__.get("ss_checks") or [], found, now, h.__dict__.get("reboot_since"),
+                             sorted(stuck | set(old)))
+        offers = []
+
+        def offer(kind, extra=None, issue=""):
+            o = sslib.new_offer(kind, now, extra)
+            o["sig"] = SIGNER.sign(actlib.signed_text(o, dev))
+            if issue:
+                o["issue"] = issue
+            offers.append(o)
+            return o["id"]
+        try:
+            for it in items:
+                if it.get("kind") and it["kind"] in allow and not it.get("it_told"):
+                    it["offer"] = offer(it["kind"], issue=it["id"])
+                elif it.get("kind") and not it.get("it_told"):
+                    it.update(kind="", it_told=True, text="IT has been told and will sort it out.")
+            tools = []
+            for kind, title, text in sslib.TOOLS:
+                if kind in allow:
+                    tools.append({"kind": kind, "title": title, "text": text, "offer": offer(kind)})
+            soft = []
+            if "software" in allow:
+                sw = self.software(agent.get("id")) or {}
+                ok = {str(x).casefold() for x in self.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW} if self.opts.get("app_updates") else set()
+                for it in sslib.software(sw.get("apps") or [], self.software_newer(agent.get("id")), (report.get("checks") or {}).get("mecm"), cfg, ok):
+                    if it["how"] == "sc":
+                        it["offer"] = offer("sc_install", {"action": "sc_install", "sc": it["sc"]})
+                    elif it["how"] == "app":
+                        spec = self.ss_apps.get(f"{it['pkg']}|{it['to']}")
+                        if spec:
+                            it["offer"] = offer("app_update", {"action": "app_update", "mode": "warn",
+                                                               **{k: str(spec.get(k) or "")[:500] for k in actlib.APP_FIELDS}})
+                        else:   # being fetched: offered with a later reply
+                            self._ss_resolve(it["pkg"], it["to"])
+                            it.update(how="soon")
+                    soft.append(it)
+            expires = int(now + sslib.OFFER_HOURS * 3600)
+            return {"self_service": {"on": True, "limit": int(cfg.get("limit") or sslib.LIMIT_DEFAULT), "expires": expires,
+                                     "sig": SIGNER.sign(sslib.policy_text(dev, cfg, expires)), "issues": items,
+                                     "tools": tools, "software": soft, "offers": offers}}
+        except Exception as err:  # noqa: BLE001
+            log.warning("Couldn't sign Self Service for %s: %s", agent.get("hostname"), err)
+            return {}
+
+    def _ss_resolve(self, pkg: str, version: str) -> None:
+        """Fetch an app's installer details for a later offer (once at a time, never in the reply's way)."""
+        k = f"{pkg}|{version}"
+        if k in self.ss_apps or len(self.ss_apps) > 500:
+            return
+        self.ss_apps[k] = None
+
+        async def go():
+            try:
+                async with ClientSession() as session:
+                    self.ss_apps[k] = await appupdate.resolve(session, pkg, version)
+            except Exception as err:  # noqa: BLE001
+                log.info("Self Service: couldn't get %s %s ready to offer: %s", pkg, version, err)
+                self.ss_apps.pop(k, None)
+        try:
+            asyncio.get_running_loop().create_task(go())
+        except RuntimeError:
+            self.ss_apps.pop(k, None)
+
+    def self_service_in(self, agent: dict, payload: dict, now: float) -> None:
+        """What an agent says of its Self Service: the tray program's version and the presses since it last said."""
+        agent["ss_tray"] = str(payload.get("tray") or "")[:20]
+        new = self.ss.record(agent["host_key"], sslib.clean_presses(payload.get("presses")))
+        for p in new:
+            log.info("%s: %s %s (Self Service)", agent.get("hostname"), p.get("user") or "the user", sslib.press_words(p))
+
+    def self_service_view(self, h) -> dict | None:
+        """A computer's Self Service for its page: whether it gets it (or why not), the tray program, its presses."""
+        a = self.agents.agents.get(h.agent_id) if self.agents and h.agent_id else None
+        if not a or actlib.agent_os(a) != "windows" or not sslib.is_workstation(h.agent_report):
+            return None
+        why = self.self_service_why(a)
+        return {"why": why, "tray": a.get("ss_tray") or "", "chosen": sslib.chosen(self.ss.cfg, h.key, h.name, h.group or ""),
+                "presses": [{**p, "words": sslib.press_words(p)} for p in reversed((self.ss.presses.get(h.key) or [])[-10:])]}
+
+    def self_service_page(self) -> dict:
+        """IT's Self Service page: the settings, the computers it can go on, the update gap, and what users pressed."""
+        cfg, now = self.ss.cfg, time.time()
+        comps, groups, gap = [], set(), {}
+        for h in self.hosts.values():
+            a = self.agents.agents.get(h.agent_id) if self.agents and h.agent_id else None
+            if not a or actlib.agent_os(a) != "windows":
+                continue
+            if h.group:
+                groups.add(h.group)
+            ws = sslib.is_workstation(h.agent_report)
+            why = self.self_service_why(a) if ws else "a server: never offered"
+            comps.append({"key": h.key, "name": h.name, "group": h.group or "", "workstation": ws,
+                          "chosen": sslib.chosen(cfg, h.key, h.name, h.group or ""), "why": why, "tray": a.get("ss_tray") or ""})
+            if not why:
+                sw = self.software(a.get("id")) or {}
+                newer = self.software_newer(a.get("id"))
+                sc = {str(u.get("name") or "").casefold() for u in (((h.agent_report or {}).get("checks") or {}).get("mecm") or {}).get("updates") or []
+                      if isinstance(u, dict)}
+                for i, app in enumerate(sw.get("apps") or []):
+                    if i in newer:
+                        g = gap.setdefault(str(app.get("name") or "")[:80], {"to": newer[i].get("version"), "below": 0, "in_sc": 0,
+                                                                            "how": (cfg.get("apps") or {}).get(str(app.get("name") or ""), "detect")})
+                        g["below"] += 1
+                        g["in_sc"] += any(str(app.get("name") or "").casefold() in x for x in sc)
+        recent = self.ss.recent(n=50)
+        names = {h.key: h.name for h in self.hosts.values()}
+        week = [p for p in recent if (p.get("at") or 0) > now - 7 * 86400]
+        return {"cfg": cfg, "allow": [{"key": k, "label": v} for k, v in sslib.ALLOW], "groups": sorted(groups, key=str.casefold),
+                "computers": sorted(comps, key=lambda c: c["name"].casefold()),
+                "on_count": sum(1 for c in comps if not c["why"]),
+                "fixed_week": sum(1 for p in week if p.get("state") == "done"),
+                "failed_week": sum(1 for p in week if p.get("state") in ("failed", "refused")),
+                "gap": sorted([{"name": k, **v} for k, v in gap.items()], key=lambda g: -g["below"])[:100],
+                "presses": [{**p, "name": names.get(p["key"], p["key"]), "words": sslib.press_words(p)} for p in recent],
+                "min_agent": self.SS_MIN_AGENT}
+
     async def attach_agents(self, store: AgentStore) -> None:
         """Link approved agents to dashboard entries and restore their last reports."""
         self.agents = store
@@ -5599,6 +5754,9 @@ class Monitor:
             for a in self.actions.record(agent["host_key"], done, now):
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
+        ss_in = report.pop("self_service", None) if isinstance(report, dict) else None   # Self Service (Windows agent 2.1.0)
+        if isinstance(ss_in, dict) and agent.get("host_key"):
+            self.self_service_in(agent, ss_in, now)
         dch = report.pop("dc_health", None) if isinstance(report, dict) else None   # DC health checks (Windows agent 1.0.107)
         dch_id = str(report.pop("dc_health_id", "") or "")[:32] if isinstance(report, dict) else ""
         if agent.get("host_key") and (dch or dch_id):
@@ -9144,6 +9302,7 @@ class Monitor:
             rw["latest"] = self.rdweb_latest(rw)
         result = evaluate(self._without(report, self._unwatched_now(h, None if reeval or restoring else received)),
                           self.opts, now=received, settings=settings)
+        h.__dict__["ss_checks"] = result.get("checks") or []   # for Self Service's list of what the user can fix (1.141)
         prev_up = (h.agent_report or {}).get("uptime_s")
         h.agent_report, h.agent_seen = report, received
         up = report.get("uptime_s")
@@ -9654,6 +9813,7 @@ class Monitor:
                 "action1_auto": self.a1_automations(h),
                 "backup": self.backup_view(h),
                 "pauses": self.pauses_for(h.key)[:10],
+                "self_service": self.self_service_view(h),
                 # Every service it has, and which are watched: for everyone (Settings), here, or picked automatically
                 "service_list": {"list": (self.service_list(h.agent_id).get("list") or []),
                                  "here": list((self.agent_settings["hosts"].get(h.key) or {}).get("watch") or []),
@@ -10102,7 +10262,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                         "workstation": (h.agent_report or {}).get("workstation") is True})
         return web.json_response({"enabled": bool(monitor.opts.get("agent_actions")), "devices": out,
                                   "list": [{"action": k, "label": v[0], "modes": list(v[1]), "os": [o for o, l in actlib.OS_ACTIONS.items() if k in l]}
-                                           for k, v in actlib.ACTIONS.items() if k not in actlib.ONE_AT_A_TIME],
+                                           for k, v in actlib.ACTIONS.items() if k not in actlib.ONE_AT_A_TIME and k not in actlib.SELF_ONLY],
                                   "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "max": actlib.BATCH_MAX})
 
     async def actions_many(req):
@@ -10167,7 +10327,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()
                      if (not a or not actlib.agent_os(a) or k in actlib.OS_ACTIONS[actlib.agent_os(a)])
                      and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))
-                     and (k not in actlib.RDWEB_ONLY or actlib.has_rdweb(h.agent_report))],
+                     and (k not in actlib.RDWEB_ONLY or actlib.has_rdweb(h.agent_report))
+                     and k not in actlib.SELF_ONLY],
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
 
@@ -10193,6 +10354,25 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             raise web.HTTPNotFound()
         return web.json_response(run)
 
+    async def selfservice_get(_req):
+        return web.json_response(monitor.self_service_page())
+
+    async def selfservice_set(req):
+        body = await _json_body(req)
+        try:
+            cfg = sslib.clean(body, monitor.ss.cfg)
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        was = monitor.ss.cfg.get("on")
+        monitor.ss.cfg = cfg
+        monitor.ss.save()
+        user = await access.who(req)
+        log.info("%s changed Self Service: %s, %d group(s), %d computer(s), %d allowed, %d an hour", user["display"] or "an admin",
+                 "on" if cfg["on"] else "off", len(cfg["groups"]), len(cfg["hosts"]), len(cfg["allow"]), cfg["limit"])
+        if was != cfg["on"]:
+            log.info("Self Service turned %s", "on" if cfg["on"] else "off")
+        return web.json_response(monitor.self_service_page())
+
     async def actions_send(req):
         if not monitor.opts.get("agent_actions"):
             return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
@@ -10206,6 +10386,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             why = "it isn't a domain controller"
         if not why and body.get("action") in actlib.RDWEB_ONLY and not actlib.has_rdweb(h.agent_report):
             why = "it doesn't have the RD web client"
+        if not why and body.get("action") in actlib.SELF_ONLY:
+            why = "that's only offered to the computer's user, through Self Service"
         if why:
             return web.json_response({"error": f"This device can't do that: {why}"}, status=400)
         user = await access.who(req)
@@ -13229,6 +13411,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/messages", admin_only(messages_send))
     app.router.add_post("/api/messages/included", admin_only(messages_included))
     app.router.add_post("/api/messages/{id}/cancel", admin_only(messages_cancel))
+    app.router.add_get("/api/selfservice", admin_only(selfservice_get))     # Self Service (1.141): admins only
+    app.router.add_post("/api/selfservice", admin_only(selfservice_set))
     app.router.add_get("/api/actions", admin_only(actions_list))  # actions from Rollcall (1.130): admins only
     app.router.add_post("/api/actions", admin_only(actions_send))
     app.router.add_post("/api/actions/{id}/cancel", admin_only(actions_cancel))
@@ -14058,6 +14242,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             resp["messages"] = shown  # Windows 1.0.54, Linux 1.0.22 on show them; each is signed
             monitor.messages_follow_up(agent)
         resp.update(monitor.actions_for(agent))  # Windows agent 1.0.87 on: signed, for this device only
+        resp.update(monitor.self_service_for(agent))  # Windows agent 2.1.0 on (1.141): on or off, and signed offers
         return web.json_response(resp)
 
     async def update(req):

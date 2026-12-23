@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.0.0'
+$AgentVersion = '2.1.0'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -238,6 +238,7 @@ function Read-State {
             if ($raw.vbo_checked) { try { $state.vbo_checked = [int64]$raw.vbo_checked } catch { } }
             if ($raw.exch_dbs) { $state.exch_dbs = [string]$raw.exch_dbs }
             if ($raw.exch_checked) { try { $state.exch_checked = [int64]$raw.exch_checked } catch { } }
+            if ($raw.ss_on) { $state.ss_on = $true }   # Self Service is installed here (2.1.0)
             if ($raw.ad_report) { $state.ad_report = [string]$raw.ad_report }
             if ($raw.mk_seen) { $state.mk_seen = [string]$raw.mk_seen }
             if ($raw.ad_checked) { try { $state.ad_checked = [int64]$raw.ad_checked } catch { } }
@@ -4722,6 +4723,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     if ($State.integrity) { $report.agent_integrity = $State.integrity }  # its folder's permissions had been changed (put back)
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
     if (Test-Path -LiteralPath $ActionsPath) { try { $report.actions_done = @(Get-ActionsDone) } catch { } }  # how far each action from Rollcall got
+    try { $ssr = Get-SelfServiceReport; if ($ssr) { $report.self_service = $ssr } } catch { }   # Self Service (2.1.0)
     try { $report.services = Measure-Step 'services' { Get-ServiceReport $allServices $discovery } } catch { Add-CollectorError 'services' $_ }
     try {
         # Every service this computer has (1.0.69), so Rollcall can offer them to watch: names and how each starts,
@@ -5256,6 +5258,10 @@ $ActionList = @{
     dc_health       = @('now')
     rdweb_test      = @('now')
     rdweb_publish   = @('now')
+    gp_refresh      = @('now')
+    net_fix         = @('now')
+    sfc_scan        = @('now')
+    sc_install      = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5277,6 +5283,7 @@ function Get-ActionText($A, [string]$Device) {
     }
     if ([string]$A.action -eq 'fix_on' -or [string]$A.action -eq 'fix_undo') { $t += "fix=$([string]$A.fix)`n" }
     if ([string]$A.action -eq 'dc_health') { $t += "tests=$(@($A.tests | ForEach-Object { [string]$_ }) -join ',')`n" }
+    if ([string]$A.action -eq 'sc_install') { $t += "sc=$([string]$A.sc)`n" }
     return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
@@ -5376,7 +5383,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
 function Get-ActionsDone {
     # For the report: how far each action got
     $list = Use-ActionsFile $null
-    return @($list | ForEach-Object { [ordered]@{ id = [string]$_.id; state = $(if ($_.state -eq 'queued') { 'waiting' } else { [string]$_.state }); detail = Limit-Text ([string]$_.detail) 300 } })
+    return @($list | Where-Object { $_.source -ne 'self' } | ForEach-Object { [ordered]@{ id = [string]$_.id; state = $(if ($_.state -eq 'queued') { 'waiting' } else { [string]$_.state }); detail = Limit-Text ([string]$_.detail) 300 } })
 }
 
 function Start-ActionTask {
@@ -5477,8 +5484,9 @@ function Invoke-ActRestart($A) {
     $secs = [Math]::Max(60, $mins * 60)
     $when = (Get-Date).AddSeconds($secs).ToString('HH:mm')
     $sent = 0
-    if ($n) { $sent = Send-ActionNotice "IT will restart this computer at $when$(if ($mins) { " (in $mins minutes)" } else { '' }).`r`n`r`nPlease save your work and close your programs before then." }
-    $null = & shutdown.exe /r /t $secs /d p:0:0 /c "IT will restart this computer at $when. Please save your work." 2>&1
+    $who = $(if ($A.source -eq 'self') { 'As asked for in Rollcall Self Service, this computer restarts' } else { 'IT will restart this computer' })
+    if ($n) { $sent = Send-ActionNotice "$who at $when$(if ($mins) { " (in $mins minutes)" } else { '' }).`r`n`r`nPlease save your work and close your programs before then." }
+    $null = & shutdown.exe /r /t $secs /d p:0:0 /c "$who at $when. Please save your work." 2>&1
     if ($LASTEXITCODE -ne 0) { return @{ state = 'failed'; detail = "shutdown.exe exit code $LASTEXITCODE" } }
     return @{ state = 'done'; detail = "Restarting at $when" + $(if ($n) { "; told $sent session(s)" } else { '; nobody was signed in' }) }
 }
@@ -5984,7 +5992,7 @@ function Invoke-RollcallActions {
             if ($why) { $res = @{ state = 'failed'; detail = "Not run: $why" } }
             else {
                 if ($next.state -eq 'queued') { $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = 'running'; $x.detail = 'Started' } } }
-                Write-AgentLog "Action from Rollcall: $($next.action) ($($next.mode))"
+                Write-AgentLog $(if ($next.source -eq 'self') { "Self Service: $($next.by_user) asked for $($next.action)" } else { "Action from Rollcall: $($next.action) ($($next.mode))" })
                 try {
                     $res = @(switch ([string]$next.action) {
                         'updates_scan' { Invoke-ActUpdatesScan $next }
@@ -6001,6 +6009,10 @@ function Invoke-RollcallActions {
                         'dc_health' { Invoke-ActDcHealth $next }
                         'rdweb_test' { Invoke-ActRdWeb $next 'Test' }
                         'rdweb_publish' { Invoke-ActRdWeb $next 'Production' }
+                        'gp_refresh' { Invoke-ActGpRefresh $next }
+                        'net_fix' { Invoke-ActNetFix $next }
+                        'sfc_scan' { Invoke-ActSfcScan $next }
+                        'sc_install' { Invoke-ActScInstall $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }
@@ -6012,6 +6024,750 @@ function Invoke-RollcallActions {
         }
     } finally { $mx.ReleaseMutex(); $mx.Dispose() }
 }
+
+# ---------------------------------------------------------------------------
+# Self Service (agent 2.1.0, Rollcall 1.141): the Rollcall icon by the clock on Windows workstations an admin has
+# chosen. Rollcall decides everything: with each report reply it sends whether this computer has Self Service (signed
+# with its own key when on), what the user can fix, the tools and software, and one signed, single-use offer per
+# thing they may do. The agent
+# - builds the tray program (RollcallTray.exe) from the source below and starts it for each user at sign-in;
+# - writes each user's status.json in a folder only they (and SYSTEM and Administrators) can read: files holding
+#   passwords are listed only to the user whose profile they're in, by where they are, never what's in them;
+# - takes requests only from each user's own requests folder (only they can write there). A request names an offer;
+#   the agent checks it was offered to this computer, isn't used, is signed for this device, and the hourly limit,
+#   then queues it as it would an action from Rollcall, for the actions task (which checks the signature again).
+# The tray program writes an event (source "Rollcall Self Service") that starts the self-service task at once, so a
+# press is picked up in seconds; each report run picks up any left too. Every press goes to Rollcall in the report.
+# Not on servers, and gone again (program, task, folders) as soon as Rollcall says it's off here.
+# ---------------------------------------------------------------------------
+$TrayVersion = '1.0.0'
+$SsKinds = @{
+    restart = 'restart'; updates = 'updates_install'; chrome = 'chrome_update'; edge = 'edge_update'
+    defender_update = 'defender_update'; defender_scan = 'defender_scan'; updates_check = 'updates_scan'
+    gp_refresh = 'gp_refresh'; net_fix = 'net_fix'; sfc_scan = 'sfc_scan'; sc_install = 'sc_install'; app_update = 'app_update'
+}
+$SsLocalKinds = @('show_files', 'open_sc', 'refresh')   # done by the tray program itself: only recorded
+$SsTaskName = "$TaskName (self-service)"
+$SsEventSource = 'Rollcall Self Service'
+$SsEventId = 1001
+$SsPolicyPath = Join-Path $DataPath 'selfservice.json'
+$SsPressPath = Join-Path $DataPath 'selfservice-presses.json'
+
+function Get-SsRoot { return (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Rollcall\SelfService') }
+function Get-SsExe { return (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Rollcall\RollcallTray.exe') }
+
+function Get-SsPolicyText([string]$Device, [int]$Limit, [long]$Expires) {
+    # What Rollcall signs for this computer's Self Service (selfservice.policy_text in the add-on)
+    return [Text.Encoding]::UTF8.GetBytes("rollcall-selfservice/1`ndevice=$Device`non=1`nlimit=$Limit`nexpires=$Expires`n")
+}
+
+function Test-SsPolicy($P, [string]$Token) {
+    # '' when the policy is Rollcall's, for this computer, and not expired; else why not
+    if (-not $P -or -not $P.on) { return 'off' }
+    if ([long]$P.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) { return 'it had expired' }
+    if (-not $Token) { return 'this agent has no token' }
+    if (-not (Test-RollcallSignature (Get-SsPolicyText (Get-DeviceTag $Token) ([int]$P.limit) ([long]$P.expires)) ([string]$P.sig))) { return "it didn't have a good signature for this device" }
+    return ''
+}
+
+function Test-Workstation {
+    try { return ([int](Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -eq 1) } catch { return $false }
+}
+
+function Receive-SelfService($State, $SS) {
+    # From the reply to a report. Nothing there (an older Rollcall): leave things as they are.
+    if ($null -eq $SS) { return }
+    if (-not $SS.on) { if ($State.ss_on -or (Test-Path -LiteralPath $SsPolicyPath)) { Remove-SelfService $State 'Rollcall says Self Service is off here' }; return }
+    $why = Test-SsPolicy $SS ([string]$State.token)
+    if (-not $why -and -not (Test-Workstation)) { $why = 'this is not a workstation' }
+    if ($why) { Write-AgentLog "WARN Self Service from Rollcall wasn't accepted: $why"; if ($State.ss_on) { Remove-SelfService $State $why }; return }
+    [IO.File]::WriteAllText($SsPolicyPath, (ConvertTo-Json -InputObject $SS -Depth 8 -Compress), (New-Object Text.UTF8Encoding $false))
+    Install-SelfService $State
+    Write-SelfServiceStatus $State $SS
+}
+
+function Build-TrayExe([string]$Exe) {
+    if ($PSVersionTable.PSVersion.Major -ge 6) { throw 'the tray program is built with Windows PowerShell 5.1 (powershell.exe), which runs the scheduled task' }
+    $tmp = "$Exe.new"
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
+    $cp = New-Object System.CodeDom.Compiler.CompilerParameters
+    $cp.GenerateExecutable = $true; $cp.GenerateInMemory = $false; $cp.OutputAssembly = $tmp; $cp.CompilerOptions = '/optimize /target:winexe'
+    foreach ($r in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
+    $res = $provider.CompileAssemblyFromSource($cp, (Get-TraySource))
+    $errs = @($res.Errors | Where-Object { -not $_.IsWarning })
+    if ($errs.Count) { throw ("couldn't build the tray program: " + (($errs | Select-Object -First 3 | ForEach-Object { "line $($_.Line): $($_.ErrorText)" }) -join '; ')) }
+    if (-not (Test-Path -LiteralPath $tmp)) { throw "couldn't build the tray program: nothing was written (antivirus?)" }
+    Get-Process -Name RollcallTray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+    Move-Item -LiteralPath $tmp -Destination $Exe -Force
+}
+
+function Set-SsAcl([string]$Path, [string[]]$Grants) {
+    # Only these, nothing inherited: SYSTEM and Administrators always, and whatever's asked for
+    $ErrorActionPreference = 'Continue'
+    $null = & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' @Grants 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "couldn't set who can open $Path (icacls exit code $LASTEXITCODE)" }
+}
+
+function Install-SelfService($State) {
+    $exe = Get-SsExe; $dir = Split-Path $exe -Parent; $ver = Join-Path $dir 'tray.version'
+    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+    $have = ''; if (Test-Path -LiteralPath $ver) { $have = ([IO.File]::ReadAllText($ver)).Trim() }
+    if (-not (Test-Path -LiteralPath $exe) -or $have -ne $TrayVersion) {
+        Build-TrayExe $exe
+        [IO.File]::WriteAllText($ver, $TrayVersion)
+        Write-AgentLog "Self Service: built the tray program $TrayVersion"
+    }
+    $run = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+    if ((Get-ItemProperty -Path $run -Name 'Rollcall Self Service' -ErrorAction SilentlyContinue).'Rollcall Self Service' -ne "`"$exe`"") {
+        Set-ItemProperty -Path $run -Name 'Rollcall Self Service' -Value "`"$exe`""
+    }
+    if (-not [Diagnostics.EventLog]::SourceExists($SsEventSource)) { [Diagnostics.EventLog]::CreateEventSource($SsEventSource, 'Application') }
+    $root = Get-SsRoot
+    if (-not (Test-Path -LiteralPath $root)) { $null = New-Item -ItemType Directory -Path $root -Force }
+    if (-not $State.ss_on) { Set-SsAcl $root @('*S-1-5-32-545:(RX)') }   # users can open the folder, nothing in it but their own
+    Register-SelfServiceTask
+    if (-not $State.ss_on) { $State.ss_on = $true; Save-State $State; Write-AgentLog 'Self Service is on here: the Rollcall icon appears when each user next signs in' }
+}
+
+function Register-SelfServiceTask {
+    $ErrorActionPreference = 'Continue'
+    $null = & schtasks.exe /Query /TN $SsTaskName 2>&1
+    if ($LASTEXITCODE -eq 0) { return }
+    $dest = Join-Path $DataPath $ScriptName
+    if (-not (Test-Path -LiteralPath $dest)) { $dest = $PSCommandPath }
+    $targs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$dest&quot; -Action SelfService" + $(if ($IgnoreCertificate) { ' -IgnoreCertificate' } else { '' })
+    $q = "&lt;QueryList&gt;&lt;Query Id='0' Path='Application'&gt;&lt;Select Path='Application'&gt;*[System[Provider[@Name='$SsEventSource'] and EventID=$SsEventId]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;"
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><EventTrigger><Enabled>true</Enabled><Subscription>$q</Subscription></EventTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT10M</ExecutionTimeLimit><Enabled>true</Enabled></Settings>
+  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$targs</Arguments></Exec></Actions>
+</Task>
+"@
+    $f = Join-Path $DataPath 'selfservice-task.xml'
+    [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
+    $null = & schtasks.exe /Create /TN $SsTaskName /XML $f /F 2>&1
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    if ($code -ne 0) { throw "couldn't create the self-service task (schtasks exit code $code)" }
+}
+
+function Remove-SelfService($State, [string]$Why) {
+    $ErrorActionPreference = 'Continue'
+    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Rollcall Self Service' -ErrorAction SilentlyContinue
+    Get-Process -Name RollcallTray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $null = & schtasks.exe /Delete /TN $SsTaskName /F 2>&1
+    $exe = Get-SsExe
+    foreach ($p in @($exe, (Join-Path (Split-Path $exe -Parent) 'tray.version'))) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+    $dir = Split-Path $exe -Parent
+    if ((Test-Path -LiteralPath $dir) -and -not @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count) { Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue }
+    $root = Get-SsRoot
+    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $SsPolicyPath -Force -ErrorAction SilentlyContinue
+    if ($State) { $State.ss_on = $false; try { Save-State $State } catch { } }
+    Write-AgentLog "Self Service taken off this computer ($Why)"
+}
+
+function Get-SsProfiles {
+    # Signed-in-able users of this computer: SID -> profile folder name (domain and local accounts, not system ones)
+    $out = @{}
+    foreach ($k in @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction SilentlyContinue)) {
+        $sid = Split-Path $k.Name -Leaf
+        if ($sid -notmatch '^S-1-5-21-[0-9-]+$') { continue }
+        $p = [string](Get-ItemProperty -LiteralPath $k.PSPath -Name ProfileImagePath -ErrorAction SilentlyContinue).ProfileImagePath
+        if ($p -and (Test-Path -LiteralPath $p)) { $out[$sid] = Split-Path $p -Leaf }
+    }
+    return $out
+}
+
+function Use-SsPresses([scriptblock]$Change) {
+    # The presses file (newest last, 100 kept), one at a time between the report run and the self-service task
+    $mx = New-Object Threading.Mutex($false, 'Global\RollcallSelfServicePresses')
+    $got = $false
+    try { $got = $mx.WaitOne(30000) } catch [Threading.AbandonedMutexException] { $got = $true }
+    try {
+        $list = New-Object Collections.ArrayList
+        if (Test-Path -LiteralPath $SsPressPath) {
+            try { foreach ($p in @([IO.File]::ReadAllText($SsPressPath) | ConvertFrom-Json)) { if ($p) { $h = @{}; foreach ($n in $p.PSObject.Properties) { $h[$n.Name] = $n.Value }; [void]$list.Add($h) } } } catch { }
+        }
+        if ($Change) {
+            & $Change $list
+            while ($list.Count -gt 100) { $list.RemoveAt(0) }
+            [IO.File]::WriteAllText($SsPressPath, (ConvertTo-Json -InputObject @($list) -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false))
+        }
+        return , $list
+    } finally { if ($got) { $mx.ReleaseMutex() }; $mx.Dispose() }
+}
+
+function Update-SsPressStates {
+    # How each press's action got on, from the actions file
+    if (-not (Test-Path -LiteralPath $ActionsPath)) { return }
+    $acts = @{}; foreach ($a in @(Use-ActionsFile $null)) { if ($a.source -eq 'self') { $acts[[string]$a.id] = $a } }
+    if (-not $acts.Count) { return }
+    $null = Use-SsPresses { param($list) foreach ($p in $list) {
+        $a = $acts[[string]$p.id]
+        if ($a -and ($p.state -ne [string]$a.state -or $p.detail -ne [string]$a.detail)) { $p.state = $(if ($a.state -eq 'queued') { 'queued' } else { [string]$a.state }); $p.detail = Limit-Text ([string]$a.detail) 200 }
+    } }
+}
+
+function Get-SelfServiceReport {
+    # For the report: the tray program's version (if it's here) and the last presses (Rollcall keeps each once, by id)
+    $tray = ''; if (Test-Path -LiteralPath (Get-SsExe)) { $tray = $TrayVersion }
+    if (-not $tray -and -not (Test-Path -LiteralPath $SsPressPath)) { return $null }
+    Update-SsPressStates
+    $ps = @(Use-SsPresses $null | Select-Object -Last 20 | ForEach-Object { [ordered]@{ id = [string]$_.id; kind = [string]$_.kind; at = [double]$_.at; user = [string]$_.user
+        state = [string]$_.state; detail = [string]$_.detail; what = [string]$_.what } })
+    return [ordered]@{ tray = $tray; presses = $ps }
+}
+
+function Write-SelfServiceStatus($State, $P) {
+    # Each user's own status.json, in a folder only they can read (and their requests folder, only they can write)
+    if (-not $P) { if (Test-Path -LiteralPath $SsPolicyPath) { try { $P = [IO.File]::ReadAllText($SsPolicyPath) | ConvertFrom-Json } catch { } } }
+    if (-not $P -or -not $P.on) { return }
+    $root = Get-SsRoot
+    if (-not (Test-Path -LiteralPath $root)) { return }
+    Update-SsPressStates
+    $presses = @(Use-SsPresses $null)
+    $used = @{}; foreach ($x in $presses) { $used[[string]$x.id] = $true }
+    $offerKind = @{}; foreach ($o in @($P.offers)) { if ($o) { $offerKind[[string]$o.id] = [string]$o.kind } }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    foreach ($e in (Get-SsProfiles).GetEnumerator()) {
+        $sid = [string]$e.Key; $prof = [string]$e.Value
+        $dir = Join-Path $root $sid; $req = Join-Path $dir 'requests'
+        if (-not (Test-Path -LiteralPath $dir)) {
+            $null = New-Item -ItemType Directory -Path $req -Force
+            Set-SsAcl $dir @("*$($sid):(OI)(CI)(RX)")
+            $ErrorActionPreference = 'Continue'
+            $null = & icacls.exe $req /grant "*$($sid):(OI)(CI)M" 2>&1
+            $ErrorActionPreference = 'Stop'
+        }
+        $mine = @($presses | Where-Object { $_.sid -eq $sid -and ([double]$_.at) -gt ($now - 86400) } | Select-Object -Last 10)
+        $issues = @(foreach ($i in @($P.issues)) {
+            if (-not $i) { continue }
+            if ($i.profile -and ([string]$i.profile) -ne $prof) { continue }   # someone else's files: never shown here
+            $h = [ordered]@{ id = [string]$i.id; kind = [string]$i.kind; title = [string]$i.title; text = [string]$i.text; level = [string]$i.level; it_told = [bool]$i.it_told }
+            if ($i.offer -and -not $used.ContainsKey([string]$i.offer)) { $h.offer = [string]$i.offer }
+            if ($i.files) { $h.files = @($i.files | ForEach-Object { [string]$_ }); $h.first_file = [string]@($i.files)[0] }
+            $h })
+        $level = 'green'
+        foreach ($i in $issues) { if ($i.level -eq 'red' -and ($i.offer -or $i.files)) { $level = 'red' } elseif ($level -ne 'red' -and ($i.offer -or $i.files)) { $level = 'amber' } }
+        $st = [ordered]@{ v = 1; computer = $env:COMPUTERNAME; checked = (Get-Date).ToUniversalTime().ToString('o'); level = $level; issues = $issues
+            tools = @(foreach ($t in @($P.tools)) { if ($t) { [ordered]@{ kind = [string]$t.kind; title = [string]$t.title; text = [string]$t.text; offer = $(if ($used.ContainsKey([string]$t.offer)) { '' } else { [string]$t.offer }) } } })
+            software = @(foreach ($s in @($P.software)) { if ($s) { [ordered]@{ name = [string]$s.name; from = [string]$s.from; to = [string]$s.to; how = [string]$s.how; offer = $(if ($s.offer -and -not $used.ContainsKey([string]$s.offer)) { [string]$s.offer } else { '' }) } } })
+            presses = @($mine | ForEach-Object { [ordered]@{ offer_kind = $(if ($offerKind.ContainsKey([string]$_.id)) { $offerKind[[string]$_.id] } else { [string]$_.kind }); state = [string]$_.state; detail = [string]$_.detail; at = [double]$_.at } } | Sort-Object { [double]$_.at } -Descending) }
+        $path = Join-Path $dir 'status.json'
+        [IO.File]::WriteAllText("$path.new", (ConvertTo-Json -InputObject $st -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath "$path.new" -Destination $path -Force
+    }
+}
+
+function Invoke-SelfServiceRequests {
+    # Each user's requests: checked, then queued for the actions task as an action from Rollcall would be
+    if (-not (Test-Path -LiteralPath $SsPolicyPath)) { return }
+    $state = Read-State
+    $P = $null; try { $P = [IO.File]::ReadAllText($SsPolicyPath) | ConvertFrom-Json } catch { }
+    $why = Test-SsPolicy $P ([string]$state.token)
+    $root = Get-SsRoot
+    if (-not (Test-Path -LiteralPath $root)) { return }
+    $offers = @{}; foreach ($o in @($P.offers)) { if ($o -and $o.id) { $offers[[string]$o.id] = $o } }
+    $profiles = Get-SsProfiles
+    $queued = 0; $any = $false
+    foreach ($sid in @($profiles.Keys)) {
+        $req = Join-Path (Join-Path $root $sid) 'requests'
+        if (-not (Test-Path -LiteralPath $req)) { continue }
+        $files = @(Get-ChildItem -LiteralPath $req -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc)
+        $user = ''
+        try { $user = ((New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value -split '\\')[-1] } catch { $user = [string]$profiles[$sid] }
+        $n = 0
+        foreach ($f in $files) {
+            $any = $true
+            $r = $null
+            if ($f.Length -le 2048 -and $n -lt 3) { try { $r = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json } catch { } }
+            Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+            $n++
+            if (-not $r) { continue }
+            $kind = [string]$r.kind
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            if ($SsLocalKinds -contains $kind) {
+                $null = Use-SsPresses { param($list) [void]$list.Add(@{ id = ''; kind = $kind; at = [double]$now; user = $user; sid = $sid; state = 'done'; detail = ''; what = '' }) }
+                if ($kind -eq 'refresh') { Request-Report }
+                continue
+            }
+            $o = $offers[[string]$r.offer]
+            $no = ''
+            if ($why) { $no = "Self Service isn't on here ($why)" }
+            elseif (-not $o) { $no = 'That is no longer offered. Check again.' }
+            elseif (-not $SsKinds.ContainsKey([string]$o.kind) -or $SsKinds[[string]$o.kind] -ne [string]$o.action) { $no = 'This agent does not do that' }
+            if (-not $no) {
+                $presses = @(Use-SsPresses $null)
+                if (@($presses | Where-Object { $_.id -eq [string]$o.id }).Count) { $no = 'Already asked for' }
+                elseif (@($presses | Where-Object { $_.id -and ([double]$_.at) -gt ($now - 3600) }).Count -ge [int]$P.limit) { $no = "Asked too many times in the last hour (up to $([int]$P.limit)): try again later" }
+                else { $g = Test-ActionGood $o ([string]$state.token); if ($g) { $no = $g } }
+            }
+            $what = ''; foreach ($s in @($P.software)) { if ($s -and [string]$s.offer -eq [string]$r.offer) { $what = [string]$s.name } }
+            $rec = @{ id = $(if ($o) { [string]$o.id } else { '' }); kind = $(if ($o) { [string]$o.kind } else { Limit-Text $kind 20 }); at = [double]$now; user = $user; sid = $sid
+                state = $(if ($no) { 'refused' } else { 'queued' }); detail = $no; what = $what }
+            if (-not $no) {
+                $item = @{ id = [string]$o.id; action = [string]$o.action; mode = [string]$o.mode; warn = [int]$o.warn; expires = [long]$o.expires
+                    sig = [string]$o.sig; state = 'queued'; detail = ''; source = 'self'; by_user = $user }
+                if ([string]$o.action -eq 'app_update') { foreach ($k in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$k] = [string]$o.$k } }
+                if ([string]$o.action -eq 'sc_install') { $item.sc = [string]$o.sc }
+                $null = Use-ActionsFile { param($list) [void]$list.Add($item) }
+                $queued++
+                Write-AgentLog "Self Service: $user asked for $($o.kind)"
+            } else { Write-AgentLog "Self Service: $user asked for $kind, not done: $no" }
+            $null = Use-SsPresses { param($list) [void]$list.Add($rec) }
+        }
+    }
+    if ($queued) { try { Start-ActionTask } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" } }
+    if ($any) { try { Write-SelfServiceStatus $state $P; Request-Report } catch { Write-AgentLog "WARN Self Service: $($_.Exception.Message)" } }
+}
+
+function Invoke-ActGpRefresh($A) {
+    $r = Invoke-ToolCapture 'gpupdate.exe' @('/target:computer', '/force', '/wait:300') 360
+    if ($r.missing) { return @{ state = 'failed'; detail = 'gpupdate.exe is not on this computer' } }
+    if ($r.timedout) { return @{ state = 'failed'; detail = 'Stopped after 6 minutes without finishing' } }
+    if ($r.code -ne 0) { return @{ state = 'failed'; detail = "gpupdate exit code $($r.code)" } }
+    return @{ state = 'done'; detail = 'Got the latest settings from IT' }
+}
+
+function Invoke-ActNetFix($A) {
+    $a = Invoke-ToolCapture 'ipconfig.exe' @('/flushdns') 60
+    $b = Invoke-ToolCapture 'ipconfig.exe' @('/renew') 120
+    if ($a.missing) { return @{ state = 'failed'; detail = 'ipconfig.exe is not on this computer' } }
+    if ($b.code -ne 0) { return @{ state = 'failed'; detail = "Cleared saved names, but couldn't get a new network address (ipconfig exit code $($b.code))" } }
+    return @{ state = 'done'; detail = 'Got a new network address and cleared saved names' }
+}
+
+function Invoke-ActSfcScan($A) {
+    # A check only (/verifyonly): any repair is left to IT, who see the result in Rollcall
+    $r = Invoke-ToolCapture 'sfc.exe' @('/verifyonly') 1800
+    if ($r.missing) { return @{ state = 'failed'; detail = 'sfc.exe is not on this computer' } }
+    if ($r.timedout) { return @{ state = 'failed'; detail = 'Stopped after 30 minutes without finishing' } }
+    $out = ([string]$r.out) -replace "`0", ''
+    if ($out -match 'did not find any integrity violations') { return @{ state = 'done'; detail = 'No problems found' } }
+    if ($out -match 'found integrity violations') { return @{ state = 'done'; detail = 'Found problems with system files: IT has been told' } }
+    return @{ state = $(if ($r.code -eq 0) { 'done' } else { 'failed' }); detail = "Checked (sfc exit code $($r.code))" }
+}
+
+function Invoke-ActScInstall($A) {
+    # One update Software Center offers, by its name (signed), installed through Configuration Manager
+    if (-not (Get-MecmClient)) { return @{ state = 'failed'; detail = 'Software Center is not on this computer' } }
+    $name = [string]$A.sc
+    $u = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction Stop | Where-Object { [string]$_.Name -eq $name })
+    if (-not $u.Count) { return @{ state = 'done'; detail = 'Software Center no longer offers it (already installed?)' } }
+    $null = Invoke-CimMethod -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdatesManager -MethodName InstallUpdates -Arguments @{ CCMUpdates = [ciminstance[]]$u } -ErrorAction Stop
+    Set-ActionProgress $A "Installing through Software Center"
+    $end = (Get-Date).AddHours(2)
+    do {
+        Start-Sleep -Seconds 30
+        $now = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction SilentlyContinue | Where-Object { [string]$_.Name -eq $name })
+        $busy = @($now | Where-Object { @(2, 3, 4, 5, 6, 7, 11) -contains [int]$_.EvaluationState })
+    } while ($busy.Count -and (Get-Date) -lt $end)
+    if (-not $now.Count) { return @{ state = 'done'; detail = 'Installed' } }
+    $s = [int]$now[0].EvaluationState
+    if (@(8, 9, 10) -contains $s) { return @{ state = 'done'; detail = 'Installed: a restart finishes it' } }
+    if ($s -eq 14) { return @{ state = 'waiting'; detail = 'Waiting for a maintenance window' } }
+    if ($s -eq 13) { return @{ state = 'failed'; detail = 'Software Center could not install it: IT has been told' } }
+    return @{ state = $(if ($busy.Count) { 'failed' } else { 'done' }); detail = $(if ($busy.Count) { 'Still going after 2 hours' } else { 'Installed' }) }
+}
+
+function Get-TraySource { return @'
+// The Rollcall Self Service tray program (Rollcall 1.141). The agent builds it from this source on this computer, with
+// the C# compiler that comes with Windows, and starts it for each user when they sign in, on computers where an admin
+// has turned Self Service on. It only shows what the agent has written for this user (status.json in their own folder,
+// which only they and the system can read), and asks for things by writing a small request file to their own requests
+// folder: the agent checks each one against what Rollcall signed for this computer before anything runs. It runs as
+// the user, with no special rights, and holds no secrets.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace RollcallTray
+{
+    static class Paths
+    {
+        public static string Sid() { return WindowsIdentity.GetCurrent().User.Value; }
+        public static string Root(string sid)
+        {
+            return Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Rollcall"), "SelfService"), sid);
+        }
+    }
+
+    class Model
+    {
+        public string Computer = "";
+        public string Level = "green";
+        public string Checked = "";
+        public List<Dictionary<string, object>> Issues = new List<Dictionary<string, object>>();
+        public List<Dictionary<string, object>> Tools = new List<Dictionary<string, object>>();
+        public List<Dictionary<string, object>> Software = new List<Dictionary<string, object>>();
+        public Dictionary<string, Dictionary<string, object>> Busy = new Dictionary<string, Dictionary<string, object>>();
+        public bool Ok;
+
+        static string S(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
+
+        static List<Dictionary<string, object>> L(Dictionary<string, object> d, string k)
+        {
+            var o = new List<Dictionary<string, object>>();
+            object v;
+            if (d.TryGetValue(k, out v) && v is System.Collections.ArrayList)
+                foreach (object x in (System.Collections.ArrayList)v) { var y = x as Dictionary<string, object>; if (y != null) o.Add(y); }
+            return o;
+        }
+
+        public static Model Load(string path)
+        {
+            var m = new Model();
+            try
+            {
+                var fi = new FileInfo(path);
+                if (!fi.Exists || fi.Length > 512 * 1024) return m;
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+                m.Computer = S(d, "computer"); m.Level = S(d, "level"); m.Checked = S(d, "checked");
+                m.Issues = L(d, "issues"); m.Tools = L(d, "tools"); m.Software = L(d, "software");
+                foreach (var p in L(d, "presses")) { string key = S(p, "offer_kind"); if (key.Length > 0 && !m.Busy.ContainsKey(key)) m.Busy[key] = p; }
+                m.Ok = true;
+            }
+            catch (Exception) { }
+            return m;
+        }
+
+        public static string Get(Dictionary<string, object> d, string k) { return S(d, k); }
+
+        public int Fixable()
+        {
+            int n = 0;
+            foreach (var i in Issues) if (Get(i, "offer").Length > 0 || Get(i, "files").Length > 0) n++;
+            return n;
+        }
+    }
+
+    static class Requests
+    {
+        public const string Source = "Rollcall Self Service";
+        public static string Send(string sid, string offer, string kind)
+        {
+            try
+            {
+                string dir = Path.Combine(Paths.Root(sid), "requests");
+                if (!Directory.Exists(dir)) return "Self Service isn't ready on this computer yet.";
+                string body = "{\"offer\":\"" + Clean(offer) + "\",\"kind\":\"" + Clean(kind) + "\",\"at\":" + ((long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds) + "}";
+                File.WriteAllText(Path.Combine(dir, Guid.NewGuid().ToString("N") + ".json"), body, new UTF8Encoding(false));
+                try { EventLog.WriteEntry(Source, "Self Service request", EventLogEntryType.Information, 1001); } catch (Exception) { }
+                return "";
+            }
+            catch (Exception) { return "Couldn't ask for that. Try again in a minute."; }
+        }
+        static string Clean(string s)
+        {
+            var b = new StringBuilder();
+            foreach (char c in s ?? "") if (char.IsLetterOrDigit(c) || c == '_') b.Append(c);
+            return b.Length > 40 ? b.ToString().Substring(0, 40) : b.ToString();
+        }
+    }
+
+    static class Look
+    {
+        public static readonly Color Blue = Color.FromArgb(43, 108, 176), Text = Color.FromArgb(27, 35, 44), Muted = Color.FromArgb(74, 86, 100),
+            Line = Color.FromArgb(226, 230, 235), Amber = Color.FromArgb(217, 154, 0), Green = Color.FromArgb(31, 157, 85), Red = Color.FromArgb(214, 69, 69),
+            Soft = Color.FromArgb(243, 245, 247), Warm = Color.FromArgb(255, 247, 224);
+
+        public static Icon TrayIcon(string level)
+        {
+            var bmp = new Bitmap(32, 32);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var p = Rounded(new Rectangle(1, 1, 30, 30), 7)) using (var b = new SolidBrush(Color.FromArgb(26, 31, 37))) g.FillPath(b, p);
+                Color[] dots = { Green, Amber, Red };
+                for (int i = 0; i < 3; i++)
+                {
+                    using (var b = new SolidBrush(dots[i])) g.FillEllipse(b, 6, 6 + i * 7, 6, 6);
+                    using (var b = new SolidBrush(Color.FromArgb(230, 237, 245))) g.FillRectangle(b, 15, 8 + i * 7, i == 1 ? 9 : 12, 2);
+                }
+                Color ring = level == "red" ? Red : level == "amber" ? Amber : Color.Empty;
+                if (ring != Color.Empty)
+                {
+                    using (var b = new SolidBrush(ring)) g.FillEllipse(b, 19, 19, 12, 12);
+                    using (var pen = new Pen(Color.White, 2)) g.DrawEllipse(pen, 19, 19, 12, 12);
+                }
+            }
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+
+        public static GraphicsPath Rounded(Rectangle r, int rad)
+        {
+            var p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, rad * 2, rad * 2, 180, 90);
+            p.AddArc(r.Right - rad * 2, r.Y, rad * 2, rad * 2, 270, 90);
+            p.AddArc(r.Right - rad * 2, r.Bottom - rad * 2, rad * 2, rad * 2, 0, 90);
+            p.AddArc(r.X, r.Bottom - rad * 2, rad * 2, rad * 2, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+    class Window : Form
+    {
+        readonly string sid;
+        Model model = new Model();
+        string tab = "fix";
+        readonly FlowLayoutPanel list = new FlowLayoutPanel();
+        readonly Label sub = new Label(), banner = new Label(), foot = new Label();
+        readonly Button tFix = new Button(), tSoft = new Button(), tTools = new Button();
+        readonly Dictionary<string, string> asked = new Dictionary<string, string>();
+
+        public Window(string sid)
+        {
+            this.sid = sid;
+            Text = "Rollcall"; FormBorderStyle = FormBorderStyle.FixedToolWindow; ShowInTaskbar = false; TopMost = true;
+            StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(249, 250, 251);
+            Font = new Font("Segoe UI", 9.75f); ClientSize = new Size(420, 560); KeyPreview = true;
+            var head = new Panel { Dock = DockStyle.Top, Height = 96, BackColor = Color.White };
+            var title = new Label { Text = "Rollcall", Font = new Font("Segoe UI Semibold", 12f), Location = new Point(16, 10), AutoSize = true, ForeColor = Look.Text };
+            sub.Location = new Point(17, 34); sub.AutoSize = true; sub.ForeColor = Look.Muted;
+            head.Controls.Add(title); head.Controls.Add(sub);
+            int x = 12;
+            foreach (var b in new[] { tFix, tSoft, tTools })
+            {
+                b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.Location = new Point(x, 60); b.Height = 34; b.AutoSize = true;
+                b.BackColor = Color.White; b.ForeColor = Look.Muted; b.Cursor = Cursors.Hand; head.Controls.Add(b); x += 110;
+            }
+            tFix.Click += delegate { tab = "fix"; Draw(); };
+            tSoft.Click += delegate { tab = "soft"; Draw(); };
+            tTools.Click += delegate { tab = "tools"; Draw(); };
+            banner.Dock = DockStyle.Top; banner.Height = 34; banner.Padding = new Padding(16, 0, 16, 0); banner.TextAlign = ContentAlignment.MiddleLeft;
+            foot.Dock = DockStyle.Bottom; foot.Height = 44; foot.Padding = new Padding(16, 0, 16, 0); foot.TextAlign = ContentAlignment.MiddleLeft;
+            foot.ForeColor = Look.Muted; foot.Font = new Font("Segoe UI", 8.5f);
+            list.Dock = DockStyle.Fill; list.FlowDirection = FlowDirection.TopDown; list.WrapContents = false; list.AutoScroll = true; list.Padding = new Padding(0);
+            Controls.Add(list); Controls.Add(banner); Controls.Add(foot); Controls.Add(head);
+            Deactivate += delegate { Hide(); };
+            KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Hide(); };
+        }
+
+        public void Show(Model m)
+        {
+            model = m;
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(wa.Right - Width - 8, wa.Bottom - Height - 8);
+            Draw(); Show(); Activate();
+        }
+
+        public void Update(Model m) { model = m; if (Visible) Draw(); }
+
+        void Draw()
+        {
+            list.SuspendLayout(); list.Controls.Clear();
+            sub.Text = "This computer: " + (model.Computer.Length > 0 ? model.Computer : Environment.MachineName);
+            tFix.Text = "To fix (" + model.Issues.Count + ")"; tSoft.Text = "Software (" + model.Software.Count + ")"; tTools.Text = "Tools";
+            foreach (var b in new[] { tFix, tSoft, tTools }) { b.ForeColor = Look.Muted; b.Font = new Font("Segoe UI", 9.75f); }
+            var on = tab == "soft" ? tSoft : tab == "tools" ? tTools : tFix; on.ForeColor = Look.Text; on.Font = new Font("Segoe UI Semibold", 9.75f);
+            if (!model.Ok) { Banner("Self Service is getting ready. Check back in a few minutes.", Look.Soft); }
+            else if (tab == "fix")
+            {
+                int n = model.Fixable(), told = model.Issues.Count - n;
+                if (n == 0 && told == 0) Banner("Everything's up to date. Nothing is waiting for a restart.", Color.FromArgb(227, 244, 234));
+                else Banner((n > 0 ? n + (n == 1 ? " thing you can fix." : " things you can fix.") : "Nothing for you to fix.") + (told > 0 ? " " + told + " more that IT is sorting out." : ""), Look.Warm);
+                foreach (var i in model.Issues) AddIssue(i);
+            }
+            else if (tab == "soft")
+            {
+                Banner(model.Software.Count > 0 ? "Only updates IT has approved are shown here." : "All your apps are up to date.", Look.Soft);
+                foreach (var a in model.Software) AddSoftware(a);
+            }
+            else
+            {
+                Banner("Windows' own tools. IT can see what you run here.", Look.Soft);
+                foreach (var t in model.Tools) AddRow(Model.Get(t, "title"), Model.Get(t, "text"), Model.Get(t, "offer"), Model.Get(t, "kind"), Button(Model.Get(t, "kind")));
+            }
+            foot.Text = "Checked " + Ago(model.Checked) + ". Press F5 to check again.";
+            list.ResumeLayout();
+        }
+
+        static string Button(string kind)
+        {
+            switch (kind) { case "restart": return "Restart"; case "defender_scan": return "Scan"; case "defender_update": return "Update"; case "gp_refresh": return "Refresh"; case "net_fix": return "Fix"; default: return "Check"; }
+        }
+
+        void Banner(string text, Color back) { banner.Text = text; banner.BackColor = back; banner.ForeColor = Look.Text; }
+
+        void AddIssue(Dictionary<string, object> i)
+        {
+            string files = Model.Get(i, "files");
+            var kind = Model.Get(i, "kind");
+            string label = kind == "restart" ? "Restart" : kind == "updates" ? "Install" : kind.Length > 0 ? "Update" : "";
+            var row = AddRow(Model.Get(i, "title"), Model.Get(i, "text"), Model.Get(i, "offer"), kind, label);
+            if (files.Length > 0)
+            {
+                var first = Model.Get(i, "first_file");
+                var b = Action(row, "Show files", false);
+                b.Click += delegate {
+                    try { Process.Start("explorer.exe", "/select,\"" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), first) + "\""); } catch (Exception) { }
+                    Requests.Send(sid, "", "show_files");
+                };
+                Note(row, "Your folders only. What's in them is never read out.");
+            }
+        }
+
+        void AddSoftware(Dictionary<string, object> a)
+        {
+            string how = Model.Get(a, "how"), title = Model.Get(a, "name") + " " + Model.Get(a, "from") + " to " + Model.Get(a, "to");
+            if (how == "sc")
+            {
+                var row = AddRow(title, "Ready in Software Center.", Model.Get(a, "offer"), "sc_install", "Install from Software Center");
+                var open = Action(row, "Open it there", false);
+                open.Click += delegate { try { Process.Start("softwarecenter:Page=Updates"); } catch (Exception) { } Requests.Send(sid, "", "open_sc"); };
+            }
+            else if (how == "app") AddRow(title, "Close it first, or it closes for you.", Model.Get(a, "offer"), "app_update", "Update");
+            else if (how == "soon") AddRow(title, "Getting the update ready. Check back in a few minutes.", "", "", "");
+            else if (how == "wait") AddRow(title, "An update is on its way from IT. Nothing for you to do.", "", "", "");
+            else AddRow(title, "IT has been told.", "", "", "");
+        }
+
+        FlowLayoutPanel AddRow(string title, string text, string offer, string kind, string label)
+        {
+            var row = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Width = 396, Padding = new Padding(16, 10, 12, 10), Margin = new Padding(0) };
+            row.Controls.Add(new Label { Text = title, Font = new Font("Segoe UI Semibold", 10f), AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = Look.Text });
+            row.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = Look.Muted, Margin = new Padding(3, 2, 3, 4) });
+            string state; Dictionary<string, object> press;
+            if (asked.TryGetValue(offer ?? "", out state)) Note(row, state);
+            else if (kind.Length > 0 && model.Busy.TryGetValue(kind, out press) && Model.Get(press, "state") != "")
+            {
+                string st = Model.Get(press, "state");
+                Note(row, st == "done" ? "Done. " + Model.Get(press, "detail") : st == "failed" || st == "refused" ? "That didn't work: " + Model.Get(press, "detail") : "Working on it. You can close this window.");
+                if (st == "done" || st == "failed" || st == "refused") AddButton(row, offer, kind, label);
+            }
+            else AddButton(row, offer, kind, label);
+            list.Controls.Add(row);
+            list.Controls.Add(new Panel { Height = 1, Width = 420, BackColor = Look.Line, Margin = new Padding(0) });
+            return row;
+        }
+
+        void AddButton(FlowLayoutPanel row, string offer, string kind, string label)
+        {
+            if (string.IsNullOrEmpty(offer) || label.Length == 0) return;
+            var b = Action(row, label, true);
+            b.Click += delegate {
+                if (kind == "restart" && MessageBox.Show(this, "Restart in one minute? Save your work first.", "Rollcall", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                string err = Requests.Send(sid, offer, kind);
+                if (kind == "gp_refresh") { try { var p = new ProcessStartInfo("gpupdate.exe", "/target:user /force") { CreateNoWindow = true, UseShellExecute = false }; Process.Start(p); } catch (Exception) { } }
+                asked[offer] = err.Length > 0 ? err : "Asked for. Working on it: you can close this window.";
+                Draw();
+            };
+        }
+
+        Button Action(FlowLayoutPanel row, string text, bool primary)
+        {
+            var b = new Button { Text = text, AutoSize = true, Height = 30, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Margin = new Padding(3, 4, 3, 0) };
+            b.BackColor = primary ? Look.Blue : Color.White; b.ForeColor = primary ? Color.White : Look.Blue; b.FlatAppearance.BorderColor = Look.Blue;
+            row.Controls.Add(b);
+            return b;
+        }
+
+        void Note(FlowLayoutPanel row, string text)
+        {
+            row.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = Look.Muted, Font = new Font("Segoe UI", 8.5f), Margin = new Padding(3, 4, 3, 0) });
+        }
+
+        static string Ago(string iso)
+        {
+            DateTime t;
+            if (!DateTime.TryParse(iso, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out t)) return "a while ago";
+            double m = (DateTime.UtcNow - t).TotalMinutes;
+            return m < 2 ? "just now" : m < 90 ? (int)m + " minutes ago" : (int)(m / 60) + " hours ago";
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.F5) { Requests.Send(sid, "", "refresh"); foot.Text = "Checking again. This takes a minute or two."; return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+    }
+
+    class Tray : ApplicationContext
+    {
+        readonly NotifyIcon icon = new NotifyIcon();
+        readonly string sid = Paths.Sid();
+        readonly Window window;
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        Model model = new Model();
+        DateTime stamp = DateTime.MinValue;
+        string level = "";
+
+        public Tray()
+        {
+            window = new Window(sid);
+            icon.Visible = true;
+            icon.MouseClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { if (window.Visible) window.Hide(); else window.Show(model); } };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open Rollcall", null, delegate { window.Show(model); });
+            menu.Items.Add("Check again", null, delegate { Requests.Send(sid, "", "refresh"); });
+            icon.ContextMenuStrip = menu;
+            Load();
+            timer.Interval = 15000; timer.Tick += delegate { Load(); }; timer.Start();
+        }
+
+        void Load()
+        {
+            string path = Path.Combine(Paths.Root(sid), "status.json");
+            DateTime t = DateTime.MinValue;
+            try { t = File.GetLastWriteTimeUtc(path); } catch (Exception) { }
+            if (t == stamp && model.Ok) return;
+            stamp = t; model = Model.Load(path);
+            string lv = model.Ok ? model.Level : "green";
+            if (lv != level)
+            {
+                level = lv;
+                var old = icon.Icon; icon.Icon = Look.TrayIcon(lv); if (old != null) old.Dispose();
+            }
+            int n = model.Fixable();
+            icon.Text = n == 0 ? "Rollcall: everything's up to date" : "Rollcall: " + n + (n == 1 ? " thing" : " things") + " you can fix";
+            window.Update(model);
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) { icon.Visible = false; icon.Dispose(); timer.Dispose(); } base.Dispose(disposing); }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            if (args.Length == 2 && args[0] == "--check")
+            {
+                // For tests: read a status file as the window would, and say what it would show
+                var m = Model.Load(args[1]);
+                Console.WriteLine(new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
+                    { "ok", m.Ok }, { "level", m.Level }, { "fixable", m.Fixable() }, { "issues", m.Issues.Count }, { "tools", m.Tools.Count }, { "software", m.Software.Count } }));
+                return 0;
+            }
+            bool fresh;
+            using (var mx = new Mutex(true, "Local\\RollcallTray", out fresh))
+            {
+                if (!fresh) return 0;
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new Tray());
+            }
+            return 0;
+        }
+    }
+}
+'@ }
 
 function Invoke-AgentUpdate($State, $Offer) {
     # The add-on offers a newer agent only when an admin has turned updates on. The download is checked before
@@ -7937,6 +8693,10 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body -and ($res.body.actions -or $res.body.actions_cancel)) {
         try { Receive-RollcallActions $state @($res.body.actions) @($res.body.actions_cancel) } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" }
     }
+    if ($res.body) {
+        try { Receive-SelfService $state $res.body.self_service } catch { Write-AgentLog "WARN Self Service: $($_.Exception.Message)" }
+    }
+    try { Invoke-SelfServiceRequests } catch { Write-AgentLog "WARN Self Service: $($_.Exception.Message)" }
     if (Test-Path -LiteralPath $ActionsPath) { try { Start-ActionTask } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" } }
     if ($res.body -and $res.body.agent_update) {
         try { Invoke-AgentUpdate $state $res.body.agent_update } catch { Write-AgentLog "WARN Agent update: $($_.Exception.Message)" }
@@ -8091,6 +8851,7 @@ function Uninstall-Agent {
     $null = & schtasks.exe /Delete /TN "$TaskName (start-up)" /F 2>&1  # may not exist
     $null = & schtasks.exe /Delete /TN $SfcTaskName /F 2>&1  # the system file check's task, if it ever ran
     $null = & schtasks.exe /Delete /TN $ActionTaskName /F 2>&1  # the actions task, if one was ever asked for
+    if ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) { try { Remove-SelfService $null 'the agent was removed' } catch { } }
     if (-not $script:LegacyLayout) {  # anything left under the old name (Ping Monitor) goes too
         foreach ($t in @($OldTaskName, "$OldTaskName (start-up)", "$OldTaskName (system file check)")) { $null = & schtasks.exe /Delete /TN $t /F 2>&1 }
         if ($DataPath -eq $NewDataPath -and (Test-Path $OldDataPath)) { Remove-Item -Path $OldDataPath -Recurse -Force -ErrorAction SilentlyContinue }
@@ -8109,6 +8870,7 @@ function Main {
             'uninstall' { $doUninstall = $true }
             'report' { $doReport = $true }
             'runactions' { Invoke-RollcallActions; return }  # the actions task (started by the agent itself)
+            'selfservice' { Invoke-SelfServiceRequests; return }  # the self-service task (a user's request, 2.1.0)
             default { throw "Unknown -Action '$Action'. Use Install, Uninstall or Report." }
         }
         if ($SecretTest) {

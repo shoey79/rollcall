@@ -152,7 +152,7 @@ def test_ad_sync_is_a_dc_only_one_at_a_time_action():
     assert A.why_not({**agent, "agent_version": "2.0.0"}, "ad_sync") == ""
     assert '["Active Directory", ["ad_sync"]]' in PAGE and 'actBtn(null, "ad_sync", "Force replication…")' in PAGE
     src = (APP / "main.py").read_text(encoding="utf-8")
-    assert "if k not in actlib.ONE_AT_A_TIME]" in src and "it isn't a domain controller" in src
+    assert "if k not in actlib.ONE_AT_A_TIME and k not in actlib.SELF_ONLY]" in src and "it isn't a domain controller" in src
 
 
 PS = r"""

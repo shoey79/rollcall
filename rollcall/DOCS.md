@@ -1943,6 +1943,21 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 
 ---
 
+### Self Service
+
+**Manage → Self Service** (admins) puts a Rollcall icon by the clock on the Windows workstations you choose (Windows agent 2.1.0 or later). It's off until you turn it on, and never goes on a server, Remote Desktop and shared servers included.
+
+- **What users see.** The icon is green when there's nothing to do and amber when there's something they can fix (red when a restart has waited over a week). Clicking it opens a window with three tabs:
+  - **To fix:** what's wrong on their computer, in plain words, with one button each: a waiting restart, Windows updates, Chrome or Edge out of date, virus protection out of date. Anything they can't fix, or that you haven't allowed, says "IT has been told".
+  - **Software:** each out-of-date app and how they can update it: **Install from Software Center** when it's published there, **Update** when Rollcall can update it, "An update is on its way from IT" when it's yours to publish, or "IT has been told".
+  - **Tools:** Windows' own tools, one button each, only those you allow: a quick virus scan, updating virus protection, checking for updates, getting the latest settings from IT (policy refresh), fixing the network connection (a new address, saved names cleared), checking system files (a check only: repairs are left to you) and restarting.
+- **Files holding passwords** are listed to the user only when they're in that user's own profile, by where they are, never what's in them, with a **Show files** button. Files anywhere else (shares, other profiles, system folders) stay for admins only.
+- **Which computers:** whole groups (new members get it by themselves), single computers, or every workstation on a tab at once. A computer taken off loses the icon, its task and its folders at its next report.
+- **What users can do:** tick the actions and tools allowed, and set how many presses an hour each computer may make (5 to start with).
+- **How it stays safe.** Rollcall decides everything, and signs it with its own key: with each report reply it sends the computer's list, and one single-use, signed offer for each thing its user may do. A press only queues one of those offers, which the agent checks and runs exactly as it runs an action from Rollcall. The tray program runs as the user with no special rights; each user's list is in a folder only they (and the system) can read, and their requests go in a folder only they can write to.
+- **What IT sees:** every press, on the computer's page and in the Self Service window ("jsmith on PC01 installed Windows updates", and how it went), and **Updates users can't get yet**: each out-of-date app, how many computers are below it, how many have it in Software Center, and how users may update it (Detect, Updates itself, Software Center only, Never by users).
+- The icon appears when each user next signs in.
+
 ## Alerts and quiet times
 
 ### Notifications

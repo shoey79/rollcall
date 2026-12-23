@@ -41,39 +41,7 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- **ON HOLD: don't start unless the owner explicitly asks for self-service by name.** "Do everything on the list"
-  doesn't include it (owner, 11 Dec).
-  Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
-  (green/amber/red) opening a list of this computer's user-fixable issues, in plain words, with Resolve buttons; things
-  only IT can fix say "IT has been told"; nothing sensitive ever shown (security, domain, vulnerability detail), except
-  password files below. A small per-user tray program; actions done by the existing agent service (SYSTEM), which accepts only
-  "action X for issue Y" from a fixed list in the agent, checked against a signed per-device list from Rollcall. Off by
-  default; on per tab/device with chosen actions; workstations only (never RDS/shared servers); every press reported and
-  listed on the device ("jsmith started Windows updates"); rate-limited. Stages:
-  1. Status only: icon and list, no buttons.
-  2. Safe actions: updates via MECM client cycles (Windows Update where no MECM), restart when one is waiting,
-     Chrome/Edge updaters (then close and reopen), Defender definitions / quick scan.
-  3. Software: open Software Center at the app, winget for known apps, admin-approved download links only.
-  (Optional later: Rollcall messages shown in the icon's window.)
-  Added (owner, 22 Dec; mock-ups updated in the "Rollcall Self Service mock-ups" design):
-  - Targeted rollout: admins choose which computers get the tray program (whole tabs, groups or single computers);
-    the agent installs it on those and removes it from any taken off; one pilot computer tries each new version first,
-    as agent updates do; optional "add new computers on these tabs automatically". RD/shared servers never offered.
-  - Passwords in files: the user is told, as admins are, which of their files hold passwords: where they are, never
-    what's in them (no contents, no redacted values), with "Show files" (opens the folder). ONLY files in the signed-in
-    user's own profile; anything elsewhere (shared folders, other profiles, system locations) is for admins only.
-  - Tools tab: Windows' own tools in one place, each one button run by the agent service, only those IT turns on, each
-    press limited and listed: quick virus scan, update virus protection, check for updates (Windows and Software
-    Center), get the latest settings from IT (policy refresh), fix the network connection (renew address, clear DNS
-    cache), check system files (SFC scan only; repairs left to IT), restart.
-  How each app is updated (owner, 11 Dec): the agent reads the app's own update policy (e.g. Google Update turned off by
-  GPO/Intune) and asks the ConfigMgr client (root\ccm\ClientSDK: CCM_SoftwareUpdate for third-party catalogue updates,
-  CCM_Application for app deployments) what's available. Self-updater off and published in Software Center: "Install
-  from Software Center" (that deployment, maintenance windows respected) or open Software Center at it; not published:
-  "an update is on its way from IT", no button; neither: "IT has been told". IT sees the gap: "Chrome 158.x fixes 6
-  CVEs; below it 24 devices; available in Software Center 0 (not published yet)", then devices still to install. Per-app
-  override on the Self-service tab: detect / updates itself / Software Center only / never by users.
-  Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.
+(none)
 
 ## Built, waiting for release
 
@@ -99,4 +67,48 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Self Service (owner, 22-23 Dec: "build it", all stages at once), 1.141.0-test.1, Windows agent 2.1.0, tray 1.0.0:
+  selfservice.py (rules, issues in plain words, software how, offers, policy_text, Store of cfg + presses in
+  selfservice.json); Monitor.self_service_for in the reply (on: signed policy + issues/tools/software + one signed
+  single-use offer per allowed kind, ordinary actions; off: {"on": false}), self_service_in (presses), self_service_page,
+  self_service_view; /api/selfservice GET/POST admin only; Manage → Self Service window, device section. Targets:
+  groups (server-side, new members automatic) + single hosts + "every workstation on a tab" (page adds keys). New
+  actions gp_refresh, net_fix, sfc_scan, sc_install (SELF_ONLY; signed sc=<update name>), ACTION_MIN 2.1.0. Agent:
+  Receive-SelfService (Test-SsPolicy), Install/Remove-SelfService (tray built by CSharpCodeProvider from Get-TraySource
+  into Program Files\Rollcall, HKLM Run, event source "Rollcall Self Service", event-triggered task "(self-service)"
+  running -Action SelfService), Write-SelfServiceStatus (ProgramData\Rollcall\SelfService\<SID>\status.json, only that
+  SID + SYSTEM/Admins; passwords only for the matching profile), Invoke-SelfServiceRequests (requests\ only the SID can
+  write; offer known, unused, signed, hourly limit, then queued in actions.json with source=self), presses in the
+  report (self_service), actions_done skips source=self. Mock-ups: "Rollcall Self Service mock-ups" design.
+  Design notes kept from the request (owner, 11 and 22 Dec; actions are run by the actions task, not the service):
+    Self-service on Windows workstations (owner, 11 Dec; design only so far, mock-ups sent): a Rollcall icon by the clock
+    (green/amber/red) opening a list of this computer's user-fixable issues, in plain words, with Resolve buttons; things
+    only IT can fix say "IT has been told"; nothing sensitive ever shown (security, domain, vulnerability detail), except
+    password files below. A small per-user tray program; actions done by the existing agent service (SYSTEM), which accepts only
+    "action X for issue Y" from a fixed list in the agent, checked against a signed per-device list from Rollcall. Off by
+    default; on per tab/device with chosen actions; workstations only (never RDS/shared servers); every press reported and
+    listed on the device ("jsmith started Windows updates"); rate-limited. Stages:
+    1. Status only: icon and list, no buttons.
+    2. Safe actions: updates via MECM client cycles (Windows Update where no MECM), restart when one is waiting,
+       Chrome/Edge updaters (then close and reopen), Defender definitions / quick scan.
+    3. Software: open Software Center at the app, winget for known apps, admin-approved download links only.
+    (Optional later: Rollcall messages shown in the icon's window.)
+    Added (owner, 22 Dec; mock-ups updated in the "Rollcall Self Service mock-ups" design):
+    - Targeted rollout: admins choose which computers get the tray program (whole tabs, groups or single computers);
+      the agent installs it on those and removes it from any taken off; one pilot computer tries each new version first,
+      as agent updates do; optional "add new computers on these tabs automatically". RD/shared servers never offered.
+    - Passwords in files: the user is told, as admins are, which of their files hold passwords: where they are, never
+      what's in them (no contents, no redacted values), with "Show files" (opens the folder). ONLY files in the signed-in
+      user's own profile; anything elsewhere (shared folders, other profiles, system locations) is for admins only.
+    - Tools tab: Windows' own tools in one place, each one button run by the agent service, only those IT turns on, each
+      press limited and listed: quick virus scan, update virus protection, check for updates (Windows and Software
+      Center), get the latest settings from IT (policy refresh), fix the network connection (renew address, clear DNS
+      cache), check system files (SFC scan only; repairs left to IT), restart.
+    How each app is updated (owner, 11 Dec): the agent reads the app's own update policy (e.g. Google Update turned off by
+    GPO/Intune) and asks the ConfigMgr client (root\ccm\ClientSDK: CCM_SoftwareUpdate for third-party catalogue updates,
+    CCM_Application for app deployments) what's available. Self-updater off and published in Software Center: "Install
+    from Software Center" (that deployment, maintenance windows respected) or open Software Center at it; not published:
+    "an update is on its way from IT", no button; neither: "IT has been told". IT sees the gap: "Chrome 158.x fixes 6
+    CVEs; below it 24 devices; available in Software Center 0 (not published yet)", then devices still to install. Per-app
+    override on the Self-service tab: detect / updates itself / Software Center only / never by users.
+    Actions from Rollcall: one device at a time released in 1.130.0; many devices at once built in 1.131.0-test.5.

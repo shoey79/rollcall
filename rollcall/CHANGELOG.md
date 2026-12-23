@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Self Service** (Windows agent 2.1.0): a Rollcall icon by the clock on the Windows workstations you choose (**Manage → Self Service**, admins; off until turned on, never on servers). Users see what they can fix on their own computer in plain words, with one button each: a waiting restart, Windows updates, Chrome and Edge, virus protection. A Software tab shows how each out-of-date app can be updated, and a Tools tab has Windows' own tools in one place. Files holding passwords are listed only to the user whose profile they're in, by where they are, never what's in them. Every button press is a single-use action Rollcall has signed for that computer, limited per hour, and IT sees each one.
+
+- **New actions, from Rollcall too** (Windows agent 2.1.0): get the latest settings (gpupdate), fix the network connection (renew the address, clear DNS) and check system files (a check only).
+
 ## 1.140.0 - 2026-12-22
 
 > **⚠ BREAKING CHANGES**

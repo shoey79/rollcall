@@ -32,7 +32,7 @@ ADMIN_ONLY = {("GET", "/api/export"), ("POST", "/api/export"), ("POST", "/api/hi
               ("POST", "/api/whats-new/seen"), ("POST", "/api/offline/import"),
               ("GET", "/api/checklist"), ("POST", "/api/checklist/skip"),
               ("POST", "/api/tools/allow")}   # Tools (1.131): which agent services run them, admins only   # Get more from Rollcall (1.120): admins only
-ADMIN_ONLY_PREFIX = ("/api/messages", "/api/actions")
+ADMIN_ONLY_PREFIX = ("/api/messages", "/api/actions", "/api/selfservice")
 ADMIN_ONLY |= {("GET", "/api/api-keys"), ("POST", "/api/api-keys"), ("DELETE", "/api/api-keys/{id}"), ("GET", "/api/hosts/{key}/agent-logs"), ("GET", "/api/wg"), ("POST", "/api/wg"), ("DELETE", "/api/wg/{id}"), ("GET", "/api/hosts/{key}/web/{target}/{path}"), ("POST", "/api/hosts/{key}/web/{target}/{path}"), ("PUT", "/api/hosts/{key}/web/{target}/{path}"), ("PATCH", "/api/hosts/{key}/web/{target}/{path}"), ("DELETE", "/api/hosts/{key}/web/{target}/{path}")}  # API keys, WireGuard PCs, device web pages (1.135)
 # GET routes that show what only someone who can make changes should see
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
@@ -44,7 +44,7 @@ EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "
                "/api/hosts/{key}/event-logs",  # event text can name users, files and commands
                "/api/logs/search", "/api/logs/setup",
                "/api/tools"}  # Tools (1.131): its sources; running most of them is checked in the handler (admins)  # every device's logs, saved searches and hide rules
-ADMIN_GETS = {"/api/messages", "/api/actions", "/api/actions/devices", "/api/actions/batches", "/api/actions/batches/{id}", "/api/changelog", "/api/offline", "/api/offline/export", "/api/hosts/{key}/dc-health", "/api/hosts/{key}/dc-health/{id}"}  # What's new and its changelog: admins only
+ADMIN_GETS = {"/api/messages", "/api/actions", "/api/selfservice", "/api/actions/devices", "/api/actions/batches", "/api/actions/batches/{id}", "/api/changelog", "/api/offline", "/api/offline/export", "/api/hosts/{key}/dc-health", "/api/hosts/{key}/dc-health/{id}"}  # What's new and its changelog: admins only
 # Routes anyone viewing the panel may use, though they're not GETs (they change nothing)
 OPEN = {("POST", "/api/check/{key}"),   # Check now: only asks for a fresh check
         ("POST", "/api/ui")}             # each person's own dashboard choices (1.124): changes nothing for anyone else

@@ -1071,6 +1071,7 @@ body.home-on #qf{display:none!important}
         <div class="menuhead" role="presentation">Activity</div>
         <button type="button" id="manyBtn" role="menuitem" hidden title="Ask many devices at once to install updates, restart, update their browsers… (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="4" rx="1"/><rect x="9" y="2.5" width="5" height="4" rx="1"/><rect x="2" y="9.5" width="5" height="4" rx="1"/><rect x="9" y="9.5" width="5" height="4" rx="1"/></svg>Actions on many devices</button>
         <button type="button" id="msgBtn" role="menuitem" hidden title="Send a short message to the screens of agent devices (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Messages</button>
+        <button type="button" id="ssBtn" role="menuitem" hidden title="The Rollcall icon by the clock on the Windows workstations you choose: what users can fix themselves (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="3"/><circle cx="5.5" cy="5.5" r="1"/><circle cx="5.5" cy="8" r="1"/><circle cx="5.5" cy="10.5" r="1"/><path d="M8 5.5h3.5M8 8h2.5M8 10.5h3"/></svg>Self Service</button>
         <button type="button" id="logBtn" role="menuitem" title="Rollcall's log, and tools: ping, traceroute, ports, web pages, DNS, whois, SNMP, Wake-on-LAN, subnets, MAC makers"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="1.8" width="10" height="12.4" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>Log and tools</button>
         <div class="menuhead" role="presentation">Data</div>
         <button type="button" id="backupBtn" role="menuitem" hidden title="Export everything to move it to another install, or import an export"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v10M2.5 10 5 12.5 7.5 10M11 13.5v-10M8.5 6 11 3.5 13.5 6"/></svg>Export / import</button>
@@ -1161,6 +1162,13 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 
+<dialog id="ssDlg" class="wide">
+  <form method="dialog" novalidate>
+    <div class="dlg-head"><h2>Self Service</h2><div class="sub">The Rollcall icon by the clock on the Windows workstations you choose. Users see, in plain words, what they can fix on their own computer, with one button each, and Windows' own tools. Never on servers.</div></div>
+    <div class="dlg-body" id="ssBody"><p class="empty-note">Loading…</p></div>
+    <div class="dlg-foot"><div><span class="hint" id="ssNote"></span></div><div><button type="button" id="ssSave" class="primary">Save</button> <button>Close</button></div></div>
+  </form>
+</dialog>
 <dialog id="msgDlg" class="wide">
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Messages</h2><div class="sub">A short message on the screens of agent devices you include, under the heading <b>Message from the Rollcall Administrator</b>. It's shown at each device's next report, within about 5 minutes.</div></div>
@@ -3718,6 +3726,7 @@ function applyStatus(fresh) {
     mb.hidden = !pend; mb.textContent = pend; mb.title = badge.title;
     document.body.classList.toggle("view-only", viewOnly);
     document.getElementById("msgBtn").hidden = !data.can_admin;
+    document.getElementById("ssBtn").hidden = !data.can_admin;
     document.getElementById("manyBtn").hidden = !(data.can_admin && data.actions_on);
     document.getElementById("ckBtn").hidden = !data.can_admin;
     const ckn = data.can_admin ? data.checklist_todo || 0 : 0;
@@ -4625,6 +4634,11 @@ function renderDetails(d) {
       <p class="hint">From the Veeam server's Rollcall agent: each job's start and when this VM's part of it finished. While it's being backed up (and for 15 minutes after), what its snapshot causes is expected: a missed ping stays amber for up to 20 minutes instead of alerting, and disk resets, VSS warnings, clock jumps, SQL Server's frozen writes, DFS-R losing its partners for a moment and a busy CPU are labelled "during backup" and don't alert. Anything still wrong after that alerts as usual.</p>`);
   }
   // Its last pauses (#26, 1.138): who, why, and how each ended
+  if (d.self_service) {   // 1.141
+    const sv = d.self_service;
+    html += sect("Self Service", `<p class="${sv.why ? "muted" : "ok"}" style="margin:0 0 8px">${sv.why ? esc(sv.why[0].toUpperCase() + sv.why.slice(1)) : sv.tray ? `On: the Rollcall icon is by the clock (tray program ${esc(sv.tray)})` : "On: installs at its next report"}</p>`
+      + (sv.presses.length ? tbl(["When", "Who", "What", "How it went"], sv.presses.map(p => `<tr><td>${esc(ssWhen(p.at))}</td><td>${esc(p.user || "")}</td><td>${esc(p.words)}</td><td>${esc(p.state || "")}${p.detail ? `: ${esc(p.detail)}` : ""}</td></tr>`)) : ""));
+  }
   if (d.pauses && d.pauses.length) {
     const dm = t => new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
     const what = p => p.what === "paused" ? `${p.open ? "Paused with no time limit" : `Paused for ${p.minutes} min${p.hold ? ", through restarts" : ""}`}${p.reason ? `: ${esc(p.reason)}` : ""}`
@@ -8672,6 +8686,92 @@ document.getElementById("manyDlg").addEventListener("click", async e => {
   if (bb) { const r = await fetch(`api/actions/batches/${encodeURIComponent(bb.dataset.manybatch)}`, {cache: "no-store"}); if (r.ok) manyShow(await r.json()); return; }
   if (e.target.closest("[data-manynew]")) return manyOpen();
   const d = e.target.closest("[data-manydev]"); if (d) { document.getElementById("manyDlg").close(); openDetails(d.dataset.manydev); }
+});
+// Self Service (1.141): the settings, which computers, what users may do, the update gap and what users pressed
+let ssInfo = null, ssPick = null;
+const ssWhen = t => t ? new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
+document.getElementById("ssBtn").addEventListener("click", () => {
+  document.getElementById("mainMenu").hidden = true;
+  document.getElementById("ssNote").textContent = "";
+  document.getElementById("ssDlg").showModal(); ssLoad();
+});
+async function ssLoad() {
+  try {
+    const r = await fetch("api/selfservice", {cache: "no-store"});
+    ssInfo = await r.json();
+    if (!r.ok) throw new Error(ssInfo.error || r.status);
+  } catch (e) { document.getElementById("ssBody").innerHTML = `<p class="empty-note">${esc(e.message || "Couldn't load Self Service.")}</p>`; return; }
+  ssPick = {groups: new Set(ssInfo.cfg.groups), hosts: new Set(ssInfo.cfg.hosts)};
+  ssRender();
+}
+const SS_HOW = [["detect", "Detect"], ["self", "Updates itself"], ["sc", "Software Center only"], ["never", "Never by users"]];
+function ssRender() {
+  const m = ssInfo, c = m.cfg, box = document.getElementById("ssBody");
+  const ws = m.computers.filter(x => x.workstation);
+  const chosen = x => ssPick.hosts.has(x.key) || ssPick.hosts.has(x.name) || (x.group && ssPick.groups.has(x.group));
+  const n = ws.filter(chosen).length;
+  const tabs = allTabs().filter(t => !t.home).map(t => ({id: t.id, name: t.name, keys: data.hosts.filter(h => tabMatch(h, t)).map(h => h.key)}))
+    .filter(t => t.keys.some(k => ws.some(x => x.key === k)));
+  box.innerHTML = `
+    <label class="chk" style="font-size:15px"><input type="checkbox" id="ssOn" ${c.on ? "checked" : ""}> <b>Self Service is on</b></label>
+    <p class="hint">On ${m.on_count} computer${m.on_count === 1 ? "" : "s"} now. Each needs Windows agent ${esc(m.min_agent)} or later (agents update themselves). The icon appears when each user next signs in; computers taken off lose it at their next report.</p>
+    <div class="stats" style="display:flex;gap:16px;flex-wrap:wrap;margin:8px 0 14px">
+      <span><b>${m.fixed_week}</b> fixed by users this week</span><span><b>${m.failed_week}</b> that didn't work, for IT</span>
+    </div>
+    <h3>Which computers</h3>
+    <p class="hint">Groups pick up new members by themselves. ${n} workstation${n === 1 ? "" : "s"} chosen.</p>
+    ${m.groups.length ? `<div style="display:flex;gap:6px 18px;flex-wrap:wrap;margin-bottom:8px">${m.groups.map(g => `<label class="chk"><input type="checkbox" data-ssgroup="${esc(g)}" ${ssPick.groups.has(g) ? "checked" : ""}> Group <b>${esc(g)}</b> (${ws.filter(x => x.group === g).length})</label>`).join("")}</div>` : `<p class="hint">No device groups yet: choose single computers below, or give devices a group in their settings.</p>`}
+    ${tabs.length ? `<p><label>Add every workstation on a tab <select id="ssTab"><option value="">Choose a tab…</option>${tabs.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label></p>` : ""}
+    <div style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:6px">
+    <table class="tbl"><thead><tr><th></th><th>Computer</th><th>Group</th><th>Self Service</th></tr></thead><tbody>
+    ${m.computers.map(x => `<tr><td><input type="checkbox" aria-label="${esc(x.name)}" data-sshost="${esc(x.key)}" ${!x.workstation ? "disabled" : chosen(x) ? "checked" : ""}></td>
+      <td>${esc(x.name)}</td><td>${esc(x.group || "")}</td>
+      <td class="${x.why ? "muted" : "ok"}">${!x.workstation ? "Not offered: a server" : x.why ? esc(x.why[0].toUpperCase() + x.why.slice(1)) : x.tray ? `On (tray program ${esc(x.tray)})` : "On: installs at its next report"}</td></tr>`).join("")}
+    </tbody></table></div>
+    <h3 style="margin-top:16px">What users can do</h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px">
+      ${m.allow.map(a => `<label class="chk"><input type="checkbox" data-ssallow="${esc(a.key)}" ${c.allow.includes(a.key) ? "checked" : ""}> ${esc(a.label)}</label>`).join("")}
+    </div>
+    <p><label>Up to <input type="number" id="ssLimit" min="1" max="60" value="${c.limit}" style="max-width:70px"> presses an hour on each computer</label></p>
+    <p class="hint">Anything not allowed shows to users as "IT has been told". Files holding passwords are only ever listed to the user whose profile they're in, by where they are, never what's in them.</p>
+    <h3 style="margin-top:16px">Updates users can't get yet</h3>
+    ${m.gap.length ? `<table class="tbl"><thead><tr><th>App and version</th><th>Computers below it</th><th>In Software Center</th><th>How users update it</th></tr></thead><tbody>
+      ${m.gap.map(g => `<tr><td><b>${esc(g.name)}</b> ${esc(g.to || "")}</td><td>${g.below}</td><td class="${g.in_sc ? "ok" : "old"}">${g.in_sc ? `${g.in_sc}: ready` : "0: not published yet"}</td>
+        <td><select data-ssapp="${esc(g.name)}" aria-label="How users update ${esc(g.name)}">${SS_HOW.map(([k, l]) => `<option value="${k}" ${(c.apps[g.name] || "detect") === k ? "selected" : ""}>${l}</option>`).join("")}</select></td></tr>`).join("")}
+      </tbody></table>` : `<p class="empty-note">Nothing out of date on the computers chosen.</p>`}
+    <h3 style="margin-top:16px">What users pressed</h3>
+    ${m.presses.length ? `<table class="tbl"><tbody>${m.presses.map(p => `<tr><td class="muted">${esc(ssWhen(p.at))}</td><td><b>${esc(p.user || "A user")}</b> on ${esc(p.name)} ${esc(p.words)}</td>
+      <td class="${p.state === "done" ? "ok" : p.state === "failed" || p.state === "refused" ? "bad" : "muted"}">${esc(p.state === "done" ? "Done" : p.state === "failed" ? "Didn't work" : p.state === "refused" ? "Not done" : p.state ? "Working" : "")}${p.detail ? `: ${esc(p.detail)}` : ""}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="empty-note">Nothing yet.</p>`}`;
+}
+document.getElementById("ssBody").addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.ssgroup !== undefined) { t.checked ? ssPick.groups.add(t.dataset.ssgroup) : ssPick.groups.delete(t.dataset.ssgroup); ssRender(); }
+  else if (t.dataset.sshost !== undefined) {
+    const x = ssInfo.computers.find(y => y.key === t.dataset.sshost);
+    if (t.checked) ssPick.hosts.add(x.key); else { ssPick.hosts.delete(x.key); ssPick.hosts.delete(x.name); }
+    if (!t.checked && x.group && ssPick.groups.has(x.group)) document.getElementById("ssNote").textContent = `${x.name} is still chosen through group ${x.group}.`;
+    ssRender();
+  } else if (t.id === "ssTab" && t.value) {
+    const tab = allTabs().find(v => v.id === t.value);
+    data.hosts.filter(h => tabMatch(h, tab)).forEach(h => { if (ssInfo.computers.some(x => x.key === h.key && x.workstation)) ssPick.hosts.add(h.key); });
+    ssRender();
+  }
+});
+document.getElementById("ssSave").addEventListener("click", async () => {
+  const note = document.getElementById("ssNote"), box = document.getElementById("ssBody");
+  const apps = {}; box.querySelectorAll("[data-ssapp]").forEach(s => { apps[s.dataset.ssapp] = s.value; });
+  Object.entries(ssInfo.cfg.apps || {}).forEach(([k, v]) => { if (!(k in apps)) apps[k] = v; });
+  const body = {on: document.getElementById("ssOn").checked, groups: [...ssPick.groups], hosts: [...ssPick.hosts],
+    allow: [...box.querySelectorAll("[data-ssallow]:checked")].map(x => x.dataset.ssallow), limit: Number(document.getElementById("ssLimit").value), apps};
+  note.textContent = "Saving…";
+  try {
+    const r = await fetch("api/selfservice", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    ssInfo = d; ssPick = {groups: new Set(d.cfg.groups), hosts: new Set(d.cfg.hosts)}; ssRender();
+    note.textContent = "Saved. Computers pick it up at their next report.";
+  } catch (e) { note.textContent = "Not saved: " + e.message; }
 });
 document.getElementById("msgBtn").addEventListener("click", () => {
   document.getElementById("mainMenu").hidden = true;

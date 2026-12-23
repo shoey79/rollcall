@@ -38,13 +38,18 @@ ACTIONS = {
     # 1.140 (owner, 21 Dec): the RD web client, on servers that have it (RDWebClientManagement's own commands)
     "rdweb_test": ("Install the newest RD web client on the test page", ("now",)),
     "rdweb_publish": ("Publish the RD web client to users", ("now",)),
+    # 1.141, Self Service's Tools tab (owner, 22 Dec), from Rollcall too: Windows' own tools, nothing else
+    "gp_refresh": ("Get the latest settings (gpupdate)", ("now",)),
+    "net_fix": ("Fix the network connection (renew address, clear DNS)", ("now",)),
+    "sfc_scan": ("Check system files (no repair)", ("now",)),
+    "sc_install": ("Install from Software Center", ("now",)),   # one update Software Center offers, by name (signed)
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 FIX_ACTIONS = ("fix_on", "fix_undo")
 NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the firmware they stay
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
-ACTION_MIN: dict = {}
+ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0"}
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -57,12 +62,13 @@ MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in
 MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
-                          "rdweb_test", "rdweb_publish"),
+                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
 DC_ONLY = ("ad_sync", "dc_health")    # only offered on (and only run by the agent on) a domain controller
-ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish")
+ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install")
+SELF_ONLY = ("sc_install",)   # only offered through Self Service (it names one update the computer's own Software Center offers)
 RDWEB_ONLY = ("rdweb_test", "rdweb_publish")   # only offered on a server whose agent reports the RD web client
 
 
@@ -96,6 +102,8 @@ def signed_text(a: dict, device: str) -> bytes:
         t += f"fix={a.get('fix') or ''}\n"
     if a["action"] == "dc_health":     # which checks, by name: the agent has the commands
         t += f"tests={','.join(a.get('tests') or [])}\n"
+    if a["action"] == "sc_install":    # which of Software Center's updates (1.141)
+        t += f"sc={a.get('sc') or ''}\n"
     return t.encode("utf-8")
 
 
