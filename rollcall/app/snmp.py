@@ -1566,7 +1566,7 @@ def evaluate(d: dict, watch: set[int], prev: dict | None, limits: dict | None = 
         if dell.get("power") == "off":
             add("warn", "Server", "powered off")
     if d.get("netvendor"):
-        netvendor.evaluate(d["netvendor"], add)
+        netvendor.evaluate(d["netvendor"], add, {k: lim[k] for k in ("mem_warn", "cpu_warn") if k in lim})
     vpn = d.get("vpn")
     if vpn:
         ign = {x.lower() for x in vpn_ignore or ()}

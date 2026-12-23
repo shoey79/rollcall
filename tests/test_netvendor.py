@@ -146,3 +146,50 @@ def test_syslog_hints():
                        ("%OSPF-5-ADJCHG: Process 1, Nbr 10.0.1.2 on Vlan10 from FULL to DOWN", "A routing neighbour")):
         h = hints.known("syslog", msg, 1)
         assert h and h[0]["means"].startswith(start), msg
+
+
+def test_memory_and_cpu_limits_per_device():
+    """Owner, 23 Dec: a small Cisco device always runs at about 92% memory and alerted at the fixed 90%. Each device
+    can have its own amber levels (0 turns one off)."""
+    d = {"cpu": [{"name": "CPU", "pct_5m": 50}], "memory": [{"name": "System memory", "used": 92, "free": 8}]}
+    got = []
+    nv.evaluate(d, lambda lv, what, detail="": got.append((lv, what, detail)))
+    assert got == [("warn", "Memory", "System memory 92% used (amber at 90%)")]
+    for lim, want in (({"mem_warn": 95}, []), ({"mem_warn": 0}, []), ({"cpu_warn": 40}, ["CPU", "Memory"])):
+        got = []
+        nv.evaluate(d, lambda lv, what, detail="": got.append(what), lim)
+        assert got == want, lim
+    import snmp
+    level, its = snmp.evaluate({"uptime_s": 99999, "ports": [], "netvendor": d}, set(), None, {"mem_warn": 95})
+    assert level == "ok" and not its
+
+
+def test_one_memory_limit_for_snmp_and_the_logs(tmp_path, monkeypatch):
+    """Owner, 23 Dec: a Cisco SPA ATA has both SNMP memory (% used) and a free-memory reading from its logs (MB). One
+    limit for both: setting either sets the other, through the total its logs give."""
+    import sqlite3
+    import time
+    import main
+    import syslogreadings
+    import syslogrx
+    from test_ip_change_and_acks import monitor
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "spa01", "name": "SPA01", "host": "192.168.1.50", "checks": []}])
+    h = m.hosts["spa01"]
+    m.logs = syslogrx.LogStore(sqlite3.connect(":memory:"))
+    now = time.time()
+    for i, line in enumerate(("MemTotal:        28467 kB", "MemFree:          4300 kB")):
+        m.logs.add("spa01", now - 60 + i, {"sev": 6, "fac": 1, "app": "kernel", "msg": line})
+    m.logs.flush()
+    assert syslogreadings.mem_total_mb(m.logs, "spa01", now) == 27.8
+    assert m.mem_link(h) == {"total": 27.8, "warn_mb": None, "pct": None}
+    assert m.ups_limits(h)["mem_warn"] == 90                              # nothing set: the default
+    h.readings_cfg["memfree"] = {"name": "Memory free", "warn": 2, "crit": 1}
+    assert m.mem_link(h)["pct"] == 92.8 and m.ups_limits(h)["mem_warn"] == 92.8   # the logs' 2 MB free = 92.8% used
+    assert m.mem_link_from_pct(h, 95)                                     # set on SNMP: the reading follows
+    assert h.readings_cfg["memfree"] == {"name": "Memory free", "warn": 1.4, "crit": 1}
+    assert m.ups_limits(h)["mem_warn"] == 95
+    m.mem_link_from_pct(h, 97)                                            # 0.8 MB: red (1 MB) can't be above it
+    assert h.readings_cfg["memfree"] == {"name": "Memory free", "warn": 0.8}
+    m.mem_link_from_pct(h, "")                                            # blank: back to the default
+    assert m.ups_limits(h)["mem_warn"] == 90 and "warn" not in (h.readings_cfg.get("memfree") or {})
+    assert main.clean_ups_limits({"mem_warn": "92.8", "cpu_warn": 0}, strict=True) == {"mem_warn": 92.8, "cpu_warn": 0}

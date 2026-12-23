@@ -248,7 +248,8 @@ def test_idrac6_over_snmp_v1():
 # --- acknowledging SNMP problems --------------------------------------------------------------------
 
 def test_acknowledged_snmp_problem_stops_counting_until_it_gets_worse_or_clears():
-    m = types.SimpleNamespace(ups_limits=lambda h: {}, _save_hosts=lambda: None, mgmt_pairs=lambda: {}, snmp_port_watch=lambda h: set(h.snmp_watch))
+    m = types.SimpleNamespace(ups_limits=lambda h: {}, _save_hosts=lambda: None, mgmt_pairs=lambda: {}, snmp_port_watch=lambda h: set(h.snmp_watch),
+                              ACK_GONE=main.Monitor.ACK_GONE)
     ev = lambda h, d, prune=True: main.Monitor.snmp_eval(m, h, d, None, prune=prune)  # noqa: E731
     h = _host()
     dell = lambda st, power="on": {"uptime_s": 99999, "uptime_source": "system", "ports": [],  # noqa: E731
@@ -261,7 +262,12 @@ def test_acknowledged_snmp_problem_stops_counting_until_it_gets_worse_or_clears(
     assert ev(h, dell("non-critical", "off"))[0] == "ok"
     assert ev(h, dell("critical", "off"))[0] == "crit"               # worse: counts again, and the acknowledgement goes
     assert "Server health" not in h.snmp_acks and "Server" in h.snmp_acks
-    ev(h, dell("OK", "on"))                                          # cleared: forgotten, so it alerts if it comes back
+    ev(h, dell("OK", "on"))                                          # gone once (an incomplete reading?): still remembered
+    ev(h, dell("OK", "on"))
+    assert h.snmp_acks == {"Server": "warn"}
+    assert ev(h, dell("OK", "off"))[0] == "ok"                       # back after an incomplete reading: still acknowledged
+    for _ in range(3):
+        ev(h, dell("OK", "on"))                                      # cleared three readings in a row: forgotten
     assert h.snmp_acks == {}
     assert ev(h, dell("OK", "off"))[0] == "warn"
 

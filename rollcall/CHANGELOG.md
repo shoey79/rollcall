@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Memory and CPU limits for switches, routers and other SNMP devices.** Cisco's and Juniper's memory and CPU checks always went amber at a fixed 90%. Each device can now have its own levels: on its SNMP page, choose **Change** under the CPU and Memory tiles (0 turns one off). Where a device's logs also give its free memory, such as a Cisco SPA ATA, it's one limit for both: setting either one sets the other.
+
+- **Fixed: acknowledged SNMP problems alerted again after a restart.** If one reading came back without a problem, for example a slow first reading after Rollcall started, its acknowledgement was forgotten, and the next reading alerted again. An acknowledgement is now forgotten only after the problem has been gone for three readings in a row.
+
 - **The Immich API key can be set on the dashboard** (Linux agent 2.0.2). Admins can now set, change or remove it in the device's **Immich** section, instead of only when installing the agent. Rollcall sends the key only to that device's agent, signed and over HTTPS, and only when the agent's own key differs. The agent reports a fingerprint of the key it has, never the key itself. The key is never shown again, and in exports it's kept with the other passwords and keys, behind the export passphrase. The install option still works; a key set on the dashboard replaces it.
 
 - **CyberPanel** (Linux agent 2.0.1; [#28](https://github.com/shoey79/rollcall/issues/28), thanks to [tomvining](https://github.com/tomvining) for the request). On a server running CyberPanel, the **Software** tab shows its version, OpenLiteSpeed's version and how many sites it serves. A new **CyberPanel** check turns amber when a newer CyberPanel is out, using the latest version from cyberpanel.net. Its sites are searched for WordPress too, so they get the WordPress checks.

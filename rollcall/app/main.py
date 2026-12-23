@@ -217,7 +217,8 @@ SSL_DIR = Path(os.environ.get("PM_SSL_DIR", "/ssl"))
 DAY = 86400
 SECURITY_HIDDEN = "Security details are visible to Home Assistant admins"
 SECURITY_KEYS = ("agent_security", "agent_domain", "agent_secrets", "agent_integrity", "agent_vulns")
-UPS_LIMIT_KEYS = {"runtime_warn": (0, 600), "runtime_crit": (0, 600), "load_warn": (1, 100)}
+UPS_LIMIT_KEYS = {"runtime_warn": (0, 600), "runtime_crit": (0, 600), "load_warn": (1, 100),
+                  "mem_warn": (0, 100), "cpu_warn": (0, 100)}   # a switch or router's own memory and CPU (1.141; 0: off)
 
 
 def clean_ups_limits(raw, strict: bool = False) -> dict:
@@ -229,12 +230,19 @@ def clean_ups_limits(raw, strict: bool = False) -> dict:
             continue
         lo, hi = UPS_LIMIT_KEYS[k]
         try:
+            if k in ("mem_warn", "cpu_warn"):   # a % of memory or CPU: to one decimal place
+                n = round(float(v), 1)
+                n = int(n) if n.is_integer() else n
+                if not lo <= n <= hi:
+                    raise ValueError
+                out[k] = n
+                continue
             n = int(float(v))
             if not lo <= n <= hi or float(v) != n:
                 raise ValueError
         except (TypeError, ValueError):
             if strict:
-                raise ValueError(f"{'load' if k == 'load_warn' else 'runtime'} must be a whole number from {lo} to {hi}") from None
+                raise ValueError(f"{ {'load_warn': 'load', 'mem_warn': 'memory', 'cpu_warn': 'CPU'}.get(k, 'runtime')} must be a {'number' if k in ('mem_warn', 'cpu_warn') else 'whole number'} from {lo} to {hi}") from None
             continue
         out[k] = n
     return out
@@ -3866,7 +3874,19 @@ class Monitor:
             elif i.get("ack") != "restart" and (acks.get(i["what"]) == i["level"] or acks.get(i["what"]) == "crit"):
                 i["acked"] = True
         if prune:
+            # Forgotten only once the problem's been gone for ACK_GONE readings in a row, not after one: a reading
+            # that came back incomplete (a slow first one after a restart) made acknowledged problems alert again
+            # (owner, 23 Dec)
+            seen = {i["what"] for i in items}
+            gone = h.__dict__.setdefault("_snmp_ack_gone", {})
+            for w in list(gone):
+                if w in seen or w not in acks:
+                    gone.pop(w)
+            for w in acks:
+                if w not in seen:
+                    gone[w] = gone.get(w, 0) + 1
             keep = {i["what"]: acks[i["what"]] for i in items if i.get("acked")}
+            keep.update({w: lvl for w, lvl in acks.items() if w not in seen and gone.get(w, 0) < self.ACK_GONE})
             if keep != acks:
                 h.snmp_acks = keep
                 self._save_hosts()
@@ -3874,14 +3894,64 @@ class Monitor:
         worst = "crit" if any(i["level"] == "crit" for i in live) else "warn" if live else "ok"
         return worst, items
 
+    ACK_GONE = 3
+
     def ups_limits(self, h: "Host | None" = None) -> dict:
-        """The add-on's UPS and printer limits, with this device's own UPS limits on top."""
-        return {**self.ups_defaults(), **((h.ups_limits or {}) if h else {})}
+        """The add-on's UPS and printer limits, with this device's own UPS limits on top. A device whose logs also give
+        its free memory (Cisco SPA ATAs) has one memory limit for both: the free-memory reading's amber, as % used."""
+        out = {**self.ups_defaults(), **((h.ups_limits or {}) if h else {})}
+        linked = self.mem_link(h) if h else None
+        if linked and linked.get("pct") is not None:
+            out["mem_warn"] = linked["pct"]
+        return out
+
+    # One memory limit for SNMP and the logs (owner, 23 Dec): the logs' reading is MB free, SNMP's % used. Its total
+    # (from the logs) converts one into the other; whichever was set last is kept in the reading ("memfree").
+    def mem_link(self, h: Host) -> dict | None:
+        """{"total": MB, "warn_mb": MB or None, "pct": % used or None} when the device's logs give its memory."""
+        now = time.time()
+        cached = h.__dict__.get("_mem_total")
+        if cached and now - cached[0] < 3600:
+            total = cached[1]
+        else:
+            try:
+                total = syslogreadings.mem_total_mb(self.logs, h.key, now)
+            except Exception:  # noqa: BLE001
+                total = None
+            h.__dict__["_mem_total"] = (now, total)
+        if not total:
+            return None
+        warn = (h.readings_cfg.get("memfree") or {}).get("warn")
+        pct = round(max(0.0, min(100.0, 100 * (1 - float(warn) / total))), 1) if isinstance(warn, (int, float)) and warn > 0 else None
+        return {"total": total, "warn_mb": warn, "pct": pct}
+
+    def mem_link_from_pct(self, h: Host, pct) -> bool:
+        """SNMP's memory limit set (% used): the logs' reading gets the same, in MB free. True when linked."""
+        link = self.mem_link(h)
+        if not link:
+            return False
+        cfg = dict(h.readings_cfg.get("memfree") or {})
+        if pct in (None, ""):
+            cfg.pop("warn", None)
+        else:
+            mb = round(link["total"] * (1 - float(pct) / 100), 1)
+            if float(pct) == 0 or mb <= 0:
+                cfg.pop("warn", None)
+            else:
+                cfg["warn"] = int(mb) if float(mb).is_integer() else mb
+            if isinstance(cfg.get("crit"), (int, float)) and cfg.get("warn") is not None and cfg["crit"] > cfg["warn"]:
+                cfg.pop("crit")     # red can't be above amber (free memory goes red below its level)
+        if cfg:
+            h.readings_cfg["memfree"] = cfg
+        else:
+            h.readings_cfg.pop("memfree", None)
+        return True
 
     def ups_defaults(self) -> dict:
         o = self.opts
         return {"runtime_warn": int(o.get("ups_runtime_warn_minutes", 15)), "runtime_crit": int(o.get("ups_runtime_crit_minutes", 5)),
-                "load_warn": int(o.get("ups_load_warn", 80)), "supply_warn": int(o.get("printer_supply_warn", 10))}
+                "load_warn": int(o.get("ups_load_warn", 80)), "supply_warn": int(o.get("printer_supply_warn", 10)),
+                "mem_warn": 90, "cpu_warn": 90}
 
     async def snmp_check(self, h: Host, now: float) -> tuple:
         """Poll the device over SNMP. Warnings (e.g. PoE near its budget) stay amber;
@@ -12405,7 +12475,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.json_response({"name": h.name, "ip": h.ip, "host": h.host, "polled": h.snmp_polled,
                                   "data": h.snmp_data, "items": h.snmp_items, "watch": h.snmp_watch,
                                   "vpn_ignore": h.snmp_vpn_ignore, "ignore": h.snmp_ignore, "ups_limits": monitor.ups_limits(h),
-                                  "ups_defaults": monitor.ups_defaults(), "ups_custom": h.ups_limits,
+                                  "ups_defaults": monitor.ups_defaults(), "ups_custom": h.ups_limits, "mem_link": monitor.mem_link(h),
                                   "status": svc.status if svc else None, "detail": svc.detail if svc else None,
                                   "links": snmp_links(h)})
 
@@ -12424,13 +12494,18 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not h:
             raise web.HTTPNotFound()
         body = await req.json()
+        # Each form sends only its own limits (the UPS's, or a switch's memory and CPU): the others are kept
+        mine = [k for k in UPS_LIMIT_KEYS if k in body] if body else list(UPS_LIMIT_KEYS)
         try:
-            lim = clean_ups_limits({k: body.get(k) for k in UPS_LIMIT_KEYS if body.get(k) not in (None, "")}, strict=True)
+            lim = clean_ups_limits({**{k: v for k, v in (h.ups_limits or {}).items() if k not in mine},
+                                    **{k: body.get(k) for k in mine if body.get(k) not in (None, "")}}, strict=True)
         except ValueError as err:
             return web.json_response({"error": str(err)}, status=400)
         both = {**monitor.ups_defaults(), **lim}
         if both["runtime_crit"] and both["runtime_warn"] and both["runtime_crit"] > both["runtime_warn"]:
             return web.json_response({"error": "the red runtime can't be above the amber one"}, status=400)
+        if "mem_warn" in mine and monitor.mem_link_from_pct(h, lim.get("mem_warn")):
+            lim.pop("mem_warn", None)     # kept once, as the logs' free-memory reading (one limit for both)
         h.ups_limits = lim
         monitor._save_hosts()
         log.info("%s: UPS limits %s", h.name, lim or "back to the add-on's")
@@ -13296,6 +13371,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             h.readings_cfg[k] = c
         else:
             h.readings_cfg.pop(k, None)
+        if k == "memfree" and (h.ups_limits or {}).get("mem_warn") is not None:
+            h.ups_limits = {x: v for x, v in h.ups_limits.items() if x != "mem_warn"}   # SNMP follows this one now
         monitor._save_hosts()
         svc = next((s for s in h.services if s.kind == "syslog"), None)
         if svc and svc.status != UNKNOWN:

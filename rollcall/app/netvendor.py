@@ -204,12 +204,12 @@ def evaluate(nv: dict, add, limits: dict | None = None) -> None:
     """Problems as SNMP check items: add(level, what, detail)."""
     lim = {"cpu_warn": 90, "mem_warn": 90, **(limits or {})}
     for c in nv.get("cpu") or []:
-        if (c.get("pct_5m") or 0) >= lim["cpu_warn"]:
+        if lim["cpu_warn"] and (c.get("pct_5m") or 0) >= lim["cpu_warn"]:
             add("warn", "CPU", f"{c['name']} {c['pct_5m']}% (5 min)")
     for m in nv.get("memory") or []:
         tot = (m.get("used") or 0) + (m.get("free") or 0)
-        if tot and 100 * m["used"] / tot >= lim["mem_warn"] and not IO_POOL.search(m["name"]):  # I/O pools run full by design
-            add("warn", "Memory", f"{m['name']} {100 * m['used'] / tot:.0f}% used")
+        if lim["mem_warn"] and tot and 100 * m["used"] / tot >= lim["mem_warn"] and not IO_POOL.search(m["name"]):  # I/O pools run full by design
+            add("warn", "Memory", f"{m['name']} {100 * m['used'] / tot:.0f}% used (amber at {lim['mem_warn']:g}%)")
     for e in nv.get("env") or []:
         if e["state"] in ("critical", "shutdown", "not working"):
             add("crit", e["kind"].capitalize() if e["kind"] != "power" else "Power supply", f"{e['name']}: {e['state']}")

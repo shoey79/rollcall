@@ -7006,7 +7006,7 @@ document.getElementById("detBody").addEventListener("keydown", e => {
 const fmtUp = s => s == null ? "—" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : Math.floor(s / 86400) + " days";
 let snmpInfo = null;
 async function openSnmp(key) {
-  if (key !== detKey || detMode !== "snmp") upsEditing = false;
+  if (key !== detKey || detMode !== "snmp") upsEditing = nvEditing = false;
   if (detMode !== "snmp" || key !== detKey) {
     const h = data && data.hosts.find(x => x.key === key);
     document.getElementById("detTitle").textContent = h ? h.name : "Details";
@@ -7026,7 +7026,36 @@ async function openSnmp(key) {
   }
 }
 // This UPS's runtime and load limits, with Change to set its own (like the per-disk limits on agents).
-let upsEditing = false;
+let upsEditing = false, nvEditing = false;
+// A switch or router's own memory and CPU limits (Cisco's and Juniper's MIBs; 1.141, owner 23 Dec): amber at or over
+function nvLimitsHtml(x) {
+  const lim = x.ups_limits || {}, def = x.ups_defaults || {}, own = x.ups_custom || {};
+  const custom = own.mem_warn != null || own.cpu_warn != null, canEdit = data && data.can_edit === true;
+  const at = v => v ? `${v}%` : "off";
+  if (nvEditing && canEdit) return `<div class="diskset upsset">
+    <label>Memory amber at <input type="number" min="0" max="100" step="0.1" id="nvMem" value="${own.mem_warn ?? (x.mem_link && x.mem_link.pct != null ? x.mem_link.pct : "")}" placeholder="${def.mem_warn}">% used</label>
+    <label>CPU amber at <input type="number" min="0" max="100" step="1" id="nvCpu" value="${own.cpu_warn ?? ""}" placeholder="${def.cpu_warn}">%</label>
+    <button type="button" class="mini primary" data-nv-save="1">Save</button>
+    ${custom ? `<button type="button" class="mini" data-nv-reset="1">Use defaults</button>` : ""}
+    <button type="button" class="mini" data-nv-cancel="1">Cancel</button>
+    <small class="muted">Blank uses the default (${def.mem_warn}%). 0 turns that one off.</small></div>`;
+  const ml = x.mem_link;   // its logs give its memory too: one limit for both (owner, 23 Dec)
+  const linkNote = ml && ml.pct != null ? ` · memory is the same limit as the logs' <b>Memory free</b> reading (amber under ${ml.warn_mb} MB of ${ml.total} MB)`
+    : ml ? ` · setting memory here also sets the logs' <b>Memory free</b> reading` : "";
+  return `<div class="diskset upsset"><small class="${custom || (ml && ml.pct != null) ? "" : "muted"}">Amber at: memory ${at(lim.mem_warn)}, CPU ${at(lim.cpu_warn)}${custom || (ml && ml.pct != null) ? " (set for this device)" : " (the defaults)"}${linkNote}</small>
+    ${canEdit ? `<button type="button" class="mini" data-nv-edit="1">Change</button>` : ""}</div>`;
+}
+document.getElementById("detBody").addEventListener("click", async e => {
+  if (detMode !== "snmp") return;
+  const t = e.target.closest("[data-nv-edit], [data-nv-cancel], [data-nv-save], [data-nv-reset]"); if (!t) return;
+  if (t.dataset.nvEdit || t.dataset.nvCancel) { nvEditing = !!t.dataset.nvEdit; return openSnmp(detKey); }
+  const v = id => document.getElementById(id).value.trim();
+  const body = t.dataset.nvReset ? {mem_warn: "", cpu_warn: ""} : {mem_warn: v("nvMem"), cpu_warn: v("nvCpu")};
+  t.disabled = true;
+  const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/ups-limits", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok) { t.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  nvEditing = false; await openSnmp(detKey); setTimeout(load, 1500);
+});
 function upsLimitsHtml(x) {
   const lim = x.ups_limits || {}, def = x.ups_defaults || {}, own = x.ups_custom || {}, custom = Object.keys(own).length > 0;
   const canEdit = data && data.can_edit === true;
@@ -7047,7 +7076,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   const t = e.target.closest("[data-ups-edit], [data-ups-cancel], [data-ups-save], [data-ups-reset]"); if (!t) return;
   if (t.dataset.upsEdit || t.dataset.upsCancel) { upsEditing = !!t.dataset.upsEdit; return openSnmp(detKey); }
   const v = id => document.getElementById(id).value.trim();
-  const body = t.dataset.upsReset ? {} : {runtime_warn: v("uWarn"), runtime_crit: v("uCrit"), load_warn: v("uLoad")};
+  const body = t.dataset.upsReset ? {runtime_warn: "", runtime_crit: "", load_warn: ""} : {runtime_warn: v("uWarn"), runtime_crit: v("uCrit"), load_warn: v("uLoad")};
   t.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/ups-limits", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   if (!r.ok) { t.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
@@ -7079,11 +7108,12 @@ function renderSnmp(x) {
   if (d.cpu_pct != null || d.mem_pct != null) {
     // CPU and memory with a small graph of the last 24 hours (HOST-RESOURCES-MIB, or Cisco's and Juniper's own MIBs).
     // The dotted line is the alert limit, only where Rollcall alerts on it (Cisco and Juniper).
-    const nvLim = d.netvendor ? 90 : 0;
+    const nvLim = d.netvendor ? ((x.ups_limits || {}).mem_warn ?? 90) : 0;
     const spark = k => `<div class="dv-spark" data-spark="${k}" data-warn="${nvLim || ""}" style="cursor:default"><svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"></svg></div>`;
     const tile = (label, v, k) => `<div class="dv-tile dv-g"><span>${label}</span><b class="${nvLim && v >= nvLim ? "w" : ""}">${v != null ? Math.round(v) + "%" : "—"}</b>${spark(k)}</div>`;
     html += `<div class="dv-tiles snmp-load" style="margin-bottom:14px">${tile("CPU", d.cpu_pct, "cpu")}${tile("Memory", d.mem_pct, "mem")}</div>`;
-  }
+    if (d.netvendor) html += nvLimitsHtml(x);
+  } else if (d.netvendor) html += nvLimitsHtml(x);
   const pr = d.printer;
   if (pr) {
     // Printer MIB: supplies with level bars, trays, status, page count, front panel and alerts

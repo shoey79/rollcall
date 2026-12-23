@@ -100,6 +100,13 @@ def apply_settings(out: dict, cfg: dict | None, now: float) -> None:
         r["level"] = "crit" if hit(r["crit"]) else "warn" if hit(r["warn"]) else ""
 
 
+def mem_total_mb(logs, key: str, now: float) -> float | None:
+    """The memory a device's /proc/meminfo log lines give as its total, in MB (for linking the free-memory reading's
+    limits to SNMP's % used, 1.141)."""
+    m = next((m for r in logs.query(key, since=now - 7 * DAY, q="MemTotal", limit=5) if (m := _MEMTOTAL.search(r["msg"]))), None)
+    return round(int(m.group(1)) / 1024, 1) if m and int(m.group(1)) > 0 else None
+
+
 def readings(logs, key: str, now: float, cfg: dict | None = None) -> dict:
     out: dict = {"sensors": [], "status": []}
     rows = logs.query(key, since=now - DAY, q="fanctld", limit=1500)
