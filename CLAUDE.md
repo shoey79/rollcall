@@ -109,6 +109,8 @@ agents (staged rollout as usual). So:
   UPS_LIMIT_KEYS mem_warn/cpu_warn (one decimal, 0 off), netvendor.evaluate(limits), nvLimitsHtml on the SNMP page; the
   ups-limits API merges (each form sends its keys); mem_link/mem_link_from_pct: one memory limit with the logs' "memfree"
   reading (MB free <-> % used via syslogreadings.mem_total_mb, cached 1 h); snmp_acks forgotten after ACK_GONE (3) readings.
+- Fix (owner, 23 Dec: "needs Linux agent 2.0.2" on 2.0.2), 1.141.0-test.10: immich_key_view also takes the agent record's
+  version and OS (the last report can be from just before the agent updated itself).
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

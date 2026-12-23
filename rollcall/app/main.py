@@ -7399,11 +7399,13 @@ class Monitor:
 
     def immich_key_view(self, h: Host) -> dict:
         r = h.agent_report or {}
-        fp = r.get("immich_key_id")
+        ag = (self.agents.agents.get(h.agent_id) or {}) if h.agent_id and self.agents else {}   # the header's version: newer than a report
+        fp = r.get("immich_key_id")                                           # sent just before the agent updated itself
         return {"set": bool(h.im_key), "managed": h.im_key_managed, "found": isinstance((r.get("checks") or {}).get("immich"), dict),
                 "agent_has": None if not isinstance(fp, str) else bool(fp),
                 "in_step": None if not h.im_key_managed or not isinstance(fp, str) else fp == agentlib.immich_key_id(h.im_key),
-                "agent_can": bool(h.agent_id) and r.get("os_family") == "linux" and agentlib.version_at_least(r.get("agent_version"), self.IMMICH_KEY_MIN)}
+                "agent_can": bool(h.agent_id) and "linux" in (r.get("os_family"), ag.get("os_family"))
+                and any(agentlib.version_at_least(v, self.IMMICH_KEY_MIN) for v in (r.get("agent_version"), ag.get("agent_version")))}
 
     def immich_key_reply(self, agent: dict, body: dict, via: str, serial) -> dict:
         """{"immich_key": {"key", "sig"}} when this agent's key should change, else {}."""

@@ -101,3 +101,15 @@ def test_the_page():
     assert 'id="imKeyDlg"' in PAGE and "immichKeyRow(d.immich_key || {})" in PAGE
     assert '"/immich_key"' in PAGE and "data.can_admin" in PAGE[PAGE.index("function immichKeyRow"):PAGE.index("async function immichKeySend")]
     assert 'type="password"' in PAGE[PAGE.index('id="imKeyDlg"'):PAGE.index('id="imKeyDlg"') + 600]
+
+
+def test_the_version_in_the_header_counts(tmp_path, monkeypatch):
+    """Owner, 23 Dec: agent 2.0.2 in the header, but "needs Linux agent 2.0.2": the last report came from 2.0.1, just
+    before the agent updated itself."""
+    main, m, h = setup_monitor(tmp_path, monkeypatch)
+    h.agent_report["agent_version"] = "2.0.1"
+    import types
+    m.agents = types.SimpleNamespace(agents={"a1": {"id": "a1", "os_family": "linux", "agent_version": "2.0.2"}})
+    assert m.immich_key_view(h)["agent_can"] is True
+    m.agents.agents["a1"]["agent_version"] = "2.0.1"
+    assert m.immich_key_view(h)["agent_can"] is False
