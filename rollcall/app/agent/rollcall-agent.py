@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.0"
+AGENT_VERSION = "2.0.1"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1145,6 +1145,8 @@ def build_report(state, conf):
         roles.append("Proxmox VE")
     if shutil.which("proxmox-backup-manager"):
         roles.append("Proxmox Backup Server")
+    if os.path.isfile(CP_VERSION_FILE):
+        roles.append("CyberPanel")
     r["roles"] = roles
     r["events"] = {"counts": {}, "recent": []}
     with step("journal"):
@@ -1204,6 +1206,11 @@ def build_report(state, conf):
         im = immich(conts, conf, state)
         if im:
             r["checks"]["immich"] = im
+    if "CyberPanel" in roles:
+        with step("cyberpanel"):
+            cp = cyberpanel()
+            if cp:
+                r["checks"]["cyberpanel"] = cp
     bjobs = []
     if "Proxmox VE" in roles:
         with step("proxmox ve"):
@@ -1726,6 +1733,77 @@ def web_roots(configs=WP_CONFIGS, folders=WP_FOLDERS):
     return out
 
 
+# CyberPanel (agent 2.0.1; GitHub issue #28): a hosting panel on OpenLiteSpeed. Its version is in version.txt, as
+# {"version": "2.3", "build": 9} (CyberPanel 2.3.9). OpenLiteSpeed's own version is in its VERSION file. Its sites are
+# OpenLiteSpeed virtual hosts: httpd_config.conf names each one and its root (vhRoot), and each one's vhost.conf its
+# web folder (docRoot), usually /home/<domain>/public_html.
+CP_VERSION_FILE = "/usr/local/CyberCP/version.txt"
+LSWS = "/usr/local/lsws"
+OLS_VERSION_FILE = LSWS + "/VERSION"
+OLS_CONFIG = LSWS + "/conf/httpd_config.conf"
+
+
+def cp_version(text):
+    """CyberPanel's version.txt -> "2.3.9" (version and build), or None."""
+    text = (text or "").strip()
+    try:
+        d = json.loads(text)
+    except ValueError:
+        d = None
+    if isinstance(d, dict):
+        v, b = str(d.get("version") or "").strip(), str(d.get("build") if d.get("build") is not None else "").strip()
+    else:
+        bits = text.split()
+        v, b = (bits[0] if bits else ""), (bits[1] if len(bits) > 1 else "")
+    if not re.match(r"^\d+(\.\d+){0,3}$", v):
+        return None
+    return "%s.%s" % (v, b) if re.match(r"^\d+$", b) else v
+
+
+def cyberpanel(cp_file=CP_VERSION_FILE, ols_file=OLS_VERSION_FILE, config=OLS_CONFIG):
+    """{"version", "ols", "sites"}: CyberPanel's version, OpenLiteSpeed's, and how many sites it serves."""
+    v = cp_version(read_head(cp_file, 4096)) if os.path.isfile(cp_file) else None
+    if not v:
+        return None
+    out = {"version": v, "sites": len({n for n, _r, _d in ols_sites(config)})}
+    ols = (read_head(ols_file, 256) or "").strip().split()
+    if ols and re.match(r"^\d+(\.\d+){0,3}$", ols[0]):
+        out["ols"] = ols[0]
+    return out
+
+
+def _ols_expand(path, vh_name, vh_root):
+    path = path.replace("$VH_ROOT", vh_root.rstrip("/")).replace("$VH_NAME", vh_name).replace("$SERVER_ROOT", LSWS)
+    return path.strip("'\"")
+
+
+def ols_sites(config=OLS_CONFIG):
+    """[(name, vhRoot, docRoot)] for OpenLiteSpeed's virtual hosts (CyberPanel's sites)."""
+    out = []
+    text = _strip_conf(read_head(config, 262144)) if os.path.isfile(config) else ""
+    for name, body in re.findall(r"(?m)^\s*virtualhost\s+(\S+)\s*\{(.*?)^\s*\}", text, re.S):
+        root = re.search(r"(?m)^\s*vhRoot\s+(\S+)", body)
+        conf = re.search(r"(?m)^\s*configFile\s+(\S+)", body)
+        vh_root = _ols_expand(root.group(1), name, "") if root else ""
+        doc = None
+        if conf:
+            cf = _ols_expand(conf.group(1), name, vh_root)
+            vt = _strip_conf(read_head(cf, 131072)) if os.path.isfile(cf) else ""
+            m = re.search(r"(?m)^\s*docRoot\s+(\S+)", vt)
+            if m:
+                doc = _ols_expand(m.group(1), name, vh_root)
+        if not doc and vh_root:
+            doc = os.path.join(vh_root, "public_html")
+        if doc and doc.startswith("/") and ".." not in doc:
+            out.append((name[:120], vh_root, doc))
+    return out
+
+
+def ols_roots(config=OLS_CONFIG):
+    """[(site, "/", folder)] for wordpress_sites(): each OpenLiteSpeed site's web folder."""
+    return [(n, "/", d) for n, _r, d in ols_sites(config)]
+
+
 # WordPress in containers (1.0.28): the official image keeps the site in /var/www/html, in a volume or a folder on
 # this computer. docker (or podman) inspect says which; the files are read there, as for any other site. Only the
 # containers' settings are read, never anything inside them, and nothing is run in them.
@@ -1772,13 +1850,13 @@ def docker_roots(inspected=None, volumes=WP_DOCKER_VOLUMES):
 
 
 def wordpress_sites(state, now=None, roots=None):
-    """WordPress installs in the folders Apache and nginx serve (and the usual web folders), each folder and up to
+    """WordPress installs in the folders Apache, nginx and OpenLiteSpeed serve (and the usual web folders), each folder and up to
     two levels below it. Looked for hourly; in between the last result is reused."""
     now = now or time.time()
     if roots is None and state.get("wp_cache") is not None and 0 <= now - state.get("wp_at", 0) < 3600:
         return state["wp_cache"]
     found, seen = [], set()
-    for site, url, root in (web_roots() + docker_roots()) if roots is None else roots:
+    for site, url, root in (web_roots() + ols_roots() + docker_roots()) if roots is None else roots:
         root = root.rstrip("/") or "/"
         if root == "/" or not os.path.isdir(root):
             continue

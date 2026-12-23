@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import privfile
+import cyberpanel as cplib
 import rdweb as rdweblib
 import logging
 import fnmatch
@@ -681,6 +682,10 @@ def normalize_report(r) -> dict:
                           "internal": i.get("internal") is True or str(i.get("instance") or "").upper().startswith("MICROSOFT##"),
                           "denied": [str(x)[:20] for x in _as_list(i.get("denied"))][:6], "errors": [str(x)[:220] for x in _as_list(i.get("errors"))][:6]})
         c["sql"] = {"instances": insts}
+    if "cyberpanel" in c:   # Linux agent 2.0.1: CyberPanel's version (GitHub issue #28)
+        c["cyberpanel"] = cplib.clean(c["cyberpanel"])
+        if not c["cyberpanel"]:
+            del c["cyberpanel"]
     if "rdweb" in c:      # Windows agent 1.0.108: the Remote Desktop web client's versions
         c["rdweb"] = rdweblib.clean(c["rdweb"])
         if not c["rdweb"]:
@@ -2802,6 +2807,10 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     if isinstance(rw, dict):   # 1.139: amber when Microsoft has a newer web client than users get; Ignore turns that off
         upd, line = rdweblib.state(rw, rw.get("latest"))
         checks.append(_check("rdweb", "RD web client", WARN if upd and not ign.has("update", "RD web client") else OK, line))
+    cp = rc.get("cyberpanel")
+    if isinstance(cp, dict) and cp.get("version"):   # 1.141: amber when a newer CyberPanel is out; Ignore turns that off
+        upd, line = cplib.state(cp, cp.get("latest"))
+        checks.append(_check("cyberpanel", "CyberPanel", WARN if upd and not ign.has("update", "CyberPanel") else OK, line))
     mc = mecm_check(rc.get("mecm"), now)
     if mc and not ign.has("update", "MECM"):
         checks.append(mc)

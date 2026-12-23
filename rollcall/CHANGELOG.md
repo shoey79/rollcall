@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **CyberPanel** (Linux agent 2.0.1; [#28](https://github.com/shoey79/rollcall/issues/28), thanks to [tomvining](https://github.com/tomvining) for the request). On a server running CyberPanel, the **Software** tab shows its version, OpenLiteSpeed's version and how many sites it serves. A new **CyberPanel** check turns amber when a newer CyberPanel is out, using the latest version from cyberpanel.net. Its sites are searched for WordPress too, so they get the WordPress checks.
+
 - **The compromise check no longer lists the Self Service icon** as a new, unsigned scheduled task or sign-in program. Rollcall builds the icon program into `Program Files\Rollcall`, which only administrators can change. Only that program, run with nothing after it, is left out, and any it already listed are cleared.
 
 - **Self Service: the icon appears straight away** (Windows agent 2.1.1, tray 1.0.1). It used to appear only when a user next signed in. Now it's started for anyone already signed in when Self Service is turned on for their computer, and again after the tray program is updated.

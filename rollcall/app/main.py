@@ -88,6 +88,7 @@ import vmware as vmlib
 import opnsense as opnlib
 import oslife
 import privfile
+import cyberpanel as cplib
 import rdweb as rdweblib
 import wordpress as wplib
 import action1 as a1lib
@@ -182,6 +183,7 @@ AGENT_SCRIPT = Path(__file__).parent / "agent" / "RollcallAgent.ps1"
 LINUX_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.py"
 SH_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.sh"  # OpenWrt / BusyBox: no Python needed
 BSD_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent-freebsd.sh"  # pfSense / OPNsense / FreeBSD
+CP_FEED_PATH = Path(os.environ.get("PM_CP_FEED", str(DB_PATH.parent / "cyberpanel_version.json")))  # newest CyberPanel (1.141)
 RDWEB_FEED_PATH = Path(os.environ.get("PM_RDWEB_FEED", str(DB_PATH.parent / "rdweb_versions.json")))  # newest RD web client (1.139)
 BROWSER_FEED_PATH = Path(os.environ.get("PM_BROWSER_FEED", str(DB_PATH.parent / "browser_versions.json")))  # newest Chrome/Edge
 WINGET_PATH = Path(os.environ.get("PM_WINGET", str(DB_PATH.parent / "winget-source2.msix")))  # the winget catalogue, refreshed daily
@@ -7287,6 +7289,8 @@ class Monitor:
                         pass
                 if self._rdweb_servers():   # only asked for when a server here has the web client
                     await self._read_rdweb_catalog()
+                if self._cp_servers():      # likewise CyberPanel's latest version (GitHub issue #28)
+                    await self._read_cp_latest()
             await asyncio.sleep(6 * 3600)
 
     def _rdweb_servers(self) -> list:
@@ -7311,6 +7315,44 @@ class Monitor:
                 pass
             for h in self._rdweb_servers():
                 asyncio.create_task(self.reevaluate(h))
+
+    def _cp_servers(self) -> list:
+        return [h for h in self.hosts.values() if isinstance(((h.agent_report or {}).get("checks") or {}).get("cyberpanel"), dict)]
+
+    async def _read_cp_latest(self) -> None:
+        """The CyberPanel version its own upgrade installs (cyberpanel.net/version.txt)."""
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=60)) as session:
+                async with session.get(cplib.LATEST_URL) as r:
+                    if r.status != 200:
+                        raise RuntimeError(f"HTTP {r.status}")
+                    got = cplib.from_feed(await r.text())
+        except Exception as err:  # noqa: BLE001
+            log.info("CyberPanel: couldn't read the latest version (%s)", err)
+            return
+        if got and got != (self.__dict__.get("cp_feed") or {}).get("version"):
+            self.cp_feed = {"version": got, "at": int(time.time())}
+            try:
+                CP_FEED_PATH.write_text(json.dumps(self.cp_feed))
+            except OSError:
+                pass
+            for h in self._cp_servers():
+                asyncio.create_task(self.reevaluate(h))
+
+    def cp_latest(self, also: dict | None = None) -> dict | None:
+        """The newest CyberPanel: CyberPanel's own when it could be read, never older than any installed here."""
+        fd = self.__dict__.get("cp_feed")
+        if fd is None:
+            try:
+                fd = self.cp_feed = json.loads(CP_FEED_PATH.read_text())
+            except (OSError, ValueError):
+                fd = self.cp_feed = {}
+        seen = [(((h.agent_report or {}).get("checks") or {}).get("cyberpanel") or {}).get("version") for h in self._cp_servers()]
+        seen.append((also or {}).get("version"))
+        v = cplib.newest(fd.get("version"), *seen)
+        if not v:
+            return None
+        return {"version": v, "from": "CyberPanel" if v == fd.get("version") else "your servers"}
 
     def rdweb_latest(self, also: dict | None = None) -> dict | None:
         """The newest RD web client: Microsoft's catalogue when it could be read, and never older than the newest
@@ -9346,6 +9388,9 @@ class Monitor:
         rw = (report.get("checks") or {}).get("rdweb")
         if isinstance(rw, dict):   # the newest web client, for its "update available" (1.139)
             rw["latest"] = self.rdweb_latest(rw)
+        cpr = (report.get("checks") or {}).get("cyberpanel")
+        if isinstance(cpr, dict):  # the newest CyberPanel, for its "is out" (1.141)
+            cpr["latest"] = self.cp_latest(cpr)
         result = evaluate(self._without(report, self._unwatched_now(h, None if reeval or restoring else received)),
                           self.opts, now=received, settings=settings)
         h.__dict__["ss_checks"] = result.get("checks") or []   # for Self Service's list of what the user can fix (1.141)

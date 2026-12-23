@@ -95,6 +95,11 @@ agents (staged rollout as usual). So:
   session) + Start-TrayForSignedIn when turned on or the tray is rebuilt (old tray stopped first); removed with the rest.
 - Compromise check leaves out the Self Service icon (owner, 23 Dec), 1.141.0-test.6: compromise._OWN_TRAY (exactly
   <drive>:\Program Files\Rollcall\RollcallTray.exe, task or run); own items of kind run cleared too.
+- CyberPanel (GitHub #28, tomvining; owner approved 23 Dec), 1.141.0-test.7, Linux agent 2.0.1: agent cyberpanel()/cp_version
+  (/usr/local/CyberCP/version.txt, /usr/local/lsws/VERSION), role "CyberPanel", ols_sites/ols_roots (httpd_config.conf
+  virtualhost vhRoot + vhost.conf docRoot) in wordpress_sites; server cyberpanel.py, CP_FEED_PATH, _read_cp_latest
+  (cyberpanel.net/version.txt, with the RD web catalogue), cp_latest, check "cyberpanel" (Ignore update:CyberPanel),
+  Software tab section. Replied on #28 (owner approved). tests/test_cyberpanel.py.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

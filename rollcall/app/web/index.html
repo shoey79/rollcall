@@ -5471,6 +5471,17 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
           Management module (RDWebClientManagement): ${esc(rw.module || "not found")}.
           ${btns ? "Or by hand, " : "To update by hand, "}in an elevated PowerShell on this server: <code>Install-RDWebClientPackage</code>, then <code>Publish-RDWebClientPackage -Type Test -Latest</code> and try <code>/RDWeb/webclient-test/</code>; when it works, <code>Publish-RDWebClientPackage -Type Production -Latest</code>.</p>`);
     }
+    // CyberPanel on a Linux server (Linux agent 2.0.1; GitHub issue #28)
+    if (c.cyberpanel && typeof c.cyberpanel === "object") {
+      const cp = c.cyberpanel, L = cp.latest || {}, chk = (d.checks || []).find(x => x.key === "cyberpanel");
+      const upd = chk && chk.status !== "green";
+      html += sect("CyberPanel", `<p class="${upd ? "old" : "muted"}" style="margin:0 0 8px">${esc(chk ? chk.detail : "CyberPanel " + cp.version)}${upd ? " " + ignBtn("update", "CyberPanel", "CyberPanel updates") : ""}</p>`
+        + tbl(["", ""], [`<tr><td>CyberPanel</td><td>${upd ? `<b class="old">${esc(cp.version)}</b>` : esc(cp.version)}</td></tr>`,
+                         `<tr><td>OpenLiteSpeed</td><td>${esc(cp.ols || "not found")}</td></tr>`,
+                         `<tr><td>Sites</td><td>${esc(cp.sites == null ? "not known" : String(cp.sites))}</td></tr>`])
+        + `<p class="hint">Newest: <b>${esc(L.version || "not known yet")}</b>${L.from === "your servers" ? " (the newest on your servers; CyberPanel's own list hasn't been read)" : L.version ? " (from cyberpanel.net)" : ""}.
+          To upgrade: in CyberPanel, <b>Version Management</b>, or as root on this server: <code>sh &lt;(curl https://raw.githubusercontent.com/usmannasir/cyberpanel/stable/preUpgrade.sh)</code>. Take a snapshot first: CyberPanel can't go back to an older version. Its WordPress sites are checked on the WordPress tab, as for Apache and nginx.</p>`);
+    }
     if (!sw || !sw.apps) html += sect("Installed software", `<p class="empty-note">${r.agent_version ? `Not reported yet. It needs ${linux ? "Linux agent 1.0.14" : "Windows agent 1.0.33"} or later, and arrives with the next report after the agent updates.` : ""}</p>`);
     else {
       const ch = (sw.changes || []).filter(x => x.at >= Date.now() / 1000 - 30 * 86400).slice().reverse();
@@ -7728,7 +7739,7 @@ const TAB_LABEL = {vulns: "Vulnerabilities", wordpress: "WordPress"};  // tab na
 const JUMP = {agent: ["agent", "Agent run"], version: ["agent", "Agent run"], mecm: ["overview", "Updates (MECM)"], tls: ["security", "Old TLS and weak ciphers"], agentsvc: ["agent", "Agent service"], resources: ["overview", "System"], nics: ["network", "Network adapters"], disk: ["storage", "Disks"], storage: ["storage", "Storage health"], hardware: ["storage", "Hardware"],
   services: ["services"], iis: ["services", "IIS"], updates: ["overview", "System"], ad: ["roles", "Active Directory"], dhcp: ["roles", "DHCP"],
   hyperv: ["roles", "Hyper-V"], printers: ["roles", "Shared printers"], immich: ["roles", "Immich"], defender: ["security", "Microsoft Defender"],
-  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], rdweb: ["software", "RD web client"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], compromise: ["security", "Compromise check"], domain: ["domain", "Domain security"], vulns: ["vulns"], fixes: ["vulns", "Installed but not turned on"], wordpress: ["wordpress"]};
+  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], rdweb: ["software", "RD web client"], cyberpanel: ["software", "CyberPanel"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], compromise: ["security", "Compromise check"], domain: ["domain", "Domain security"], vulns: ["vulns"], fixes: ["vulns", "Installed but not turned on"], wordpress: ["wordpress"]};
 let detTab = "overview";
 function showDetTab(tab, sectionTitle) {
   const body = document.getElementById("detBody");

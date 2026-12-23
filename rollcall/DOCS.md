@@ -988,6 +988,11 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 - Or by hand, in an elevated PowerShell on the server: `Install-RDWebClientPackage`, then `Publish-RDWebClientPackage -Type Test -Latest` and try the test page; when it works, `Publish-RDWebClientPackage -Type Production -Latest`.
 - Remote Desktop clients on PCs (the Remote Desktop app and Windows App) are in the newer-versions check of the installed software list; Remote Desktop Connection (mstsc) is updated with Windows.
 
+**CyberPanel** (Linux agent 2.0.1): on a Linux server running the CyberPanel hosting panel, the **Software** tab shows the CyberPanel version (from `/usr/local/CyberCP/version.txt`), OpenLiteSpeed's version and how many sites it serves. The newest version is the one CyberPanel's own upgrade installs, read from `cyberpanel.net/version.txt` every 6 hours when Rollcall is online and a server has CyberPanel. It is never older than the newest installed on your servers.
+- **CyberPanel** turns amber with "CyberPanel … is out" when the server is behind. This is amber only, never an alert, and **Ignore** turns it off for that server.
+- To upgrade, use CyberPanel's **Version Management**, or CyberPanel's upgrade script as root. Take a snapshot first, because CyberPanel can't go back to an older version.
+- Its sites (OpenLiteSpeed virtual hosts, usually `/home/<domain>/public_html`) are searched for WordPress, as for Apache and nginx, so they appear on the **WordPress** tab.
+
 **Browser updates:** at the top of the **Software** tab, Chrome and Edge, each with its version, the latest version (from Google's and Microsoft's release feeds: for Chrome the newest offered to at least a fifth of people, with a newer one still going out to a few shown as rolling out; the winget catalogue when offline, and then never older than the newest on your devices; "behind" or "up to date"), whether it updates itself, the policy that decides it and its update task. Chrome and Edge update themselves from scheduled tasks (and services), and Group Policy or Intune can change that with **Update policy override** (`UpdateDefault`, or the browser's own `Update{…}`, which wins):
 - **Manual updates only** (2): it only updates when someone opens its About page. **Amber.** Choose **Always allow updates** or **Automatic silent updates only**, or remove the setting.
 - **Updates disabled** (0): **fine** where the Configuration Manager client is installed (Rollcall takes it that Software Center updates it), **amber** where it isn't. `AutoUpdateCheckPeriodMinutes` = 0 is **amber** too.
@@ -2300,7 +2305,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `vuln_skip_os_programs` | `[]` | End-of-life operating systems whose other programs don't alert either |
 | `vuln_third_party` | `true` | Also check the programs on Rollcall's list against the NVD |
 | `vuln_software_extra` | `[]` | More programs to check, as `program name = vendor:product` |
-| `wordpress_checks` | `true` | WordPress sites on IIS, Apache and nginx servers: versions, updates and closed plugins (see [WordPress sites](#wordpress-sites)) |
+| `wordpress_checks` | `true` | WordPress sites on IIS, Apache, nginx and OpenLiteSpeed (CyberPanel) servers: versions, updates and closed plugins (see [WordPress sites](#wordpress-sites)) |
 | `wordfence_api_key` | | A Wordfence Intelligence API key, for WordPress vulnerabilities |
 | `vuln_checks` | true | The **Vulnerabilities** check on devices with an agent (see [Known vulnerabilities](#known-vulnerabilities)) |
 | `vuln_min_score` | 9 | Vulnerabilities scoring this much or more (CVSS, out of 10) go amber; known-exploited ones are always red |
