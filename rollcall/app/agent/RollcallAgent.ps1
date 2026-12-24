@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.5'
+$AgentVersion = '2.1.6'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6054,7 +6054,7 @@ function Invoke-RollcallActions {
 # press is picked up in seconds; each report run picks up any left too. Every press goes to Rollcall in the report.
 # Not on servers, and gone again (program, task, folders) as soon as Rollcall says it's off here.
 # ---------------------------------------------------------------------------
-$TrayVersion = '1.0.4'
+$TrayVersion = '1.0.5'
 $SsKinds = @{
     updates = 'updates_install'; chrome = 'chrome_update'; edge = 'edge_update'
     defender_update = 'defender_update'; defender_scan = 'defender_scan'; updates_check = 'updates_scan'
@@ -6766,7 +6766,9 @@ namespace RollcallTray
     {
         public FilesWindow(List<string> files)
         {
-            Text = "Rollcall: files holding passwords"; FormBorderStyle = FormBorderStyle.FixedToolWindow; TopMost = true; ShowInTaskbar = false;
+            // An ordinary window (owner, 24 Dec: staying on top was annoying): goes behind others, on the taskbar, resizable
+            Text = "Rollcall: files holding passwords"; FormBorderStyle = FormBorderStyle.Sizable; TopMost = false; ShowInTaskbar = true;
+            MaximizeBox = true; MinimizeBox = true; Icon = Look.TrayIcon("");
             StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White; Font = new Font("Segoe UI", 9.75f);
             // As wide as the longest location needs, so each stays on one line, up to the screen's width (owner, 24 Dec)
             int widest = 0;

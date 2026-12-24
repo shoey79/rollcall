@@ -84,3 +84,5 @@ agents (staged rollout as usual). So:
   key pkg|ver|arch), the device page sends data-apparch; appupdate.newer_copy: an older copy beside a newer one in the
   other architecture -> Self Service how "dup" (no button), device page "remove this one" and no Update; a failed
   fetch kept as {"error","at"} -> how "cant", retried every SS_RETRY (6 h). tests: test_app_update, test_selfservice.
+- Files window not on top (owner, 24 Dec: "stays on top at all times"), 1.142.0-test.4, Windows agent 2.1.6, tray 1.0.5:
+  FilesWindow Sizable, TopMost false, on the taskbar, with the Rollcall icon.

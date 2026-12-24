@@ -15,7 +15,7 @@
     - Where an older copy sits beside a newer one of the other kind, the device's Software tab says "A 64-bit copy of 3.0.24 is also installed: remove this one", with no Update button. Self Service says the older copy is IT's to remove.
     - If Rollcall can't get an update's installer details, Self Service says "This can't be updated from here at the moment" instead of "Getting the update ready" for ever. Rollcall tries again every 6 hours.
 
-- **The Self Service "files holding passwords" window is as wide as its longest location** (up to the screen's width), so each stays on one line (tray program 1.0.4, Windows agent 2.1.5).
+- **The Self Service "files holding passwords" window is as wide as its longest location** (up to the screen's width), so each stays on one line. It's now an ordinary window: it no longer stays on top of everything, has a taskbar button, and can be resized or minimised (tray program 1.0.5, Windows agent 2.1.6).
 
 - **No more "Agents report over plain HTTP" above the download tabs** when agents report over Rollcall's own HTTPS. It only looked at the own-certificate setting. The HTTPS section on the same page already says when agents really do report over plain HTTP.
 

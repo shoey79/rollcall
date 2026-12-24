@@ -542,3 +542,9 @@ def test_an_older_copy_beside_a_newer_one_and_a_failed_fetch(tmp_path, monkeypat
     assert sw["VLC media player"]["how"] == "dup" and sw["VLC media player"]["other"] == "64-bit" and "offer" not in sw["VLC media player"]
     assert sw["Notepad++"]["how"] == "cant" and "offer" not in sw["Notepad++"]   # said, not "getting ready"
     assert 'how == "cant"' in TRAY and 'how == "dup"' in TRAY and "TextRenderer.MeasureText(f, Font)" in TRAY
+
+
+def test_files_window_is_an_ordinary_window():
+    """Owner, 24 Dec: the files window stayed on top of everything."""
+    fw = TRAY[TRAY.index("class FilesWindow"):TRAY.index("class Window : Form")]
+    assert "TopMost = false" in fw and "ShowInTaskbar = true" in fw and "TopMost = true" not in fw
