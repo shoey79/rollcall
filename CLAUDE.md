@@ -39,6 +39,11 @@ Remove each line once it's released.
 
 - Self Service "files holding passwords" window (FilesWindow, tray 1.0.3): widen it where the screen allows so each
   file's location stays on one line (owner, 24 Dec: "just add to list for now").
+- Self Service Software tab: VLC 3.0.23 -> 3.0.24 stuck on "Getting the update ready" after VLC had updated (owner, 24 Dec).
+  "Getting ready" = how "soon": software_newer still says the app is behind, and ss_apps has no installer details
+  (appupdate.resolve, kept in memory only, retried at each reply). To do: find why Rollcall's software list still has
+  the old version (a second registry entry left behind, e.g. 32-bit and 64-bit, or the list not re-sent); after a failed
+  resolve, say so rather than "getting ready" for ever; a press done before 1.142 has no done_at.
 
 ## Requested features (not started)
 
