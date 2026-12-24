@@ -37,7 +37,8 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Self Service "files holding passwords" window (FilesWindow, tray 1.0.3): widen it where the screen allows so each
+  file's location stays on one line (owner, 24 Dec: "just add to list for now").
 
 ## Requested features (not started)
 
