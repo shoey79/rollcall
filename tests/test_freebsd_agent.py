@@ -247,3 +247,17 @@ def test_pfsense_update_check_wordings(tmp_path, said, want):
     p = subprocess.run(["sh", "-c", script], env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SAID": said},
                        capture_output=True, text=True, timeout=30)
     assert want in p.stdout, p.stdout + p.stderr
+
+
+def test_a_waiting_firewall_update_is_amber_and_can_be_ignored():
+    """Owner, 24 Dec: pfSense showed 2.9.2 available but the device stayed green, unlike Windows and Linux updates."""
+    import sys
+    sys.path.insert(0, str(ROOT / "rollcall" / "app"))
+    import agents as A
+    fw = {"product": "pfSense", "version": "2.9.0-RELEASE", "update": {"available": True, "version": "2.9.2"}}
+    c = A.firewall_update_check(fw)
+    assert c["key"] == "updates" and c["level"] == A.WARN and c["detail"] == "pfSense 2.9.2 is available (this firewall has 2.9.0-RELEASE)"
+    assert A.firewall_update_check(fw, A.Ignore(["update:pfSense"]))["level"] == A.OK
+    assert A.firewall_update_check({**fw, "update": {"available": False}})["level"] == A.OK
+    assert A.firewall_update_check({**fw, "update": {"available": None}}) is None
+    assert 'ignBtn("update", fw.product || "Firewall"' in (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()

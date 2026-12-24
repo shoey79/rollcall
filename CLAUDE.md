@@ -133,6 +133,8 @@ agents (staged rollout as usual). So:
 - pfSense update check wordings (owner, 24 Dec: 2.9.0 showed no update; pfSense said 2.9.2 available), 1.141.0-test.15,
   firewall agent 2.0.3: updates() reads "X version of pfSense is available" and "Version X is available", "latest version";
   unknown rechecked hourly and logged. tests/test_freebsd_agent.py wordings.
+- Firewall update amber (owner, 24 Dec), 1.141.0-test.16: agents.firewall_update_check (key "updates", WARN; Ignore
+  update:<product>), ignBtn in the firewall section. tests/test_freebsd_agent.py.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

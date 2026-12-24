@@ -1200,7 +1200,7 @@ GW_BAD = {"down": CRIT, "force_down": CRIT, "loss": WARN, "highloss": WARN, "del
 def firewall_check(fw: dict, ign: "Ignore | None" = None) -> dict:
     """pfSense / OPNsense: a gateway down is red (after two reports); packet loss or high delay, an IPsec tunnel or
     OpenVPN client down, a CARP address in INIT, or the state table over 90% full are amber. An update waiting
-    is said, never alerted."""
+    is said here, and is amber in its own check (firewall_update_check)."""
     crit, warn = [], []
     gws = [g for g in fw.get("gateways") or [] if not (ign and ign.has("wan", g.get("name")))]
     for g in gws:
@@ -1232,6 +1232,20 @@ def firewall_check(fw: dict, ign: "Ignore | None" = None) -> dict:
     if up.get("available"):
         bits.append(f"update {up.get('version') or ''} available".replace("  ", " "))
     return _check("firewall", fw.get("product") or "Firewall", OK, "; ".join(bits))
+
+
+def firewall_update_check(fw: dict, ign: "Ignore | None" = None) -> dict | None:
+    """pfSense's own update check (owner, 24 Dec): amber while a newer release waits, as Windows and Linux updates are;
+    Ignore ("update" for the product) turns it off for this firewall."""
+    up = fw.get("update") or {}
+    product = fw.get("product") or "Firewall"
+    if up.get("available") is None:
+        return None
+    if not up.get("available"):
+        return _check("updates", "Updates", OK, f"{product} is up to date" + (f" ({fw['version']})" if fw.get("version") else ""))
+    new = up.get("version") or "a newer release"
+    level = OK if ign and ign.has("update", product) else WARN
+    return _check("updates", "Updates", level, f"{product} {new} is available" + (f" (this firewall has {fw['version']})" if fw.get("version") else ""))
 
 
 def temps_check(t: dict) -> dict | None:
@@ -2787,6 +2801,8 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
 
     if isinstance(rc.get("firewall"), dict):
         checks.append(firewall_check(rc["firewall"], ign))
+        if (fu := firewall_update_check(rc["firewall"], ign)):
+            checks.append(fu)
     if isinstance(rc.get("temps"), dict) and (tc := temps_check(rc["temps"])):
         checks.append(tc)
     if isinstance(rc.get("proxmox"), dict):

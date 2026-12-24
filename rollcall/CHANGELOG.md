@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A pfSense update waiting goes amber**, as Windows and Linux updates do, in its own **Updates** check: "pfSense 2.9.2 is available (this firewall has 2.9.0-RELEASE)". Before, it was only mentioned. **Ignore** next to the update turns it off for that firewall.
+
 - **pfSense updates show again** (firewall agent 2.0.3). pfSense's own check says "2.9.2 version of pfSense is available", which the agent didn't read, so Rollcall showed no update. Both wordings are now read. An answer the agent can't read is asked again after an hour rather than a day, and noted in its log.
 
 - **The Defender card matches the other cards**: a ring of devices that need attention, have warnings or are protected, with any problems listed first. Underneath, it shows how many have definitions updated today, definitions 1 to 7 days old, a quick scan in the last 7 days, and real-time protection on.
