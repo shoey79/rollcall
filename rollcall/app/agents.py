@@ -1178,11 +1178,19 @@ def _rows(v, keys, n):
     return out
 
 
+def _fw_ver(v) -> tuple:
+    """"2.9.2-RELEASE" or "25.07" -> (2, 9, 2) / (25, 7): the numbers before anything else."""
+    m = re.match(r"\s*(\d+(?:\.\d+)*)", str(v or ""))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
 def clean_firewall(raw) -> dict:
     d = _as_dict(raw)
     ip = d.get("ipsec") if isinstance(d.get("ipsec"), dict) else None
     st = d.get("states") if isinstance(d.get("states"), dict) else None
     up = d.get("update") if isinstance(d.get("update"), dict) else None
+    if up and up.get("available") is True and _fw_ver(up.get("version")) and _fw_ver(up.get("version")) <= _fw_ver(d.get("version")):
+        up = {**up, "available": False}   # already on it (owner, 24 Dec: the agent's daily check was from before the upgrade)
     return {"product": str(d.get("product") or "")[:20], "version": str(d.get("version") or "")[:40] or None,
             "gateways": _rows(d.get("gateways"), ("name", "monitor", "delay_ms", "stddev_ms", "loss_pct", "status", "substatus"), 32),
             "carp": _rows(d.get("carp"), ("interface", "state", "vhid"), 32),

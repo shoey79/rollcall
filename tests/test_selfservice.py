@@ -222,7 +222,7 @@ def test_page_and_agent_wiring():
     assert 'id="ssBtn"' in PAGE and 'fetch("api/selfservice"' in PAGE and 'data-ssallow' in PAGE and 'data-ssapp' in PAGE
     assert 'html += sect("Self Service"' in PAGE
     a = AGENT.read_text()
-    assert "$AgentVersion = '2.1.2'" in a and "'selfservice' { Invoke-SelfServiceRequests; return }" in a
+    assert re.search(r"\$AgentVersion = '2\.1\.\d+'", a) and "'selfservice' { Invoke-SelfServiceRequests; return }" in a
     assert "Receive-SelfService $state $res.body.self_service" in a and "$report.self_service = $ssr" in a
     assert "if ($i.profile -and ([string]$i.profile) -ne $prof) { continue }" in a     # someone else's files: never shown
     assert "Where-Object { $_.source -ne 'self' }" in a                                # presses aren't Rollcall's actions

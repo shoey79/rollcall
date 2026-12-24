@@ -242,7 +242,7 @@ def test_pfsense_update_check_wordings(tmp_path, said, want):
     (bin_ / "pfSense-upgrade").write_text("#!/bin/sh\nprintf '%s\\n' \"$SAID\"\n")
     (bin_ / "pfSense-upgrade").chmod(0o755)
     script = ('PRODUCT=pfSense; DIR="%s"; UPDCHECK="$DIR/update_check"\n'
-              'have() { command -v "$1" >/dev/null 2>&1; }\nlog() { :; }\n'
+              'have() { command -v "$1" >/dev/null 2>&1; }\nlog() { :; }\nproduct_version() { echo 2.9.0-RELEASE; }\n'
               'js() { printf \'"%%s"\' "$1"; }\n%s\nupdates\n') % (tmp_path / "d", fn)
     p = subprocess.run(["sh", "-c", script], env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SAID": said},
                        capture_output=True, text=True, timeout=30)
@@ -261,3 +261,33 @@ def test_a_waiting_firewall_update_is_amber_and_can_be_ignored():
     assert A.firewall_update_check({**fw, "update": {"available": False}})["level"] == A.OK
     assert A.firewall_update_check({**fw, "update": {"available": None}}) is None
     assert 'ignBtn("update", fw.product || "Firewall"' in (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
+
+
+def _run_updates(tmp_path, said, installed):
+    src = AGENT.read_text()
+    fn = src[src.index("updates() {"):src.index("build_report() {")]
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(exist_ok=True)
+    (bin_ / "pfSense-upgrade").write_text("#!/bin/sh\nprintf '%s\\n' \"$SAID\"\n")
+    (bin_ / "pfSense-upgrade").chmod(0o755)
+    script = ('PRODUCT=pfSense; DIR="%s"; UPDCHECK="$DIR/update_check"\n'
+              'have() { command -v "$1" >/dev/null 2>&1; }\nlog() { :; }\nproduct_version() { echo "$INSTALLED"; }\n'
+              'js() { printf \'"%%s"\' "$1"; }\n%s\nupdates\n') % (tmp_path / "d", fn)
+    return subprocess.run(["sh", "-c", script], env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SAID": said,
+                          "INSTALLED": installed}, capture_output=True, text=True, timeout=30).stdout
+
+
+def test_an_upgrade_rechecks_straight_away(tmp_path):
+    """Owner, 24 Dec: upgraded pfSense to 2.9.2, Rollcall still said "2.9.2 available" (the day's check was older)."""
+    assert '"available":true' in _run_updates(tmp_path, "2.9.2 version of pfSense is available", "2.9.0-RELEASE")
+    # same version, an hour later: the saved answer stands (no new check)
+    assert '"available":true' in _run_updates(tmp_path, "Your system is up to date", "2.9.0-RELEASE")
+    # upgraded: checked again at once
+    assert '"available":false' in _run_updates(tmp_path, "Your system is up to date", "2.9.2-RELEASE")
+
+
+def test_rollcall_ignores_an_update_to_the_version_already_installed():
+    up = {"available": True, "version": "2.9.2"}
+    assert A.clean_firewall({"product": "pfSense", "version": "2.9.2-RELEASE", "update": up})["update"]["available"] is False
+    assert A.clean_firewall({"product": "pfSense", "version": "2.9.0-RELEASE", "update": up})["update"]["available"] is True
+    assert A.clean_firewall({"product": "OPNsense", "version": "25.7.1", "update": {"available": True, "version": "25.7"}})["update"]["available"] is False

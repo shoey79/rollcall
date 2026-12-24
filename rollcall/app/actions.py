@@ -43,13 +43,15 @@ ACTIONS = {
     "net_fix": ("Fix the network connection (renew address, clear DNS)", ("now",)),
     "sfc_scan": ("Check system files (no repair)", ("now",)),
     "sc_install": ("Install from Software Center", ("now",)),   # one update Software Center offers, by name (signed)
+    # 1.141 (owner, 24 Dec): Windows LAPS's own Reset-LapsPassword, so an overdue password needn't wait for LAPS
+    "laps_rotate": ("Rotate the LAPS password now", ("now",)),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 FIX_ACTIONS = ("fix_on", "fix_undo")
 NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the firmware they stay
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
-ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0"}
+ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3"}
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -62,11 +64,18 @@ MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in
 MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
-                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install"),
+                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
 DC_ONLY = ("ad_sync", "dc_health")    # only offered on (and only run by the agent on) a domain controller
+LAPS_ONLY = ("laps_rotate",)          # only where Windows LAPS manages the password (legacy LAPS can't be asked)
+
+
+def has_windows_laps(report: dict | None) -> bool:
+    laps = ((report or {}).get("checks") or {}).get("laps")
+    # Windows LAPS proper, backing up somewhere: not legacy emulation, and not "none" (nobody could read the new one)
+    return isinstance(laps, dict) and laps.get("product") == "Windows LAPS" and str(laps.get("backup") or "").lower() != "none"
 ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install")
 SELF_ONLY = ("sc_install",)   # only offered through Self Service (it names one update the computer's own Software Center offers)
 RDWEB_ONLY = ("rdweb_test", "rdweb_publish")   # only offered on a server whose agent reports the RD web client

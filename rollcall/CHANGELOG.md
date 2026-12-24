@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Rotate a LAPS password now.** A device whose password Windows LAPS manages has a **Rotate now** button in its LAPS section (and the action is in Actions under LAPS), so an overdue password needn't wait for LAPS's next run.
+    - The agent runs Windows LAPS's own `Reset-LapsPassword` as SYSTEM. LAPS makes the new password and backs it up where its policy says; the agent never sees it.
+    - Offered only where Windows LAPS is in use: legacy LAPS rotates only when its expiry passes.
+    - Needs Windows agent 2.1.3.
+
+- **A firewall upgrade clears its "update available" straight away.** After upgrading pfSense to 2.9.2, the Updates row still said "2.9.2 available" until the next day's check.
+    - The firewall agent (2.0.4) checks again as soon as the installed version changes.
+    - Rollcall also ignores an "available" version that's no newer than the installed one (2.9.2-RELEASE counts as 2.9.2).
+
+- **Alerts sit higher on the Overview**, straight under Needs attention and above Keep an eye on.
+
 - **One disk forecast, and a steadier one.** The Disks card and a drive's graph could disagree, for example "full in 12 days" on the card and "155 days" on the graph, because the graph drew one line through whatever range it showed, spikes and clean-ups included. Both now use the same forecast:
     - It covers the time since the last big clean-up, within the last 90 days.
     - The rate is the weighted median of the slopes between every two days, so a single spike or dip barely moves it, while growth in batches still counts.

@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.2'
+$AgentVersion = '2.1.3'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5262,6 +5262,7 @@ $ActionList = @{
     net_fix         = @('now')
     sfc_scan        = @('now')
     sc_install      = @('now')
+    laps_rotate     = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -6025,6 +6026,7 @@ function Invoke-RollcallActions {
                         'net_fix' { Invoke-ActNetFix $next }
                         'sfc_scan' { Invoke-ActSfcScan $next }
                         'sc_install' { Invoke-ActScInstall $next }
+                        'laps_rotate' { Invoke-ActLapsRotate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }
@@ -6484,6 +6486,17 @@ function Invoke-ActGpRefresh($A) {
     if ($r.timedout) { return @{ state = 'failed'; detail = 'Stopped after 6 minutes without finishing' } }
     if ($r.code -ne 0) { return @{ state = 'failed'; detail = "gpupdate exit code $($r.code)" } }
     return @{ state = 'done'; detail = 'Got the latest settings from IT' }
+}
+
+# Rotate the LAPS password now (agent 2.1.3; owner, 24 Dec): Windows LAPS's own Reset-LapsPassword, run as SYSTEM. LAPS
+# makes the new password and backs it up where its policy says; the agent never sees it. Legacy LAPS can't be asked.
+function Invoke-ActLapsRotate($A) {
+    if (-not (Get-Command Reset-LapsPassword -ErrorAction SilentlyContinue)) {
+        return @{ state = 'failed'; detail = "Windows LAPS isn't on this computer (legacy LAPS rotates only when its expiry passes)" }
+    }
+    try { Reset-LapsPassword -ErrorAction Stop | Out-Null }
+    catch { return @{ state = 'failed'; detail = 'Windows LAPS could not rotate the password: ' + (Limit-Text $_.Exception.Message 200) } }
+    return @{ state = 'done'; detail = 'Windows LAPS made a new password and backed it up as its policy says' }
 }
 
 function Invoke-ActNetFix($A) {

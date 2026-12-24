@@ -2430,7 +2430,7 @@ function renderHome() {
   const withAgent = hosts.filter(h => h.agent), agentBad = withAgent.filter(h => h.services.some(s => s.agent && s.key === "agent_agent" && s.status !== "green")).length;
   const tile = (cls, dot, label, value, sub, go) =>
     `<button type="button" class="tile ${cls}" data-hometab="${go}"><span class="lbl">${dot ? `<span class="dot ${dot}"></span>` : ""}${label}</span><b>${value}</b><small>${sub}</small></button>`;
-  let html = (newLook() ? ovNewHtml(hosts, now) : "") + `<div class="tiles">
+  let html = `<div class="tiles">
     ${tile("", "", "Devices", hosts.length, `${withAgent.length} with an agent`, "all")}
     ${tile("", "green", "Up", up, up === hosts.length ? "everything" : `${Math.round(up / hosts.length * 100)}% of devices`, "q:up")}
     ${tile(deg ? "warm" : "", "degraded", "Need attention", deg, deg ? `device${deg === 1 ? "" : "s"} with alerts` : "none", "q:attention")}
@@ -2451,7 +2451,7 @@ function renderHome() {
         <span class="when" title="${a.since ? esc(new Date(a.since * 1000).toLocaleString()) : ""}">${a.since ? ago(a.since, now).replace(" ago", "") : ""}</span>
         <span class="go">${target} ›</span></button>${hk ? `<button type="button" class="mini hintmini" data-hintbtn="${esc(hk)}" aria-expanded="${hintOpen.has(hk)}" title="What this usually means">💡</button>` : ""}${ack ? `<button type="button" class="ackmini edit-only" ${ack.sys ? `data-sysack="${esc(a.h.key)}"` : `data-ackalert="${i}"`} title="${esc(ack.tip)}">Acknowledge</button>` : ""}${wrap ? `</div>` : ""}${hk && hintOpen.has(hk) ? `<div class="hintpanel">${hintHtml(a.h, a.check)}</div>` : ""}`;
   };
-  html += `<div class="panel"><h2>Alerts${list.length ? ` (${list.length})` : ""}<small>${list.length ? (groups.length < list.length ? `on ${groups.length} device${groups.length === 1 ? "" : "s"} · ` : "") + "Click one to see the details" : ""}</small></h2>` +
+  const alertsPanel = `<div class="panel"><h2>Alerts${list.length ? ` (${list.length})` : ""}<small>${list.length ? (groups.length < list.length ? `on ${groups.length} device${groups.length === 1 ? "" : "s"} · ` : "") + "Click one to see the details" : ""}</small></h2>` +
     (list.length ? groups.map(ix => {
       // One alert: its own row. More: the device is the heading, with how many, and opens to all of them alike
       if (ix.length === 1) return row(list[ix[0]], ix[0]);
@@ -2466,6 +2466,8 @@ function renderHome() {
         <span class="when">${newest ? ago(newest, now).replace(" ago", "") : ""}</span><span class="go">${open ? "Hide ▴" : "Show all ▾"}</span></button>`
         + (open ? `<div class="alertsub">${ix.map(i => row(list[i], i, h.key)).join("")}</div>` : "") + `</div>`;
     }).join("") : `<div class="allok"><b>✓ All clear</b>All ${hosts.length} devices and their checks are OK.</div>`) + ackedList() + `</div>`;
+  // New look: Alerts straight under Needs attention, above Keep an eye on (owner, 24 Dec)
+  html = newLook() ? ovNewHtml(hosts, now, alertsPanel) + html : html + alertsPanel;
   const gs = GLANCE_SORT[glanceSort] ? glanceSort : "status";
   const groupOpts = Object.fromEntries(Object.entries(GLANCE_GROUP).filter(([k]) => k !== "tab" || views.length));
   const gb = groupOpts[glanceGroup] ? glanceGroup : "group";
@@ -4008,6 +4010,18 @@ document.addEventListener("click", async e => {
     body: JSON.stringify({key: detKey, action: "app_update", app: b.dataset.appupd, mode, hours: 24})});
   const j = await r.json().catch(() => ({}));
   b.textContent = r.ok ? "Sent" : "Update"; b.disabled = r.ok;
+  if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
+});
+// Rotate the LAPS password now (1.141, owner 24 Dec)
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-lapsrot]");
+  if (!b || !detKey) return;
+  if (!confirm("Rotate this device's LAPS password now?\n\nWindows LAPS makes a new password and backs it up to where its policy says. Anyone using the old password will need the new one.")) return;
+  b.disabled = true; b.textContent = "Sending…";
+  const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({key: detKey, action: "laps_rotate", mode: "now", hours: 24})});
+  const j = await r.json().catch(() => ({}));
+  b.textContent = r.ok ? "Sent: at its next report" : "Rotate now"; b.disabled = r.ok;
   if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
 });
 // Remote PCs over WireGuard (#24, 1.135): an installer zip per PC; its keys are shown and downloaded once only
@@ -5948,6 +5962,8 @@ function lapsSection(l, chk) {
     ${kv("Last backed up", l.last_backup ? day(l.last_backup) + (l.last_backup_to ? ` <small class="muted">to ${esc(l.last_backup_to)}</small>` : "") : "")}
     ${kv("Last LAPS run", l.last_run ? esc(new Date(l.last_run).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) + (l.last_error ? ` <b class="failtxt">failed</b>` : ` <small class="muted">OK</small>`) : "")}
     </div>` + (l.last_error ? `<p class="hint failtxt">${esc(l.last_error)}</p>` : "") + (l.ad_error ? `<p class="hint">Couldn't read the expiry from AD: ${esc(l.ad_error)}</p>` : "")
+    // Rotate now (1.141, owner 24 Dec): Windows LAPS's own Reset-LapsPassword, sent as an action from Rollcall
+    + (l.product === "Windows LAPS" && String(l.backup || "").toLowerCase() !== "none" && data && data.can_edit ? `<p style="margin:8px 0 0"><button type="button" class="mini" data-lapsrot="1">Rotate now</button> <small class="muted">Windows LAPS makes a new password and backs it up as usual, at the agent's next report.</small></p>` : "")
     + `<p class="hint">Amber once the password is more than a day past due; red once it's ${esc(String((data && data.laps_overdue_days) || 3))} days past due. Rollcall never reads the password itself.</p>`);
 }
 // ---- Security filters: expected, low-risk security events that shouldn't alert ----
@@ -9026,7 +9042,7 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 });
 // Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
-const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]]];
+const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["LAPS", ["laps_rotate"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
 let actHost = null, actInfo = null, actPick = null, actLast = "";
 function actAllowed(h) {
@@ -10708,7 +10724,7 @@ const ATTENTION = [
 ];
 for (const a of ATTENTION) if (!QUICK[a.id]) QUICK[a.id] = {name: a.name, match: a.match, describe: a.describe};
 
-function ovNewHtml(hosts, now) {
+function ovNewHtml(hosts, now, alertsPanel) {
   const list = alerts(), withAlert = new Set(list.map(a => a.h.key));
   const n = f => hosts.filter(f).length;
   const paused = n(h => h.status === "maintenance" || h.off_schedule), down = n(h => h.status === "red" && !h.unreachable && !h.off_schedule);
@@ -10793,6 +10809,7 @@ function ovNewHtml(hosts, now) {
     : `<div class="ov-tabs"><div class="ov-note">Make tabs of your own (+ New tab, in the menu) and each one's health shows here.</div></div>`;
   return `<div class="ov-top">${ring}${redCard}${weekCard}</div>
     <section class="ov-sec"><div class="hd"><h2>Needs attention</h2><span>Across every device, from the checks already running</span></div><div class="ov-att">${tiles}</div></section>
+    ${alertsPanel || ""}
     ${ovCardsHtml(((data.overview || {}).cards) || {})}
     <section class="ov-sec"><div class="hd"><h2>Your tabs</h2>${views.length ? `<span>Untick “Show its health on the Overview” in a tab's Edit to leave it out</span>` : ""}</div>${tabsHtml}</section>`;
 }

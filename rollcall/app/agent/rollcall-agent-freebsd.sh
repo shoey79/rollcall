@@ -15,7 +15,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.3"
+AGENT_VERSION="2.0.4"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -225,6 +225,10 @@ updates() {
     now=$(date +%s); last=$(head -1 "$UPDCHECK" 2>/dev/null | cut -d' ' -f1)
     # Once a day; an answer it couldn't read is asked again after an hour
     every=86400; grep -q ' unknown' "$UPDCHECK" 2>/dev/null && every=3600
+    # Checked again straight away once the installed version changes (owner, 24 Dec: upgraded to 2.9.2, still said
+    # "2.9.2 available" until the next day's check)
+    cur=$(product_version | head -1)
+    [ "$(sed -n 2p "$UPDCHECK" 2>/dev/null)" = "installed $cur" ] || last=""
     if [ -z "$last" ] || [ $((now - ${last:-0})) -gt "$every" ]; then
         out=$(pfSense-upgrade -c 2>&1 | tail -5)
         # Worded "2.9.2 version of pfSense is available" (owner, 24 Dec: pfSense 2.9 showed no updates), or
@@ -233,7 +237,7 @@ updates() {
         elif v=$(echo "$out" | grep -Eio '[0-9][0-9a-z._-]* version of [^ ]+ is available|version [0-9][0-9a-z._-]* is available' | head -1 \
                  | awk '{ print (tolower($1) == "version") ? $2 : $1 }'); [ -n "$v" ]; then a="yes $v"
         else a="unknown"; log "pfSense's update check said something this agent can't read: $(echo "$out" | tail -1 | head -c 160)"; fi
-        mkdir -p "$DIR"; echo "$now $a" > "$UPDCHECK"
+        mkdir -p "$DIR"; printf '%s %s\ninstalled %s\n' "$now" "$a" "$cur" > "$UPDCHECK"
     fi
     set -- $(head -1 "$UPDCHECK")
     printf '{"checked":"%s","available":%s,"version":%s}' "$(date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" \

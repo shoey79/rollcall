@@ -10469,7 +10469,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 **({"fix": a["fix"]} if a.get("fix") else {})}
 
     def _action_why_not(h, a, action: str = "") -> str:
-        return actlib.why_not(a, action)
+        why = actlib.why_not(a, action)
+        if not why and action in actlib.LAPS_ONLY and not actlib.has_windows_laps(h.agent_report):
+            why = "Windows LAPS doesn't manage its password"
+        return why
 
     def _batch_row(b: dict, detail: bool = False) -> dict:
         names = {k: h.name for k, h in monitor.hosts.items()}
@@ -10564,6 +10567,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                      if (not a or not actlib.agent_os(a) or k in actlib.OS_ACTIONS[actlib.agent_os(a)])
                      and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))
                      and (k not in actlib.RDWEB_ONLY or actlib.has_rdweb(h.agent_report))
+                     and (k not in actlib.LAPS_ONLY or actlib.has_windows_laps(h.agent_report))
                      and k not in actlib.SELF_ONLY],
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
@@ -10642,6 +10646,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             why = "it isn't a domain controller"
         if not why and body.get("action") in actlib.RDWEB_ONLY and not actlib.has_rdweb(h.agent_report):
             why = "it doesn't have the RD web client"
+        if not why and body.get("action") in actlib.LAPS_ONLY and not actlib.has_windows_laps(h.agent_report):
+            why = "Windows LAPS doesn't manage its password (legacy LAPS rotates only when its expiry passes)"
         if not why and body.get("action") in actlib.SELF_ONLY:
             why = "that's only offered to the computer's user, through Self Service"
         if why:
