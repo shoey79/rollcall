@@ -86,3 +86,7 @@ agents (staged rollout as usual). So:
   fetch kept as {"error","at"} -> how "cant", retried every SS_RETRY (6 h). tests: test_app_update, test_selfservice.
 - Files window not on top (owner, 24 Dec: "stays on top at all times"), 1.142.0-test.4, Windows agent 2.1.6, tray 1.0.5:
   FilesWindow Sizable, TopMost false, on the taskbar, with the Rollcall icon.
+- MECM cycles (owner, 24 Dec), 1.142.0-test.5, Windows agent 2.1.7: $MecmCycles policy (021, 022; 45 s wait) / evaluate
+  (121, 113, 108) / inventory (001, 002); Invoke-MecmCycles; updates_scan runs policy+evaluate, counts updates and
+  machine apps waiting, then inventory; updates_install runs policy+evaluate first (120 s) and evaluate+inventory after.
+  User Policy not run (it's per user; SYSTEM's TriggerSchedule runs machine context).

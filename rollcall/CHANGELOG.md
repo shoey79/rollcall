@@ -10,6 +10,12 @@
     - **A Check again button** at the bottom of the window (F5 still works too), and the **Rollcall icon** at the top.
     - **The hourly limit is shown.** When the computer has used its presses for the hour, the window says so and when they can ask again, in place of the buttons. A refused press now says "Not done: …" in the window. Before, the refusal only showed on Rollcall's own page.
 
+- **Check for updates and Install updates also run Configuration Manager's own cycles** on computers with the client (Windows agent 2.1.7), from the dashboard and from Self Service alike.
+    - First Machine Policy Retrieval and Evaluation, so updates and apps deployed since the client last looked are known.
+    - Then Application Deployment Evaluation, Software Updates Scan and Software Updates Deployment Evaluation.
+    - Last, Hardware and Software Inventory, so the Configuration Manager console sees the result.
+    - Check reports how many updates and apps are waiting in Software Center. Install runs the evaluations and inventories again once the updates are in.
+
 - **App updates keep to the installed copy's kind** (VLC, 24 Dec: updating a 32-bit VLC put the 64-bit one in beside it, so both were listed and the old one still looked out of date).
     - An update now uses the installer of the same architecture as the copy being updated, 32-bit for 32-bit, so it replaces it. If the app has no installer of that kind, Rollcall says so instead of adding a second copy.
     - Where an older copy sits beside a newer one of the other kind, the device's Software tab says "A 64-bit copy of 3.0.24 is also installed: remove this one", with no Update button. Self Service says the older copy is IT's to remove.

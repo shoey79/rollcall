@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.6'
+$AgentVersion = '2.1.7'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5420,14 +5420,43 @@ function Get-MecmClient {
     try { return [bool](Get-CimInstance -Namespace 'root\ccm' -ClassName SMS_Client -ErrorAction Stop) } catch { return $false }
 }
 
+# The Configuration Manager client's own cycles, as its Actions tab runs them (agent 2.1.7; owner, 24 Dec: "can the
+# update button also invoke MECM activities?"). Policy first, so newly deployed updates and apps are known, then the
+# evaluations; the inventories go last so IT's console sees the result. Returns how many ran.
+$MecmCycles = [ordered]@{
+    policy    = @(@('{00000000-0000-0000-0000-000000000021}', 'Machine Policy Retrieval'), @('{00000000-0000-0000-0000-000000000022}', 'Machine Policy Evaluation'))
+    evaluate  = @(@('{00000000-0000-0000-0000-000000000121}', 'Application Deployment Evaluation'), @('{00000000-0000-0000-0000-000000000113}', 'Software Updates Scan'),
+                  @('{00000000-0000-0000-0000-000000000108}', 'Software Updates Deployment Evaluation'))
+    inventory = @(@('{00000000-0000-0000-0000-000000000001}', 'Hardware Inventory'), @('{00000000-0000-0000-0000-000000000002}', 'Software Inventory'))
+}
+
+function Invoke-MecmCycles([string[]]$Groups, $A) {
+    $ran = 0; $bad = @()
+    foreach ($g in $Groups) {
+        foreach ($c in $MecmCycles[$g]) {
+            try {
+                $null = Invoke-CimMethod -Namespace 'root\ccm' -ClassName SMS_Client -MethodName TriggerSchedule -Arguments @{ sScheduleID = $c[0] } -ErrorAction Stop
+                $ran++
+            } catch { $bad += $c[1] }
+        }
+        if ($A) { Set-ActionProgress $A "Configuration Manager: $g cycles started" }
+        if ($g -eq 'policy') { Start-Sleep -Seconds 45 }   # the new policy is read before the evaluations use it
+    }
+    if ($bad.Count) { Write-AgentLog "Configuration Manager cycles that wouldn't start: $($bad -join ', ')" }
+    return @{ ran = $ran; bad = $bad }
+}
+
 function Invoke-ActUpdatesScan($A) {
     if (Get-MecmClient) {
-        foreach ($id in '{00000000-0000-0000-0000-000000000113}', '{00000000-0000-0000-0000-000000000108}') {
-            $null = Invoke-CimMethod -Namespace 'root\ccm' -ClassName SMS_Client -MethodName TriggerSchedule -Arguments @{ sScheduleID = $id } -ErrorAction Stop
-        }
+        $c = Invoke-MecmCycles @('policy', 'evaluate') $A
+        if (-not $c.ran) { return @{ state = 'failed'; detail = 'Configuration Manager would not start its cycles: ' + ($c.bad -join ', ') } }
         Start-Sleep -Seconds 120
         $n = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction SilentlyContinue | Where-Object { $_.ComplianceState -eq 0 }).Count
-        return @{ state = 'done'; detail = "Configuration Manager checked: $n update(s) waiting in Software Center" }
+        $apps = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_Application -ErrorAction SilentlyContinue | Where-Object { $_.ApplicabilityState -eq 'Applicable' -and $_.InstallState -eq 'NotInstalled' -and $_.IsMachineTarget }).Count
+        $i = Invoke-MecmCycles @('inventory') $null
+        $detail = "Configuration Manager: machine policy, application deployment, update scan and evaluation run; $n update(s) and $apps app(s) waiting in Software Center; inventory sent"
+        if ($c.bad.Count -or $i.bad.Count) { $detail += '; would not start: ' + (@($c.bad) + @($i.bad) -join ', ') }
+        return @{ state = 'done'; detail = $detail }
     }
     $s = New-Object -ComObject Microsoft.Update.Session
     $r = $s.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
@@ -5437,6 +5466,9 @@ function Invoke-ActUpdatesScan($A) {
 
 function Invoke-ActUpdatesInstall($A) {
     if (Get-MecmClient) {
+        # Fresh policy and evaluations first (agent 2.1.7), so updates deployed since the client last looked are included
+        $null = Invoke-MecmCycles @('policy', 'evaluate') $A
+        Start-Sleep -Seconds 120
         $u = @(Get-CimInstance -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdate -ErrorAction Stop | Where-Object { $_.ComplianceState -eq 0 })
         if (-not $u.Count) { return @{ state = 'done'; detail = 'Nothing waiting in Software Center' } }
         $null = Invoke-CimMethod -Namespace 'root\ccm\ClientSDK' -ClassName CCM_SoftwareUpdatesManager -MethodName InstallUpdates -Arguments @{ CCMUpdates = [ciminstance[]]$u } -ErrorAction Stop
@@ -5455,6 +5487,7 @@ function Invoke-ActUpdatesInstall($A) {
         if ($window) { $bits += "$window waiting for a maintenance window" }
         if ($restart) { $bits += "$restart waiting for a restart" }
         if ($failed) { $bits += "$failed failed" }
+        $null = Invoke-MecmCycles @('evaluate', 'inventory') $null   # so Software Center and IT's console show the result
         return @{ state = $(if ($failed) { 'failed' } else { 'done' }); detail = $bits -join '; ' }
     }
     $s = New-Object -ComObject Microsoft.Update.Session

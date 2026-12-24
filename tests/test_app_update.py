@@ -118,3 +118,15 @@ def test_the_device_page_sends_the_copys_architecture():
     assert 'data-apparch="${a.arch === "x86" ? "x86" : "x64"}"' in page and 'arch: b.dataset.apparch || "x64"' in page
     assert "copy of ${esc(a.newer)} is also installed: remove this one" in page
     assert "app = await appupdate.resolve(session, pkg, latest, arch)" in main
+
+
+def test_mecm_cycles_on_check_and_install():
+    """Owner, 24 Dec: Check for updates / Install also run the Configuration Manager client's cycles."""
+    ps = (Path(__file__).resolve().parents[1] / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    for sid in ("021", "022", "121", "113", "108", "001", "002"):
+        assert "{00000000-0000-0000-0000-000000000%s}" % sid in ps
+    scan = ps[ps.index("function Invoke-ActUpdatesScan"):ps.index("function Invoke-ActUpdatesInstall")]
+    inst = ps[ps.index("function Invoke-ActUpdatesInstall"):ps.index("function Invoke-ActRestart")]
+    assert "Invoke-MecmCycles @('policy', 'evaluate') $A" in scan and "Invoke-MecmCycles @('inventory')" in scan
+    assert inst.index("Invoke-MecmCycles @('policy', 'evaluate') $A") < inst.index("InstallUpdates")
+    assert "Invoke-MecmCycles @('evaluate', 'inventory')" in inst
