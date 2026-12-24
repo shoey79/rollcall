@@ -41,7 +41,13 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-(none)
+- One device per multi-boot PC (GitHub #29, tomvining; replied 24 Dec with outline + questions: same computer name?
+  same IP? which OSes? agents on all?). Plan: combine is display/alerting only, each OS keeps its agent and data,
+  "Separate again"; PC up if any OS up, others "not running" (never offline alerts); tab per OS on the device page;
+  service checks only for the booted OS; one ping; suggest by BIOS serial + MAC (ignore junk serials), admin approves.
+  Stages: 1 combine + alerts, 2 tabbed page, 3 suggestions. Waiting on the owner to say go.
+- macOS agent (owner, 24 Dec: "is there a gap?"): idea only. Likely based on the FreeBSD sh agent (launchd plist,
+  softwareupdate -l, system_profiler, FileVault/firewall/Gatekeeper/SIP); GitHub has macOS runners for CI.
 
 ## Built, waiting for release
 
