@@ -185,6 +185,11 @@ AGENT_SCRIPT = Path(__file__).parent / "agent" / "RollcallAgent.ps1"
 LINUX_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.py"
 SH_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent.sh"  # OpenWrt / BusyBox: no Python needed
 BSD_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent-freebsd.sh"  # pfSense / OPNsense / FreeBSD
+MAC_AGENT_SCRIPT = Path(__file__).parent / "agent" / "rollcall-agent-macos.sh"     # macOS (1.143)
+# The shell agents, by what updates are set for. The firewall and Mac agents check Rollcall's signature with openssl;
+# the router agent with usign.
+SH_SCRIPTS = {"openwrt": None, "freebsd": BSD_AGENT_SCRIPT, "macos": MAC_AGENT_SCRIPT}
+OPENSSL_SH = ("freebsd", "macos")
 CP_FEED_PATH = Path(os.environ.get("PM_CP_FEED", str(DB_PATH.parent / "cyberpanel_version.json")))  # newest CyberPanel (1.141)
 RDWEB_FEED_PATH = Path(os.environ.get("PM_RDWEB_FEED", str(DB_PATH.parent / "rdweb_versions.json")))  # newest RD web client (1.139)
 BROWSER_FEED_PATH = Path(os.environ.get("PM_BROWSER_FEED", str(DB_PATH.parent / "browser_versions.json")))  # newest Chrome/Edge
@@ -5364,7 +5369,7 @@ class Monitor:
     def ca_stale(self, agent: dict, report: dict | None = None, os_name: str | None = None) -> bool:
         """A router or firewall agent with Rollcall's authority built in, but not the authorities it should trust now."""
         report = report or {}
-        if not AGENT_TLS.on or (os_name or agent_os_key(agent, report)) not in ("openwrt", "freebsd"):
+        if not AGENT_TLS.on or (os_name or agent_os_key(agent, report)) not in SH_SCRIPTS:
             return False
         has_ca = report.get("tls_ca") if "tls_ca" in report else agent.get("tls_ca")
         cid = report.get("tls_ca_id") if "tls_ca_id" in report else agent.get("tls_ca_id")
@@ -5802,7 +5807,7 @@ class Monitor:
         return None
 
     AGENT_CHECK_KEYS = ("agent", "disk", "services", "updates", "iis", "ad", "dhcp", "hyperv", "printers",
-                        "defender", "security", "events", "immich", "storage", "hardware", "backups", "laps", "bitlocker", "certs", "tasks", "sql", "gpo", "sysvol", "exchange", "domain", "nics", "secrets", "integrity", "machinekeys")
+                        "defender", "security", "events", "immich", "storage", "hardware", "backups", "laps", "bitlocker", "macsec", "certs", "tasks", "sql", "gpo", "sysvol", "exchange", "domain", "nics", "secrets", "integrity", "machinekeys")
 
     async def _unlink(self, h: Host, report: dict | None = None) -> None:
         """Take an agent's checks and sensors off a dashboard entry it was wrongly linked to.
@@ -7923,20 +7928,20 @@ class Monitor:
             return None
         agent = (self.agents.agents.get(h.agent_id or "") if getattr(self, "agents", None) else None) or {}
         sh = report.get("agent_kind") == "sh"
-        bsd = sh and (report.get("platform") == "freebsd" or re.search(r"pfSense|OPNsense|FreeBSD", str(report.get("os") or agent.get("os") or "")))
-        os_name = "freebsd" if bsd else "openwrt" if sh else "linux" if report.get("os_family") == "linux" else "windows"
-        latest = {"freebsd": lambda: _sh_script_version(BSD_AGENT_SCRIPT), "openwrt": _sh_script_version,
-                  "linux": _linux_script_version, "windows": _script_version}[os_name]()
+        os_name = agent_os_key(agent, report)
+        latest = (lambda: _sh_script_version(SH_SCRIPTS[os_name])) if os_name in SH_SCRIPTS else {
+            "linux": _linux_script_version, "windows": _script_version}[os_name]
+        latest = latest()
         running = str(report.get("agent_version") or "")
         problems, now = [], time.time()
         behind = bool(latest and running and _vt(latest) > _vt(running))
         can_update = (not sh or (os_name == "openwrt" and report.get("usign") is True)   # router agents with usign (1.133)
-                      or (os_name == "freebsd" and report.get("sigcheck") is True))     # firewall agents with Rollcall's key
+                      or (os_name in OPENSSL_SH and report.get("sigcheck") is True))     # firewall and Mac agents with Rollcall's key
         auto = can_update and bool((self.agent_settings.get("auto_update") or {}).get(os_name))
         if behind:
-            if os_name == "freebsd" and not can_update:
-                problems.append(f"agent {running}; Rollcall has {latest}. This firewall agent can't update itself yet: download "
-                                "it again from Agents once, and from 1.0.2 it updates itself")
+            if os_name in OPENSSL_SH and not can_update:
+                problems.append(f"agent {running}; Rollcall has {latest}. This {'Mac' if os_name == 'macos' else 'firewall'} agent can't "
+                                "check Rollcall's signature, so it can't update itself: download it again from Agents")
             elif not can_update:
                 problems.append(f"agent {running}; Rollcall has {latest}. This router agent can't update itself"
                                 + (" (it has no usign: install the usign package and it can)" if "usign" in report else "")
@@ -7945,7 +7950,7 @@ class Monitor:
                 if auto:
                     problems.append(f"agent {running}; Rollcall has {latest}, and it hasn't updated itself: check its staged update on Agents")
                 else:
-                    label = {"openwrt": "router", "freebsd": "firewall"}.get(os_name, os_name.title())
+                    label = {"openwrt": "router", "freebsd": "firewall", "macos": "Mac"}.get(os_name, os_name.title())
                     problems.append(f"agent {running}; Rollcall has {latest}. Updates are off for {label} agents: "
                                     "turn them on in Agents, or press Update by this one")
         svc = report.get("service") if isinstance(report.get("service"), dict) else {}
@@ -8376,12 +8381,12 @@ class Monitor:
         """Offer the agent the version in this add-on if updates are on for its OS (or an
         admin asked for this one) and it's older. Agents never update otherwise."""
         os_name = agent_os_key(agent, report)
-        if os_name == "freebsd" and not (report.get("sigcheck") if "sigcheck" in report else agent.get("sigcheck")):
-            return None  # a firewall agent updates itself once it has Rollcall's key built in (1.0.2, openssl)
+        if os_name in OPENSSL_SH and not (report.get("sigcheck") if "sigcheck" in report else agent.get("sigcheck")):
+            return None  # a firewall or Mac agent updates itself once it has Rollcall's key built in (openssl)
         if os_name == "openwrt" and not (report.get("usign") if "usign" in report else agent.get("usign")):
             return None  # a router agent updates itself only where usign can check Rollcall's signature (1.133)
-        latest = {"linux": _linux_script_version, "openwrt": _sh_script_version,
-                  "freebsd": lambda: _sh_script_version(BSD_AGENT_SCRIPT)}.get(os_name, _script_version)()
+        latest = (_sh_script_version(SH_SCRIPTS[os_name]) if os_name in SH_SCRIPTS
+                  else {"linux": _linux_script_version}.get(os_name, _script_version)())
         running = report.get("agent_version") or agent.get("agent_version")
         now = set(self.agent_settings.get("update_now") or [])
         if os_name in ("windows", "linux") and actlib.too_old_to_update({**agent, "agent_version": running, "os_family": os_name}):
@@ -9129,7 +9134,7 @@ class Monitor:
                  "laps": "LAPS", "bitlocker": "BitLocker", "cert": "Certificate", "task": "Scheduled task", "sqldb": "SQL database",
                  "sqljob": "SQL job", "gpo": "Group Policy", "sysvol": "SYSVOL", "dfsr": "DFS Replication", "time": "Time", "wan": "WAN",
                  "exchange": "Exchange", "domain": "Domain", "aduser": "AD account", "secret": "Password found in",
-                 "machinekey": "ASP.NET machine key in", "browser": "Browser updates for", "tls": "Weak TLS:"}
+                 "machinekey": "ASP.NET machine key in", "browser": "Browser updates for", "tls": "Weak TLS:", "macsec": "Mac security:"}
 
         def said(item):  # "service:Spooler" -> "Service Spooler"
             kind, _, val = str(item).partition(":")
@@ -12047,7 +12052,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                               key=lambda r: r["requested_at"]),
             "latest_version": _script_version(),
             "latest_linux_version": _linux_script_version(), "latest_sh_version": _sh_script_version(), "latest_bsd_version": _sh_script_version(BSD_AGENT_SCRIPT),
-            "auto_update": {k: bool((monitor.agent_settings.get("auto_update") or {}).get(k)) for k in ("windows", "linux", "openwrt", "freebsd")},
+            "latest_mac_version": _sh_script_version(MAC_AGENT_SCRIPT),
+            "auto_update": {k: bool((monitor.agent_settings.get("auto_update") or {}).get(k)) for k in ("windows", "linux", "openwrt", "freebsd", "macos")},
             "rollout": {k: v for k, v in (monitor.agent_settings.get("rollout") or {}).items()
                         if v.get("version") == (_linux_script_version() if k == "linux" else _script_version())},
             "servers": monitor.agent_settings.get("servers") or {},
@@ -12216,9 +12222,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not server:
             raise web.HTTPBadRequest(text=json.dumps({"error": "Enter each address as http://host:port (up to 4)"}),
                                      content_type="application/json")
-        os_name = req.query.get("os") if req.query.get("os") in ("linux", "openwrt", "freebsd") else "windows"
+        os_name = req.query.get("os") if req.query.get("os") in ("linux", "openwrt", "freebsd", "macos") else "windows"
         body = build_agent_script(os_name, server, monitor.agents.enrol_key, req.query.get("ignore_cert") == "1")
-        name = {"linux": "rollcall-agent.py", "openwrt": "rollcall-agent.sh", "freebsd": "rollcall-agent-freebsd.sh"}.get(os_name, "RollcallAgent.ps1")
+        name = {"linux": "rollcall-agent.py", "openwrt": "rollcall-agent.sh", "freebsd": "rollcall-agent-freebsd.sh",
+                "macos": "rollcall-agent-macos.sh"}.get(os_name, "RollcallAgent.ps1")
         return web.Response(body=body, content_type="application/octet-stream", headers={
             "Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -12291,8 +12298,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def agents_auto_update(req):
         body = await req.json()
         os_name = body.get("os")
-        if os_name not in ("windows", "linux", "openwrt", "freebsd"):
-            return web.json_response({"error": "os must be windows, linux, openwrt or freebsd"}, status=400)
+        if os_name not in ("windows", "linux", "openwrt", "freebsd", "macos"):
+            return web.json_response({"error": "os must be windows, linux, openwrt, freebsd or macos"}, status=400)
         au = monitor.agent_settings.setdefault("auto_update", {})
         au[os_name] = bool(body.get("enabled"))
         monitor._save_agent_settings()
@@ -14358,15 +14365,15 @@ def update_public_key() -> str:
 
 def build_agent_script(os_name: str, server: str, enrol_key: str, ignore_cert: bool) -> bytes:
     """The agent script with this add-on's address and enrolment key built in."""
-    if os_name in ("openwrt", "freebsd"):
-        text = (BSD_AGENT_SCRIPT if os_name == "freebsd" else SH_AGENT_SCRIPT).read_text(encoding="utf-8")
+    if os_name in SH_SCRIPTS:
+        text = (SH_SCRIPTS[os_name] or SH_AGENT_SCRIPT).read_text(encoding="utf-8")
         text = text.replace('SERVER="__PM_SERVER__"', f'SERVER="{server}"', 1)
         text = text.replace('ENROL_KEY="__PM_ENROL_KEY__"', f'ENROL_KEY="{enrol_key}"', 1)
         ca = AGENT_TLS.cert_pem().strip() if AGENT_TLS.on else ""
         if "BEGIN CERTIFICATE" in ca and "'" not in ca:  # the authorities it trusts, built in (review F1, R6)
             text = text.replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1)
             text = text.replace("TLS_CA_ID=''", f"TLS_CA_ID='{AGENT_TLS.bundle_id(ca)}'", 1)
-        if os_name == "freebsd":   # Rollcall's key, for updates and signed HTTPS answers it checks with openssl (1.133)
+        if os_name in OPENSSL_SH:   # Rollcall's key, for updates and signed HTTPS answers it checks with openssl (1.133)
             try:
                 text = text.replace("RC_KEY='__PM_RC_KEY__'", f"RC_KEY='{SIGNER.public_pem()}'", 1)
             except Exception as err:  # noqa: BLE001
@@ -14422,13 +14429,16 @@ def _sh_script_version(path: Path | None = None) -> str | None:
 
 
 def os_title(os_name: str) -> str:
-    return {"openwrt": "Router (OpenWrt)", "freebsd": "Firewall (FreeBSD)"}.get(os_name, os_name.capitalize())
+    return {"openwrt": "Router (OpenWrt)", "freebsd": "Firewall (FreeBSD)", "macos": "Mac (macOS)"}.get(os_name, os_name.capitalize())
 
 
 def agent_os_key(agent: dict, report: dict | None = None) -> str:
-    """windows, linux, openwrt (the router agent) or freebsd (the firewall agent): what updates are set for."""
+    """windows, linux, openwrt (the router agent), freebsd (the firewall agent) or macos: what updates are set for."""
     r = report or {}
     if (r.get("agent_kind") or agent.get("agent_kind")) == "sh":
+        if "macos" in (r.get("platform"), r.get("os_family"), agent.get("platform"), agent.get("os_family")) \
+                or str(r.get("os") or agent.get("os") or "").startswith("macOS"):
+            return "macos"
         if r.get("platform") == "freebsd" or re.search(r"pfSense|OPNsense|FreeBSD", str(r.get("os") or agent.get("os") or "")):
             return "freebsd"
         return "openwrt"
@@ -14693,7 +14703,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             return web.json_response({"error": "bad request"}, status=400)
         state, agent = store.lookup(str(body.get("agent_token") or ""))
         os_name = agent_os_key(agent) if state == "approved" else ""
-        if os_name not in ("openwrt", "freebsd"):
+        if os_name not in SH_SCRIPTS:
             return web.json_response({"error": "unknown agent"}, status=401)
         def refused(why: str, status: int):
             # Said in the log (owner, 24 Dec: a firewall agent only logged "Couldn't fetch agent 2.0.1"), once an hour
@@ -14719,7 +14729,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             # The signature is asked for last: only then has it had all of the update (1.140, review R7)
             monitor.rollout_sent(agent, os_name)
             return web.Response(text=sig, content_type="text/plain")
-        log.info("Sending the %s agent update to %s", "router" if os_name == "openwrt" else "firewall", agent.get("hostname"))
+        log.info("Sending the %s agent update to %s", {"openwrt": "router", "macos": "Mac"}.get(os_name, "firewall"), agent.get("hostname"))
         return web.Response(body=script, content_type="text/plain")
 
     async def ping_view(_req):

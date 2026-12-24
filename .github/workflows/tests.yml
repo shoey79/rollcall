@@ -84,6 +84,41 @@ jobs:
           docker run --rm --entrypoint /bin/sh "$OPENWRT_IMAGE" -c 'cat /etc/openwrt_release; for c in jsonfilter uclient-fetch wget curl ubus logread; do echo "$c = $(command -v $c || echo missing)"; done; ls /lib/libustream* /usr/lib/libustream* 2>/dev/null || echo "no TLS library for uclient-fetch"'
       - run: python -m pytest -v tests/test_openwrt_agent.py
 
+  macos:
+    name: macOS agent (real Mac)
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Its report, on a real Mac
+        run: |
+          sw_vers
+          sudo sh rollcall/app/agent/rollcall-agent-macos.sh --report > report.json
+          python3 - <<'PY'
+          import json
+          r = json.load(open("report.json"))
+          print(json.dumps({k: r.get(k) for k in ("os", "hw_model", "cpu_pct", "mem_total_mb", "mem_free_mb", "updates_pending", "last_patch")}, indent=1))
+          print(json.dumps(r["disks"], indent=1)); print(json.dumps(r["checks"]["macsec"]))
+          assert r["platform"] == "macos" and r["os"].startswith("macOS ") and r["hw_vendor"] == "Apple"
+          assert r["mem_total_mb"] > 0 and 0 < r["mem_free_mb"] <= r["mem_total_mb"] and r["cpu_cores"] > 0
+          assert isinstance(r["cpu_pct"], (int, float)) and 0 <= r["cpu_pct"] <= 100 and r["uptime_s"] > 0
+          assert any(d["name"] == "Macintosh HD" and d["size_gb"] > 0 for d in r["disks"]), r["disks"]
+          assert set(r["checks"]["macsec"]) == {"filevault", "firewall", "gatekeeper", "sip"}
+          assert r["checks"]["macsec"]["sip"] is not None and r["checks"]["macsec"]["gatekeeper"] is not None
+          assert r["checks"]["nics"]["adapters"], "no network interfaces"
+          PY
+      - name: Install with launchd, then remove
+        run: |
+          sudo sh rollcall/app/agent/rollcall-agent-macos.sh --install || true
+          plutil -lint /Library/LaunchDaemons/com.rollcall.agent.plist
+          sudo launchctl list | grep com.rollcall.agent
+          test -x /usr/local/rollcall/agent.sh
+          sudo tail -3 /var/log/rollcall-agent.log
+          sudo sh /usr/local/rollcall/agent.sh --uninstall
+          test ! -e /Library/LaunchDaemons/com.rollcall.agent.plist && test ! -e /usr/local/rollcall
+
   container:
     name: Add-on container (Home Assistant base image)
     runs-on: ubuntu-latest

@@ -733,6 +733,9 @@ def normalize_report(r) -> dict:
         st["hardware"] = [x for x in _as_list(st.get("hardware")) if isinstance(x, dict)]
     if "containers" in c:
         c["containers"] = [x for x in _as_list(c["containers"]) if isinstance(x, dict)]
+    if "macsec" in c:   # the Mac agent's security basics (1.143): each on, off or unknown
+        ms = _as_dict(c["macsec"])
+        c["macsec"] = {k: (ms.get(k) if isinstance(ms.get(k), bool) else None) for k in MACSEC}
     if "immich" in c:
         im = c["immich"] = _as_dict(c["immich"])
         im["queues"] = [x for x in _as_list(im.get("queues")) if isinstance(x, dict)]
@@ -1434,7 +1437,7 @@ def _days_since(iso: str | None, now: float) -> float | None:
 
 
 DAY = 86400
-IGNORE_KINDS = ("fix", "service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls")
+IGNORE_KINDS = ("fix", "service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls", "macsec")
 
 
 def disk_key(name) -> str:
@@ -2620,6 +2623,10 @@ def _clock(ts: float) -> str:
     return f"{time.strftime('%H:%M', t)} on {t.tm_mday} {time.strftime('%b', t)}"
 
 
+# The Mac agent's security basics (1.143), in the order they're listed
+MACSEC = {"filevault": "FileVault", "firewall": "Firewall", "gatekeeper": "Gatekeeper", "sip": "System Integrity Protection"}
+
+
 def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict | None = None) -> dict:
     """Turn one agent report into {"checks": [...], "notable": {...}}.
 
@@ -2722,7 +2729,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     # normal; only flag them once nothing has been installed for a week.
     if isinstance(sec_upd, int) and sec_upd > 0 and (patch_days is None or patch_days > 7):
         bits.append(f"{sec_upd} security update(s) waiting" + (f" ({pend} in all)" if isinstance(pend, int) else ""))
-    if report.get("agent_kind") != "sh" and (bits or patch_days is not None or report.get("os_build")):  # routers: updated by firmware
+    mac = report.get("platform") == "macos"   # the Mac agent (1.143): macOS's own updates, as for a computer (its
+    # recommended ones count as security updates: warned of once nothing has been installed for a week)
+    if (report.get("agent_kind") != "sh" or mac) and (bits or patch_days is not None or report.get("os_build")):  # routers: updated by firmware
         if bits:
             detail = "; ".join(bits)
         elif patch_days is not None:
@@ -2745,6 +2754,14 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
             checks.append(_check("fixes", "Fix settings", OK, "Every fix that needs a setting is turned on"))
 
     rc = report.get("checks") or {}
+    ms = rc.get("macsec")
+    if isinstance(ms, dict) and not ign.has("macsec", "macsec"):
+        off = [MACSEC[k] for k in MACSEC if ms.get(k) is False and not ign.has("macsec", k)]
+        known = [k for k in MACSEC if isinstance(ms.get(k), bool)]
+        if off:
+            checks.append(_check("macsec", "Mac security", WARN, f"{', '.join(off)} {'is' if len(off) == 1 else 'are'} off"))
+        elif known:
+            checks.append(_check("macsec", "Mac security", OK, ", ".join(MACSEC[k] for k in known) + " on"))
     wn = rc.get("wan")
     if wn and wn.get("interfaces") and not ign.has("wan", "wan"):
         res = wan_state(wn, ign)

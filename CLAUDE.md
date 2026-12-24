@@ -42,8 +42,8 @@ Remove each line once it's released.
 ## Requested features (not started)
 
 - #29 stages 2 (tab per OS on the main entry's page) and 3 (suggestions by BIOS serial + MAC) after tomvining answers.
-- macOS agent (owner, 24 Dec: "is there a gap?"): idea only. Likely based on the FreeBSD sh agent (launchd plist,
-  softwareupdate -l, system_profiler, FileVault/firewall/Gatekeeper/SIP); GitHub has macOS runners for CI.
+- macOS agent later: software list (system_profiler SPApplicationsDataType, slow: daily) for the Software tab and
+  vulnerabilities; the owner has a 2015 iMac (Monterey) to test on.
 
 ## Built, waiting for release
 
@@ -75,3 +75,11 @@ agents (staged rollout as usual). So:
   others -> off, never alert; none -> main by its schedule, others quiet), boot_view (snapshot "boot"); delete_host
   forgets; POST /api/hosts/{key}/multiboot (editors). Page: bootOther/listedHosts (tabMatch, counts, overview, tabs),
   bootRunner (row status from the running OS), bootLine, bootBox on the device Overview. tests/test_multiboot.py.
+- macOS agent 1.0.0 (owner, 24 Dec: "start on the Mac agent too"; he has a 2015 iMac), 1.143.0-test.1:
+  agent/rollcall-agent-macos.sh (FreeBSD agent's talking-to-Rollcall code; agent_kind sh, os_family "linux" (Rollcall
+  treats anything else as Windows), platform "macos"; sw_vers, sysctl, vm_stat, top, df -kPl (Data volume + /Volumes),
+  netstat/ifconfig/networksetup, softwareupdate -l daily (count, Recommended = security), InstallHistory.plist
+  last_patch, macsec (fdesetup, socketfilterfw, spctl, csrutil), launchd plist com.rollcall.agent in
+  /Library/LaunchDaemons, /usr/local/rollcall). Server: MAC_AGENT_SCRIPT, SH_SCRIPTS, OPENSSL_SH, agent_os_key "macos"
+  (os starts "macOS"), downloads/updates/auto_update/latest_mac_version; agents.py MACSEC check "Mac security",
+  updates check for platform macos. Page: macOS tab and card. CI job "macOS agent (real Mac)". tests/test_macos_agent.py.

@@ -30,7 +30,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 3. [Checks](#checks): how status works, presets, custom checks, certificates, SIP, other addresses, Home Assistant sensors
 4. [Watching devices](#watching-devices): SNMP (Cisco and Juniper too), syslog, HPE iLO, VMware, OPNsense, Jellyfin, Plex, Starlink, linked Home Assistant devices (Pi-hole, myenergi), upstream devices
 5. [Windows agent](#windows-agent)
-6. [Linux agent](#linux-agent) (with Proxmox), [OpenWrt agent](#openwrt-agent) and [pfSense, OPNsense and FreeBSD agent](#pfsense-opnsense-and-freebsd-agent)
+6. [Linux agent](#linux-agent) (with Proxmox), [OpenWrt agent](#openwrt-agent), [pfSense, OPNsense and FreeBSD agent](#pfsense-opnsense-and-freebsd-agent) and [macOS agent](#macos-agent)
 7. [Known vulnerabilities](#known-vulnerabilities): CVE alerts for Windows, Linux, other Windows programs and WordPress, [WordPress sites](#wordpress-sites), and [offline use](#offline-use)
 8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens, the compromise check, actions from Rollcall
 9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging, pausing, backup windows, schedules
@@ -1735,6 +1735,29 @@ It copies itself to `/usr/local/etc/rollcall/` (with its token) and adds a cron 
 - Memory and CPU are checked as on other agents, and interfaces show their traffic and errors.
 
 ---
+
+## macOS agent
+
+One shell script (`rollcall-agent-macos.sh`) for Macs on macOS 10.15 or later, using only what macOS has built in (`curl`, `openssl`, `launchd`), so nothing needs installing.
+
+### Setting it up
+
+1. In the dashboard, open **Manage → Agents**, choose the **macOS** tab and use **Download rollcall-agent-macos.sh**.
+2. Copy it to the Mac (into Downloads, say).
+3. In Terminal run `sudo sh ~/Downloads/rollcall-agent-macos.sh --install` and enter your password.
+4. Approve it under **Agents → Waiting for approval**.
+
+It copies itself to `/usr/local/rollcall/` (with its token; `/usr/local` isn't touched by macOS updates) and adds a launchd job, `/Library/LaunchDaemons/com.rollcall.agent.plist`, that runs it as root every 5 minutes and at start-up. Its log is `/var/log/rollcall-agent.log`. `sh /usr/local/rollcall/agent.sh --report` prints what it would send; `sudo sh /usr/local/rollcall/agent.sh --uninstall` removes it.
+
+### What it reports
+
+- **The Mac:** macOS version and build, model (e.g. iMac16,2), serial number, uptime, CPU, memory (free as macOS counts it: free, inactive and speculative pages), load and addresses.
+- **Disks:** the startup disk's space (its Data volume, where files are kept) and any other local disk under `/Volumes`. The system's own volumes share the startup disk's space, so they aren't listed.
+- **Network interfaces:** each Ethernet and Wi-Fi port with its name (Ethernet, Wi-Fi), status, speed, traffic and errors. AirDrop, VPN tunnels and the loopback are left out.
+- **Updates:** the macOS updates waiting, checked once a day (`softwareupdate -l` can take a minute), and when macOS's updater last installed one. Recommended updates count as security updates, warned of once nothing has been installed for a week, as on Linux.
+- **Mac security:** FileVault, the firewall, Gatekeeper and System Integrity Protection, amber when any is off. Ignore one under the check's **Ignore** if it's off on purpose.
+
+It's read only: it never changes the Mac's settings. It updates itself as the other agents do when **Update macOS agents automatically** is ticked, taking only an update signed with Rollcall's key (checked with macOS's own `openssl`).
 
 ## Known vulnerabilities
 

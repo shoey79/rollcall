@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A macOS agent** (owner, 24 Dec), for Macs on macOS 10.15 or later. It's a shell script using only what macOS has (curl, openssl, launchd), so nothing needs installing: **Agents → macOS → Download**, then `sudo sh rollcall-agent-macos.sh --install`.
+    - It reports uptime, CPU, memory, load, disks (the startup disk and other local disks) and network interfaces with traffic and errors.
+    - It reports the macOS updates waiting (checked once a day) and when one was last installed.
+    - **Mac security:** FileVault, the firewall, Gatekeeper and System Integrity Protection, amber when any is off.
+    - It updates itself, taking only updates signed with Rollcall's key, and uses Rollcall's HTTPS like the other agents.
+    - Tested on a real Mac in GitHub's checks.
+
 - **One PC, several operating systems** ([#29](https://github.com/shoey79/rollcall/issues/29), thanks to [tomvining](https://github.com/tomvining) for the request). A PC that starts more than one operating system, each with its own agent, can be combined into one PC: on a device's Overview, **Same PC as another device? → Combine**.
     - Only the PC's main entry is listed and counted. Its row shows whichever operating system is running ("Running Ubuntu · also Windows 11").
     - The one running is monitored as usual. The others show as not running and never alert for being off. Rollcall tells which is running from the agents, as a ping answers for whichever is up.
