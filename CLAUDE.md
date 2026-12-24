@@ -42,8 +42,13 @@ Remove each line once it's released.
 - Self Service Software tab: VLC 3.0.23 -> 3.0.24 stuck on "Getting the update ready" after VLC had updated (owner, 24 Dec).
   "Getting ready" = how "soon": software_newer still says the app is behind, and ss_apps has no installer details
   (appupdate.resolve, kept in memory only, retried at each reply). To do: find why Rollcall's software list still has
-  the old version (a second registry entry left behind, e.g. 32-bit and 64-bit, or the list not re-sent); after a failed
-  resolve, say so rather than "getting ready" for ever; a press done before 1.142 has no done_at.
+  the old version; after a failed resolve, say so rather than "getting ready" for ever; a press done before 1.142 has
+  no done_at.
+  Found (owner, 24 Dec): the update installed 64-bit VLC 3.0.24 beside the 32-bit 3.0.23, so both are listed and the
+  32-bit one is still behind. To do: app updates pick the installer of the installed copy's architecture (32-bit for a
+  32-bit install, from the winget manifest's per-architecture installers); and where an app is installed twice (32-bit
+  and 64-bit) with only one behind, say so plainly ("an older 32-bit copy is also installed") rather than offering an
+  update that adds a third.
 
 ## Requested features (not started)
 
