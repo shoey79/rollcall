@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.142.0 - 2026-12-24
 
 - **Self Service, tidied up** (Windows agent 2.1.4, tray program 1.0.3):
     - **Files holding passwords:** **Show files** now lists every file, each with its own **Show** button, instead of opening only the first. A new **Ignore** keeps them as they are and tells IT: the computer's page says "jsmith chose to keep files holding passwords". A new file asks again.

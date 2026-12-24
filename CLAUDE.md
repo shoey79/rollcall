@@ -73,26 +73,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Self Service tidy-up (owner, 24 Dec), 1.142.0-test.1, Windows agent 2.1.4, tray 1.0.3, Linux agent 2.0.4: FilesWindow
-  (all files, Show each, inside the profile only) + Ignore (local kind keep_files, what = the SID's own profile from the
-  agent; server stores files_key, issues(kept=) says IT told; new file asks again); restart retired (RETIRED, dropped
-  from KINDS/TOOLS/ALLOW, old settings load); no button for Software Center apps (software how "sc" no offer;
-  sc_browsers = browsers with policy 0); waiting_check: no button while busy or until apps_checked > done_at
-  (Store.record stamps done_at; agent["apps_checked"] per report with apps_hash); status.json limit/used/free_at,
-  presses offer/what; tray LimitUntil banner + note, "Not done:" for refusals, Busy per kind|what, no button again
-  after done except tools; Check again button + Look.Logo at the top. Linux agent: --immich-api-key removed (dashboard
-  only). tests: test_selfservice (new tests), test_laps_rotate.
-- Agents page (owner, 24 Dec: "should the warning be here?"), 1.142.0-test.2: the "Agents report over plain HTTP" note above the
-  download tabs removed (updWarn looked only at a.ssl, so it showed with Rollcall's own HTTPS on).
-- Queued fixes built (owner, 24 Dec: "start on all the fixes now"), 1.142.0-test.3, Windows agent 2.1.5, tray 1.0.4:
-  FilesWindow as wide as the longest path (TextRenderer, up to the screen); appupdate.choose(arch) only the installed
-  copy's architecture or neutral (error "no 32-bit installer"), resolve() takes arch, Self Service passes it (ss_apps
-  key pkg|ver|arch), the device page sends data-apparch; appupdate.newer_copy: an older copy beside a newer one in the
-  other architecture -> Self Service how "dup" (no button), device page "remove this one" and no Update; a failed
-  fetch kept as {"error","at"} -> how "cant", retried every SS_RETRY (6 h). tests: test_app_update, test_selfservice.
-- Files window not on top (owner, 24 Dec: "stays on top at all times"), 1.142.0-test.4, Windows agent 2.1.6, tray 1.0.5:
-  FilesWindow Sizable, TopMost false, on the taskbar, with the Rollcall icon.
-- MECM cycles (owner, 24 Dec), 1.142.0-test.5, Windows agent 2.1.7: $MecmCycles policy (021, 022; 45 s wait) / evaluate
-  (121, 113, 108) / inventory (001, 002); Invoke-MecmCycles; updates_scan runs policy+evaluate, counts updates and
-  machine apps waiting, then inventory; updates_install runs policy+evaluate first (120 s) and evaluate+inventory after.
-  User Policy not run (it's per user; SYSTEM's TriggerSchedule runs machine context).
+(none)
