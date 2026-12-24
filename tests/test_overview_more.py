@@ -125,7 +125,10 @@ def test_the_cards_from_what_rollcall_checks(mon):
     bad = next(x for x in rep["groups"] if x["bad"])
     assert bad["servers"][0]["name"] == "DC01" and bad["servers"][0]["tone"] == "amber" and bad["tag"] == "1 with a problem"
     d = c["defender"]
-    assert d["big"][0][:2] == ["1", "need attention"] and d["rows"][0]["name"] == "PC01" and d["rows"][0]["check"] == "defender"
+    # A ring like the other cards, with what's true of every device underneath (owner, 24 Dec)
+    assert d["kind"] == "ring" and d["counts"].get("crit") == 1 and d["rows"][0]["name"] == "PC01" and d["rows"][0]["check"] == "defender"
+    assert [r["name"] for r in d["rows"][1:]] == ["Definitions updated today", "Definitions 1 to 7 days old",
+                                                   "Quick scan in the last 7 days", "Real-time protection on"]
     assert c["vulns"]["counts"] == {"exploited": 1, "none": 1} and c["vulns"]["rows"][0]["tag"] == "exploited"
     assert c["agents"]["counts"] == {"behind": 1, "ok": 1}
     assert c["patches"]["counts"].get("restart") == 1 and c["patches"]["total"] == 2                # PC01 waits to restart
@@ -145,7 +148,7 @@ def test_the_summary_sends_only_the_ticked_cards_in_order(mon):
     m.opts["overview_cards"] = ["vpn", "disks", "defender"]
     s = m.overview_summary(True, time.time())
     assert s["order"] == ["disks", "defender", "vpn"] and "backups" not in s and "signins" not in s
-    assert s["defender"]["kind"] == "stats" and s["vpn"]["kind"] == "ring"
+    assert s["defender"]["kind"] == "ring" and s["vpn"]["kind"] == "ring"
     m.opts["overview_cards"] = []
     assert m.overview_summary(True, time.time() + 60) == {"order": []}
     ch = {c["key"]: c for c in m.overview_choices()}

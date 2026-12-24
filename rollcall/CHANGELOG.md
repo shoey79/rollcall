@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **pfSense updates show again** (firewall agent 2.0.3). pfSense's own check says "2.9.2 version of pfSense is available", which the agent didn't read, so Rollcall showed no update. Both wordings are now read. An answer the agent can't read is asked again after an hour rather than a day, and noted in its log.
+
+- **The Defender card matches the other cards**: a ring of devices that need attention, have warnings or are protected, with any problems listed first. Underneath, it shows how many have definitions updated today, definitions 1 to 7 days old, a quick scan in the last 7 days, and real-time protection on.
+
 - **Router and firewall agents left behind by Rollcall's certificate move are easier to spot and fix** (firewall agent 2.0.2, router agent 2.0.3):
     - Before the move, the list of agents still to move says which won't follow by themselves because updates are off for them. Before, they were listed as able to update.
     - After the move, an agent that still trusts only Rollcall's old certificate authority goes amber on its device: Rollcall's own HTTPS fails for it ("self-signed certificate in certificate chain"). It says what to do: wait for the update, press Update by it, or download it again.

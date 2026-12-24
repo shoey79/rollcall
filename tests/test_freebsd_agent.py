@@ -224,3 +224,26 @@ def test_firewall_agent_updates_itself_and_stays_on_https(tmp_path):
         assert addon.agent()["last_report"] > before and addon.agent()["sent_to"] == addon.agent_url
     finally:
         addon.stop()
+
+
+@pytest.mark.parametrize("said,want", [
+    ("2.9.2 version of pfSense is available", '"available":true,"version":"2.9.2"'),
+    (">>> Updating repositories metadata... done.\nVersion 2.9.2 is available", '"available":true,"version":"2.9.2"'),
+    ("Your system is up to date", '"available":false'),
+    ("Something new", '"available":null'),
+])
+def test_pfsense_update_check_wordings(tmp_path, said, want):
+    """Owner, 24 Dec: pfSense 2.9.0 showed no update on Rollcall while its own page said 2.9.2 was available:
+    pfSense-upgrade -c words it "2.9.2 version of pfSense is available", which the agent didn't read."""
+    src = AGENT.read_text()
+    fn = src[src.index("updates() {"):src.index("build_report() {")]
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "pfSense-upgrade").write_text("#!/bin/sh\nprintf '%s\\n' \"$SAID\"\n")
+    (bin_ / "pfSense-upgrade").chmod(0o755)
+    script = ('PRODUCT=pfSense; DIR="%s"; UPDCHECK="$DIR/update_check"\n'
+              'have() { command -v "$1" >/dev/null 2>&1; }\nlog() { :; }\n'
+              'js() { printf \'"%%s"\' "$1"; }\n%s\nupdates\n') % (tmp_path / "d", fn)
+    p = subprocess.run(["sh", "-c", script], env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SAID": said},
+                       capture_output=True, text=True, timeout=30)
+    assert want in p.stdout, p.stdout + p.stderr

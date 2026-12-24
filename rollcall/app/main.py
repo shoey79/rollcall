@@ -4994,10 +4994,31 @@ class Monitor:
 
         if "defender" in want:
             rows, has = self._check_rows({"defender": "Defender"}, now)
-            n = lambda t: sum(1 for r in rows if r["tone"] == t)  # noqa: E731
-            out["defender"] = {"kind": "stats", "big": [[str(n("red")), "need attention", "red" if n("red") else ""],
-                                                        [str(n("amber")), "warnings", "amber" if n("amber") else ""], [str(n("green")), "fine", ""]],
-                               "rows": [r for r in rows if r["tone"] != "green"], "all": rows} if has else None
+            if has:
+                # A ring like the other cards, and what's true of every device underneath (owner, 24 Dec: "prettier")
+                items = [{"state": {"red": "crit", "amber": "warn"}.get(r["tone"], "ok")} for r in rows]
+                defs = [((self.hosts.get(r["key"]).agent_report or {}).get("checks") or {}).get("defender") or {}
+                        for r in rows if self.hosts.get(r["key"])]
+                ages = [d.get("signature_age_days") for d in defs if isinstance(d.get("signature_age_days"), int)]
+
+                def scanned(d):
+                    try:
+                        t = datetime.fromisoformat(str(d.get("quick_scan_end") or d.get("full_scan_end") or "").replace("Z", "+00:00")).timestamp()
+                    except ValueError:
+                        return False
+                    return now - t <= 7 * DAY
+                total = len(defs)
+                facts = [{"name": "Definitions updated today", "right": f"{sum(1 for a in ages if a == 0)} of {total}"},
+                         {"name": "Definitions 1 to 7 days old", "right": str(sum(1 for a in ages if 1 <= a <= 7))},
+                         {"name": "Quick scan in the last 7 days", "right": f"{sum(1 for d in defs if scanned(d))} of {total}"},
+                         {"name": "Real-time protection on", "right": f"{sum(1 for d in defs if d.get('realtime') is not False)} of {total}",
+                          "tone": "red" if any(d.get("realtime") is False for d in defs) else ""}]
+                card = ovlib.ring([["crit", "Needs attention", "red"], ["warn", "Warnings", "amber"], ["ok", "Protected", "green"]],
+                                  ["ok"], items, "protected", "devices", [r for r in rows if r["tone"] != "green"] + facts)
+                card["all"] = rows
+                out["defender"] = card
+            else:
+                out["defender"] = None
 
         if "email" in want or "firewall" in want:
             fws = [h.key for h in hosts if (self.fw.has(h.key) if getattr(self, "fw", None) else {})]

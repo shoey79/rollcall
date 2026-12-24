@@ -128,6 +128,11 @@ agents (staged rollout as usual). So:
   can_update = can check AND updates on (or update_now), updates_off flag; agent_version_check amber when phase new and
   ca_stale; router_update refused() logs why (hourly per agent); agents why() + "(HTTP code: reason)" on fetch failure,
   trap 'exit 1' INT TERM HUP, find tidy of own rollcall.?????? over 60 min. tests/test_agent_stranded.py.
+- Defender card as a ring (owner, 24 Dec: "prettier"), 1.141.0-test.15: more_cards defender = ovlib.ring(crit/warn/ok)
+  + fact rows (definitions today, 1-7 days, quick scan 7 days, real-time on).
+- pfSense update check wordings (owner, 24 Dec: 2.9.0 showed no update; pfSense said 2.9.2 available), 1.141.0-test.15,
+  firewall agent 2.0.3: updates() reads "X version of pfSense is available" and "Version X is available", "latest version";
+  unknown rechecked hourly and logged. tests/test_freebsd_agent.py wordings.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.
