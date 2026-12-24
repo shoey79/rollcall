@@ -1964,7 +1964,8 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 - **What users can do:** tick the actions and tools allowed, and set how many presses an hour each computer may make (5 to start with).
 - **How it stays safe.** Rollcall decides everything, and signs it with its own key: with each report reply it sends the computer's list, and one single-use, signed offer for each thing its user may do. A press only queues one of those offers, which the agent checks and runs exactly as it runs an action from Rollcall. The tray program runs as the user with no special rights; each user's list is in a folder only they (and the system) can read, and their requests go in a folder only they can write to.
 - **What IT sees:** every press, on the computer's page and in the Self Service window ("jsmith on PC01 installed Windows updates", and how it went), and **Updates users can't get yet**: each out-of-date app, how many computers are below it, how many have it in Software Center, and how users may update it (Detect, Updates itself, Software Center only, Never by users).
-- The icon appears when each user next signs in.
+- The icon appears straight away for anyone signed in when Self Service is turned on, and for each user as they sign in.
+- **Its folders** (Windows agent 2.1.2 on) are in `C:\ProgramData\Rollcall Self Service`, beside the agent's own folder, never inside it. The agent makes that folder, owned by Administrators, with only SYSTEM and Administrators allowed. If a folder of that name is already there that the agent didn't make, the agent replaces it. Each user can read only their own folder, and can only add files to its `requests` folder. The agent only ever reads those files, never through a link, and the icon deletes its own once they're handled. When Self Service is taken off a computer, the folders are removed without following any links.
 
 ## Alerts and quiet times
 

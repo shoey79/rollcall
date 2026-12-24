@@ -641,3 +641,21 @@ def test_real_usign_checks_rollcalls_signatures(tmp_path):
         pytest.skip("this OpenWrt image has no usign")
     assert "good=0" in out and "bad=1" in out, out
     assert routersign.verify(key.public(), msg, sig) and not routersign.verify(key.public(), msg + b"changed\n", sig)
+
+
+def test_no_writes_through_links_in_tmp(tmp_path):
+    """Review S6 (23 Dec): the log, the trimmed log, where the system log was read up to and the lock's pid were
+    written at fixed names in /tmp as root. A link left at one of those names is never written through."""
+    src = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "agent" / "rollcall-agent.sh").read_text()
+    assert 'put() { cat > "$TMPD/put" && mv -f "$TMPD/put" "$1"; }' in src
+    assert '> "$LOG.new"' not in src and 'echo "$last" > "$SINCE"' not in src and 'echo "$last" | put "$SINCE"' in src
+    lock = src[src.index("take_lock() {"):src.index("trap '")]
+    assert lock.count('mkdir "$LOCK"') == 2 and 'rm -rf "$LOCK"' in lock
+    import subprocess
+    target = tmp_path / "victim"; target.write_text("keep\n")
+    log = tmp_path / "rollcall-agent.log"; log.symlink_to(target)
+    script = 'TMPD=$(mktemp -d); LOG="%s"; %s; %s; log hello; rm -rf "$TMPD"' % (
+        log, src[src.index("put() {"):src.index("put() {") + len('put() { cat > "$TMPD/put" && mv -f "$TMPD/put" "$1"; }')],
+        src[src.index("log() {"):src.index("err() {")].strip())
+    subprocess.run(["sh", "-c", script], check=True, timeout=20)
+    assert target.read_text() == "keep\n" and not log.is_symlink() and "hello" in log.read_text()

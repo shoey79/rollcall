@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.1'
+$AgentVersion = '2.1.2'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -3365,16 +3365,15 @@ function ConvertFrom-DiskPartTable([string[]]$Lines) {
 }
 
 function Invoke-DiskPart([string]$Command) {
-    $tmp = [IO.Path]::GetTempFileName()
+    $tmpDir = New-AgentTempDir
+    $tmp = Join-Path $tmpDir 'script.txt'
     $outFile = "$tmp.out"
     try {
         Set-Content -Path $tmp -Value $Command -Encoding ASCII
         $p = Start-Process -FilePath 'diskpart.exe' -ArgumentList "/s `"$tmp`"" -RedirectStandardOutput $outFile -NoNewWindow -PassThru
         if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch { }; throw 'diskpart timed out' }
         return @(Get-Content -Path $outFile -ErrorAction SilentlyContinue)
-    } finally {
-        Remove-Item -Path $tmp, $outFile -Force -ErrorAction SilentlyContinue
-    }
+    } finally { Remove-TreeSafe $tmpDir }
 }
 
 function Get-AmdRaidHealth($State) {
@@ -3475,12 +3474,13 @@ function Find-OmReport {
 
 function Invoke-OmReport([string]$Exe, [string[]]$Arguments) {
     # omreport's semicolon-separated output: tables of "Header;Header" then rows.
-    $outFile = [IO.Path]::GetTempFileName()
+    $tmpDir = New-AgentTempDir
+    $outFile = Join-Path $tmpDir 'out.txt'
     try {
         $p = Start-Process -FilePath $Exe -ArgumentList ($Arguments + @('-fmt', 'ssv')) -RedirectStandardOutput $outFile -NoNewWindow -PassThru
         if (-not $p.WaitForExit(90000)) { try { $p.Kill() } catch { }; throw "omreport $($Arguments -join ' ') timed out" }
         return ConvertFrom-OmSsv @(Get-Content -Path $outFile -ErrorAction SilentlyContinue)
-    } finally { Remove-Item -Path $outFile -Force -ErrorAction SilentlyContinue }
+    } finally { Remove-TreeSafe $tmpDir }
 }
 
 function ConvertFrom-OmSsv([string[]]$Lines) {
@@ -5650,6 +5650,17 @@ function Invoke-ActBrowserUpdate($A, [string]$Name) {
     return @{ state = 'failed'; detail = "$short was closed but $next didn't go in; it will at its next start" }
 }
 
+# A new folder for files run or read as SYSTEM, inside the agent's own folder (SYSTEM and Administrators only), never
+# the shared Windows Temp folder, where any user can add files (review S2/S5). Old ones (over a day) are tidied away.
+function New-AgentTempDir {
+    $base = Join-Path $DataPath 'tmp'
+    if (-not (Test-Path -LiteralPath $base)) { $null = New-Item -ItemType Directory -Path $base -Force }
+    foreach ($o in @(Get-ChildItem -LiteralPath $base -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-1) })) { Remove-TreeSafe $o.FullName }
+    $d = Join-Path $base ([guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $d
+    return $d
+}
+
 function Invoke-ActAppUpdate($A) {
     # An app's newer version from its publisher (1.0.98, owner 15 Dec): the installer Rollcall named and signed, only
     # over https, only if its SHA-256 matches, run silently as SYSTEM. idle: once the app isn't open; warn: tell
@@ -5671,7 +5682,8 @@ function Invoke-ActAppUpdate($A) {
         Start-Sleep -Seconds 3
     }
     $ext = $(if (@('msi', 'wix') -contains [string]$A.itype) { '.msi' } else { '.exe' })
-    $file = Join-Path $env:TEMP ("rollcall-app-$([string]$A.id)$ext")
+    $tmpDir = New-AgentTempDir   # nobody but SYSTEM and Administrators can change it between the check and the run
+    $file = Join-Path $tmpDir ("setup$ext")
     Set-ActionProgress $A "Downloading $name $([string]$A.version)"
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -5686,7 +5698,7 @@ function Invoke-ActAppUpdate($A) {
         if ($code -eq 0) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version)" } }
         if ($code -eq 3010 -or $code -eq 1641) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version); it needs a restart to finish" } }
         return @{ state = 'failed'; detail = "The installer ended with code $code" }
-    } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+    } finally { Remove-TreeSafe $tmpDir }
 }
 
 # Turning on a fix that needs a setting as well as its update (1.0.101, owner 17 Dec). Rollcall sends only the fix's
@@ -6040,7 +6052,7 @@ function Invoke-RollcallActions {
 # press is picked up in seconds; each report run picks up any left too. Every press goes to Rollcall in the report.
 # Not on servers, and gone again (program, task, folders) as soon as Rollcall says it's off here.
 # ---------------------------------------------------------------------------
-$TrayVersion = '1.0.1'
+$TrayVersion = '1.0.2'
 $SsKinds = @{
     restart = 'restart'; updates = 'updates_install'; chrome = 'chrome_update'; edge = 'edge_update'
     defender_update = 'defender_update'; defender_scan = 'defender_scan'; updates_check = 'updates_scan'
@@ -6054,7 +6066,108 @@ $SsEventId = 1001
 $SsPolicyPath = Join-Path $DataPath 'selfservice.json'
 $SsPressPath = Join-Path $DataPath 'selfservice-presses.json'
 
-function Get-SsRoot { return (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Rollcall\SelfService') }
+# The users' folders have their own folder beside the agent's (agent 2.1.2; review S1/S3): nothing users can change
+# is ever inside the agent's folder, which the agent locks down after every run
+function Get-SsRoot { return (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Rollcall Self Service') }
+function Get-SsOldRoot { return (Join-Path $DataPath 'SelfService') }
+$SsHandledPath = Join-Path $DataPath 'selfservice-handled.json'
+$SsRequestName = '^[0-9a-f]{32}\.json$'
+
+function Test-IsLink($Item) { return [bool]($Item -and ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) }
+
+# Delete a folder and what's in it without ever following a link (a junction or symbolic link is removed itself, never
+# what it points at). Windows PowerShell 5.1's Remove-Item -Recurse follows junctions (review S1).
+function Remove-TreeSafe([string]$Path) {
+    $ErrorActionPreference = 'Continue'
+    $it = $null; try { $it = Get-Item -LiteralPath $Path -Force -ErrorAction Stop } catch { return }
+    try {
+        if (Test-IsLink $it) {
+            if ($it.PSIsContainer) { [IO.Directory]::Delete($it.FullName, $false) } else { [IO.File]::Delete($it.FullName) }
+            return
+        }
+        if ($it.PSIsContainer) {
+            foreach ($c in @((New-Object IO.DirectoryInfo $it.FullName).GetFileSystemInfos())) { Remove-TreeSafe $c.FullName }
+            [IO.Directory]::Delete($it.FullName, $false)
+        } else { [IO.File]::Delete($it.FullName) }
+    } catch { Write-AgentLog "WARN couldn't remove $($it.FullName): $($_.Exception.Message)" }
+}
+
+# The Self Service folder: made by the agent, owned by Administrators, SYSTEM and Administrators only (users reach
+# their own folder inside it without needing to open this one). Anyone else's folder of that name is replaced.
+function Initialize-SsRoot {
+    $root = Get-SsRoot
+    if (Test-Path -LiteralPath $root) {
+        $it = Get-Item -LiteralPath $root -Force
+        $owner = ''; try { $owner = $it.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { }
+        if ((Test-IsLink $it) -or -not $it.PSIsContainer -or @('S-1-5-18', 'S-1-5-32-544') -notcontains $owner) {
+            Write-AgentLog "WARN Self Service: $root wasn't made by the agent (owner $owner); replaced it"
+            Remove-TreeSafe $root
+        }
+    }
+    if (-not (Test-Path -LiteralPath $root)) {
+        $sec = New-Object System.Security.AccessControl.DirectorySecurity
+        $sec.SetAccessRuleProtection($true, $false)
+        $sec.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+            $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                        (New-Object System.Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+        }
+        $di = New-Object IO.DirectoryInfo $root
+        try { $di.Create($sec) } catch { [System.IO.FileSystemAclExtensions]::Create($di, $sec) }   # PowerShell 7 has it here
+    }
+    # Only the users' own folders, made by the agent, belong in it
+    foreach ($c in @((New-Object IO.DirectoryInfo $root).GetFileSystemInfos())) {
+        if ($c.Name -notmatch '^S-1-5-21-[0-9-]+$' -or (Test-IsLink $c) -or -not ($c.Attributes -band [IO.FileAttributes]::Directory)) { Remove-TreeSafe $c.FullName }
+    }
+    $old = Get-SsOldRoot
+    if (Test-Path -LiteralPath $old) { Remove-TreeSafe $old; Write-AgentLog 'Self Service: moved the users'' folders out of the agent''s folder' }
+}
+
+# A user's folder and their requests folder: they can read their folder, and only add files to requests (no folders,
+# no changing the folder itself). A requests folder that has become a link is removed (the link only) and made again.
+function Initialize-SsUser([string]$Root, [string]$Sid) {
+    $dir = Join-Path $Root $Sid; $req = Join-Path $dir 'requests'
+    $ri = $null; try { $ri = Get-Item -LiteralPath $req -Force -ErrorAction Stop } catch { }
+    if ($ri -and ((Test-IsLink $ri) -or -not $ri.PSIsContainer)) {
+        Write-AgentLog "WARN Self Service: the requests folder for $Sid had been turned into a link; removed it"
+        Remove-TreeSafe $req; $ri = $null
+    }
+    if ((Test-Path -LiteralPath $dir) -and $ri) { return }
+    if (-not (Test-Path -LiteralPath $dir)) {
+        $null = New-Item -ItemType Directory -Path $dir -Force
+        Set-SsAcl $dir @("*$($Sid):(OI)(CI)(RX)")
+    }
+    $null = New-Item -ItemType Directory -Path $req -Force
+    $ErrorActionPreference = 'Continue'
+    # Read and open it (from the folder above), add files (WD), and change or delete only the files inside (OI)(IO)
+    $null = & icacls.exe $req /grant "*$($Sid):(WD)" "*$($Sid):(OI)(IO)M" 2>&1
+    $ErrorActionPreference = 'Stop'
+}
+
+# Request files waiting in a user's requests folder, oldest first: only ordinary files with the tray's names, never
+# through a link. The agent only reads them; the tray deletes its own once they're listed as handled.
+function Get-SsRequestFiles([string]$Req) {
+    $ri = $null; try { $ri = Get-Item -LiteralPath $Req -Force -ErrorAction Stop } catch { return @() }
+    if ((Test-IsLink $ri) -or -not $ri.PSIsContainer) { Write-AgentLog "WARN Self Service: $Req is a link; its requests weren't read"; return @() }
+    $files = @((New-Object IO.DirectoryInfo $ri.FullName).GetFiles('*.json'))
+    if ($files.Count -gt 500) { Write-AgentLog "WARN Self Service: over 500 files in $Req; none were read"; return @() }
+    return @($files | Where-Object { $_.Name -match $SsRequestName -and -not (Test-IsLink $_) } | Sort-Object LastWriteTimeUtc)
+}
+
+function Use-SsHandled([scriptblock]$Change) {
+    # Request files already handled, by user: name -> when (kept two days), in the agent's own folder
+    $h = @{}
+    if (Test-Path -LiteralPath $SsHandledPath) {
+        try { $raw = [IO.File]::ReadAllText($SsHandledPath) | ConvertFrom-Json; foreach ($p in $raw.PSObject.Properties) { $m = @{}; foreach ($q in $p.Value.PSObject.Properties) { $m[$q.Name] = [double]$q.Value }; $h[$p.Name] = $m } } catch { }
+    }
+    if ($Change) {
+        & $Change $h
+        $cut = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 2 * 86400
+        foreach ($sid in @($h.Keys)) { foreach ($n in @($h[$sid].Keys)) { if ($h[$sid][$n] -lt $cut) { $h[$sid].Remove($n) } } }
+        [IO.File]::WriteAllText($SsHandledPath, (ConvertTo-Json -InputObject $h -Depth 4 -Compress))
+    }
+    return $h
+}
 function Get-SsExe { return (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Rollcall\RollcallTray.exe') }
 
 function Get-SsPolicyText([string]$Device, [int]$Limit, [long]$Expires) {
@@ -6094,6 +6207,8 @@ function Build-TrayExe([string]$Exe) {
     $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
     $cp = New-Object System.CodeDom.Compiler.CompilerParameters
     $cp.GenerateExecutable = $true; $cp.GenerateInMemory = $false; $cp.OutputAssembly = $tmp; $cp.CompilerOptions = '/optimize /target:winexe'
+    $buildDir = New-AgentTempDir
+    $cp.TempFiles = New-Object System.CodeDom.Compiler.TempFileCollection($buildDir, $false)   # not the shared Windows Temp
     foreach ($r in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
     $res = $provider.CompileAssemblyFromSource($cp, (Get-TraySource))
     $errs = @($res.Errors | Where-Object { -not $_.IsWarning })
@@ -6102,6 +6217,7 @@ function Build-TrayExe([string]$Exe) {
     Get-Process -Name RollcallTray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
     Move-Item -LiteralPath $tmp -Destination $Exe -Force
+    Remove-TreeSafe $buildDir
 }
 
 function Set-SsAcl([string]$Path, [string[]]$Grants) {
@@ -6129,9 +6245,7 @@ function Install-SelfService($State) {
         Set-ItemProperty -Path $run -Name 'Rollcall Self Service' -Value "`"$exe`""
     }
     if (-not [Diagnostics.EventLog]::SourceExists($SsEventSource)) { [Diagnostics.EventLog]::CreateEventSource($SsEventSource, 'Application') }
-    $root = Get-SsRoot
-    if (-not (Test-Path -LiteralPath $root)) { $null = New-Item -ItemType Directory -Path $root -Force }
-    if (-not $State.ss_on) { Set-SsAcl $root @('*S-1-5-32-545:(RX)') }   # users can open the folder, nothing in it but their own
+    Initialize-SsRoot
     Register-SelfServiceTask
     Register-TrayTask $exe
     if (-not $State.ss_on -or $fresh) { Start-TrayForSignedIn }
@@ -6204,9 +6318,8 @@ function Remove-SelfService($State, [string]$Why) {
     foreach ($p in @($exe, (Join-Path (Split-Path $exe -Parent) 'tray.version'))) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
     $dir = Split-Path $exe -Parent
     if ((Test-Path -LiteralPath $dir) -and -not @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count) { Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue }
-    $root = Get-SsRoot
-    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $SsPolicyPath -Force -ErrorAction SilentlyContinue
+    foreach ($r in @((Get-SsRoot), (Get-SsOldRoot))) { if (Test-Path -LiteralPath $r) { Remove-TreeSafe $r } }   # never through a link
+    foreach ($f in @($SsPolicyPath, $SsHandledPath)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     if ($State) { $State.ss_on = $false; try { Save-State $State } catch { } }
     Write-AgentLog "Self Service taken off this computer ($Why)"
 }
@@ -6274,16 +6387,11 @@ function Write-SelfServiceStatus($State, $P) {
     $used = @{}; foreach ($x in $presses) { $used[[string]$x.id] = $true }
     $offerKind = @{}; foreach ($o in @($P.offers)) { if ($o) { $offerKind[[string]$o.id] = [string]$o.kind } }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $handled = Use-SsHandled $null
     foreach ($e in (Get-SsProfiles).GetEnumerator()) {
         $sid = [string]$e.Key; $prof = [string]$e.Value
-        $dir = Join-Path $root $sid; $req = Join-Path $dir 'requests'
-        if (-not (Test-Path -LiteralPath $dir)) {
-            $null = New-Item -ItemType Directory -Path $req -Force
-            Set-SsAcl $dir @("*$($sid):(OI)(CI)(RX)")
-            $ErrorActionPreference = 'Continue'
-            $null = & icacls.exe $req /grant "*$($sid):(OI)(CI)M" 2>&1
-            $ErrorActionPreference = 'Stop'
-        }
+        $dir = Join-Path $root $sid
+        Initialize-SsUser $root $sid
         $mine = @($presses | Where-Object { $_.sid -eq $sid -and ([double]$_.at) -gt ($now - 86400) } | Select-Object -Last 10)
         $issues = @(foreach ($i in @($P.issues)) {
             if (-not $i) { continue }
@@ -6297,7 +6405,8 @@ function Write-SelfServiceStatus($State, $P) {
         $st = [ordered]@{ v = 1; computer = $env:COMPUTERNAME; checked = (Get-Date).ToUniversalTime().ToString('o'); level = $level; issues = $issues
             tools = @(foreach ($t in @($P.tools)) { if ($t) { [ordered]@{ kind = [string]$t.kind; title = [string]$t.title; text = [string]$t.text; offer = $(if ($used.ContainsKey([string]$t.offer)) { '' } else { [string]$t.offer }) } } })
             software = @(foreach ($s in @($P.software)) { if ($s) { [ordered]@{ name = [string]$s.name; from = [string]$s.from; to = [string]$s.to; how = [string]$s.how; offer = $(if ($s.offer -and -not $used.ContainsKey([string]$s.offer)) { [string]$s.offer } else { '' }) } } })
-            presses = @($mine | ForEach-Object { [ordered]@{ offer_kind = $(if ($offerKind.ContainsKey([string]$_.id)) { $offerKind[[string]$_.id] } else { [string]$_.kind }); state = [string]$_.state; detail = [string]$_.detail; at = [double]$_.at } } | Sort-Object { [double]$_.at } -Descending) }
+            presses = @($mine | ForEach-Object { [ordered]@{ offer_kind = $(if ($offerKind.ContainsKey([string]$_.id)) { $offerKind[[string]$_.id] } else { [string]$_.kind }); state = [string]$_.state; detail = [string]$_.detail; at = [double]$_.at } } | Sort-Object { [double]$_.at } -Descending)
+            handled = @($(if ($handled.ContainsKey($sid)) { @($handled[$sid].Keys) } else { @() })) }
         $path = Join-Path $dir 'status.json'
         [IO.File]::WriteAllText("$path.new", (ConvertTo-Json -InputObject $st -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
         Move-Item -LiteralPath "$path.new" -Destination $path -Force
@@ -6318,7 +6427,9 @@ function Invoke-SelfServiceRequests {
     foreach ($sid in @($profiles.Keys)) {
         $req = Join-Path (Join-Path $root $sid) 'requests'
         if (-not (Test-Path -LiteralPath $req)) { continue }
-        $files = @(Get-ChildItem -LiteralPath $req -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc)
+        $seen = Use-SsHandled $null
+        $done = if ($seen.ContainsKey($sid)) { $seen[$sid] } else { @{} }
+        $files = @(Get-SsRequestFiles $req | Where-Object { -not $done.ContainsKey($_.Name) })
         $user = ''
         try { $user = ((New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value -split '\\')[-1] } catch { $user = [string]$profiles[$sid] }
         $n = 0
@@ -6326,7 +6437,8 @@ function Invoke-SelfServiceRequests {
             $any = $true
             $r = $null
             if ($f.Length -le 2048 -and $n -lt 3) { try { $r = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json } catch { } }
-            Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+            $fname = $f.Name
+            $null = Use-SsHandled { param($h) if (-not $h.ContainsKey($sid)) { $h[$sid] = @{} }; $h[$sid][$fname] = [double][DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }   # read once; the tray deletes it
             $n++
             if (-not $r) { continue }
             $kind = [string]$r.kind
@@ -6441,7 +6553,8 @@ namespace RollcallTray
         public static string Sid() { return WindowsIdentity.GetCurrent().User.Value; }
         public static string Root(string sid)
         {
-            return Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Rollcall"), "SelfService"), sid);
+            // Its own folder beside the agent's (tray 1.0.2): users never get access inside the agent's folder
+            return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Rollcall Self Service"), sid);
         }
     }
 
@@ -6454,6 +6567,7 @@ namespace RollcallTray
         public List<Dictionary<string, object>> Tools = new List<Dictionary<string, object>>();
         public List<Dictionary<string, object>> Software = new List<Dictionary<string, object>>();
         public Dictionary<string, Dictionary<string, object>> Busy = new Dictionary<string, Dictionary<string, object>>();
+        public List<string> Handled = new List<string>();
         public bool Ok;
 
         static string S(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
@@ -6478,6 +6592,9 @@ namespace RollcallTray
                 m.Computer = S(d, "computer"); m.Level = S(d, "level"); m.Checked = S(d, "checked");
                 m.Issues = L(d, "issues"); m.Tools = L(d, "tools"); m.Software = L(d, "software");
                 foreach (var p in L(d, "presses")) { string key = S(p, "offer_kind"); if (key.Length > 0 && !m.Busy.ContainsKey(key)) m.Busy[key] = p; }
+                object h;
+                if (d.TryGetValue("handled", out h) && h is System.Collections.ArrayList)
+                    foreach (object x in (System.Collections.ArrayList)h) { string n = Convert.ToString(x); if (n != null) m.Handled.Add(n); }
                 m.Ok = true;
             }
             catch (Exception) { }
@@ -6509,6 +6626,27 @@ namespace RollcallTray
                 return "";
             }
             catch (Exception) { return "Couldn't ask for that. Try again in a minute."; }
+        }
+        // The agent only reads requests (it never deletes in a folder users can change): this program deletes its
+        // own once the agent says it has handled them, and any left over after a day
+        public static void Tidy(string sid, List<string> handled)
+        {
+            try
+            {
+                string dir = Path.Combine(Paths.Root(sid), "requests");
+                if (!Directory.Exists(dir)) return;
+                var done = new HashSet<string>(handled ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+                foreach (string f in Directory.GetFiles(dir, "*.json"))
+                {
+                    try
+                    {
+                        string n = Path.GetFileName(f);
+                        if (done.Contains(n) || File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-1)) File.Delete(f);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
         }
         static string Clean(string s)
         {
@@ -6766,6 +6904,7 @@ namespace RollcallTray
             try { t = File.GetLastWriteTimeUtc(path); } catch (Exception) { }
             if (t == stamp && model.Ok) return;
             stamp = t; model = Model.Load(path);
+            if (model.Ok) Requests.Tidy(sid, model.Handled);
             string lv = model.Ok ? model.Level : "green";
             if (lv != level)
             {

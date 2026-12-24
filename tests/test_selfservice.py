@@ -222,7 +222,7 @@ def test_page_and_agent_wiring():
     assert 'id="ssBtn"' in PAGE and 'fetch("api/selfservice"' in PAGE and 'data-ssallow' in PAGE and 'data-ssapp' in PAGE
     assert 'html += sect("Self Service"' in PAGE
     a = AGENT.read_text()
-    assert "$AgentVersion = '2.1.1'" in a and "'selfservice' { Invoke-SelfServiceRequests; return }" in a
+    assert "$AgentVersion = '2.1.2'" in a and "'selfservice' { Invoke-SelfServiceRequests; return }" in a
     assert "Receive-SelfService $state $res.body.self_service" in a and "$report.self_service = $ssr" in a
     assert "if ($i.profile -and ([string]$i.profile) -ne $prof) { continue }" in a     # someone else's files: never shown
     assert "Where-Object { $_.source -ne 'self' }" in a                                # presses aren't Rollcall's actions
@@ -234,12 +234,14 @@ def test_page_and_agent_wiring():
 REQ = r"""
 $ErrorActionPreference = 'Stop'
 $ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
-foreach ($n in 'Invoke-SelfServiceRequests', 'Write-SelfServiceStatus', 'Use-SsPresses', 'Update-SsPressStates', 'Test-SsPolicy', 'Get-SsPolicyText', 'Limit-Text') {
+foreach ($n in 'Invoke-SelfServiceRequests', 'Write-SelfServiceStatus', 'Use-SsPresses', 'Update-SsPressStates', 'Test-SsPolicy', 'Get-SsPolicyText', 'Limit-Text',
+             'Initialize-SsUser', 'Get-SsRequestFiles', 'Use-SsHandled', 'Test-IsLink', 'Remove-TreeSafe') {
   $f = $ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true)
   . ([scriptblock]::Create($f.Extent.Text))
 }
 $T = '__TMP__'
 $DataPath = $T; $SsPolicyPath = Join-Path $T 'selfservice.json'; $SsPressPath = Join-Path $T 'presses.json'; $ActionsPath = Join-Path $T 'actions.json'
+$SsHandledPath = Join-Path $T 'handled.json'; $SsRequestName = '^[0-9a-f]{32}\.json$'
 $SsKinds = @{ restart = 'restart'; net_fix = 'net_fix'; sc_install = 'sc_install' }
 $SsLocalKinds = @('show_files', 'open_sc', 'refresh')
 $script:acts = New-Object Collections.ArrayList
@@ -279,9 +281,12 @@ Ask 'S-1-5-21-1-1001' 'bbbbbbbbbbbbbbbb' 'net_fix'
 Invoke-SelfServiceRequests
 $out.second = @((Use-SsPresses $null) | Select-Object -Last 2 | ForEach-Object { "$($_.kind):$($_.state):$($_.detail)" })
 $out.left = @(Get-ChildItem -Recurse -File (Get-SsRoot) -Filter *.json | Where-Object { $_.Directory.Name -eq 'requests' }).Count
+Invoke-SelfServiceRequests
+$out.third = @((Use-SsPresses $null)).Count
 $j = Get-Content -Raw (Join-Path (Get-SsRoot) 'S-1-5-21-1-1001/status.json') | ConvertFrom-Json
 $k = Get-Content -Raw (Join-Path (Get-SsRoot) 'S-1-5-21-1-1002/status.json') | ConvertFrom-Json
 $out.jsmith = @($j.issues | ForEach-Object { "$($_.id):$($_.offer)" }); $out.jlevel = $j.level
+$out.jhandled = @($j.handled).Count; $out.khandled = @($k.handled).Count
 $out.akhan = @($k.issues | ForEach-Object { $_.id })
 $out.started = [bool]$script:started
 $out | ConvertTo-Json -Depth 4 -Compress
@@ -302,7 +307,11 @@ def test_agent_checks_each_request(tmp_path):
     assert any(x.startswith("net_fix:refused:bad signature") for x in pr) and "show_files:done:" in pr
     assert out["second"][0].startswith("restart:refused:Already asked for")          # single use
     assert out["second"][1].startswith("net_fix:refused:Asked too many times")       # the limit (2 an hour)
-    assert out["left"] == 0 and out["started"]
+    # The agent only reads requests (never deletes in a folder users can change); each is read once, and listed as
+    # handled in that user's status for the tray to delete (review S1)
+    assert out["left"] == 6 and out["started"]
+    assert out["third"] == len(pr) + 2                                              # nothing read twice
+    assert out["jhandled"] == 4 and out["khandled"] == 2
     assert out["jsmith"] == ["restart:", "passwords:jsmith:"] and out["jlevel"] == "amber"   # used: no button now
     assert out["akhan"] == ["restart"]                                                # never someone else's files
 
@@ -332,11 +341,14 @@ def test_tray_program_builds_as_csharp5_and_reads_a_status(tmp_path):
 BUILD = r"""
 $ErrorActionPreference = 'Stop'
 $ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
-foreach ($n in 'Build-TrayExe', 'Get-TraySource') {
+foreach ($n in 'Build-TrayExe', 'Get-TraySource', 'New-AgentTempDir', 'Remove-TreeSafe', 'Test-IsLink') {
   $f = $ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true)
   . ([scriptblock]::Create($f.Extent.Text))
 }
+function Write-AgentLog($m) { }
+$DataPath = Join-Path (Split-Path '__EXE__' -Parent) 'data'
 Build-TrayExe '__EXE__'
+if (@(Get-ChildItem -LiteralPath (Join-Path $DataPath 'tmp') -Force -ErrorAction SilentlyContinue).Count) { throw 'the build folder was left behind' }
 & '__EXE__' --check '__STATUS__' | Out-String
 """
 
@@ -387,3 +399,64 @@ def test_icon_task_registers_on_windows(tmp_path):
     p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr[-3000:] + p.stdout[-2000:]
     assert "GROUP: S-1-5-32-545" in p.stdout and "couldn't create" not in p.stdout
+
+
+LINKS = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
+foreach ($n in 'Initialize-SsUser', 'Get-SsRequestFiles', 'Test-IsLink', 'Remove-TreeSafe') {
+  $f = $ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true)
+  . ([scriptblock]::Create($f.Extent.Text))
+}
+$T = '__TMP__'; $SsRequestName = '^[0-9a-f]{32}\.json$'
+$script:log = New-Object Collections.ArrayList
+function Write-AgentLog($m) { [void]$script:log.Add($m) }
+function Set-SsAcl { }
+$win = $env:OS -eq 'Windows_NT'
+function New-Link($at, $to) { if ($win) { $null = New-Item -ItemType Junction -Path $at -Target $to } else { $null = New-Item -ItemType SymbolicLink -Path $at -Target $to } }
+# Something a user must never be able to get deleted: a folder of SYSTEM's, with a file named like a request
+$prize = Join-Path $T 'prize'; $null = New-Item -ItemType Directory -Path $prize
+$victim = Join-Path $prize ('a' * 32 + '.json'); [IO.File]::WriteAllText($victim, '{"offer":"x","kind":"restart"}')
+$root = Join-Path $T 'root'; $sid = 'S-1-5-21-1-1001'; $dir = Join-Path $root $sid
+$null = New-Item -ItemType Directory -Path $dir -Force
+New-Link (Join-Path $dir 'requests') $prize                      # the user turns requests into a link
+$out = [ordered]@{}
+$out.read = @(Get-SsRequestFiles (Join-Path $dir 'requests')).Count   # not read through it
+Initialize-SsUser $root $sid                                     # removed (the link only) and made again
+$ri = Get-Item -LiteralPath (Join-Path $dir 'requests') -Force
+$out.remade = $ri.PSIsContainer -and -not (Test-IsLink $ri)
+$out.kept1 = Test-Path -LiteralPath $victim
+# A link inside the tree: removing the tree removes the link, not what it points at
+New-Link (Join-Path $dir 'requests/inner') $prize
+Remove-TreeSafe $root
+$out.gone = -not (Test-Path -LiteralPath $root)
+$out.kept2 = (Test-Path -LiteralPath $victim) -and (Test-Path -LiteralPath $prize)
+$out.warned = @($script:log | Where-Object { $_ -like '*link*' }).Count
+$out | ConvertTo-Json -Compress
+"""
+
+
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_links_in_users_folders_are_never_followed(tmp_path):
+    """Review S1 (23 Dec): a user could turn their requests folder into a link (a junction on Windows), and SYSTEM
+    then read and deleted files wherever it pointed, or deleted a whole folder there when Self Service was turned off."""
+    f = tmp_path / "t.ps1"
+    (tmp_path / "d").mkdir()
+    f.write_text(LINKS.replace("__AGENT__", str(AGENT)).replace("__TMP__", str(tmp_path / "d")))
+    p = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr[-3000:] + p.stdout[-2000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out == {"read": 0, "remade": True, "kept1": True, "gone": True, "kept2": True, "warned": 2}, out
+
+
+def test_users_folders_are_outside_the_agents_folder():
+    """Review S3: the agent locks its own folder down after every run, which took the users' access away ("Self Service
+    is getting ready" all day). Their folders have their own folder now, made and checked by the agent."""
+    a = AGENT.read_text()
+    assert "function Get-SsRoot { return (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Rollcall Self Service') }" in a
+    assert 'Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Rollcall Self Service"), sid)' in a
+    assert "Remove-Item -LiteralPath $root -Recurse" not in a and "Initialize-SsRoot" in a
+    body = a[a.index("function Invoke-SelfServiceRequests"):a.index("function Invoke-ActGpRefresh")]
+    assert "Remove-Item" not in body                                                 # never deletes there
+    assert '"*$($Sid):(WD)" "*$($Sid):(OI)(IO)M"' in a                               # add files only
+    assert "Requests.Tidy(sid, model.Handled)" in a

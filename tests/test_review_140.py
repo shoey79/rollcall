@@ -352,5 +352,6 @@ def test_r6_shell_agents_report_what_they_trust():
     for name in ("rollcall-agent.sh", "rollcall-agent-freebsd.sh"):
         src = (AGENT_DIR / name).read_text()
         assert "TLS_CA_ID=''" in src and '"tls_ca_id":"%s"' in src and '"$TLS_CA_ID"' in src
-        assert 'AGENT_VERSION="2.0.1"' in src
+        ver = re.search(r'^AGENT_VERSION="([\d.]+)"', src, re.M).group(1)
+        assert tuple(int(x) for x in ver.split(".")) >= (2, 0, 1), ver     # from 2.0.1 on
     assert "agent_tls_ca_key.pem" in main.KEY_FILES and "agent_tls_ca_key.pem" in main.backup_files()

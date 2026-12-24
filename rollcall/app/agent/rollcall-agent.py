@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.2"
+AGENT_VERSION = "2.0.3"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1628,13 +1628,27 @@ WP_CONFIGS = ("/etc/apache2/sites-enabled/*", "/etc/apache2/conf-enabled/*.conf"
 WP_FOLDERS = ("/var/www", "/srv/www", "/usr/share/nginx/html")
 
 
-def read_head(path, size=8192):
-    """The start of a file (where WordPress keeps plugin and theme headers), without reading the rest."""
+def read_head(path, size=8192, follow=True):
+    """The start of a file (where WordPress keeps plugin and theme headers), without reading the rest. Only an ordinary
+    file, opened without waiting: a named pipe or device in its place gives "" rather than holding the agent up
+    (review S4). follow=False for files in a website's own folders, which its own user can change: a link there gives ""
+    too, so root never reads through one (server configs, such as Apache's sites-enabled links, are followed)."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | (0 if follow else getattr(os, "O_NOFOLLOW", 0))
     try:
-        with open(path, "rb") as f:
+        fd = os.open(path, flags)
+    except OSError:
+        return ""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return ""
+        f, fd = os.fdopen(fd, "rb"), None
+        with f:
             return f.read(size).decode("utf-8", "replace")
     except OSError:
         return ""
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def wp_header(text, field):
@@ -1660,30 +1674,30 @@ def _php_files(path, limit=40):
 
 def wordpress_install(d):
     """One install, read from its files, or None if it isn't one."""
-    m = re.search(r"\$wp_version\s*=\s*'([^']+)'", read_head(os.path.join(d, "wp-includes", "version.php"), 16384))
+    m = re.search(r"\$wp_version\s*=\s*'([^']+)'", read_head(os.path.join(d, "wp-includes", "version.php"), 16384, follow=False))
     if not m:
         return None
     content = os.path.join(d, "wp-content")
     plugins, pdir = [], os.path.join(content, "plugins")
     for sub in _subdirs(pdir, 300):
         for f in _php_files(os.path.join(pdir, sub)):
-            h = read_head(os.path.join(pdir, sub, f))
+            h = read_head(os.path.join(pdir, sub, f), follow=False)
             name = wp_header(h, "Plugin Name")
             if name:
                 plugins.append({"slug": sub, "name": name, "version": wp_header(h, "Version")})
                 break
     for f in _php_files(pdir):
-        h = read_head(os.path.join(pdir, f))
+        h = read_head(os.path.join(pdir, f), follow=False)
         if wp_header(h, "Plugin Name"):
             plugins.append({"slug": f[:-4], "name": wp_header(h, "Plugin Name"), "version": wp_header(h, "Version")})
     mdir = os.path.join(content, "mu-plugins")
     for f in _php_files(mdir):
-        h = read_head(os.path.join(mdir, f))
+        h = read_head(os.path.join(mdir, f), follow=False)
         if wp_header(h, "Plugin Name"):
             plugins.append({"slug": f[:-4], "name": wp_header(h, "Plugin Name"), "version": wp_header(h, "Version"), "mu": True})
     themes, tdir = [], os.path.join(content, "themes")
     for sub in _subdirs(tdir, 100):
-        h = read_head(os.path.join(tdir, sub, "style.css"))
+        h = read_head(os.path.join(tdir, sub, "style.css"), follow=False)
         name = wp_header(h, "Theme Name")
         if name:
             t = {"slug": sub, "name": name, "version": wp_header(h, "Version")}

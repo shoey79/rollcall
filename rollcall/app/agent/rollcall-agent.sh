@@ -14,7 +14,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.1"
+AGENT_VERSION="2.0.2"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -43,10 +43,15 @@ TMP="$TMPD/r"   # a private folder: its files aren't at names others could guess
 ERRORS=""
 LOGREAD=logread; [ -x "$R/sbin/logread" ] && LOGREAD="$R/sbin/logread"   # OpenWrt's own (ubox), which has -t; not BusyBox's
 
+# Files at fixed names in /tmp (the log, where the system log was read up to) are never written through a link someone
+# left there (review S6): a link is removed first, and a whole file is written in this run's private folder, then
+# moved into place (mv replaces a link; it doesn't write through it)
+put() { cat > "$TMPD/put" && mv -f "$TMPD/put" "$1"; }
 log() {
+    [ -L "$LOG" ] && rm -f "$LOG"
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; [ -t 1 ] && echo "$*"
     # /tmp is RAM: once the log passes 32 KB, keep its last 16 KB (whole lines)
-    [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 32768 ] && tail -c 16384 "$LOG" | sed 1d > "$LOG.new" && mv "$LOG.new" "$LOG"
+    [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 32768 ] && tail -c 16384 "$LOG" | sed 1d | put "$LOG"
     return 0
 }
 err() { ERRORS="$ERRORS${ERRORS:+,}$(js "$1")"; }
@@ -396,7 +401,7 @@ send() {
              fi
              tls_reply
              have jsonfilter && self_update
-             last=$("$LOGREAD" -t 2>/dev/null | tail -1 | stamp); [ "${last:-0}" -gt 0 ] && [ "$last" != "$(cat "$SINCE" 2>/dev/null)" ] && echo "$last" > "$SINCE" ;;
+             last=$("$LOGREAD" -t 2>/dev/null | tail -1 | stamp); [ "${last:-0}" -gt 0 ] && [ "$last" != "$(cat "$SINCE" 2>/dev/null)" ] && echo "$last" | put "$SINCE" ;;
         202) log "Waiting for approval in the Rollcall dashboard" ;;
         401) log "Not enrolled yet: asking to join"
              printf '{"enrol_key":%s,"hostname":%s,"fqdn":%s,"os":%s,"agent_version":"%s","agent_kind":"sh","os_family":"linux","token":"%s","ips":%s}' \
@@ -444,7 +449,10 @@ take_lock() {
         [ "$age" -lt 600 ] && { log "Another run is still going; skipped this one"; return 1; }
         log "WARN stopped a run stuck for $((age / 60)) min"; kill -9 "$pid" 2>/dev/null
     fi
-    echo $$ > "$LOCK/pid"; return 0
+    # Stale (or not this agent's): taken again from scratch, never written into a folder someone else may have made
+    rm -rf "$LOCK"
+    if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
+    log "Couldn't take the run lock; skipped this one"; return 1
 }
 
 trap 'rm -rf "$TMPD"; [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT

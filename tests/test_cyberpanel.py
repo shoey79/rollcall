@@ -2,6 +2,7 @@
 serves (so their WordPress is checked); Rollcall says when a newer CyberPanel is out. Amber, never red, and Ignore
 turns it off. Made-up versions, sites and folders only."""
 import importlib.util
+import json
 import sys
 import time
 from datetime import datetime, timezone
@@ -122,3 +123,29 @@ def test_rollcall_reads_the_latest_only_when_needed_and_never_goes_backwards(tmp
 def test_the_page_has_its_section():
     assert 'sect("CyberPanel"' in PAGE and 'cyberpanel: ["software", "CyberPanel"]' in PAGE
     assert 'ignBtn("update", "CyberPanel"' in PAGE
+
+
+def test_website_files_never_hold_up_the_agent_or_lead_through_links(tmp_path):
+    """Review S4 (23 Dec): the agent (root) read website files that the site's own user can change. A named pipe as a
+    theme's style.css held it up for good, and a link could point it at a file only root can read."""
+    import os
+    import threading
+    site = tmp_path / "home" / "example.com" / "public_html"
+    make_wp(site, "6.6.2", {"wordfence": ("Wordfence Security", "8.0.1")}, {"twentytwentyfour": ("Twenty Twenty-Four", "1.2", None)})
+    secret = tmp_path / "root-only.txt"
+    secret.write_text("Version: 9.9.9-secret\nTheme Name: leaked\n")
+    theme = site / "wp-content" / "themes" / "evil"
+    theme.mkdir()
+    os.mkfifo(theme / "style.css")                                    # a named pipe
+    linked = site / "wp-content" / "themes" / "linked"
+    linked.mkdir()
+    (linked / "style.css").symlink_to(secret)                        # a link to a file only root can read
+    got = {}
+    t = threading.Thread(target=lambda: got.setdefault("sites", AG.wordpress_sites({}, roots=[("example.com", "/", str(site))])), daemon=True)
+    t.start()
+    t.join(20)
+    assert not t.is_alive(), "held up by a named pipe"
+    s = got["sites"][0]
+    assert "leaked" not in json.dumps(s) and "9.9.9-secret" not in json.dumps(s)
+    assert AG.read_head(str(theme / "style.css")) == "" and AG.read_head(str(linked / "style.css"), follow=False) == ""
+    assert "Version: 9.9.9" in AG.read_head(str(linked / "style.css"))   # server configs may still be links

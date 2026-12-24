@@ -75,3 +75,17 @@ def test_agent_signs_the_same_text_as_rollcall():
     line = ps[ps.index("$t += \"app="):].split("\n", 1)[0]
     import re
     assert re.findall(r"`n([a-z0-9]+)=|\"([a-z0-9]+)=", line) and [a or b for a, b in re.findall(r"`n([a-z0-9]+)=|\"([a-z0-9]+)=", line)] == list(A.APP_FIELDS)
+
+
+def test_downloads_go_into_the_agents_own_folder():
+    """Review S2 (23 Dec): the download went to the shared Windows Temp folder under a predictable name, was checked,
+    then run as SYSTEM: any user could swap it in between, or put a DLL beside it. Now a new folder of its own inside
+    the agent's folder (SYSTEM and Administrators only), removed afterwards; likewise diskpart, omreport and the tray
+    build (S5)."""
+    ps = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    body = ps[ps.index("function Invoke-ActAppUpdate"):ps.index("# Turning on a fix that needs a setting")]
+    assert "$tmpDir = New-AgentTempDir" in body and "$file = Join-Path $tmpDir" in body and "finally { Remove-TreeSafe $tmpDir }" in body
+    assert "env:TEMP" not in ps and "GetTempFileName" not in ps
+    assert "$cp.TempFiles = New-Object System.CodeDom.Compiler.TempFileCollection($buildDir, $false)" in ps
+    nt = ps[ps.index("function New-AgentTempDir"):ps.index("function Invoke-ActAppUpdate")]
+    assert "Join-Path $DataPath 'tmp'" in nt

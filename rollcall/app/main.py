@@ -217,6 +217,7 @@ SSL_DIR = Path(os.environ.get("PM_SSL_DIR", "/ssl"))
 DAY = 86400
 SECURITY_HIDDEN = "Security details are visible to Home Assistant admins"
 SECURITY_KEYS = ("agent_security", "agent_domain", "agent_secrets", "agent_integrity", "agent_vulns")
+COMPRESS_MIN = 2048   # bytes: smaller responses aren't worth compressing
 UPS_LIMIT_KEYS = {"runtime_warn": (0, 600), "runtime_crit": (0, 600), "load_warn": (1, 100),
                   "mem_warn": (0, 100), "cpu_warn": (0, 100)}   # a switch or router's own memory and CPU (1.141; 0: off)
 
@@ -13536,6 +13537,14 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not resp.prepared:
             resp.headers.setdefault("X-Content-Type-Options", "nosniff")
             resp.headers.setdefault("Referrer-Policy", "same-origin")
+            # Compressed for a browser or API client that asks (1.141, review P1): the dashboard's refresh is about 8 KB
+            # a device, every 10 s, and compresses to about a fiftieth. Through Home Assistant's ingress it's compressed
+            # at the border instead (ingress doesn't ask for it), so this is for the dashboard's port opened directly
+            if (isinstance(resp, web.Response) and "gzip" in req.headers.get("Accept-Encoding", "").lower()
+                    and resp.body is not None and len(resp.body) >= COMPRESS_MIN
+                    and resp.content_type in ("application/json", "text/html", "text/plain", "text/css", "application/javascript", "text/csv")
+                    and "Content-Encoding" not in resp.headers):
+                resp.enable_compression(web.ContentCoding.gzip)
         return resp
 
     # Request bodies read whole (settings, devices, a piece of an upload, a picture) are at most 4 MB. An export being

@@ -112,6 +112,15 @@ agents (staged rollout as usual). So:
 - Fix (owner, 23 Dec: "needs Linux agent 2.0.2" on 2.0.2), 1.141.0-test.10: immich_key_view also takes the agent record's
   version and OS (the last report can be from just before the agent updated itself).
 - Fix (owner, 23 Dec: still no Set button), 1.141.0-test.11: immich_key_view was in snapshot(), not details(); moved.
+- 1.141 review fixes (owner, 23 Dec: "fix all 7"; review doc "Rollcall 1.141 security and performance review"),
+  1.141.0-test.12, Windows agent 2.1.2 + tray 1.0.2, Linux 2.0.3, OpenWrt 2.0.2: S1/S3 Self Service root moved to
+  ProgramData\Rollcall Self Service (Initialize-SsRoot: made with protected ACL, owner checked, old root removed),
+  Initialize-SsUser (requests: WD + (OI)(IO)M only; link removed), Get-SsRequestFiles (no links), requests only read
+  (Use-SsHandled; status.json "handled"; tray Requests.Tidy deletes), Remove-TreeSafe everywhere; S2/S5 New-AgentTempDir
+  (DataPath\tmp\<guid>) for app_update, diskpart, omreport, tray build TempFiles; P1 gzip in no_store middleware
+  (COMPRESS_MIN 2048; ingress strips Accept-Encoding and compresses itself); S4 read_head O_NONBLOCK + S_ISREG,
+  follow=False for website files; S6 OpenWrt put() via $TMPD + mv, stale lock re-made. Tests: test_selfservice
+  (links on Linux + Windows CI), test_app_update, test_compression, test_cyberpanel, test_openwrt_agent.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

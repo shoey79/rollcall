@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Security fixes from the 1.141 review** (Windows agent 2.1.2 with tray 1.0.2, Linux agent 2.0.3, OpenWrt agent 2.0.2):
+    - **Self Service could let a user delete files as SYSTEM.** A user could turn their own requests folder into a link to another folder, and the agent then read and deleted files there, or emptied a whole folder there when Self Service was taken off. The users' folders now have their own folder beside the agent's, made and checked by the agent. Users can only add files to their requests folder, and the agent only reads them, never through a link. The icon deletes its own handled requests, and the folders are removed without following links.
+    - **Self Service showed "getting ready" all day.** The users' folders were inside the agent's own folder, which the agent locks down after every run, so users lost access to their own status. Fixed by the move above.
+    - **App updates sent from Rollcall could be swapped before they ran** (since 1.135.0). The download went to the shared Windows Temp folder under a predictable name, and was checked, then run as SYSTEM. It now goes into a new folder of its own inside the agent's folder, which only SYSTEM and Administrators can change, and is removed afterwards. Diskpart, omreport and the tray program's build use that kind of folder too.
+    - **The Linux agent opens website files more carefully.** A named pipe in a website's folder could hold the agent up for good, and a link there could make it read a file only root can read. Files in websites' own folders are now opened without following links or waiting, ordinary files only. This matters most on CyberPanel and other shared hosting, where each site has its own user.
+    - **The OpenWrt agent never writes through a link in /tmp.** Its trimmed log, where it read the system log up to, and its run lock are written somewhere private first, or made again from scratch.
+
+- **The dashboard's answers are compressed** (gzip) for a browser or API client that asks, about 50 times smaller for the device list. Through Home Assistant this already happened: Home Assistant compresses at its end.
+
 - **Memory and CPU limits for switches, routers and other SNMP devices.** Cisco's and Juniper's memory and CPU checks always went amber at a fixed 90%. Each device can now have its own levels: on its SNMP page, choose **Change** under the CPU and Memory tiles (0 turns one off). Where a device's logs also give its free memory, such as a Cisco SPA ATA, it's one limit for both: setting either one sets the other.
 
 - **Fixed: acknowledged SNMP problems alerted again after a restart.** If one reading came back without a problem, for example a slow first reading after Rollcall started, its acknowledgement was forgotten, and the next reading alerted again. An acknowledgement is now forgotten only after the problem has been gone for three readings in a row.
