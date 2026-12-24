@@ -135,6 +135,9 @@ agents (staged rollout as usual). So:
   unknown rechecked hourly and logged. tests/test_freebsd_agent.py wordings.
 - Firewall update amber (owner, 24 Dec), 1.141.0-test.16: agents.firewall_update_check (key "updates", WARN; Ignore
   update:<product>), ignBtn in the firewall section. tests/test_freebsd_agent.py.
+- One disk forecast (owner, 24 Dec: card 12 days vs graph 155; "go ahead"), 1.141.0-test.17: overview._rate (weighted
+  Theil-Sen, DISK_HALF_LIFE 10 days) in ovlib.disk_forecast (+since/cleanup/based_on_days); host_metrics uses it (90 days,
+  any range); page says "Since the clean-up on …". tests/test_overview_cards.py.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

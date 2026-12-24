@@ -12259,13 +12259,14 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         fc = {}
         for s in names:
             if s.startswith("disk|") and s.endswith("|used"):
+                # The same forecast as the Disks card, whatever range the graph shows (owner, 24 Dec: they disagreed)
                 base = s[:-len("used")]
-                span = max(30 * 86400, metricslib.RANGES[rng])
-                pts = await asyncio.to_thread(monitor.metrics.query, h.key, s, now - span, now, 86400)
+                pts = await asyncio.to_thread(monitor.metrics.query, h.key, s, now - ovlib.DISK_DAYS * 86400, now, 86400)
                 size = await asyncio.to_thread(monitor.metrics.query, h.key, base + "size", now - 3 * 86400, now, 3 * 86400)
-                f = metricslib.disk_forecast(pts, size[-1][1] if size else None, now)
-                if f:
-                    fc[s] = f
+                f = ovlib.disk_forecast(pts, size[-1][1] if size else None, now) if size else None
+                if f and f.get("state") != "new":
+                    fc[s] = {"gb_per_day": f["rate"], "full_in_days": f["days"], "state": f["state"],
+                             "based_on_days": f["based_on_days"], "since": f["since"], "cleanup": f["cleanup"]}
         out["forecast"] = fc
         if metricslib.RANGES[rng] <= 8 * 86400:  # backup windows in the range, shaded on the graph
             wins, _ = monitor.bw_windows(h, now)

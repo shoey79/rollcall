@@ -222,3 +222,30 @@ def test_monitor_builds_every_card(tmp_path, monkeypatch):
     vbr.agent_report, fs.agent_id, vbr.agent_id = None, None, None
     c = m.overview_cards(True, now + 9000)
     assert c["backups"] is None and c["signins"] is None
+
+
+def test_disk_rate_is_steady_and_the_graph_agrees():
+    """Owner, 24 Dec: the Disks card said a drive was full in 12 days and its graph said 155. One forecast for both: a
+    weighted Theil-Sen rate since the last clean-up, recent days counting more, one-off jumps barely counting."""
+    import time
+    from pathlib import Path
+    import overview as ov
+    DAY = 86400
+    now = time.time()
+    today = int(now // DAY)
+
+    def fc(vals, size):
+        return ov.disk_forecast([[(today - len(vals) + 1 + i) * DAY, v, v, v] for i, v in enumerate(vals)], size, now)
+    spike = [400] * 30
+    spike[20] = 650
+    assert fc(spike, 700)["rate"] == 0                                           # one spike: not growing
+    batches = fc([300 + (i // 7) * 40 for i in range(60)], 700)
+    assert batches["state"] == "soon" and 5 < batches["rate"] < 6.5              # weekly batches still count
+    stopped = fc([300 + 5 * i for i in range(40)] + [500] * 20, 700)
+    assert stopped["state"] == "steady"                                          # stopped three weeks ago
+    shape = [500] * 12 + [520, 540, 560, 650, 790, 790, 320, 430, 430, 430, 430, 470, 520, 520, 560, 560, 560, 570, 550, 560]
+    f = fc(shape, 701)
+    assert f["cleanup"] is True and f["based_on_days"] == 14 and f["state"] == "soon"
+    src = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "main.py").read_text()
+    api = src[src.index("    async def host_metrics(req):"):src.index('        out["forecast"] = fc')]
+    assert "ovlib.disk_forecast(" in api and "metricslib.disk_forecast(" not in api

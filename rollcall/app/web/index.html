@@ -5904,8 +5904,11 @@ function mDisk(name) {
         const rate = Math.abs(f.gb_per_day) < 0.05 ? "about the same" : `${f.gb_per_day > 0 ? "growing" : "shrinking"} about ${mGB(Math.abs(f.gb_per_day))} a day`;
         const when = f.full_in_days === 0 ? " <b class='failtxt'>At this rate it's already full.</b>"
           : f.full_in_days != null ? ` At this rate it's full in about <b${f.full_in_days < 60 ? " class='old'" : ""}>${f.full_in_days < 1 ? "a day" : Math.round(f.full_in_days) + " days"}</b> (around ${new Date((Date.now() / 1000 + f.full_in_days * 86400) * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"})}).`
-          : f.gb_per_day > 0 ? " At this rate it won't be full for over 10 years." : "";
-        parts.push(`Over the last ${f.based_on_days} days it's been ${rate}.${when}`);
+          : f.gb_per_day > 0 ? " At this rate it won't be full for over two years." : "";
+        // The same forecast as the Disks card: since the last big clean-up, or the last 90 days, recent days counting more
+        const from = f.cleanup && f.since ? `Since the clean-up on ${new Date(f.since * 1000).toLocaleDateString([], {day: "numeric", month: "short"})}`
+          : `Over the last ${f.based_on_days} days`;
+        parts.push(`${from} it's been ${rate} (recent days count more; one-off jumps barely count).${when}`);
       } else parts.push("A forecast of when it'll be full appears after a few days of history.");
       return parts.join(" ");
     }};

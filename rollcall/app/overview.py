@@ -14,6 +14,7 @@ DISK_DAYS = 90          # the growth rate is from the last 90 days
 DISK_MIN_DAYS = 7       # and needs at least a week of it
 DISK_SHOW_DAYS = 730    # drives that won't fill within two years aren't shown
 DISK_MIN_GB = 2         # nor small partitions (recovery, EFI)
+DISK_HALF_LIFE = 10     # days: in the growth rate, a day this long ago counts half as much as today
 CERT_DAYS = 90
 RUN_GAP = 2 * 3600      # backup windows more than 2 hours apart are separate runs of a job
 
@@ -31,11 +32,36 @@ def _fit(points: list) -> float | None:
     return sum((p[0] - mx) * (p[1] - my) for p in points) / sxx
 
 
+def _rate(points: list, today: float) -> float | None:
+    """GB a day, steady against one-off jumps and with recent days counting more (owner, 24 Dec: the card said full in
+    12 days and the graph 155 for the same drive). The weighted median of the slopes between every two days (a
+    Theil-Sen line), each pair weighted by how recent both days are: a single spike or dip barely moves it, growth in
+    batches still counts, and a drive that has stopped growing drops back within a few weeks."""
+    pairs = []
+    for i in range(len(points)):
+        xi, yi = points[i]
+        wi = 0.5 ** (max(0.0, today - xi) / DISK_HALF_LIFE)
+        for j in range(i + 1, len(points)):
+            xj, yj = points[j]
+            if xj - xi >= 0.5:
+                pairs.append(((yj - yi) / (xj - xi), wi * 0.5 ** (max(0.0, today - xj) / DISK_HALF_LIFE)))
+    if not pairs:
+        return None
+    pairs.sort()
+    half, acc = sum(w for _, w in pairs) / 2, 0.0
+    for slope, w in pairs:
+        acc += w
+        if acc >= half:
+            return slope
+    return pairs[-1][0]
+
+
 def disk_forecast(daily_used: list, size: float, now: float) -> dict | None:
     """How soon one drive fills, from its daily used figures [[ts, avg, lo, hi], ...] (metrics.query with a day's step).
 
     Only the time since the last big clean-up counts (a day-on-day drop of over 5% of the drive), so freeing space
-    doesn't make a drive look as if it's shrinking for months. state: soon (full within 30 days), watch (90), later
+    doesn't make a drive look as if it's shrinking for months; the rate is _rate's. The card and the graph both use
+    this, so they always agree. state: soon (full within 30 days), watch (90), later
     (two years), steady (not growing, or not within two years), new (under a week of history). None for small partitions.
     """
     if not size or size < DISK_MIN_GB:
@@ -45,13 +71,17 @@ def disk_forecast(daily_used: list, size: float, now: float) -> dict | None:
     for i in range(1, len(pts)):
         if pts[i - 1][1] - pts[i][1] > size * 0.05:
             start = i
+    cleanup = start > 0
     pts = pts[start:]
     used = pts[-1][1] if pts else None
     base = {"used": round(used, 1) if used is not None else None, "size": round(size, 1),
-            "pct": round(used / size * 100, 1) if used is not None else None, "rate": None, "days": None}
+            "pct": round(used / size * 100, 1) if used is not None else None, "rate": None, "days": None,
+            # What the rate is from, for the graph to say: since a clean-up (its day), or the days of history there are
+            "since": round(pts[0][0] * DAY) if pts else None, "cleanup": cleanup,
+            "based_on_days": int(round(pts[-1][0] - pts[0][0])) + 1 if pts else 0}
     if len(pts) < DISK_MIN_DAYS or pts[-1][0] - pts[0][0] < DISK_MIN_DAYS - 1:
         return {**base, "state": "new"}
-    rate = _fit(pts)
+    rate = _rate(pts, now / DAY)
     free = max(0.0, size - used)
     if rate is None or rate <= 0.001:   # under about 1 MB a day: not filling
         return {**base, "rate": round(rate or 0, 2), "state": "steady"}

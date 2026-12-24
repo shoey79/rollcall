@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **One disk forecast, and a steadier one.** The Disks card and a drive's graph could disagree, for example "full in 12 days" on the card and "155 days" on the graph, because the graph drew one line through whatever range it showed, spikes and clean-ups included. Both now use the same forecast:
+    - It covers the time since the last big clean-up, within the last 90 days.
+    - The rate is the weighted median of the slopes between every two days, so a single spike or dip barely moves it, while growth in batches still counts.
+    - Recent days count more (a day 10 days ago counts half as much as today), so a drive that has stopped growing drops out of "full within 30 days" within a few weeks.
+    - The graph says what the forecast is from, for example "Since the clean-up on 10 Dec".
+
 - **A pfSense update waiting goes amber**, as Windows and Linux updates do, in its own **Updates** check: "pfSense 2.9.2 is available (this firewall has 2.9.0-RELEASE)". Before, it was only mentioned. **Ignore** next to the update turns it off for that firewall.
 
 - **pfSense updates show again** (firewall agent 2.0.3). pfSense's own check says "2.9.2 version of pfSense is available", which the agent didn't read, so Rollcall showed no update. Both wordings are now read. An answer the agent can't read is asked again after an hour rather than a day, and noted in its log.
