@@ -10,6 +10,8 @@
     - **A Check again button** at the bottom of the window (F5 still works too), and the **Rollcall icon** at the top.
     - **The hourly limit is shown.** When the computer has used its presses for the hour, the window says so and when they can ask again, in place of the buttons. A refused press now says "Not done: …" in the window. Before, the refusal only showed on Rollcall's own page.
 
+- **No more "Agents report over plain HTTP" above the download tabs** when agents report over Rollcall's own HTTPS. It only looked at the own-certificate setting. The HTTPS section on the same page already says when agents really do report over plain HTTP.
+
 - **The Linux agent's install command no longer takes an Immich API key** (Linux agent 2.0.4). Set the key on the device's page instead (**Immich → API key → Set…**). A key given at install by an older agent is kept until one is set there.
 
 ## 1.141.0 - 2026-12-24

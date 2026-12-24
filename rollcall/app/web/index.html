@@ -8219,14 +8219,14 @@ function renderAgents() {
       <h5>Remove</h5><p>${o.remove}</p>
       <h5>Troubleshoot</h5><p>${o.trouble}</p>
     </div>`;
-  const updWarn = !a.ssl && (a.auto_update?.windows || a.auto_update?.linux || a.auto_update?.openwrt || a.auto_update?.freebsd)
-    ? `<p class="hint">⚠ Agents report over plain HTTP.${more(`Updates are signed with each server's own token, but turning on <b>Agent port uses HTTPS</b> under Manage &rsaquo; Settings &rsaquo; Agent port is still recommended.`)}</p>` : "";
+  // (1.142, owner 24 Dec) No "Agents report over plain HTTP" note here any more: it looked only at the own-certificate
+  // setting, so it showed with Rollcall's own HTTPS on; the HTTPS section above says it when it's true.
   const kindOf = x => x.agent_kind === "sh" ? (/pfSense|OPNsense|FreeBSD/.test(x.os || "") ? "freebsd" : "openwrt") : x.os_family === "linux" ? "linux" : "windows";
   const osTab = (os, label) => {
     const n = a.agents.filter(x => kindOf(x) === os).length;
     return `<button type="button" class="tab${os === agOsTab ? " on" : ""}" role="tab" aria-selected="${os === agOsTab}" data-agtab="${os}">${label}${n ? ` <span class="n">${n}</span>` : ""}</button>`;
   };
-  html += sect("2. Download and install", updWarn + `<div class="tabs ostabs" role="tablist" aria-label="Agent type">${osTab("windows", "Windows")}${osTab("linux", "Linux")}${osTab("openwrt", "OpenWrt")}${osTab("freebsd", "pfSense / FreeBSD")}</div>
+  html += sect("2. Download and install", `<div class="tabs ostabs" role="tablist" aria-label="Agent type">${osTab("windows", "Windows")}${osTab("linux", "Linux")}${osTab("openwrt", "OpenWrt")}${osTab("freebsd", "pfSense / FreeBSD")}</div>
     <div>${card({
       title: "Windows", os: "windows", version: a.latest_version, btn: "agDownload", file: "RollcallAgent.ps1",
       msi: `<b>Installer for anyone</b>: send the .msi to people who aren't in IT.${more(`They double-click it and accept the administrator prompt, and the device appears below for approval. It's listed in <i>Installed apps</i> as <i>Rollcall agent</i>, and removing it there uninstalls the agent. For silent installs: <code>msiexec /i RollcallAgent.msi /qn</code>. It isn't code-signed, so Windows SmartScreen may warn ("More info → Run anyway"), and many email systems block .msi attachments: share it with a link (e.g. OneDrive) instead.`)}`,

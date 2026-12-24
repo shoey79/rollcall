@@ -76,3 +76,5 @@ agents (staged rollout as usual). So:
   presses offer/what; tray LimitUntil banner + note, "Not done:" for refusals, Busy per kind|what, no button again
   after done except tools; Check again button + Look.Logo at the top. Linux agent: --immich-api-key removed (dashboard
   only). tests: test_selfservice (new tests), test_laps_rotate.
+- Agents page (owner, 24 Dec: "should the warning be here?"), 1.142.0-test.2: the "Agents report over plain HTTP" note above the
+  download tabs removed (updWarn looked only at a.ssl, so it showed with Rollcall's own HTTPS on).
