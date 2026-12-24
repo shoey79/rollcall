@@ -5568,8 +5568,13 @@ class Monitor:
                if isinstance(b, dict) and b.get("name") in latest
                and actlib._ver(b.get("version")) < actlib._ver((latest.get(b["name"]) or {}).get("version"))]
         found = (self.secret_findings(agent.get("id")) or {}).get("findings") or []
+        presses = self.ss.presses.get(h.key) or []
+        # Browsers whose own updates are off by policy: IT delivers them through Software Center (owner, 24 Dec)
+        sc_browsers = {b.get("name") for b in (report.get("checks") or {}).get("browsers") or []
+                       if isinstance(b, dict) and b.get("policy") == 0}
         items = sslib.issues(report, h.__dict__.get("ss_checks") or [], found, now, h.__dict__.get("reboot_since"),
-                             sorted(stuck | set(old)))
+                             sorted(stuck | set(old)), sc_browsers, sslib.kept_files(presses))
+        checked = float(agent.get("apps_checked") or 0)
         offers = []
 
         def offer(kind, extra=None, issue=""):
@@ -5581,7 +5586,10 @@ class Monitor:
             return o["id"]
         try:
             for it in items:
-                if it.get("kind") and it["kind"] in allow and not it.get("it_told"):
+                wait = sslib.waiting_check(presses, it["kind"], "", checked) if it.get("kind") in ("chrome", "edge", "updates") else ""
+                if wait and it["kind"] in allow:   # asked for already: no button until a check after it confirms
+                    it["waiting"] = wait
+                elif it.get("kind") and it["kind"] in allow and not it.get("it_told"):
                     it["offer"] = offer(it["kind"], issue=it["id"])
                 elif it.get("kind") and not it.get("it_told"):
                     it.update(kind="", it_told=True, text="IT has been told and will sort it out.")
@@ -5594,8 +5602,9 @@ class Monitor:
                 sw = self.software(agent.get("id")) or {}
                 ok = {str(x).casefold() for x in self.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW} if self.opts.get("app_updates") else set()
                 for it in sslib.software(sw.get("apps") or [], self.software_newer(agent.get("id")), (report.get("checks") or {}).get("mecm"), cfg, ok):
-                    if it["how"] == "sc":
-                        it["offer"] = offer("sc_install", {"action": "sc_install", "sc": it["sc"]})
+                    wait = sslib.waiting_check(presses, "app_update", it["name"], checked) if it["how"] == "app" else ""
+                    if wait:   # updated (or updating): no button until the next software check confirms it
+                        it.update(how="checking" if wait == "done" else "busy")
                     elif it["how"] == "app":
                         spec = self.ss_apps.get(f"{it['pkg']}|{it['to']}")
                         if spec:
@@ -5636,6 +5645,14 @@ class Monitor:
         """What an agent says of its Self Service: the tray program's version and the presses since it last said."""
         agent["ss_tray"] = str(payload.get("tray") or "")[:20]
         new = self.ss.record(agent["host_key"], sslib.clean_presses(payload.get("presses")))
+        keep = [p for p in new if p.get("kind") == "keep_files" and p.get("what")]
+        if keep:   # which files the user chose to keep: new ones ask again
+            found = (self.secret_findings(agent.get("id")) or {}).get("findings") or []
+            for p in keep:
+                files = [f for prof, f in (sslib.profile_of(x.get("path")) or ("", "") for x in found) if prof == p["what"] and f]
+                if files:
+                    p["files"] = sslib.files_key(files)
+            self.ss.save()
         for p in new:
             log.info("%s: %s %s (Self Service)", agent.get("hostname"), p.get("user") or "the user", sslib.press_words(p))
 
@@ -5986,6 +6003,8 @@ class Monitor:
             if AGENT_TLS.on and AGENT_TLS.ca_phase == "both" and not self.ca_stale(agent):
                 asyncio.create_task(self.ca_check())   # maybe the last one to move
         apps, ahash = report.pop("apps", None), str(report.pop("apps_hash", "") or "")[:64]
+        if ahash:
+            agent["apps_checked"] = now   # a software check: Self Service's "updated" buttons wait for one (1.142)
         sec = report.get("secrets") if isinstance(report.get("secrets"), dict) else None
         if sec is not None:
             if not sec.get("on"):

@@ -28,8 +28,8 @@ It only ever sends reports; it never runs anything it's told to.
 
 Install (as root):
     sudo python3 rollcall-agent.py --install
-    sudo python3 rollcall-agent.py --install --immich-api-key KEY
-Then approve the server in the Rollcall dashboard (Agents).
+Then approve the server in the Rollcall dashboard (Agents). An Immich API key, for job queues and statistics, is set
+on the dashboard (the device's Immich section).
 
 Other options: --uninstall, --report (print the report, send nothing).
 """
@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.3"
+AGENT_VERSION = "2.0.4"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -4050,7 +4050,7 @@ def install(args):
             write_private(INSTALL_PATH, f.read())  # root only from the moment it exists (review F2)
     os.chmod(INSTALL_PATH, 0o700)
     conf = load_json(CONFIG_PATH, {})
-    for k in ("server", "enrol_key", "immich_url", "immich_api_key"):
+    for k in ("server", "enrol_key", "immich_url"):
         v = getattr(args, k)
         if v:
             conf[k] = v
@@ -4111,17 +4111,15 @@ def main():
     ap.add_argument("--server", help="add-on address, e.g. http://192.168.1.5:8100")
     ap.add_argument("--enrol-key", dest="enrol_key", help='or "-" to read it from standard input, or set RC_ENROL_KEY')
     ap.add_argument("--immich-url", dest="immich_url", help="Immich address (default: found from its container)")
-    ap.add_argument("--immich-api-key", dest="immich_api_key",
-                    help='admin API key for job queues and statistics ("-" reads it from standard input, or set RC_IMMICH_API_KEY)')
     ap.add_argument("--secret-test", dest="secret_test", metavar="PATH",
                     help="scan PATH for passwords left in files and print what would be reported (nothing is sent)")
     ap.add_argument("--ignore-cert", dest="ignore_cert", action="store_true", help="accept a self-signed HTTPS certificate")
     ap.add_argument("--live", action="store_true", help="run as the agent service (started by its systemd unit)")
     ap.add_argument("--run-actions", dest="run_actions", action="store_true", help="run actions from Rollcall (started by the agent)")
     args = ap.parse_args()
-    # Keys given on the command line show in the process list while it runs (review F14): they can also come from
-    # RC_ENROL_KEY / RC_IMMICH_API_KEY, or "-" to read them from standard input
-    for k, env in (("enrol_key", "RC_ENROL_KEY"), ("immich_api_key", "RC_IMMICH_API_KEY")):
+    # Keys given on the command line show in the process list while it runs (review F14): the enrol key can also come
+    # from RC_ENROL_KEY, or "-" to read it from standard input. The Immich API key is set on the dashboard (1.142).
+    for k, env in (("enrol_key", "RC_ENROL_KEY"),):
         v = getattr(args, k)
         if v == "-":
             v = sys.stdin.readline().strip()
@@ -4140,7 +4138,7 @@ def main():
             print(json.dumps(sorted(st["found"], key=lambda f: (f["path"], f["line"] or 0, f["rule"])), indent=1))
             return
         conf = load_json(CONFIG_PATH, {})
-        for k in ("server", "enrol_key", "immich_url", "immich_api_key"):
+        for k in ("server", "enrol_key", "immich_url"):
             if getattr(args, k):
                 conf[k] = getattr(args, k)
         agent_run(conf, report_only=args.report)

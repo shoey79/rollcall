@@ -3,6 +3,7 @@ waiting?"). Windows LAPS only; run by the agent with Reset-LapsPassword. Names a
 
 Run from the repository root:  python3 -m pytest tests/test_laps_rotate.py
 """
+import re
 import sys
 from pathlib import Path
 
@@ -38,7 +39,7 @@ def test_the_agent_runs_reset_laps_password():
     assert "'laps_rotate' { Invoke-ActLapsRotate $next }" in AGENT
     fn = AGENT[AGENT.index("function Invoke-ActLapsRotate"):AGENT.index("function Invoke-ActNetFix")]
     assert "Reset-LapsPassword -ErrorAction Stop" in fn and "Get-Command Reset-LapsPassword" in fn
-    assert "$AgentVersion = '2.1.3'" in AGENT
+    assert re.search(r"\$AgentVersion = '2\.1\.([3-9]|\d\d)'", AGENT)
 
 
 def test_the_laps_section_has_rotate_now():

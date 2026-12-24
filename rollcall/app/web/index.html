@@ -8246,7 +8246,7 @@ function renderAgents() {
         "Copy the file to the server, e.g. <code>scp rollcall-agent.py user@server:</code>",
         "On the server run <code>sudo python3 rollcall-agent.py --install</code>.",
         "It copies itself to <code>/usr/local/lib/rollcall</code> and adds a systemd timer that runs as root every 5 minutes, and the server appears below for approval."],
-      options: `Immich job queues and library statistics: add <code>--immich-api-key KEY</code>.${more(`A key made by an Immich admin with <code>server.statistics</code>, <code>server.storage</code> <code>job.read</code> (or <code>queue.read</code>) and <code>systemMetadata.read</code>. Immich elsewhere than a local container: <code>--immich-url http://host:2283</code>.`)}`,
+      options: `Immich job queues and library statistics: set an API key on the device's page, in its <b>Immich</b> section (<b>API key → Set…</b>).${more(`A key made by an Immich admin with <code>server.statistics</code>, <code>server.storage</code> <code>job.read</code> (or <code>queue.read</code>) and <code>systemMetadata.read</code>. Immich elsewhere than a local container: <code>--immich-url http://host:2283</code>.`)}`,
       update: "Turn on automatic updates below, use <b>Update</b> next to a server, or download it again and run <code>--install</code> again; settings and approval are kept.",
       remove: "<code>sudo python3 /usr/local/lib/rollcall/rollcall-agent.py --uninstall</code>, then <b>Revoke</b> below.",
       trouble: "<code>--report</code> prints what it would send. Log: <code>/var/lib/rollcall/agent.log</code>; <code>systemctl status rollcall-agent</code> (<code>pingmonitor-agent</code> before 1.0.25, which moves itself)."

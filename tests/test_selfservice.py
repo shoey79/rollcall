@@ -35,7 +35,8 @@ WIN = {"os": "Microsoft Windows 11 Enterprise", "os_family": "windows"}
 def test_settings_are_checked():
     c = S.clean({"on": True, "groups": ["Finance laptops", "Finance laptops"], "hosts": ["PC01"], "allow": ["restart", "sfc_scan"],
                  "limit": 5, "apps": {"Google Chrome": "sc", "Notepad++": "detect"}}, S.defaults())
-    assert c["on"] and c["groups"] == ["Finance laptops"] and c["allow"] == ["restart", "sfc_scan"] and c["apps"] == {"Google Chrome": "sc"}
+    # restart was taken out of Self Service (owner, 24 Dec): an old setting allowing it is dropped, not refused
+    assert c["on"] and c["groups"] == ["Finance laptops"] and c["allow"] == ["sfc_scan"] and c["apps"] == {"Google Chrome": "sc"}
     for bad in ({"allow": ["format_disk"]}, {"limit": 0}, {"limit": 61}, {"apps": {"X": "sometimes"}}, {"hosts": "PC01"}, {"groups": [""]}):
         with pytest.raises(ValueError):
             S.clean(bad, S.defaults())
@@ -69,12 +70,15 @@ def test_the_list_in_plain_words():
     checks = [{"key": "disk", "status": "warn", "info": {"volumes": [{"name": "C:", "level": "warn"}, {"name": "D:", "level": "ok"}]}},
               {"key": "defender", "status": "warn", "detail": "Definitions are 9 days old"}]
     items = {i["id"]: i for i in S.issues(report, checks, [], NOW, reboot_since=NOW - 8 * 86400, browsers=["Google Chrome"])}
-    assert items["restart"]["kind"] == "restart" and items["restart"]["level"] == "red"   # waiting over a week
+    assert "restart" not in items                      # no restarts in Self Service (owner, 24 Dec)
     assert items["updates"]["title"] == "3 Windows updates are ready"
     assert items["chrome"]["title"] == "Google Chrome needs updating"
     assert items["defender"]["kind"] == "defender_update"
     assert items["disk:C:"]["it_told"] and items["disk:C:"]["kind"] == "" and "disk:D:" not in items
-    assert S.issues({"pending_reboot": True}, [], [], NOW, reboot_since=NOW - 3600)[0]["level"] == "amber"
+    assert S.issues({"pending_reboot": True}, [], [], NOW, reboot_since=NOW - 3600) == []
+    # Chrome's own updates off by policy: IT delivers it through Software Center, so no button (owner, 24 Dec)
+    c = S.issues({}, [], [], NOW, browsers=["Google Chrome"], sc_browsers={"Google Chrome"})[0]
+    assert c["kind"] == "" and c["it_told"] and "Software Center" in c["text"]
 
 
 def test_how_each_app_is_updated():
@@ -85,7 +89,7 @@ def test_how_each_app_is_updated():
     mecm = {"updates": [{"name": "Adobe Acrobat Reader 25.3 security update", "state": 0}]}
     cfg = {"apps": {"Google Chrome": "sc", "7-Zip": "never"}}
     got = {s["name"]: s for s in S.software(apps, newer, mecm, cfg, {"notepad++.notepad++", "google.chrome"})}
-    assert got["Adobe Acrobat Reader"]["how"] == "sc" and got["Adobe Acrobat Reader"]["sc"] == "Adobe Acrobat Reader 25.3 security update"
+    assert got["Adobe Acrobat Reader"]["how"] == "sc" and "sc" not in got["Adobe Acrobat Reader"]   # no button for these
     assert got["Notepad++"]["how"] == "app" and got["Notepad++"]["pkg"] == "Notepad++.Notepad++"
     assert got["Google Chrome"]["how"] == "wait"              # Software Center only, not published yet
     assert "7-Zip" not in got                                  # never by users
@@ -129,14 +133,14 @@ def test_reply_on_signed_with_single_use_offers(tmp_path, monkeypatch):
     dev = "0123456789abcdef"
     assert ss["on"] and ss["sig"] == "sig:" + S.policy_text(dev, m.ss.cfg, ss["expires"]).decode()
     by = {o["kind"]: o for o in ss["offers"]}
-    restart = next(i for i in ss["issues"] if i["id"] == "restart")
-    assert next(o for o in ss["offers"] if o.get("issue") == "restart")["id"] == restart["offer"]
-    assert next(t for t in ss["tools"] if t["kind"] == "restart")["offer"] != restart["offer"]   # one offer each
+    upd = next(i for i in ss["issues"] if i["id"] == "updates")
+    assert next(o for o in ss["offers"] if o.get("issue") == "updates")["id"] == upd["offer"]
+    assert not any(i["id"] == "restart" for i in ss["issues"]) and not any(t["kind"] == "restart" for t in ss["tools"])
     for o in ss["offers"]:   # each an ordinary action, signed for this device only
         assert o["sig"] == "sig:" + actlib.signed_text(o, dev).decode()
         assert re.fullmatch(r"[0-9a-f]{16}", o["id"]) and o["expires"] > main.time.time()
     assert len({o["id"] for o in ss["offers"]}) == len(ss["offers"])
-    assert {"restart", "updates", "defender_scan", "gp_refresh", "net_fix", "sfc_scan"} <= set(by)
+    assert {"updates", "defender_scan", "gp_refresh", "net_fix", "sfc_scan"} <= set(by) and "restart" not in by
     pw = next(i for i in ss["issues"] if i["id"].startswith("passwords:"))
     assert pw["profile"] == "jsmith" and "offer" not in pw     # nothing to run: the tray program shows the folder
     again = m.self_service_for(agent)["self_service"]
@@ -155,10 +159,10 @@ def test_reply_off_when_not_chosen_or_a_server(tmp_path, monkeypatch):
 
 
 def test_not_allowed_becomes_it_told(tmp_path, monkeypatch):
-    m, agent = _setup(tmp_path, monkeypatch, cfg={"on": True, "hosts": ["PC01"], "allow": ["updates"]})
+    m, agent = _setup(tmp_path, monkeypatch, cfg={"on": True, "hosts": ["PC01"], "allow": ["sfc_scan"]})
     ss = m.self_service_for(agent)["self_service"]
-    r = next(i for i in ss["issues"] if i["id"] == "restart")
-    assert r["it_told"] and "offer" not in r and [o["kind"] for o in ss["offers"]] == ["updates"] and ss["tools"] == []
+    r = next(i for i in ss["issues"] if i["id"] == "updates")
+    assert r["it_told"] and "offer" not in r and [o["kind"] for o in ss["offers"]] == ["sfc_scan"] and [t["kind"] for t in ss["tools"]] == ["sfc_scan"]
 
 
 def test_software_offers(tmp_path, monkeypatch):
@@ -172,8 +176,8 @@ def test_software_offers(tmp_path, monkeypatch):
     ss = m.self_service_for(agent)["self_service"]
     sw = {s["name"]: s for s in ss["software"]}
     by = {o["id"]: o for o in ss["offers"]}
-    sc = by[sw["Adobe Acrobat Reader"]["offer"]]
-    assert sc["action"] == "sc_install" and sc["sc"] == "Adobe Acrobat Reader 25.3" and "sc=Adobe Acrobat Reader 25.3" in sc["sig"]
+    assert sw["Adobe Acrobat Reader"]["how"] == "sc" and "offer" not in sw["Adobe Acrobat Reader"]   # Software Center's: no button
+    assert not any(o["action"] == "sc_install" for o in ss["offers"])
     app = by[sw["Notepad++"]["offer"]]
     assert app["action"] == "app_update" and "sha256=" + "a" * 64 in app["sig"]
 
@@ -213,7 +217,7 @@ def test_the_api(ui, tmp_path, monkeypatch):
             assert r.status == 200 and (await r.json())["cfg"]["limit"] == 3
             assert (await c.get("/api/selfservice", headers=AS["editor"])).status == 403
             got = await (await c.get("/api/selfservice", headers=AS["admin"])).json()
-            assert got["cfg"]["on"] and [a["key"] for a in got["allow"]][0] == "restart"
+            assert got["cfg"]["on"] and [a["key"] for a in got["allow"]][0] == "updates"
     asyncio.run(go())
     assert S.Store(tmp_path / "ss.json").cfg["hosts"] == ["PC01"]
 
@@ -460,3 +464,64 @@ def test_users_folders_are_outside_the_agents_folder():
     assert "Remove-Item" not in body                                                 # never deletes there
     assert '"*$($Sid):(WD)" "*$($Sid):(OI)(IO)M"' in a                               # add files only
     assert "Requests.Tidy(sid, model.Handled)" in a
+
+
+def test_an_old_setting_with_restart_still_loads(tmp_path):
+    """A settings file from 1.141 allows restart: it loads (without it), keeping the presses."""
+    import json
+    (tmp_path / "ss.json").write_text(json.dumps({"cfg": {"on": True, "allow": ["restart", "updates"]}, "presses": {"pc01": [{"id": "a" * 16, "kind": "restart", "at": 1}]}}))
+    st = S.Store(tmp_path / "ss.json")
+    assert st.cfg["on"] and st.cfg["allow"] == ["updates"] and st.presses["pc01"][0]["kind"] == "restart"
+
+
+def test_an_updated_app_has_no_button_until_a_software_check(tmp_path, monkeypatch):
+    """Owner, 24 Dec: VLC updated, but its Update button came back after a refresh."""
+    m, agent = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(m, "software", lambda _id: {"apps": [{"name": "VLC media player", "version": "3.0.23"}]})
+    monkeypatch.setattr(m, "software_newer", lambda _id: {0: {"version": "3.0.24", "id": "VideoLAN.VLC"}})
+    m.opts["app_updates"] = True
+    m.opts["app_update_allow"] = ["VideoLAN.VLC"]
+    m.ss_apps["VideoLAN.VLC|3.0.24"] = {"app": "VideoLAN.VLC", "version": "3.0.24", "url": "https://example.com/vlc.exe", "sha256": "b" * 64,
+                                        "itype": "nullsoft", "args": "/S", "proc": "vlc"}
+    sw = lambda: m.self_service_for(agent)["self_service"]["software"][0]  # noqa: E731
+    assert sw()["how"] == "app" and sw()["offer"]
+    p = {"id": "d" * 16, "kind": "app_update", "at": main.time.time(), "user": "jsmith", "state": "running", "what": "VLC media player"}
+    m.self_service_in(agent, {"presses": [p]}, main.time.time())
+    assert sw()["how"] == "busy" and "offer" not in sw()
+    m.self_service_in(agent, {"presses": [{**p, "state": "done"}]}, main.time.time())
+    agent["apps_checked"] = m.ss.presses["pc01"][-1]["done_at"]   # the same report: not yet a check after it
+    assert sw()["how"] == "checking" and "offer" not in sw()
+    agent["apps_checked"] = m.ss.presses["pc01"][-1]["done_at"] + 300   # the next report, still on 3.0.23: offered again
+    assert sw()["how"] == "app" and sw()["offer"]
+    m.self_service_in(agent, {"presses": [{**p, "id": "e" * 16, "state": "refused", "detail": "Asked too many times"}]}, main.time.time())
+    assert sw()["how"] == "app"   # refused: the button stays
+
+
+def test_keeping_password_files_tells_it_until_the_files_change(tmp_path, monkeypatch):
+    """Owner, 24 Dec: an Ignore for the files holding passwords, with IT told."""
+    m, agent = _setup(tmp_path, monkeypatch)
+    pw = lambda: next(i for i in m.self_service_for(agent)["self_service"]["issues"] if i["id"].startswith("passwords:"))  # noqa: E731
+    assert not pw().get("kept")
+    m.self_service_in(agent, {"presses": [{"kind": "keep_files", "at": NOW, "user": "jsmith", "state": "done", "what": "jsmith"}]}, NOW)
+    got = pw()
+    assert got["kept"] and got["it_told"] and "IT has been told" in got["text"] and got["files"] == [r"Documents\logins.xlsx"]
+    assert S.press_words(m.ss.presses["pc01"][-1]) == "chose to keep files holding passwords"
+    monkeypatch.setattr(m, "secret_findings", lambda _id: {"findings": [{"path": r"C:\Users\jsmith\Documents\logins.xlsx"},
+                                                                         {"path": r"C:\Users\jsmith\Desktop\new.txt"}]})
+    assert not pw().get("kept")   # a new file: asked again
+
+
+def test_tray_says_when_the_hourly_limit_is_reached():
+    """Owner, 24 Dec: "Asked too many times in the last hour" was never shown in the window."""
+    a = AGENT.read_text()
+    assert "limit = [int]$P.limit; used = $hour.Count" in a
+    assert "the most IT allows. Try again after" in TRAY and '"Not done: "' in TRAY
+    assert "class FilesWindow" in TRAY and "StartsWith(home" in TRAY and "keep_files" in TRAY
+    assert "'keep_files'" in a and "[string]$profiles[$sid]" in a
+    assert "restart" not in re.search(r"\$SsKinds = @\{(.*?)\n\}", a, re.S).group(1)
+
+
+def test_check_again_button_and_icon_on_top():
+    """Owner, 24 Dec: a Check again button instead of only F5, and the Rollcall icon at the top of the window."""
+    assert 'Text = "Check again"' in TRAY and "again.Click += delegate { CheckAgain(); }" in TRAY
+    assert "Image = Look.Logo(36)" in TRAY and "Press F5" not in TRAY

@@ -24,7 +24,6 @@ import time
 # What a user may be offered, and the ordinary action each one is (action, mode, warn minutes). The agent has the
 # same list (RollcallAgent.ps1, $SelfServiceKinds): a kind not on both is never offered or run.
 KINDS = {
-    "restart": ("restart", "warn", 0),
     "updates": ("updates_install", "now", 0),
     "chrome": ("chrome_update", "warn", 0),
     "edge": ("edge_update", "warn", 0),
@@ -43,12 +42,12 @@ TOOLS = (
     ("gp_refresh", "Get the latest settings from IT", "Refreshes policies, printers and mapped drives."),
     ("net_fix", "Fix the network connection", "Gets a new network address and clears saved names."),
     ("sfc_scan", "Check for problems with system files", "About 15 minutes. Repairs are left to IT."),
-    ("restart", "Restart this computer", "Save your work first."),
 )
+# Restart was taken out of Self Service (owner, 24 Dec): a stored setting that still allows it is dropped quietly
+RETIRED = ("restart",)
 # What an admin can allow, in the settings' order: (key, label). "software" covers app updates from Rollcall and
 # installs from Software Center.
 ALLOW = (
-    ("restart", "Restart when one is waiting"),
     ("updates", "Install waiting Windows updates"),
     ("chrome", "Update Google Chrome"),
     ("edge", "Update Microsoft Edge"),
@@ -58,7 +57,7 @@ ALLOW = (
     ("gp_refresh", "Get the latest settings from IT"),
     ("net_fix", "Fix the network connection"),
     ("sfc_scan", "Check system files"),
-    ("software", "Software: Software Center installs and app updates"),
+    ("software", "Software: app updates (never for apps from Software Center)"),
 )
 APP_HOW = ("detect", "self", "sc", "never")   # per app: detect / updates itself / Software Center only / never by users
 OFFER_HOURS = 26          # each offer lasts a day and a bit: a fresh set comes with every report reply
@@ -94,6 +93,7 @@ def clean(raw, current: dict | None = None) -> dict:
     if "allow" in raw:
         v = raw["allow"]
         known = {k for k, _ in ALLOW}
+        v = [x for x in v if str(x) not in RETIRED] if isinstance(v, list) else v
         if not isinstance(v, list) or any(str(x) not in known for x in v):
             raise ValueError("unknown action in the list allowed")
         out["allow"] = [k for k, _ in ALLOW if k in {str(x) for x in v}]
@@ -155,17 +155,21 @@ def profile_of(path: str) -> tuple[str, str] | None:
     return m.group(1), m.group(2)
 
 
+def files_key(files) -> str:
+    """Which set of files a user chose to keep: a new file, or one gone, asks again."""
+    import hashlib
+    return hashlib.sha256("\n".join(sorted(set(str(f) for f in files))).encode()).hexdigest()[:16]
+
+
 def issues(report: dict, checks: list[dict], findings: list[dict], now: float, reboot_since: float | None = None,
-           browsers: list[str] | None = None) -> list[dict]:
+           browsers: list[str] | None = None, sc_browsers: set | None = None, kept: dict | None = None) -> list[dict]:
     """What the user sees on the To fix tab, worked out from the agent's report: plain words only.
-    Each: {id, kind (what a press offers, or "" for none), title, text, level (amber/red), it_told, profile?, files?}"""
+    Each: {id, kind (what a press offers, or "" for none), title, text, level (amber/red), it_told, profile?, files?}
+    sc_browsers: browsers whose own updates are off by policy, so IT delivers them through Software Center: never a
+    button (owner, 24 Dec). kept: {profile: files_key} where the user chose to keep their password files (IT told).
+    A waiting restart isn't shown: restarting was taken out of Self Service (owner, 24 Dec)."""
     by = {c.get("key"): c for c in checks or []}
     out = []
-    if report.get("pending_reboot"):
-        old = isinstance(reboot_since, (int, float)) and now - reboot_since > 7 * 86400
-        out.append({"id": "restart", "kind": "restart", "title": "A restart is waiting",
-                    "text": "Updates are installed and need a restart to finish. Save your work first.",
-                    "level": "red" if old else "amber"})
     pend = report.get("updates_pending")
     if isinstance(pend, int) and pend > 0:
         out.append({"id": "updates", "kind": "updates", "title": f"{pend} Windows update{'' if pend == 1 else 's'} {'is' if pend == 1 else 'are'} ready",
@@ -173,7 +177,10 @@ def issues(report: dict, checks: list[dict], findings: list[dict], now: float, r
     for name in browsers or []:   # out of date, or not updating itself (agents.browsers_stuck, browser_latest)
         name = str(name or "")
         kind = "chrome" if "chrome" in name.casefold() else "edge" if "edge" in name.casefold() else ""
-        if kind:
+        if kind and name in (sc_browsers or set()):
+            out.append({"id": kind, "kind": "", "title": f"{name} needs updating", "it_told": True,
+                        "text": f"IT updates {name.split()[-1]} through Software Center. Nothing for you to do.", "level": "amber"})
+        elif kind:
             out.append({"id": kind, "kind": kind, "title": f"{name} needs updating",
                         "text": f"{name.split()[-1]} closes and opens again. Your tabs come back.", "level": "amber"})
     d = by.get("defender") or {}
@@ -193,16 +200,21 @@ def issues(report: dict, checks: list[dict], findings: list[dict], now: float, r
     for prof, files in sorted(per.items()):
         files = sorted(set(files))
         shown = " and ".join(files[:2]) if len(files) <= 2 else f"{', '.join(files[:2])} and {len(files) - 2} more"
-        out.append({"id": f"passwords:{prof}", "kind": "", "profile": prof, "files": files[:20], "level": "amber",
-                    "title": f"Passwords saved in {len(files)} of your file{'' if len(files) == 1 else 's'}",
-                    "text": f"{shown}. Move them to a password manager, then delete the files."})
+        title = f"Passwords saved in {len(files)} of your file{'' if len(files) == 1 else 's'}"
+        if (kept or {}).get(prof) == files_key(files):   # the user chose to keep them: IT knows
+            out.append({"id": f"passwords:{prof}", "kind": "", "profile": prof, "files": files[:50], "level": "amber",
+                        "it_told": True, "kept": True, "title": title,
+                        "text": "You chose to keep these files. IT has been told."})
+            continue
+        out.append({"id": f"passwords:{prof}", "kind": "", "profile": prof, "files": files[:50], "level": "amber",
+                    "title": title, "text": f"{shown}. Move them to a password manager, then delete the files."})
     return out
 
 
 def software(apps: list[dict], newer: dict, mecm: dict | None, cfg: dict, winget_ok: set) -> list[dict]:
     """The Software tab: each out-of-date app, and how this user can update it.
-    how: "sc" (published in Software Center: install it there), "app" (Rollcall can update it: one button),
-    "wait" (IT updates it and hasn't published this version yet), "told" (IT has been told)."""
+    how: "sc" (IT delivers it through Software Center: no button, owner 24 Dec), "app" (Rollcall can update it: one
+    button), "wait" (IT updates it and hasn't published this version yet), "told" (IT has been told)."""
     sc = {}   # what Software Center offers and hasn't installed, by its name (what sc_install names, signed)
     for u in (mecm or {}).get("updates") or []:
         if isinstance(u, dict) and u.get("name") and int(u.get("state", 0) or 0) in (0, 1):
@@ -225,8 +237,7 @@ def software(apps: list[dict], newer: dict, mecm: dict | None, cfg: dict, winget
             how = "wait"
         else:
             how = "told"
-        out.append({"name": name[:80], "from": ver[:30], "to": to[:30], "how": how,
-                    **({"sc": sc_id} if how == "sc" else {}), **({"pkg": pkg} if how == "app" else {})})
+        out.append({"name": name[:80], "from": ver[:30], "to": to[:30], "how": how, **({"pkg": pkg} if how == "app" else {})})
     return out[:30]
 
 
@@ -249,7 +260,7 @@ def clean_presses(raw) -> list[dict]:
         if not isinstance(p, dict):
             continue
         kind = str(p.get("kind") or "")
-        if kind not in KINDS and kind not in ("sc_install", "app_update", "show_files", "open_sc"):
+        if kind not in KINDS and kind not in ("sc_install", "app_update", "show_files", "open_sc", "keep_files", "restart"):
             continue
         try:
             at = float(p.get("at") or 0)
@@ -266,7 +277,8 @@ KIND_WORDS = {"restart": "restarted to finish updates", "updates": "installed Wi
               "edge": "updated Microsoft Edge", "defender_update": "updated virus protection", "defender_scan": "ran a quick virus scan",
               "updates_check": "checked for updates", "gp_refresh": "got the latest settings from IT", "net_fix": "fixed the network connection",
               "sfc_scan": "checked system files", "sc_install": "installed from Software Center", "app_update": "updated an app",
-              "show_files": "looked at files holding passwords", "open_sc": "opened Software Center"}
+              "show_files": "looked at files holding passwords", "open_sc": "opened Software Center",
+              "keep_files": "chose to keep files holding passwords"}
 
 
 def press_words(p: dict) -> str:
@@ -276,6 +288,29 @@ def press_words(p: dict) -> str:
     if p.get("state") in ("queued", "running"):
         w = "started: " + w
     return w
+
+
+def waiting_check(presses: list[dict], kind: str, what: str, checked: float) -> str:
+    """After an update is asked for, its button stays away until a software check after it finished (owner, 24 Dec:
+    VLC updated, the button came back with the next reply). "busy" while it runs, "done" until that check, else ""."""
+    for p in reversed(presses or []):
+        if p.get("kind") != kind or (what and p.get("what") != what):
+            continue
+        if p.get("state") in ("queued", "running", "waiting"):
+            return "busy"
+        if p.get("state") == "done":
+            return "done" if (checked or 0) <= (p.get("done_at") or p.get("at") or 0) else ""
+        return ""   # failed or refused: offered again
+    return ""
+
+
+def kept_files(presses: list[dict]) -> dict:
+    """{profile: files_key} for each profile whose user chose to keep their password files (the newest choice)."""
+    out = {}
+    for p in presses or []:
+        if p.get("kind") == "keep_files" and p.get("what") and p.get("files"):
+            out[p["what"]] = p["files"]
+    return out
 
 
 def now() -> float:
@@ -308,10 +343,16 @@ class Store:
         have = self.presses.setdefault(key, [])
         by_id = {p.get("id"): p for p in have if p.get("id")}
         new = []
+        t = time.time()
         for p in presses:
             if p.get("id") and p["id"] in by_id:
-                by_id[p["id"]].update({k: p[k] for k in ("state", "detail") if p.get(k)})
+                old = by_id[p["id"]]
+                if p.get("state") == "done" and old.get("state") != "done":
+                    old["done_at"] = t   # Rollcall's own clock, to compare with its next software check
+                old.update({k: p[k] for k in ("state", "detail") if p.get(k)})
             else:
+                if p.get("state") == "done":
+                    p["done_at"] = t
                 have.append(p)
                 new.append(p)
         have.sort(key=lambda p: p.get("at") or 0)

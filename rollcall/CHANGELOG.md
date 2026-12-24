@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Self Service, tidied up** (Windows agent 2.1.4, tray program 1.0.3):
+    - **Files holding passwords:** **Show files** now lists every file, each with its own **Show** button, instead of opening only the first. A new **Ignore** keeps them as they are and tells IT: the computer's page says "jsmith chose to keep files holding passwords". A new file asks again.
+    - **Restart is gone** from Self Service: no restart button, tool or setting. A saved setting that allowed it loads without it.
+    - **No update button for apps IT delivers through Software Center.** That covers Software Center's own updates, and Chrome or Edge with their own updates turned off by policy. The window says "IT delivers this update through Software Center".
+    - **An update's button stays away once it's done**, until the next software check confirms the new version. It used to come back with the next reply, so an app could still say "Update" after it had updated. While it runs it says "Updating now", then "Updated. This goes once the next software check confirms it". If that check still shows the old version, the button comes back.
+    - **A Check again button** at the bottom of the window (F5 still works too), and the **Rollcall icon** at the top.
+    - **The hourly limit is shown.** When the computer has used its presses for the hour, the window says so and when they can ask again, in place of the buttons. A refused press now says "Not done: …" in the window. Before, the refusal only showed on Rollcall's own page.
+
+- **The Linux agent's install command no longer takes an Immich API key** (Linux agent 2.0.4). Set the key on the device's page instead (**Immich → API key → Set…**). A key given at install by an older agent is kept until one is set there.
+
 ## 1.141.0 - 2026-12-24
 
 - **Rotate a LAPS password now.** A device whose password Windows LAPS manages has a **Rotate now** button in its LAPS section (and the action is in Actions under LAPS), so an overdue password needn't wait for LAPS's next run.

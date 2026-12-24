@@ -67,4 +67,12 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Self Service tidy-up (owner, 24 Dec), 1.142.0-test.1, Windows agent 2.1.4, tray 1.0.3, Linux agent 2.0.4: FilesWindow
+  (all files, Show each, inside the profile only) + Ignore (local kind keep_files, what = the SID's own profile from the
+  agent; server stores files_key, issues(kept=) says IT told; new file asks again); restart retired (RETIRED, dropped
+  from KINDS/TOOLS/ALLOW, old settings load); no button for Software Center apps (software how "sc" no offer;
+  sc_browsers = browsers with policy 0); waiting_check: no button while busy or until apps_checked > done_at
+  (Store.record stamps done_at; agent["apps_checked"] per report with apps_hash); status.json limit/used/free_at,
+  presses offer/what; tray LimitUntil banner + note, "Not done:" for refusals, Busy per kind|what, no button again
+  after done except tools; Check again button + Look.Logo at the top. Linux agent: --immich-api-key removed (dashboard
+  only). tests: test_selfservice (new tests), test_laps_rotate.

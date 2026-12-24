@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.3'
+$AgentVersion = '2.1.4'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6054,13 +6054,15 @@ function Invoke-RollcallActions {
 # press is picked up in seconds; each report run picks up any left too. Every press goes to Rollcall in the report.
 # Not on servers, and gone again (program, task, folders) as soon as Rollcall says it's off here.
 # ---------------------------------------------------------------------------
-$TrayVersion = '1.0.2'
+$TrayVersion = '1.0.3'
 $SsKinds = @{
-    restart = 'restart'; updates = 'updates_install'; chrome = 'chrome_update'; edge = 'edge_update'
+    updates = 'updates_install'; chrome = 'chrome_update'; edge = 'edge_update'
     defender_update = 'defender_update'; defender_scan = 'defender_scan'; updates_check = 'updates_scan'
     gp_refresh = 'gp_refresh'; net_fix = 'net_fix'; sfc_scan = 'sfc_scan'; sc_install = 'sc_install'; app_update = 'app_update'
 }
-$SsLocalKinds = @('show_files', 'open_sc', 'refresh')   # done by the tray program itself: only recorded
+$SsLocalKinds = @('show_files', 'open_sc', 'refresh', 'keep_files')   # done by the tray program itself: only recorded
+# (keep_files: the user chose to keep the files holding passwords in their own profile; Rollcall tells IT. Restart was
+# taken out of Self Service in agent 2.1.4.)
 $SsTaskName = "$TaskName (self-service)"
 $SsTrayTaskName = "$TaskName (self-service icon)"
 $SsEventSource = 'Rollcall Self Service'
@@ -6390,6 +6392,7 @@ function Write-SelfServiceStatus($State, $P) {
     $offerKind = @{}; foreach ($o in @($P.offers)) { if ($o) { $offerKind[[string]$o.id] = [string]$o.kind } }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $handled = Use-SsHandled $null
+    $hour = @($presses | Where-Object { $_.id -and ([double]$_.at) -gt ($now - 3600) } | ForEach-Object { [double]$_.at })
     foreach ($e in (Get-SsProfiles).GetEnumerator()) {
         $sid = [string]$e.Key; $prof = [string]$e.Value
         $dir = Join-Path $root $sid
@@ -6398,16 +6401,19 @@ function Write-SelfServiceStatus($State, $P) {
         $issues = @(foreach ($i in @($P.issues)) {
             if (-not $i) { continue }
             if ($i.profile -and ([string]$i.profile) -ne $prof) { continue }   # someone else's files: never shown here
-            $h = [ordered]@{ id = [string]$i.id; kind = [string]$i.kind; title = [string]$i.title; text = [string]$i.text; level = [string]$i.level; it_told = [bool]$i.it_told }
+            $h = [ordered]@{ id = [string]$i.id; kind = [string]$i.kind; title = [string]$i.title; text = [string]$i.text; level = [string]$i.level; it_told = [bool]$i.it_told
+                kept = [bool]$i.kept; waiting = [string]$i.waiting }
             if ($i.offer -and -not $used.ContainsKey([string]$i.offer)) { $h.offer = [string]$i.offer }
-            if ($i.files) { $h.files = @($i.files | ForEach-Object { [string]$_ }); $h.first_file = [string]@($i.files)[0] }
+            if ($i.files) { $h.files = @($i.files | ForEach-Object { [string]$_ }) }
             $h })
         $level = 'green'
-        foreach ($i in $issues) { if ($i.level -eq 'red' -and ($i.offer -or $i.files)) { $level = 'red' } elseif ($level -ne 'red' -and ($i.offer -or $i.files)) { $level = 'amber' } }
+        foreach ($i in $issues) { $act = $i.offer -or ($i.files -and -not $i.kept); if ($i.level -eq 'red' -and $act) { $level = 'red' } elseif ($level -ne 'red' -and $act) { $level = 'amber' } }
         $st = [ordered]@{ v = 1; computer = $env:COMPUTERNAME; checked = (Get-Date).ToUniversalTime().ToString('o'); level = $level; issues = $issues
             tools = @(foreach ($t in @($P.tools)) { if ($t) { [ordered]@{ kind = [string]$t.kind; title = [string]$t.title; text = [string]$t.text; offer = $(if ($used.ContainsKey([string]$t.offer)) { '' } else { [string]$t.offer }) } } })
             software = @(foreach ($s in @($P.software)) { if ($s) { [ordered]@{ name = [string]$s.name; from = [string]$s.from; to = [string]$s.to; how = [string]$s.how; offer = $(if ($s.offer -and -not $used.ContainsKey([string]$s.offer)) { [string]$s.offer } else { '' }) } } })
-            presses = @($mine | ForEach-Object { [ordered]@{ offer_kind = $(if ($offerKind.ContainsKey([string]$_.id)) { $offerKind[[string]$_.id] } else { [string]$_.kind }); state = [string]$_.state; detail = [string]$_.detail; at = [double]$_.at } } | Sort-Object { [double]$_.at } -Descending)
+            presses = @($mine | ForEach-Object { [ordered]@{ offer = [string]$_.id; offer_kind = $(if ($offerKind.ContainsKey([string]$_.id)) { $offerKind[[string]$_.id] } else { [string]$_.kind }); what = [string]$_.what; state = [string]$_.state; detail = [string]$_.detail; at = [double]$_.at } } | Sort-Object { [double]$_.at } -Descending)
+            # The hourly limit, so the window can say when it's reached (owner, 24 Dec), counted as the agent counts it
+            limit = [int]$P.limit; used = $hour.Count; free_at = $(if ($hour.Count) { [double](($hour | Measure-Object -Minimum).Minimum + 3600) } else { 0 })
             handled = @($(if ($handled.ContainsKey($sid)) { @($handled[$sid].Keys) } else { @() })) }
         $path = Join-Path $dir 'status.json'
         [IO.File]::WriteAllText("$path.new", (ConvertTo-Json -InputObject $st -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
@@ -6446,7 +6452,8 @@ function Invoke-SelfServiceRequests {
             $kind = [string]$r.kind
             $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             if ($SsLocalKinds -contains $kind) {
-                $null = Use-SsPresses { param($list) [void]$list.Add(@{ id = ''; kind = $kind; at = [double]$now; user = $user; sid = $sid; state = 'done'; detail = ''; what = '' }) }
+                $what = if ($kind -eq 'keep_files') { [string]$profiles[$sid] } else { '' }   # their own profile only, from here
+                $null = Use-SsPresses { param($list) [void]$list.Add(@{ id = ''; kind = $kind; at = [double]$now; user = $user; sid = $sid; state = 'done'; detail = ''; what = $what }) }
                 if ($kind -eq 'refresh') { Request-Report }
                 continue
             }
@@ -6541,7 +6548,7 @@ function Invoke-ActScInstall($A) {
 }
 
 function Get-TraySource { return @'
-// The Rollcall Self Service tray program (Rollcall 1.141). The agent builds it from this source on this computer, with
+// The Rollcall Self Service tray program (Rollcall 1.141; 1.0.3 in 1.142). The agent builds it from this source on this computer, with
 // the C# compiler that comes with Windows, and starts it for each user when they sign in, on computers where an admin
 // has turned Self Service on. It only shows what the agent has written for this user (status.json in their own folder,
 // which only they and the system can read), and asks for things by writing a small request file to their own requests
@@ -6580,7 +6587,10 @@ namespace RollcallTray
         public List<Dictionary<string, object>> Tools = new List<Dictionary<string, object>>();
         public List<Dictionary<string, object>> Software = new List<Dictionary<string, object>>();
         public Dictionary<string, Dictionary<string, object>> Busy = new Dictionary<string, Dictionary<string, object>>();
+        public Dictionary<string, Dictionary<string, object>> ByOffer = new Dictionary<string, Dictionary<string, object>>();
         public List<string> Handled = new List<string>();
+        public int Limit, Used;
+        public double FreeAt;
         public bool Ok;
 
         static string S(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
@@ -6604,7 +6614,16 @@ namespace RollcallTray
                 var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
                 m.Computer = S(d, "computer"); m.Level = S(d, "level"); m.Checked = S(d, "checked");
                 m.Issues = L(d, "issues"); m.Tools = L(d, "tools"); m.Software = L(d, "software");
-                foreach (var p in L(d, "presses")) { string key = S(p, "offer_kind"); if (key.Length > 0 && !m.Busy.ContainsKey(key)) m.Busy[key] = p; }
+                foreach (var p in L(d, "presses"))
+                {
+                    string key = S(p, "offer_kind") + "|" + S(p, "what");   // one per app, not one for every app update
+                    if (S(p, "offer_kind").Length > 0 && !m.Busy.ContainsKey(key)) m.Busy[key] = p;
+                    if (S(p, "offer").Length > 0 && !m.ByOffer.ContainsKey(S(p, "offer"))) m.ByOffer[S(p, "offer")] = p;
+                }
+                int num; double f;
+                if (int.TryParse(S(d, "limit"), out num)) m.Limit = num;
+                if (int.TryParse(S(d, "used"), out num)) m.Used = num;
+                if (double.TryParse(S(d, "free_at"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f)) m.FreeAt = f;
                 object h;
                 if (d.TryGetValue("handled", out h) && h is System.Collections.ArrayList)
                     foreach (object x in (System.Collections.ArrayList)h) { string n = Convert.ToString(x); if (n != null) m.Handled.Add(n); }
@@ -6616,11 +6635,32 @@ namespace RollcallTray
 
         public static string Get(Dictionary<string, object> d, string k) { return S(d, k); }
 
+        public static List<string> Strings(Dictionary<string, object> d, string k)
+        {
+            var o = new List<string>();
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v is System.Collections.ArrayList)
+                foreach (object x in (System.Collections.ArrayList)v) { string t = Convert.ToString(x); if (!string.IsNullOrEmpty(t)) o.Add(t); }
+            return o;
+        }
+
+        public static bool Flag(Dictionary<string, object> d, string k) { return Get(d, k).Equals("True", StringComparison.OrdinalIgnoreCase); }
+
+        public static bool HasFiles(Dictionary<string, object> i) { return Strings(i, "files").Count > 0; }
+
         public int Fixable()
         {
             int n = 0;
-            foreach (var i in Issues) if (Get(i, "offer").Length > 0 || Get(i, "files").Length > 0) n++;
+            foreach (var i in Issues) if (Get(i, "offer").Length > 0 || (HasFiles(i) && !Flag(i, "kept"))) n++;
             return n;
+        }
+
+        // The hourly limit reached: when asking is possible again (local time), else ""
+        public string LimitUntil(int askedHere)
+        {
+            if (Limit <= 0 || Used + askedHere < Limit) return "";
+            var t = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(FreeAt > 0 ? FreeAt : (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds + 3600).ToLocalTime();
+            return t <= DateTime.Now ? "" : t.ToString("HH:mm");
         }
     }
 
@@ -6675,7 +6715,17 @@ namespace RollcallTray
             Line = Color.FromArgb(226, 230, 235), Amber = Color.FromArgb(217, 154, 0), Green = Color.FromArgb(31, 157, 85), Red = Color.FromArgb(214, 69, 69),
             Soft = Color.FromArgb(243, 245, 247), Warm = Color.FromArgb(255, 247, 224);
 
-        public static Icon TrayIcon(string level)
+        public static Icon TrayIcon(string level) { return Icon.FromHandle(Draw(level).GetHicon()); }
+
+        // The same picture, larger and without the status dot, for the top of the window
+        public static Bitmap Logo(int size)
+        {
+            var big = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(big)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(Draw(""), 0, 0, size, size); }
+            return big;
+        }
+
+        static Bitmap Draw(string level)
         {
             var bmp = new Bitmap(32, 32);
             using (var g = Graphics.FromImage(bmp))
@@ -6695,7 +6745,7 @@ namespace RollcallTray
                     using (var pen = new Pen(Color.White, 2)) g.DrawEllipse(pen, 19, 19, 12, 12);
                 }
             }
-            return Icon.FromHandle(bmp.GetHicon());
+            return bmp;
         }
 
         public static GraphicsPath Rounded(Rectangle r, int rad)
@@ -6710,6 +6760,38 @@ namespace RollcallTray
         }
     }
 
+    // Every file in this user's own profile that holds a password, each with a button to show it in its folder
+    // (owner, 24 Dec: Show files opened only the first one). Paths are inside the profile only; nothing is read.
+    class FilesWindow : Form
+    {
+        public FilesWindow(List<string> files)
+        {
+            Text = "Rollcall: files holding passwords"; FormBorderStyle = FormBorderStyle.FixedToolWindow; TopMost = true; ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White; Font = new Font("Segoe UI", 9.75f); ClientSize = new Size(520, 420);
+            var top = new Label { Dock = DockStyle.Top, Height = 54, Padding = new Padding(14, 10, 14, 0), ForeColor = Look.Text,
+                Text = files.Count + (files.Count == 1 ? " file" : " files") + " in your folders hold passwords. Move each password to a password manager, then delete the file." };
+            var list = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(8, 0, 8, 8) };
+            string home = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).TrimEnd('\\') + "\\";
+            foreach (string f in files)
+            {
+                string full;
+                try { full = Path.GetFullPath(Path.Combine(home, f)); } catch (Exception) { continue; }
+                if (!full.StartsWith(home, StringComparison.OrdinalIgnoreCase)) continue;   // never outside their own profile
+                var row = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+                var open = new Button { Text = "Show", AutoSize = true, Height = 26, FlatStyle = FlatStyle.Flat, ForeColor = Look.Blue, Cursor = Cursors.Hand };
+                open.FlatAppearance.BorderColor = Look.Blue;
+                string target = full;
+                open.Click += delegate { try { Process.Start("explorer.exe", "/select,\"" + target + "\""); } catch (Exception) { } };
+                row.Controls.Add(open);
+                row.Controls.Add(new Label { Text = f, AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Look.Text, Margin = new Padding(6, 6, 3, 0) });
+                list.Controls.Add(row);
+            }
+            Controls.Add(list); Controls.Add(top);
+            KeyPreview = true;
+            KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Close(); };
+        }
+    }
+
     class Window : Form
     {
         readonly string sid;
@@ -6719,6 +6801,7 @@ namespace RollcallTray
         readonly Label sub = new Label(), banner = new Label(), foot = new Label();
         readonly Button tFix = new Button(), tSoft = new Button(), tTools = new Button();
         readonly Dictionary<string, string> asked = new Dictionary<string, string>();
+        int askedSince;   // asked for since the agent last wrote status.json (it counts them from then)
 
         public Window(string sid)
         {
@@ -6727,9 +6810,11 @@ namespace RollcallTray
             StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(249, 250, 251);
             Font = new Font("Segoe UI", 9.75f); ClientSize = new Size(420, 560); KeyPreview = true;
             var head = new Panel { Dock = DockStyle.Top, Height = 96, BackColor = Color.White };
-            var title = new Label { Text = "Rollcall", Font = new Font("Segoe UI Semibold", 12f), Location = new Point(16, 10), AutoSize = true, ForeColor = Look.Text };
-            sub.Location = new Point(17, 34); sub.AutoSize = true; sub.ForeColor = Look.Muted;
-            head.Controls.Add(title); head.Controls.Add(sub);
+            // The Rollcall icon at the top of the window (owner, 24 Dec), as it is by the clock
+            var logo = new PictureBox { Location = new Point(14, 12), Size = new Size(36, 36), SizeMode = PictureBoxSizeMode.Zoom, Image = Look.Logo(36) };
+            var title = new Label { Text = "Rollcall", Font = new Font("Segoe UI Semibold", 12f), Location = new Point(58, 10), AutoSize = true, ForeColor = Look.Text };
+            sub.Location = new Point(59, 34); sub.AutoSize = true; sub.ForeColor = Look.Muted;
+            head.Controls.Add(logo); head.Controls.Add(title); head.Controls.Add(sub);
             int x = 12;
             foreach (var b in new[] { tFix, tSoft, tTools })
             {
@@ -6740,10 +6825,18 @@ namespace RollcallTray
             tSoft.Click += delegate { tab = "soft"; Draw(); };
             tTools.Click += delegate { tab = "tools"; Draw(); };
             banner.Dock = DockStyle.Top; banner.Height = 34; banner.Padding = new Padding(16, 0, 16, 0); banner.TextAlign = ContentAlignment.MiddleLeft;
-            foot.Dock = DockStyle.Bottom; foot.Height = 44; foot.Padding = new Padding(16, 0, 16, 0); foot.TextAlign = ContentAlignment.MiddleLeft;
+            foot.Dock = DockStyle.Fill; foot.Padding = new Padding(16, 0, 8, 0); foot.TextAlign = ContentAlignment.MiddleLeft;
             foot.ForeColor = Look.Muted; foot.Font = new Font("Segoe UI", 8.5f);
+            // A Check again button (owner, 24 Dec), in place of only F5 (which still works)
+            var footBar = new Panel { Dock = DockStyle.Bottom, Height = 44 };
+            var again = new Button { Text = "Check again", AutoSize = true, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Look.Blue, BackColor = Color.White, Cursor = Cursors.Hand };
+            again.FlatAppearance.BorderColor = Look.Blue;
+            var right = new Panel { Dock = DockStyle.Right, Width = 120, Padding = new Padding(0, 8, 14, 8) };
+            again.Dock = DockStyle.Fill; right.Controls.Add(again);
+            again.Click += delegate { CheckAgain(); };
+            footBar.Controls.Add(foot); footBar.Controls.Add(right);
             list.Dock = DockStyle.Fill; list.FlowDirection = FlowDirection.TopDown; list.WrapContents = false; list.AutoScroll = true; list.Padding = new Padding(0);
-            Controls.Add(list); Controls.Add(banner); Controls.Add(foot); Controls.Add(head);
+            Controls.Add(list); Controls.Add(banner); Controls.Add(footBar); Controls.Add(head);
             Deactivate += delegate { Hide(); };
             KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Hide(); };
         }
@@ -6756,7 +6849,7 @@ namespace RollcallTray
             Draw(); Show(); Activate();
         }
 
-        public void Update(Model m) { model = m; if (Visible) Draw(); }
+        public void Update(Model m) { model = m; askedSince = 0; if (Visible) Draw(); }
 
         void Draw()
         {
@@ -6765,81 +6858,102 @@ namespace RollcallTray
             tFix.Text = "To fix (" + model.Issues.Count + ")"; tSoft.Text = "Software (" + model.Software.Count + ")"; tTools.Text = "Tools";
             foreach (var b in new[] { tFix, tSoft, tTools }) { b.ForeColor = Look.Muted; b.Font = new Font("Segoe UI", 9.75f); }
             var on = tab == "soft" ? tSoft : tab == "tools" ? tTools : tFix; on.ForeColor = Look.Text; on.Font = new Font("Segoe UI Semibold", 9.75f);
+            string until = model.LimitUntil(askedSince);
             if (!model.Ok) { Banner("Self Service is getting ready. Check back in a few minutes.", Look.Soft); }
+            else if (until.Length > 0) Banner("You've asked for " + model.Limit + " things in the last hour, the most IT allows. Try again after " + until + ".", Look.Warm);
+            if (!model.Ok) { }
             else if (tab == "fix")
             {
                 int n = model.Fixable(), told = model.Issues.Count - n;
-                if (n == 0 && told == 0) Banner("Everything's up to date. Nothing is waiting for a restart.", Color.FromArgb(227, 244, 234));
+                if (until.Length > 0) { }
+                else if (n == 0 && told == 0) Banner("Everything's up to date.", Color.FromArgb(227, 244, 234));
                 else Banner((n > 0 ? n + (n == 1 ? " thing you can fix." : " things you can fix.") : "Nothing for you to fix.") + (told > 0 ? " " + told + " more that IT is sorting out." : ""), Look.Warm);
                 foreach (var i in model.Issues) AddIssue(i);
             }
             else if (tab == "soft")
             {
-                Banner(model.Software.Count > 0 ? "Only updates IT has approved are shown here." : "All your apps are up to date.", Look.Soft);
+                if (until.Length == 0) Banner(model.Software.Count > 0 ? "Only updates IT has approved are shown here." : "All your apps are up to date.", Look.Soft);
                 foreach (var a in model.Software) AddSoftware(a);
             }
             else
             {
-                Banner("Windows' own tools. IT can see what you run here.", Look.Soft);
+                if (until.Length == 0) Banner("Windows' own tools. IT can see what you run here.", Look.Soft);
                 foreach (var t in model.Tools) AddRow(Model.Get(t, "title"), Model.Get(t, "text"), Model.Get(t, "offer"), Model.Get(t, "kind"), Button(Model.Get(t, "kind")));
             }
-            foot.Text = "Checked " + Ago(model.Checked) + ". Press F5 to check again.";
+            foot.Text = "Checked " + Ago(model.Checked) + ".";
             list.ResumeLayout();
         }
 
         static string Button(string kind)
         {
-            switch (kind) { case "restart": return "Restart"; case "defender_scan": return "Scan"; case "defender_update": return "Update"; case "gp_refresh": return "Refresh"; case "net_fix": return "Fix"; default: return "Check"; }
+            switch (kind) { case "defender_scan": return "Scan"; case "defender_update": return "Update"; case "gp_refresh": return "Refresh"; case "net_fix": return "Fix"; default: return "Check"; }
         }
 
         void Banner(string text, Color back) { banner.Text = text; banner.BackColor = back; banner.ForeColor = Look.Text; }
 
         void AddIssue(Dictionary<string, object> i)
         {
-            string files = Model.Get(i, "files");
+            var files = Model.Strings(i, "files");
             var kind = Model.Get(i, "kind");
-            string label = kind == "restart" ? "Restart" : kind == "updates" ? "Install" : kind.Length > 0 ? "Update" : "";
-            var row = AddRow(Model.Get(i, "title"), Model.Get(i, "text"), Model.Get(i, "offer"), kind, label);
-            if (files.Length > 0)
+            string label = kind == "updates" ? "Install" : kind.Length > 0 ? "Update" : "";
+            string waiting = Model.Get(i, "waiting"), id = Model.Get(i, "id");
+            string text = waiting == "busy" ? "Working on it. You can close this window." : waiting == "done" ? "Done. This goes once the next check confirms it." : Model.Get(i, "text");
+            var row = AddRow(Model.Get(i, "title"), text, waiting.Length > 0 ? "" : Model.Get(i, "offer"), waiting.Length > 0 ? "" : kind, label);
+            if (files.Count > 0)
             {
-                var first = Model.Get(i, "first_file");
-                var b = Action(row, "Show files", false);
-                b.Click += delegate {
-                    try { Process.Start("explorer.exe", "/select,\"" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), first) + "\""); } catch (Exception) { }
-                    Requests.Send(sid, "", "show_files");
-                };
-                Note(row, "Your folders only. What's in them is never read out.");
+                var show = Action(row, "Show files", false);
+                show.Click += delegate { Hide(); new FilesWindow(files).Show(); Requests.Send(sid, "", "show_files"); };
+                bool kept = Model.Flag(i, "kept") || asked.ContainsKey("keep:" + id);
+                if (!kept)
+                {
+                    var keep = Action(row, "Ignore", false);
+                    keep.Click += delegate {
+                        if (MessageBox.Show(this, "Keep these files as they are?\n\nIT will be told that these files hold passwords and that you chose to keep them.", "Rollcall", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                        string err = Requests.Send(sid, "", "keep_files");
+                        asked["keep:" + id] = err.Length > 0 ? err : "Ignored. IT has been told.";
+                        Draw();
+                    };
+                }
+                string note;
+                Note(row, asked.TryGetValue("keep:" + id, out note) ? note : "Your folders only. What's in them is never read out.");
             }
         }
 
         void AddSoftware(Dictionary<string, object> a)
         {
             string how = Model.Get(a, "how"), title = Model.Get(a, "name") + " " + Model.Get(a, "from") + " to " + Model.Get(a, "to");
-            if (how == "sc")
-            {
-                var row = AddRow(title, "Ready in Software Center.", Model.Get(a, "offer"), "sc_install", "Install from Software Center");
-                var open = Action(row, "Open it there", false);
-                open.Click += delegate { try { Process.Start("softwarecenter:Page=Updates"); } catch (Exception) { } Requests.Send(sid, "", "open_sc"); };
-            }
-            else if (how == "app") AddRow(title, "Close it first, or it closes for you.", Model.Get(a, "offer"), "app_update", "Update");
+            // Apps IT delivers through Software Center get no button here (owner, 24 Dec)
+            if (how == "sc") AddRow(title, "IT delivers this update through Software Center. Nothing for you to do here.", "", "", "");
+            else if (how == "checking") AddRow(title, "Updated. This goes once the next software check confirms it.", "", "", "");
+            else if (how == "busy") AddRow(title, "Updating now. You can close this window.", "", "", "");
+            else if (how == "app") AddRow(title, "Close it first, or it closes for you.", Model.Get(a, "offer"), "app_update", "Update", Model.Get(a, "name"));
             else if (how == "soon") AddRow(title, "Getting the update ready. Check back in a few minutes.", "", "", "");
             else if (how == "wait") AddRow(title, "An update is on its way from IT. Nothing for you to do.", "", "", "");
             else AddRow(title, "IT has been told.", "", "", "");
         }
 
-        FlowLayoutPanel AddRow(string title, string text, string offer, string kind, string label)
+        static readonly string[] Again = { "defender_scan", "defender_update", "updates_check", "gp_refresh", "net_fix", "sfc_scan" };
+
+        FlowLayoutPanel AddRow(string title, string text, string offer, string kind, string label) { return AddRow(title, text, offer, kind, label, ""); }
+
+        // A button's last press: by its offer first (so a refusal shows), else that kind's (for that app) newest
+        FlowLayoutPanel AddRow(string title, string text, string offer, string kind, string label, string what)
         {
             var row = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Width = 396, Padding = new Padding(16, 10, 12, 10), Margin = new Padding(0) };
             row.Controls.Add(new Label { Text = title, Font = new Font("Segoe UI Semibold", 10f), AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = Look.Text });
             row.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = Look.Muted, Margin = new Padding(3, 2, 3, 4) });
-            string state; Dictionary<string, object> press;
-            if (asked.TryGetValue(offer ?? "", out state)) Note(row, state);
-            else if (kind.Length > 0 && model.Busy.TryGetValue(kind, out press) && Model.Get(press, "state") != "")
+            string state; Dictionary<string, object> press = null;
+            if (!string.IsNullOrEmpty(offer)) model.ByOffer.TryGetValue(offer, out press);
+            if (press == null && kind.Length > 0) model.Busy.TryGetValue(kind + "|" + what, out press);
+            string st = press != null ? Model.Get(press, "state") : "";
+            if (st.Length > 0)
             {
-                string st = Model.Get(press, "state");
-                Note(row, st == "done" ? "Done. " + Model.Get(press, "detail") : st == "failed" || st == "refused" ? "That didn't work: " + Model.Get(press, "detail") : "Working on it. You can close this window.");
-                if (st == "done" || st == "failed" || st == "refused") AddButton(row, offer, kind, label);
+                Note(row, st == "done" ? "Done. " + Model.Get(press, "detail") : st == "refused" ? "Not done: " + Model.Get(press, "detail")
+                    : st == "failed" ? "That didn't work: " + Model.Get(press, "detail") : "Working on it. You can close this window.");
+                // after an update, no button until Rollcall offers it again; tools can be run again
+                if (st == "failed" || st == "refused" || (st == "done" && Array.IndexOf(Again, kind) >= 0)) AddButton(row, offer, kind, label);
             }
+            else if (asked.TryGetValue(offer ?? "", out state)) Note(row, state);
             else AddButton(row, offer, kind, label);
             list.Controls.Add(row);
             list.Controls.Add(new Panel { Height = 1, Width = 420, BackColor = Look.Line, Margin = new Padding(0) });
@@ -6848,11 +6962,13 @@ namespace RollcallTray
 
         void AddButton(FlowLayoutPanel row, string offer, string kind, string label)
         {
-            if (string.IsNullOrEmpty(offer) || label.Length == 0) return;
+            if (string.IsNullOrEmpty(offer) || label.Length == 0 || asked.ContainsKey(offer)) return;
+            string until = model.LimitUntil(askedSince);
+            if (until.Length > 0) { Note(row, "You can ask again after " + until + " (IT allows " + model.Limit + " an hour)."); return; }
             var b = Action(row, label, true);
             b.Click += delegate {
-                if (kind == "restart" && MessageBox.Show(this, "Restart in one minute? Save your work first.", "Rollcall", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
                 string err = Requests.Send(sid, offer, kind);
+                if (err.Length == 0) askedSince++;
                 if (kind == "gp_refresh") { try { var p = new ProcessStartInfo("gpupdate.exe", "/target:user /force") { CreateNoWindow = true, UseShellExecute = false }; Process.Start(p); } catch (Exception) { } }
                 asked[offer] = err.Length > 0 ? err : "Asked for. Working on it: you can close this window.";
                 Draw();
@@ -6880,9 +6996,11 @@ namespace RollcallTray
             return m < 2 ? "just now" : m < 90 ? (int)m + " minutes ago" : (int)(m / 60) + " hours ago";
         }
 
+        void CheckAgain() { Requests.Send(sid, "", "refresh"); foot.Text = "Checking again. This takes a minute or two."; }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == Keys.F5) { Requests.Send(sid, "", "refresh"); foot.Text = "Checking again. This takes a minute or two."; return true; }
+            if (keyData == Keys.F5) { CheckAgain(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
     }
