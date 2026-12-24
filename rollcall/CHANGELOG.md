@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.141.0 - 2026-12-24
 
 - **Rotate a LAPS password now.** A device whose password Windows LAPS manages has a **Rotate now** button in its LAPS section (and the action is in Actions under LAPS), so an overdue password needn't wait for LAPS's next run.
     - The agent runs Windows LAPS's own `Reset-LapsPassword` as SYSTEM. LAPS makes the new password and backs it up where its policy says; the agent never sees it.
