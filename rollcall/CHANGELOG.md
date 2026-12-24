@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Router and firewall agents left behind by Rollcall's certificate move are easier to spot and fix** (firewall agent 2.0.2, router agent 2.0.3):
+    - Before the move, the list of agents still to move says which won't follow by themselves because updates are off for them. Before, they were listed as able to update.
+    - After the move, an agent that still trusts only Rollcall's old certificate authority goes amber on its device: Rollcall's own HTTPS fails for it ("self-signed certificate in certificate chain"). It says what to do: wait for the update, press Update by it, or download it again.
+    - When an update fetch fails, the agent's log says the HTTP code and why, and Rollcall's log says why it refused one. Before, the agent only logged "Couldn't fetch agent".
+    - A run stopped by a signal (a stuck run that was stopped, or a shutdown) now removes its temporary folder, and older leftovers (`/tmp/rollcall.XXXXXX`, over an hour old) are tidied away.
+
 - **The Replication card uses its space**: Active Directory, SYSVOL and DFS Replication side by side, each with how many servers are fine and the servers by name (click one to open it). Any with a problem are listed first, in their colour.
 
 - **Agent run timings show only what the agent reports.** Firewall and router agents don't measure CPU time or peak memory, so those no longer show as "?".

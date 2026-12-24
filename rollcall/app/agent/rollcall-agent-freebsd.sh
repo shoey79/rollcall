@@ -15,7 +15,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.1"
+AGENT_VERSION="2.0.2"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -40,10 +40,18 @@ RUN="${RC_RUN:-/var/run}"
 LOCK="$RUN/rollcall.lock"
 CROND="${RC_CROND:-/usr/local/etc/cron.d}"   # FreeBSD's cron reads it; pfSense doesn't rewrite it (it does /etc/crontab)
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/rollcall.XXXXXX" 2>/dev/null) || { TMPD="${TMPDIR:-/tmp}/rollcall.$$"; rm -rf "$TMPD"; mkdir -m 700 "$TMPD" || exit 1; }
+# A run stopped by a signal (a stuck run stopped, a shutdown) left its folder behind before 2.0.2 (owner, 24 Dec: several
+# rollcall.XXXXXX folders in /tmp): its own leftovers, over an hour old, are tidied away
+find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'rollcall.??????' -user "$(id -u)" -mmin +60 ! -path "$TMPD" -exec rm -rf {} \; 2>/dev/null
 TMP="$TMPD/r"
 ERRORS=""
 PATH="$PATH:/usr/local/bin:/usr/local/sbin:/sbin:/usr/sbin"
 
+why() {   # why the last request failed: Rollcall's own reason, or what curl said
+    m=$(sed -n 's/.*"error": *"\([^"]*\)".*/\1/p' "$TMP.reply" 2>/dev/null | head -1)
+    [ -n "$m" ] || m=$(tr '\n' ' ' < "$TMP.err" 2>/dev/null | head -c 200)
+    [ -n "$m" ] && printf ': %s' "$m"
+}
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; [ -t 1 ] && echo "$*"
     [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 262144 ] && tail -c 131072 "$LOG" | sed 1d > "$LOG.new" && mv "$LOG.new" "$LOG"
@@ -355,9 +363,11 @@ self_update() {
     want=$(sed -n 's/.*"agent_update": *{ *"version": *"\([0-9.]*\)".*/\1/p' "$TMP.reply" | head -1)
     [ -n "$want" ] && sig_ok || return 0
     printf '{"agent_token":"%s","server":%s,"ignore_cert":%s,"part":"script"}' "$token" "$(js "$SERVER" 400)" "$IGNORE_CERT" > "$TMP.ur"
-    [ "$(post /agent/router-update "$TMP.ur")" = 200 ] && mv "$TMP.reply" "$TMP.new" || { log "WARN Couldn't fetch agent $want"; return 0; }
+    uc=$(post /agent/router-update "$TMP.ur")
+    [ "$uc" = 200 ] && mv "$TMP.reply" "$TMP.new" || { log "WARN Couldn't fetch agent $want from $SRV (HTTP $uc$(why))"; return 0; }
     sed 's/"part":"script"/"part":"sig"/' "$TMP.ur" > "$TMP.us"
-    [ "$(post /agent/router-update "$TMP.us")" = 200 ] || { log "WARN Couldn't fetch agent $want's signature"; return 0; }
+    uc=$(post /agent/router-update "$TMP.us")
+    [ "$uc" = 200 ] || { log "WARN Couldn't fetch agent $want's signature from $SRV (HTTP $uc$(why))"; return 0; }
     if ! signed "$TMP.new" "$(tr -d '\n' < "$TMP.reply")"; then
         log "WARN Agent $want from Rollcall didn't have Rollcall's signature; not installed"; return 0
     fi
@@ -433,6 +443,7 @@ take_lock() {
 }
 
 trap 'rm -rf "$TMPD"; [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT
+trap 'exit 1' INT TERM HUP   # stopped by a signal: exit, so the line above still tidies up
 case "$1" in
     --install) install ;;
     --uninstall) uninstall ;;

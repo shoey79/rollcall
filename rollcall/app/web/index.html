@@ -8141,7 +8141,8 @@ function caHtml(t, admin) {
   return `<p>Rollcall is moving its HTTPS certificate to an authority with its own key. Windows and Linux agents aren't affected.
     ${w.length ? `Still to move: ${w.length} router or firewall agent${w.length === 1 ? "" : "s"} (${esc(w.map(x => x.name).join(", "))}).
       Rollcall moves by itself once none are left.` : "Rollcall moves at the next check."}
-    ${stuck.length ? ` ${esc(stuck.map(x => x.name).join(", "))} can't update ${stuck.length === 1 ? "itself" : "themselves"}: download ${stuck.length === 1 ? "it" : "them"} again from below.` : ""}</p>
+    ${stuck.filter(x => x.updates_off).length ? ` ${esc(stuck.filter(x => x.updates_off).map(x => x.name).join(", "))} won't follow by ${stuck.filter(x => x.updates_off).length === 1 ? "itself" : "themselves"}: updates are off for ${stuck.filter(x => x.updates_off).length === 1 ? "it" : "them"}. Turn them on below, or press Update by ${stuck.filter(x => x.updates_off).length === 1 ? "it" : "each"}.` : ""}
+    ${stuck.filter(x => !x.updates_off).length ? ` ${esc(stuck.filter(x => !x.updates_off).map(x => x.name).join(", "))} can't update ${stuck.filter(x => !x.updates_off).length === 1 ? "itself" : "themselves"}: download ${stuck.filter(x => !x.updates_off).length === 1 ? "it" : "them"} again from below.` : ""}</p>
     ${admin && w.length ? `<p><button type="button" data-tls="ca-switch" data-waiting="${esc(w.map(x => x.name).join(", "))}">Move now…</button></p>` : ""}`;
 }
 document.getElementById("agBody") && document.getElementById("agBody").addEventListener("click", async e => {

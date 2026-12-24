@@ -14,7 +14,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.2"
+AGENT_VERSION="2.0.3"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -39,6 +39,9 @@ SINCE="$RUN/rollcall-since"      # in RAM, not flash: written every run, and the
 LOCK="$RUN/rollcall.lock"
 CRON="${RC_CRONTAB:-/etc/crontabs/root}"
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/rollcall.XXXXXX" 2>/dev/null) || { TMPD="${TMPDIR:-/tmp}/rollcall.$$"; rm -rf "$TMPD"; mkdir -m 700 "$TMPD" || exit 1; }
+# A run stopped by a signal (a stuck run stopped, a shutdown) left its folder behind before 2.0.3 (owner, 24 Dec: several
+# rollcall.XXXXXX folders in /tmp): its own leftovers, over an hour old, are tidied away
+find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'rollcall.??????' -user "$(id -u)" -mmin +60 ! -path "$TMPD" -exec rm -rf {} \; 2>/dev/null
 TMP="$TMPD/r"   # a private folder: its files aren't at names others could guess
 ERRORS=""
 LOGREAD=logread; [ -x "$R/sbin/logread" ] && LOGREAD="$R/sbin/logread"   # OpenWrt's own (ubox), which has -t; not BusyBox's
@@ -47,6 +50,11 @@ LOGREAD=logread; [ -x "$R/sbin/logread" ] && LOGREAD="$R/sbin/logread"   # OpenW
 # left there (review S6): a link is removed first, and a whole file is written in this run's private folder, then
 # moved into place (mv replaces a link; it doesn't write through it)
 put() { cat > "$TMPD/put" && mv -f "$TMPD/put" "$1"; }
+why() {   # why the last request failed: Rollcall's own reason, or what curl said
+    m=$(sed -n 's/.*"error": *"\([^"]*\)".*/\1/p' "$TMP.reply" 2>/dev/null | head -1)
+    [ -n "$m" ] || m=$(tr '\n' ' ' < "$TMP.err" 2>/dev/null | head -c 200)
+    [ -n "$m" ] && printf ': %s' "$m"
+}
 log() {
     [ -L "$LOG" ] && rm -f "$LOG"
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; [ -t 1 ] && echo "$*"
@@ -366,11 +374,13 @@ self_update() {
     printf '{"agent_token":"%s","server":%s,"ignore_cert":%s,"part":"script"}' "$token" "$(js "$SERVER" 400)" "$IGNORE_CERT" > "$TMP.ur"
     cp "$TMP.reply" "$TMP.keep"
     # (with wget, post says 202 for any answer with "pending" in it, which this script has: so 200 or 202, not empty)
-    case "$(post /agent/router-update "$TMP.ur")" in 200|202) [ -s "$TMP.reply" ] && mv "$TMP.reply" "$TMP.new" ;; esac
-    [ -s "$TMP.new" ] || { log "WARN Couldn't fetch agent $want"; mv "$TMP.keep" "$TMP.reply"; return 0; }
+    uc=$(post /agent/router-update "$TMP.ur")
+    case "$uc" in 200|202) [ -s "$TMP.reply" ] && mv "$TMP.reply" "$TMP.new" ;; esac
+    [ -s "$TMP.new" ] || { log "WARN Couldn't fetch agent $want from $SRV (HTTP $uc$(why))"; mv "$TMP.keep" "$TMP.reply"; return 0; }
     sed 's/"part":"script"/"part":"sig"/' "$TMP.ur" > "$TMP.us"
-    case "$(post /agent/router-update "$TMP.us")" in 200|202) [ -s "$TMP.reply" ] && mv "$TMP.reply" "$TMP.sig" ;; esac
-    [ -s "$TMP.sig" ] || { log "WARN Couldn't fetch agent $want's signature"; mv "$TMP.keep" "$TMP.reply"; return 0; }
+    uc=$(post /agent/router-update "$TMP.us")
+    case "$uc" in 200|202) [ -s "$TMP.reply" ] && mv "$TMP.reply" "$TMP.sig" ;; esac
+    [ -s "$TMP.sig" ] || { log "WARN Couldn't fetch agent $want's signature from $SRV (HTTP $uc$(why))"; mv "$TMP.keep" "$TMP.reply"; return 0; }
     mv "$TMP.keep" "$TMP.reply"
     if ! signed "$TMP.new" "$TMP.sig"; then
         log "WARN Agent $want from Rollcall didn't have Rollcall's signature; not installed"; return 0
@@ -456,6 +466,7 @@ take_lock() {
 }
 
 trap 'rm -rf "$TMPD"; [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT
+trap 'exit 1' INT TERM HUP   # stopped by a signal: exit, so the line above still tidies up
 [ -f "$DIR/since" ] && rm -f "$DIR/since"   # 1.0.0 kept this on flash and wrote it every run
 case "$1" in
     --install) install ;;

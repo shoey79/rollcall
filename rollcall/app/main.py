@@ -5311,8 +5311,11 @@ class Monitor:
         out = []
         for a in (self.agents.agents.values() if self.agents else []):
             if self.ca_stale(a):
+                # Follows by itself only if it can check an update and updates are on for it (owner, 24 Dec: a
+                # pfSense with firewall updates off was listed as able to, and was stranded by Move now)
                 can = bool(a.get("usign") or a.get("sigcheck"))
-                out.append({"id": a["id"], "name": a.get("hostname") or "?", "can_update": can})
+                on = bool((self.agent_settings.get("auto_update") or {}).get(agent_os_key(a))) or a["id"] in set(self.agent_settings.get("update_now") or [])
+                out.append({"id": a["id"], "name": a.get("hostname") or "?", "can_update": can and on, "updates_off": can and not on})
         return sorted(out, key=lambda x: x["name"].lower())
 
     async def ca_check(self, force: bool = False) -> bool:
@@ -7857,6 +7860,12 @@ class Monitor:
             problems.append(f"agent service {svc['version']}; this agent builds {want_svc}, and the service hasn't been rebuilt: see its agent log")
         if sh and report.get("tls_ca") is False and self.tls_builtin():
             problems.append("its certificate for Rollcall's HTTPS isn't built in, so it reports over plain HTTP: download it again from Agents")
+        elif sh and AGENT_TLS.on and AGENT_TLS.ca_phase == "new" and self.ca_stale(agent, report, os_name):
+            # (owner, 24 Dec) Rollcall moved to its new authority while this one trusted only the old: Rollcall's own
+            # HTTPS fails for it ("self-signed certificate in certificate chain")
+            problems.append("it trusts only Rollcall's old certificate authority, so Rollcall's own HTTPS fails for it: "
+                            + ("it's being sent the update that fixes that" if auto and can_update else
+                               "press Update by it on Agents" if can_update else "download it again from Agents"))
         if not problems:
             agent.pop("behind_since", None)
             return {"key": "version", "label": "Agent version", "level": agentlib.OK,
@@ -14551,12 +14560,19 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         os_name = agent_os_key(agent) if state == "approved" else ""
         if os_name not in ("openwrt", "freebsd"):
             return web.json_response({"error": "unknown agent"}, status=401)
+        def refused(why: str, status: int):
+            # Said in the log (owner, 24 Dec: a firewall agent only logged "Couldn't fetch agent 2.0.1"), once an hour
+            seen = monitor.__dict__.setdefault("_ru_said", {})
+            if time.time() - seen.get(agent["id"], 0) > 3600:
+                seen[agent["id"]] = time.time()
+                log.warning("%s asked for its agent update and was refused: %s", agent.get("hostname"), why)
+            return web.json_response({"error": why}, status=status)
         if not monitor.agent_update_offer(agent, {"agent_kind": "sh", "usign": agent.get("usign"), "sigcheck": agent.get("sigcheck"),
                                                   "os": agent.get("os"), "agent_version": agent.get("agent_version")}):
-            return web.json_response({"error": "no update offered"}, status=404)
+            return refused("no update is offered to it now (updates off, its staged update stopped, or it's up to date)", 404)
         server = clean_servers(str(body.get("server") or ""))
         if not server:
-            raise web.HTTPBadRequest(text="invalid server address")
+            return refused("the server address it sent isn't valid", 400)
         server = ",".join(monitor.agent_servers()) or server
         script = build_agent_script(os_name, server, store.enrol_key, str(body.get("ignore_cert")) == "1")
         if body.get("part") == "sig":

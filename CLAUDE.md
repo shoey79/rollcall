@@ -123,6 +123,11 @@ agents (staged rollout as usual). So:
   (links on Linux + Windows CI), test_app_update, test_compression, test_cyberpanel, test_openwrt_agent.
 - Replication card side by side + timings (owner, 24 Dec), 1.141.0-test.13: more_cards replication kind "groups"
   (groups: name/check/total/bad/tone/tag/servers), ovGeneric renders .ov-groups; Agent run line drops unreported CPU/memory.
+- Stranded router/firewall agents (owner, 24 Dec: pfSense 2.0.0 after Move now, firewall updates off; fetch failed via the
+  outside address; rollcall.XXXXXX left in /tmp), 1.141.0-test.14, firewall agent 2.0.2, router 2.0.3: ca_waiting
+  can_update = can check AND updates on (or update_now), updates_off flag; agent_version_check amber when phase new and
+  ca_stale; router_update refused() logs why (hourly per agent); agents why() + "(HTTP code: reason)" on fetch failure,
+  trap 'exit 1' INT TERM HUP, find tidy of own rollcall.?????? over 60 min. tests/test_agent_stranded.py.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

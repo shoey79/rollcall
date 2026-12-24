@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 AGENT = Path(__file__).resolve().parents[1] / "rollcall" / "app" / "agent" / "rollcall-agent.sh"
+SH_VER = __import__("re").search(r'^AGENT_VERSION="([0-9.]+)"', (__import__("pathlib").Path(__file__).resolve().parent.parent / "rollcall" / "app" / "agent" / "rollcall-agent.sh").read_text(), __import__("re").M).group(1)
 BUSYBOX = shutil.which("busybox")
 IMAGE = os.environ.get("OPENWRT_IMAGE")
 DOCKER = shutil.which("docker")
@@ -132,7 +133,7 @@ def test_report(openwrt):
     assert p.returncode == 0, p.stderr
     r = json.loads(p.stdout)
     assert "agent_token" not in r                                     # --report never shows the token
-    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == "2.0.2" and r["tls_capable"] is False and r["usign"] is False
+    assert r["agent_kind"] == "sh" and r["os_family"] == "linux" and r["agent_version"] == SH_VER and r["tls_capable"] is False and r["usign"] is False
     assert r["hostname"] == "Lab-Router" and r["os"].startswith("OpenWrt 23.05.5 r24106") and r["os_id"] == "openwrt"
     assert r["hw_model"] == "Test Router Model X" and r["roles"] == ["Router (OpenWrt)"] and r["errors"] == []
     assert isinstance(r["cpu_pct"], float) and r["mem_total_mb"] > 0 and len(r["load"]) == 3 and r["uptime_s"] > 0
@@ -560,18 +561,18 @@ def test_router_updates_itself_only_with_rollcalls_signature(openwrt):
     _with_usign(env, tmp)
     addon = _addon(tmp).start()
     try:
-        older = lambda t: t.replace('AGENT_VERSION="2.0.2"', 'AGENT_VERSION="1.0.6"', 1)   # noqa: E731
+        older = lambda t: t.replace(f'AGENT_VERSION="{SH_VER}"', 'AGENT_VERSION="1.0.6"', 1)   # noqa: E731
         script = _installed(tmp, addon, older)
         assert "USIGN_KEY='RW" in script.read_text()                  # the router key, built in
         run(env, script=script)
         addon.approve_all()
         addon.api("/api/agents/auto-update", {"os": "openwrt", "enabled": True}, "POST")
-        run(env, script=script)                                        # reports 1.0.6 with usign: offered 2.0.2
+        run(env, script=script)                                        # reports 1.0.6 with usign: offered the current one
         log = (tmp / "agent.log").read_text()
-        assert "Updated to agent 2.0.2 (signed by Rollcall)" in log, log[-2000:]
-        assert 'AGENT_VERSION="2.0.2"' in script.read_text() and "USIGN_KEY='RW" in script.read_text()
+        assert f"Updated to agent {SH_VER} (signed by Rollcall)" in log, log[-2000:]
+        assert f'AGENT_VERSION="{SH_VER}"' in script.read_text() and "USIGN_KEY='RW" in script.read_text()
         run(env, script=script)
-        assert addon.agent()["version"] == "2.0.2"
+        assert addon.agent()["version"] == SH_VER
 
         # Someone on the way swapping the update: usign refuses it and the agent stays as it is
         script.write_text(older(script.read_text()))
