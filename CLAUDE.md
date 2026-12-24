@@ -41,11 +41,7 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- One device per multi-boot PC (GitHub #29, tomvining; replied 24 Dec with outline + questions: same computer name?
-  same IP? which OSes? agents on all?). Plan: combine is display/alerting only, each OS keeps its agent and data,
-  "Separate again"; PC up if any OS up, others "not running" (never offline alerts); tab per OS on the device page;
-  service checks only for the booted OS; one ping; suggest by BIOS serial + MAC (ignore junk serials), admin approves.
-  Stages: 1 combine + alerts, 2 tabbed page, 3 suggestions. Waiting on the owner to say go.
+- #29 stages 2 (tab per OS on the main entry's page) and 3 (suggestions by BIOS serial + MAC) after tomvining answers.
 - macOS agent (owner, 24 Dec: "is there a gap?"): idea only. Likely based on the FreeBSD sh agent (launchd plist,
   softwareupdate -l, system_profiler, FileVault/firewall/Gatekeeper/SIP); GitHub has macOS runners for CI.
 
@@ -73,4 +69,9 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- One PC, several OSes, stage 1 (GitHub #29, tomvining; owner said go 24 Dec), 1.143.0-test.1: multiboot.py (Store in
+  multiboot.json {"links": {other: main}}, combine/separate/forget, MAX_MEMBERS 4; running(): agent connected or most
+  recent report within AGENT_FRESH, else first answering ping); Monitor.boot, boot_running (in check(): running -> on;
+  others -> off, never alert; none -> main by its schedule, others quiet), boot_view (snapshot "boot"); delete_host
+  forgets; POST /api/hosts/{key}/multiboot (editors). Page: bootOther/listedHosts (tabMatch, counts, overview, tabs),
+  bootRunner (row status from the running OS), bootLine, bootBox on the device Overview. tests/test_multiboot.py.

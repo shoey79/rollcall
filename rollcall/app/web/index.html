@@ -53,6 +53,8 @@ tr.amber td{background:color-mix(in srgb,var(--amber) 7%,transparent)}
 tr.maintenance td{background:color-mix(in srgb,var(--blue) 7%,transparent)}
 tr.othersep td{padding:14px 10px 4px;border-bottom:none;color:var(--muted)}tr.othergrp td{padding:2px 10px 4px;font-size:12.5px;color:var(--muted)}
 .linkish{background:none;border:none;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
+.bootrow{display:flex;align-items:center;gap:6px;margin:4px 0;flex-wrap:wrap}.bootrow .mini{margin-left:auto}
+.model.boots .linkish{font-weight:500}
 tr.vmoff td{color:var(--muted)}tr.vmoff td b{color:var(--muted);font-weight:600}
 tr.degraded td{background:color-mix(in srgb,var(--orange) 7%,transparent)}
 .svcs{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;max-width:250px}
@@ -1858,7 +1860,7 @@ function render() {
   if (q && tabId !== "q:search" && currentTab().home) { searchFrom = tabId; tabId = "q:search"; }
   else if (!q && tabId === "q:search") tabId = searchFrom || "home";
   const counts = {green: 0, amber: 0, red: 0, unknown: 0, maintenance: 0, degraded: 0, offsched: 0, unreach: 0};
-  data.hosts.forEach(h => counts[h.off_schedule && !h.maint_until ? "offsched" : h.unreachable && !h.maint_until ? "unreach" : h.status]++);
+  listedHosts().map(bootRunner).forEach(h => counts[h.off_schedule && !h.maint_until ? "offsched" : h.unreachable && !h.maint_until ? "unreach" : h.status]++);
 
   const hasServices = data.hosts.some(h => h.services.length);
   const chips = ["green", "amber"].concat(hasServices || counts.degraded ? ["degraded"] : [], ["red"],
@@ -1866,7 +1868,7 @@ function render() {
   document.getElementById("summary").innerHTML = chips.map(s =>
     `<span class="chip"><span class="dot ${s}"></span>${counts[s]} <small>${LABEL[s]}</small></span>`).join("");
   document.getElementById("meta").textContent =
-    `${data.hosts.length} host${data.hosts.length === 1 ? "" : "s"} · checked every ${every(data.interval)}${data.retry_interval !== data.interval ? `, re-checked after ${every(data.retry_interval)} on a miss` : ""}${data.ping_mode === "tcp" ? " · checked by TCP (ping isn't permitted on this system)" : ""} · updated ${new Date().toLocaleTimeString()}`;
+    `${listedHosts().length} host${listedHosts().length === 1 ? "" : "s"} · checked every ${every(data.interval)}${data.retry_interval !== data.interval ? `, re-checked after ${every(data.retry_interval)} on a miss` : ""}${data.ping_mode === "tcp" ? " · checked by TCP (ping isn't permitted on this system)" : ""} · updated ${new Date().toLocaleTimeString()}`;
 
   renderTabs();
   renderSide();
@@ -1928,14 +1930,29 @@ function render() {
 }
 const rowCache = new Map();
 let lastRowsHtml = null;
+// One PC, several operating systems (#29, 1.143). The PC's main entry is listed; the others are left out of lists and
+// counts (they're still there by key, for their own pages). Its row shows the OS that's running.
+function bootOther(h) { return !!(h && h.boot && h.boot.of); }
+function listedHosts() { return (data ? data.hosts : []).filter(h => !bootOther(h)); }
+function bootRunner(h) {
+  const run = h.boot && h.boot.running && h.boot.running !== h.key && data.hosts.find(x => x.key === h.boot.running);
+  return run || h;
+}
+function bootLine(h) {
+  if (!h.boot || !h.boot.members) return "";
+  const nm = m => esc(m.os || m.name);
+  const run = h.boot.members.find(m => m.running), rest = h.boot.members.filter(m => !m.running);
+  return `<div class="model boots" title="One PC with ${h.boot.members.length} operating systems: open one to see it">${run ? `Running <button type="button" class="linkish" data-device="${esc(run.key)}">${nm(run)}</button> · also ` : "Boots "}${rest.map(m => `<button type="button" class="linkish" data-device="${esc(m.key)}">${nm(m)}</button>`).join(", ")}</div>`;
+}
 function rowHtml(h, now) {
   {
     const up = h.uptime_24h;
     const strip = stripSegs(h.history, h.history_start);
     const sub = subLine(h), showHost = h.host !== h.ip && (h.subtitle || data.name_line) !== "address";
-    return `<tr class="${h.unreachable && !h.maint_until ? "unreach" : h.status}">
-      <td class="first"><div><span class="status" title="${esc(dotTip(h))}"><span class="dot ${dotClass(h)}"></span>${statusLabel(h)}</span>${maintNote(h)}${schedNote(h)}${upstreamNote(h)}${degradedNote(h)}</div></td>
-      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
+    const r = bootRunner(h);   // one PC, several OSes (#29): the row shows whichever is running
+    return `<tr class="${r.unreachable && !r.maint_until ? "unreach" : r.status}">
+      <td class="first"><div><span class="status" title="${esc(dotTip(r))}"><span class="dot ${dotClass(r)}"></span>${statusLabel(r)}</span>${maintNote(r)}${schedNote(r)}${upstreamNote(r)}${degradedNote(r)}</div></td>
+      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${bootLine(h)}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
       ${colKeysFor(tabId).map(k => {
         const cell = {
           ip: () => `<td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>`,
@@ -2418,7 +2435,7 @@ async function ackPost(hostKey, act) {
   return true;
 }
 function renderHome() {
-  const el = document.getElementById("home"), hosts = data.hosts, now = data.now, list = alerts();
+  const el = document.getElementById("home"), hosts = listedHosts(), now = data.now, list = alerts();
   if (!hosts.length) {
     el.innerHTML = `<div class="panel"><div class="allok">No devices have been added yet.<br><br><button class="primary edit-only" data-homeadd>+ Add device</button></div></div>`;
     return;
@@ -2903,13 +2920,14 @@ const QUICK = {
   "q:agentbad": {name: "Agents not reporting", match: h => !!h.agent && h.services.some(s => s.agent && s.key === "agent_agent" && s.status !== "green"), describe: "Agents that are late, not reporting or reporting errors"},
 };
 function tabMatch(h, t) {
+  if (bootOther(h)) return false;   // listed under its PC's main entry (#29)
   if (t && t.quick) return t.quick(h);
   if (t && (t.exclude || []).includes(h.key)) return false;  // left out by hand, whatever the conditions say
   if (!t || !(t.rules || []).length) return true;
   return t.match === "any" ? t.rules.some(r => ruleMatch(h, r)) : t.rules.every(r => ruleMatch(h, r));
 }
 function allTabs() {
-  const hosts = data ? data.hosts : [];
+  const hosts = listedHosts();
   const builtins = BUILTIN.filter(t => {
     if (!t.auto) return true;
     const n = hosts.filter(h => tabMatch(h, t)).length;
@@ -2924,7 +2942,7 @@ function currentTab() {
   return tabs.find(t => t.id === tabId) || tabs[0];
 }
 function renderTabs() {
-  const hosts = data.hosts, cur = currentTab();
+  const hosts = listedHosts(), cur = currentTab();
   const one = t => {
     if (t.home) {
       const n = alerts().length, red = alerts().some(a => a.sev <= 1);
@@ -5619,7 +5637,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   const bad = {};
   for (const x of d.checks || []) if (x.status !== "green" && JUMP[x.key]) bad[JUMP[x.key][0]] = (bad[JUMP[x.key][0]] || 0) + 1;
   if (T.sectop) { T.security = T.sectop + (T.security || ""); delete T.sectop; }
-  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + (newLook() ? devSummaryHtml(d) : "") + (T.overview || ""); }  // what needs acknowledging first
+  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + bootBox(hh) + (newLook() ? devSummaryHtml(d) : "") + (T.overview || ""); }  // what needs acknowledging first
   const order = Object.keys(names).filter(k => T[k] && !(sh && (k === "software" || k === "events")));  // nothing there from a router
   if (!order.includes(detTab)) detTab = "overview";
   const body = document.getElementById("detBody"), top = body.scrollTop;
@@ -6218,6 +6236,45 @@ document.getElementById("detTabs").addEventListener("click", e => {
 // switch to the new one, or keep the current one (it may be a second network card, a VPN or a docking station).
 // The admins' own notes on a device (where it lives, who to call, quirks): anyone can read them, editors change them.
 const NOTES_MAX = 4000;
+// One PC, several operating systems (#29): combine this device with the PC's other OS, or separate it again
+function bootBox(h) {
+  const b = h.boot;
+  if (b && b.members) {
+    return `<div class="notesbox"><div class="nhead"><b>One PC, ${b.members.length} operating systems</b><small>the one running is monitored; the others never alert for being off</small></div>
+      ${b.members.map(m => `<div class="bootrow"><span class="dot ${m.running ? "green" : "unknown"}"></span> <button type="button" class="linkish" data-device="${esc(m.key)}">${esc(m.name)}</button>${m.os ? ` <small class="muted">${esc(m.os)}</small>` : ""} <small>${m.running ? "running now" : m.key === h.key ? "main entry · not running" : "not running"}</small>
+        <button type="button" class="mini edit-only" data-bootsep="${esc(m.key)}">Separate again</button></div>`).join("")}</div>`;
+  }
+  if (b && b.of) {
+    return `<div class="notesbox"><div class="nhead"><b>Part of a PC</b><small>${b.running ? "running now" : "not running just now"}</small>
+      <button type="button" class="mini edit-only" data-bootsep="${esc(h.key)}">Separate again</button></div>
+      <div class="ntext">Listed under <button type="button" class="linkish" data-device="${esc(b.of)}">${esc(b.of_name)}</button>, with the PC's other operating systems.</div></div>`;
+  }
+  const others = listedHosts().filter(x => x.key !== h.key).sort((x, y) => collator.compare(x.name, y.name));
+  if (!others.length) return "";
+  return `<div class="notesbox edit-only"><div class="nhead"><b>Same PC as another device?</b><small>for a PC that starts more than one operating system</small></div>
+    <div class="row-inline"><select data-bootwith="${esc(h.key)}" aria-label="The PC's other operating system"><option value="">Choose the other operating system…</option>${others.map(x => `<option value="${esc(x.key)}">${esc(x.name)}</option>`).join("")}</select>
+    <button type="button" class="mini" data-bootgo="${esc(h.key)}">Combine</button></div></div>`;
+}
+document.addEventListener("click", async e => {
+  const go = e.target.closest("[data-bootgo]"), sep = e.target.closest("[data-bootsep]");
+  if (!go && !sep) return;
+  let key, other = "";
+  if (go) {
+    key = go.dataset.bootgo;
+    const sel = document.querySelector(`select[data-bootwith="${CSS.escape(key)}"]`);
+    other = sel && sel.value;
+    if (!other) return alert("Choose the PC's other operating system first.");
+    if (!confirm(`Combine ${hostName(key)} and ${hostName(other)} into one PC?\n\n${hostName(other)} stays the main entry. Each keeps its own agent, checks and history; whichever is running is monitored, and the others never alert for being off. You can separate them again at any time.`)) return;
+  } else {
+    key = sep.dataset.bootsep;
+    if (!confirm(`Separate ${hostName(key)} from its PC? It's listed and alerted on by itself again.`)) return;
+  }
+  const r = await fetch(`api/hosts/${encodeURIComponent(key)}/multiboot`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({with: other})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+  await load();
+  if (detKey) openDetails(detKey);
+});
 function notesBox(h) {
   const t = h.notes || "", now = data.now || Date.now() / 1000;
   const by = t && (h.notes_by || h.notes_at) ? `<small>${h.notes_by ? "by " + esc(h.notes_by) + " " : ""}${h.notes_at ? ago(h.notes_at, now) : ""}</small>` : "";
@@ -11023,7 +11080,7 @@ async function ovJump(b) {
 function renderSide() {
   const el = document.getElementById("side");
   if (!el || !data || !newLook()) return;
-  const hosts = data.hosts, cur = currentTab(), list = alerts();
+  const hosts = listedHosts(), cur = currentTab(), list = alerts();
   const one = t => {
     const l = hosts.filter(h => tabMatch(h, t)), red = l.filter(h => h.status === "red" && !h.unreachable).length, bad = l.filter(h => PROBLEM.has(h.status)).length;
     const custom = !t.builtin && t.id !== "all" && !t.quick;

@@ -55,6 +55,7 @@ import badlist as badlib
 import knownbad
 import apiv1
 import appupdate
+import multiboot
 import selfservice as sslib
 import webproxy
 import patchfix
@@ -159,6 +160,7 @@ SVC_ICONS = {
 MAINT_OK = 2  # value stored in checks.ok for checks made during maintenance
 _UPTIME_LOCK = threading.Lock()  # the Overview's uptime line, worked out one at a time (Monitor.uptime_range)
 MAINT_PATH = Path(os.environ.get("PM_MAINT", str(DB_PATH.parent / "maintenance.json")))
+BOOT_PATH = Path(os.environ.get("PM_MULTIBOOT", str(DB_PATH.parent / "multiboot.json")))   # one PC, several OSes (#29)
 PAUSES_PATH = Path(os.environ.get("PM_PAUSES", str(DB_PATH.parent / "pauses.json")))   # each device's last pauses (#26)
 PAUSES_KEEP = 20
 HOSTS_PATH = Path(os.environ.get("PM_HOSTS", str(DB_PATH.parent / "hosts.json")))
@@ -2094,6 +2096,7 @@ class Host:
     critical: bool = False             # its problem alerts are critical notifications on phones
     voice: bool = False                # its alerts are announced on speakers (Settings, Voice announcements)
     off_schedule: bool = False         # outside its monitoring schedule right now
+    boot_running: str | None = None    # combined into one PC (#29): the key of the OS running now ("" none), else None
     reachable: bool | None = None      # answered its last ping (shown while off schedule)
     check_by: str = "auto"             # how to tell it's up: "auto" (ping, or a recent agent report), "ping", "agent" or
                                        # "ha" (its linked Home Assistant device reporting, e.g. a phone's Companion app)
@@ -2229,6 +2232,7 @@ class Monitor:
         self.want_apps: set = set()  # agents whose software list Rollcall is missing
         self.want_ioc: set = set()  # agents whose compromise-check list Rollcall is missing
         self.want_dch: set = set()  # agents whose last DC health checks Rollcall is missing (1.138)
+        self.boot = multiboot.Store(BOOT_PATH)   # devices combined into one PC, one per OS (#29, 1.143)
         self.dch = dchlib.DcHealth(DCH_DIR)
         self.ioc = ioclib.Store(IOC_DIR)
         self.fwbad = knownbad.FwBad(DB_PATH.parent / "known_bad_seen.json")   # firewalls' logs naming known-bad addresses (1.134)
@@ -2805,8 +2809,39 @@ class Monitor:
         detail = f"{sysloglib.SEVERITY[top['sev']]}: {(top['app'] + ': ') if top['app'] else ''}{top['msg']}"[:200] + more
         return False, None, detail, ("now" if worst == "red" else "warn")
 
+    def boot_running(self, h: Host, ok: bool, now: float) -> str | None:
+        """For a device combined into one PC (#29): which of the PC's operating systems is running ("" none), else
+        None. `ok` is this device's own answer just now; the others' come from their last check."""
+        keys = self.boot.members(h.key)
+        if not keys:
+            return None
+        rows = []
+        for k in keys:
+            m = self.hosts.get(k)
+            if not m:
+                continue
+            lv = agentlive.verdict(self.live.get(m.agent_id or ""), now, m.agent_seen)[0] if m.agent_id else None
+            rows.append({"key": k, "agent": bool(m.agent_id), "live": lv == "up", "seen": m.agent_seen,
+                         "up": bool(ok) if k == h.key else bool(m.reachable)})
+        return multiboot.running(rows, now, AGENT_FRESH)
+
+    def boot_view(self, h: Host) -> dict | None:
+        """What the page shows of a combined PC: on the main entry, every OS and which is running; on the others, whose
+        PC they're part of."""
+        keys = self.boot.members(h.key)
+        if not keys:
+            return None
+        main = keys[0]
+        run = next((x.boot_running for x in (self.hosts.get(k) for k in keys) if x and x.boot_running), "")
+        if h.key != main:
+            return {"of": main, "of_name": self.hosts[main].name if main in self.hosts else main, "running": run == h.key}
+        return {"members": [{"key": k, "name": self.hosts[k].name, "os": (self.hosts[k].agent_report or {}).get("os") or "",
+                             "running": k == run, "status": self.hosts[k].status, "seen": self.hosts[k].agent_seen}
+                            for k in keys if k in self.hosts], "running": run}
+
     async def delete_host(self, h: Host) -> None:
         h.removed = True
+        self.boot.forget(h.key)   # its PC carries on with the others (#29)
         if self.agent_settings["hosts"].pop(h.key, None) is not None:
             self._save_agent_settings()
         self.fwbad.forget(h.key)
@@ -3447,6 +3482,16 @@ class Monitor:
                 on = bool(ok)
                 # Already up before an add-on restart (its status was restored): no fresh start-up allowance
                 since = (h.sched_started or (now - 86400 if h.status in (GREEN, DEGRADED) else now)) if ok else None
+            boot = self.boot_running(h, ok, now)
+            h.boot_running = boot
+            if boot is not None:
+                # One PC, several operating systems (#29): the running one is monitored as if just switched on; the
+                # others aren't running, which is normal (never an alert). With none running, the main entry is the
+                # PC (its own schedule decides), and the others stay quiet.
+                if boot == h.key:
+                    on, since = True, (h.sched_started or now)
+                elif boot or self.boot.main_of(h.key) != h.key:
+                    on, since = False, None
             grace = (h.schedule or {}).get("grace", 15) * 60
             h.reachable = bool(ok)
             was_off = h.off_schedule
@@ -10228,6 +10273,7 @@ class Monitor:
                 ("Checked whenever it's on" if h.expect_off else None),
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
                 "any_addr": h.any_addr, "via_addr": h.via_addr, "rdp": self.rdp_target(h), "no_rdp": h.no_rdp, "web_ports": h.web_ports,
+                "boot": self.boot_view(h),
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "wakeable": bool(self.wake_macs(h)) and not self.is_vm(h),   # a MAC Rollcall can wake it with (Tools, 1.131)
                 "last_wake": (self.agent_settings["hosts"].get(h.key) or {}).get("last_wake"),   # who, when, sent from (1.134)
@@ -10646,6 +10692,35 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             log.info("%s set the Immich API key for %s", user["display"] or "an admin", h.name)
         monitor._save_hosts()
         return web.json_response({"ok": True, "immich_key": monitor.immich_key_view(h)})
+
+    async def multiboot_set(req):
+        """One PC, several OSes (#29): {"with": other key} lists this device under that one's PC; {"with": ""}
+        separates it again. Editors and admins; only how they're shown and alerted on changes."""
+        key = req.match_info["key"]
+        h = monitor.hosts.get(key)
+        if not h:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        user = await access.who(req)
+        other = str(body.get("with") or "")
+        try:
+            if other:
+                if other not in monitor.hosts:
+                    raise ValueError("That device isn't there any more")
+                main = monitor.boot.combine(key, other, lambda k: k in monitor.hosts)
+                log.info("%s combined %s into one PC with %s", user["display"] or "someone", h.name, monitor.hosts[main].name)
+            else:
+                if not monitor.boot.members(key):
+                    raise ValueError("It isn't combined with another device")
+                monitor.boot.separate(key)
+                log.info("%s separated %s from its PC", user["display"] or "someone", h.name)
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        except OSError as err:
+            return web.json_response({"error": f"Couldn't save that: {err}"}, status=500)
+        for x in monitor.hosts.values():
+            x.next_due = 0   # worked out again at once
+        return web.json_response({"ok": True, "boot": monitor.boot_view(h)})
 
     async def selfservice_set(req):
         body = await _json_body(req)
@@ -13723,6 +13798,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/selfservice", admin_only(selfservice_get))     # Self Service (1.141): admins only
     app.router.add_post("/api/selfservice", admin_only(selfservice_set))
     app.router.add_post("/api/hosts/{key}/immich_key", admin_only(immich_key_set))
+    app.router.add_post("/api/hosts/{key}/multiboot", editor_only(multiboot_set))
     app.router.add_get("/api/actions", admin_only(actions_list))  # actions from Rollcall (1.130): admins only
     app.router.add_post("/api/actions", admin_only(actions_send))
     app.router.add_post("/api/actions/{id}/cancel", admin_only(actions_cancel))
