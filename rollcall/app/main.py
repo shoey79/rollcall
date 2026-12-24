@@ -4888,13 +4888,19 @@ class Monitor:
         if "replication" in want:
             rows, has = self._check_rows({"ad": "Active Directory", "sysvol": "SYSVOL", "dfsr": "DFS Replication"}, now)
             if has:
-                bad = [r for r in rows if r["tone"] != "green"]
-                fine = []
+                # Side by side, one column each, with its servers by name, any with a problem first (owner, 24 Dec:
+                # make better use of the card's space)
+                groups = []
                 for k, what in (("ad", "Active Directory"), ("sysvol", "SYSVOL"), ("dfsr", "DFS Replication")):
                     n = [r for r in rows if r["check"] == k]
-                    if n and not any(r["tone"] != "green" for r in n):
-                        fine.append({"name": what, "small": f"{len(n)} server{'s' if len(n) != 1 else ''}", "tag": "no errors", "tone": "green"})
-                out["replication"] = {"kind": "rows", "rows": bad + fine, "all": rows}
+                    if not n:
+                        continue
+                    bad = [r for r in n if r["tone"] != "green"]
+                    worst = "red" if any(r["tone"] == "red" for r in bad) else bad[0]["tone"] if bad else "green"
+                    groups.append({"name": what, "check": k, "total": len(n), "bad": len(bad), "tone": worst,
+                                   "tag": "no errors" if not bad else f"{len(bad)} with problems" if len(bad) > 1 else "1 with a problem",
+                                   "servers": [{"key": r["key"], "name": r["name"], "tone": r["tone"], "small": r["small"]} for r in bad + [r for r in n if r["tone"] == "green"]]})
+                out["replication"] = {"kind": "groups", "groups": groups, "rows": [r for r in rows if r["tone"] != "green"], "all": rows}
             else:
                 out["replication"] = None
 

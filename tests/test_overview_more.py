@@ -118,7 +118,12 @@ def test_the_cards_from_what_rollcall_checks(mon):
     c = m.more_cards(all_, True, time.time())
     rep = c["replication"]
     assert rep["rows"][0]["name"] == "DC01" and rep["rows"][0]["tone"] == "amber"
-    assert {"name": "Active Directory", "small": "1 server", "tag": "no errors", "tone": "green"} in rep["rows"]
+    # Side by side (owner, 24 Dec): a column each, its servers by name, any with a problem first
+    assert rep["kind"] == "groups"
+    g = {x["name"]: x for x in rep["groups"]}
+    assert g["Active Directory"]["tag"] == "no errors" and g["Active Directory"]["total"] == 1 and g["Active Directory"]["tone"] == "green"
+    bad = next(x for x in rep["groups"] if x["bad"])
+    assert bad["servers"][0]["name"] == "DC01" and bad["servers"][0]["tone"] == "amber" and bad["tag"] == "1 with a problem"
     d = c["defender"]
     assert d["big"][0][:2] == ["1", "need attention"] and d["rows"][0]["name"] == "PC01" and d["rows"][0]["check"] == "defender"
     assert c["vulns"]["counts"] == {"exploited": 1, "none": 1} and c["vulns"]["rows"][0]["tag"] == "exploited"

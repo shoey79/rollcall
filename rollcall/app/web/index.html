@@ -920,6 +920,16 @@ body.ui-new #home[hidden]{display:none}
 .ov-meter{display:inline-block;width:70px;height:7px;border-radius:4px;background:color-mix(in srgb,var(--muted) 18%,transparent);vertical-align:middle;margin-right:8px;overflow:hidden}
 .ov-meter i{display:block;height:100%;border-radius:4px}
 .ov-tag{font-size:11px;color:var(--red);border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:4px}
+.ov-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 14px;margin-top:2px}
+.ov-group{display:flex;flex-direction:column;gap:2px;min-width:0;border-top:1px solid var(--line);padding-top:8px}
+.ov-group-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:13px}
+.ov-group-h .ov-tag{margin-left:0}
+.ov-group-n{margin:2px 0 4px;font-size:12px;color:var(--muted)}
+.ov-group-n b{font-size:22px;font-weight:600;margin-right:2px}
+.ov-srv{display:flex;align-items:center;gap:6px;border:0;background:none;color:var(--text);font:inherit;font-size:12px;padding:2px 0;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-srv:hover{color:var(--accent)}
+.ov-srv i{flex:none;width:7px;height:7px;border-radius:50%}
+.ov-srv-more{font-size:12px;color:var(--muted);padding-top:2px}
 .ov-sec{display:flex;flex-direction:column;gap:10px}
 .ov-sec .hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ov-sec .hd h2{margin:0;font-size:17px;font-weight:700}
@@ -5582,7 +5592,9 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     const total = Math.max(1, ...tm.map(x => x[1]));
     const hs = data && data.hosts.find(x => x.key === detKey), ag = hs && hs.agent;
     const via = ag && ag.sent_to ? `<p class="empty-note">Last report sent to <b>${esc(ag.sent_to)}</b>, from ${esc(ag.forwarded_for ? ag.forwarded_for + " (through " + (ag.source_ip || "a proxy") + ")" : ag.source_ip || "?")}</p>` : "";
-    html += sect("Agent run", via + `<p class="empty-note">Took ${r.run_ms ? secs(r.run_ms) : "?"}${linux ? "" : " including PowerShell starting up"} · CPU ${r.cpu_ms != null ? secs(r.cpu_ms) : "?"} · peak memory ${r.peak_mem_mb != null ? r.peak_mem_mb + " MB" : "?"}${r.last_patch_cached ? " · update history from cache" : ""}</p>` +
+    html += sect("Agent run", via + `<p class="empty-note">${[r.run_ms ? `Took ${secs(r.run_ms)}${linux ? "" : " including PowerShell starting up"}` : "",
+        r.cpu_ms != null ? `CPU ${secs(r.cpu_ms)}` : "", r.peak_mem_mb != null ? `peak memory ${r.peak_mem_mb} MB` : "",
+        r.last_patch_cached ? "update history from cache" : ""].filter(Boolean).join(" · ") || "No timings reported"}</p>` +
       tm.map(([k, v]) => `<div class="diskrow"><b style="font-weight:500;font-size:12px">${esc(k)}</b><div class="bar"><i class="${v >= 30000 ? "red" : v >= 10000 ? "amber" : ""}" style="width:${Math.max(1, 100 * v / total)}%"></i></div><span>${secs(v)}</span></div>`).join(""));
   }
   if ((r.errors || []).length) html += sect("Agent warnings", `<ul class="steps">${r.errors.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`);
@@ -10841,9 +10853,19 @@ function ovGeneric(key, c) {
     body = `<div style="display:flex;gap:22px;flex-wrap:wrap">${c.big.map(([n, l, t]) => `<div class="ov-big"><b${t ? ` style="color:${ovTone(t)}"` : ""}>${esc(n)}</b><span>${esc(l)}</span></div>`).join("")}</div>`
       + (c.bars ? ovBars(c.bars) : "");
   }
-  if (rows.length) body += `<div class="ov-list">${rows.slice(0, OV_SHOW).map(ovGenRow).join("")}</div>`;
+  if (c.kind === "groups") {
+    // Side by side (Replication: Active Directory, SYSVOL, DFS), each with its servers by name, problems first
+    const GROUP_SHOW = 5;
+    body = `<div class="ov-groups">${(c.groups || []).map(g => {
+      const tone = ovTone(g.tone), j = JUMP[g.check];
+      const srv = (g.servers || []).slice(0, GROUP_SHOW).map(x => `<button type="button" class="ov-srv" data-ovjump="${esc(x.key)}"${j ? ` data-ovpane="${esc(j[0])}"${j[1] ? ` data-ovsect="${esc(j[1])}"` : ""}` : ""} title="${esc(x.small || "")}"><i style="background:${ovTone(x.tone) || "var(--green)"}"></i>${esc(x.name)}</button>`).join("");
+      const more = (g.servers || []).length > GROUP_SHOW ? `<span class="ov-srv-more">+${g.servers.length - GROUP_SHOW} more</span>` : "";
+      return `<div class="ov-group"><div class="ov-group-h"><b>${esc(g.name)}</b><span class="ov-tag" style="color:${tone}">${esc(g.tag)}</span></div>
+        <div class="ov-group-n"><b style="color:${tone}">${g.total - g.bad}</b><span> of ${g.total} fine</span></div>${srv}${more}</div>`;
+    }).join("")}</div>`;
+  } else if (rows.length) body += `<div class="ov-list">${rows.slice(0, OV_SHOW).map(ovGenRow).join("")}</div>`;
   else if (c.kind === "rows") body += `<div class="ov-note">${esc(c.empty || "Nothing to show.")}</div>`;
-  if (c.kind !== "ring" && all.length > OV_SHOW)
+  if (c.kind !== "ring" && (c.kind === "groups" || all.length > OV_SHOW) && all.length)
     body += `<button type="button" class="linkbtn" style="color:var(--accent);margin-top:6px;align-self:flex-start;display:block;text-align:left" data-ovopen="${key}">Show all ${all.length}</button>`;
   return body;
 }

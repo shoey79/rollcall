@@ -121,6 +121,8 @@ agents (staged rollout as usual). So:
   (COMPRESS_MIN 2048; ingress strips Accept-Encoding and compresses itself); S4 read_head O_NONBLOCK + S_ISREG,
   follow=False for website files; S6 OpenWrt put() via $TMPD + mv, stale lock re-made. Tests: test_selfservice
   (links on Linux + Windows CI), test_app_update, test_compression, test_cyberpanel, test_openwrt_agent.
+- Replication card side by side + timings (owner, 24 Dec), 1.141.0-test.13: more_cards replication kind "groups"
+  (groups: name/check/total/bad/tone/tag/servers), ovGeneric renders .ov-groups; Agent run line drops unreported CPU/memory.
 - Failed-logon filter by process (owner, 23 Dec), 1.141.0-test.2: agents.LOGON_FILTER_FIELDS + "process",
   logon_process() from the end of "via" (no agent change); form prefills it; "covers anyone" warning only when account
   and process are both empty. tests/test_logon_filter.py.

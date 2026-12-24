@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The Replication card uses its space**: Active Directory, SYSVOL and DFS Replication side by side, each with how many servers are fine and the servers by name (click one to open it). Any with a problem are listed first, in their colour.
+
+- **Agent run timings show only what the agent reports.** Firewall and router agents don't measure CPU time or peak memory, so those no longer show as "?".
+
 - **Security fixes from the 1.141 review** (Windows agent 2.1.2 with tray 1.0.2, Linux agent 2.0.3, OpenWrt agent 2.0.2):
     - **Self Service could let a user delete files as SYSTEM.** A user could turn their own requests folder into a link to another folder, and the agent then read and deleted files there, or emptied a whole folder there when Self Service was taken off. The users' folders now have their own folder beside the agent's, made and checked by the agent. Users can only add files to their requests folder, and the agent only reads them, never through a link. The icon deletes its own handled requests, and the folders are removed without following links.
     - **Self Service showed "getting ready" all day.** The users' folders were inside the agent's own folder, which the agent locks down after every run, so users lost access to their own status. Fixed by the move above.
