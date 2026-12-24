@@ -10,6 +10,13 @@
     - **A Check again button** at the bottom of the window (F5 still works too), and the **Rollcall icon** at the top.
     - **The hourly limit is shown.** When the computer has used its presses for the hour, the window says so and when they can ask again, in place of the buttons. A refused press now says "Not done: …" in the window. Before, the refusal only showed on Rollcall's own page.
 
+- **App updates keep to the installed copy's kind** (VLC, 24 Dec: updating a 32-bit VLC put the 64-bit one in beside it, so both were listed and the old one still looked out of date).
+    - An update now uses the installer of the same architecture as the copy being updated, 32-bit for 32-bit, so it replaces it. If the app has no installer of that kind, Rollcall says so instead of adding a second copy.
+    - Where an older copy sits beside a newer one of the other kind, the device's Software tab says "A 64-bit copy of 3.0.24 is also installed: remove this one", with no Update button. Self Service says the older copy is IT's to remove.
+    - If Rollcall can't get an update's installer details, Self Service says "This can't be updated from here at the moment" instead of "Getting the update ready" for ever. Rollcall tries again every 6 hours.
+
+- **The Self Service "files holding passwords" window is as wide as its longest location** (up to the screen's width), so each stays on one line (tray program 1.0.4, Windows agent 2.1.5).
+
 - **No more "Agents report over plain HTTP" above the download tabs** when agents report over Rollcall's own HTTPS. It only looked at the own-certificate setting. The HTTPS section on the same page already says when agents really do report over plain HTTP.
 
 - **The Linux agent's install command no longer takes an Immich API key** (Linux agent 2.0.4). Set the key on the device's page instead (**Immich → API key → Set…**). A key given at install by an older agent is kept until one is set there.

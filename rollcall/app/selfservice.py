@@ -214,7 +214,8 @@ def issues(report: dict, checks: list[dict], findings: list[dict], now: float, r
 def software(apps: list[dict], newer: dict, mecm: dict | None, cfg: dict, winget_ok: set) -> list[dict]:
     """The Software tab: each out-of-date app, and how this user can update it.
     how: "sc" (IT delivers it through Software Center: no button, owner 24 Dec), "app" (Rollcall can update it: one
-    button), "wait" (IT updates it and hasn't published this version yet), "told" (IT has been told)."""
+    button), "wait" (IT updates it and hasn't published this version yet), "told" (IT has been told), "dup" (the new
+    version is installed already in the other architecture: this older copy is IT's to remove; other: "64-bit")."""
     sc = {}   # what Software Center offers and hasn't installed, by its name (what sc_install names, signed)
     for u in (mecm or {}).get("updates") or []:
         if isinstance(u, dict) and u.get("name") and int(u.get("state", 0) or 0) in (0, 1):
@@ -229,6 +230,11 @@ def software(apps: list[dict], newer: dict, mecm: dict | None, cfg: dict, winget
             continue
         pkg = str(newer[i].get("id") or "")
         sc_id = next((v for k, v in sc.items() if name.casefold() in k), "")
+        import appupdate
+        dup = appupdate.newer_copy(apps, i, to)
+        if dup:   # the newer version is there in the other architecture: this old copy is the one to remove
+            out.append({"name": name[:80], "from": ver[:30], "to": to[:30], "how": "dup", "other": dup})
+            continue
         if sc_id and how_set in ("detect", "sc"):
             how = "sc"
         elif pkg.casefold() in winget_ok and how_set in ("detect", "self"):
@@ -237,7 +243,8 @@ def software(apps: list[dict], newer: dict, mecm: dict | None, cfg: dict, winget
             how = "wait"
         else:
             how = "told"
-        out.append({"name": name[:80], "from": ver[:30], "to": to[:30], "how": how, **({"pkg": pkg} if how == "app" else {})})
+        out.append({"name": name[:80], "from": ver[:30], "to": to[:30], "how": how,
+                    **({"pkg": pkg, "arch": "x86" if a.get("arch") == "x86" else "x64"} if how == "app" else {})})
     return out[:30]
 
 

@@ -5606,12 +5606,15 @@ class Monitor:
                     if wait:   # updated (or updating): no button until the next software check confirms it
                         it.update(how="checking" if wait == "done" else "busy")
                     elif it["how"] == "app":
-                        spec = self.ss_apps.get(f"{it['pkg']}|{it['to']}")
-                        if spec:
+                        spec = self.ss_apps.get(f"{it['pkg']}|{it['to']}|{it['arch']}")
+                        if spec and spec.get("error"):   # couldn't be got ready: said, and tried again later
+                            it.update(how="cant")
+                            self._ss_resolve(it["pkg"], it["to"], it["arch"])
+                        elif spec:
                             it["offer"] = offer("app_update", {"action": "app_update", "mode": "warn",
                                                                **{k: str(spec.get(k) or "")[:500] for k in actlib.APP_FIELDS}})
                         else:   # being fetched: offered with a later reply
-                            self._ss_resolve(it["pkg"], it["to"])
+                            self._ss_resolve(it["pkg"], it["to"], it["arch"])
                             it.update(how="soon")
                     soft.append(it)
             expires = int(now + sslib.OFFER_HOURS * 3600)
@@ -5622,20 +5625,26 @@ class Monitor:
             log.warning("Couldn't sign Self Service for %s: %s", agent.get("hostname"), err)
             return {}
 
-    def _ss_resolve(self, pkg: str, version: str) -> None:
-        """Fetch an app's installer details for a later offer (once at a time, never in the reply's way)."""
-        k = f"{pkg}|{version}"
-        if k in self.ss_apps or len(self.ss_apps) > 500:
+    SS_RETRY = 6 * 3600   # a failed fetch is said, and tried again after this (owner, 24 Dec: "getting ready" for ever)
+
+    def _ss_resolve(self, pkg: str, version: str, arch: str = "x64") -> None:
+        """Fetch an app's installer details, for its architecture, for a later offer (once at a time, never in the
+        reply's way). A failure is kept as {"error", "at"}, so the window says so rather than "getting ready"."""
+        k = f"{pkg}|{version}|{arch}"
+        had = self.ss_apps.get(k)
+        if (k in self.ss_apps and not (had and had.get("error") and time.time() - had["at"] > self.SS_RETRY)) or len(self.ss_apps) > 500:
             return
-        self.ss_apps[k] = None
+        if had:
+            had["at"] = time.time()   # one retry at a time
+        self.ss_apps[k] = had if had else None
 
         async def go():
             try:
                 async with ClientSession() as session:
-                    self.ss_apps[k] = await appupdate.resolve(session, pkg, version)
+                    self.ss_apps[k] = await appupdate.resolve(session, pkg, version, arch)
             except Exception as err:  # noqa: BLE001
-                log.info("Self Service: couldn't get %s %s ready to offer: %s", pkg, version, err)
-                self.ss_apps.pop(k, None)
+                log.info("Self Service: couldn't get %s %s (%s) ready to offer: %s", pkg, version, arch, err)
+                self.ss_apps[k] = {"error": str(err)[:200], "at": time.time()}
         try:
             asyncio.get_running_loop().create_task(go())
         except RuntimeError:
@@ -10045,7 +10054,9 @@ class Monitor:
             newer, vul = self.software_newer(h.agent_id), self.vulns_by_app(h) if include_security else {}
             allow = {str(x).casefold() for x in self.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW} if self.opts.get("app_updates") and self.opts.get("agent_actions") else set()
             sw = {**sw, "apps": [{**a, **({"newer": newer[i]["version"]} if i in newer else {}), **({"vulns": vul[i]} if i in vul else {}),
-                                  **({"pkg": newer[i]["id"]} if i in newer and str(newer[i].get("id") or "").casefold() in allow else {})}
+                                  **({"pkg": newer[i]["id"]} if i in newer and str(newer[i].get("id") or "").casefold() in allow
+                                     and not appupdate.newer_copy(sw.get("apps") or [], i, newer[i]["version"]) else {}),
+                                  **({"other_copy": appupdate.newer_copy(sw.get("apps") or [], i, newer[i]["version"])} if i in newer else {})}
                                  for i, a in enumerate(sw.get("apps") or [])],
                   "updates_from": "package manager" if (self.agents.agents.get(h.agent_id) or {}).get("os_family") == "linux"
                   else ("winget" if self.winget else None), "winget": self.winget_info}
@@ -10684,9 +10695,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             latest = monitor.winget.latest(pkg) if monitor.winget else None
             if not latest:
                 return web.json_response({"error": "The winget catalogue doesn't know its newest version yet"}, status=400)
+            arch = "x86" if body.get("arch") == "x86" else "x64"   # the copy's own kind (1.142): never a second copy
             try:
                 async with ClientSession() as session:
-                    app = await appupdate.resolve(session, pkg, latest)
+                    app = await appupdate.resolve(session, pkg, latest, arch)
             except (ValueError, OSError, asyncio.TimeoutError) as err:
                 return web.json_response({"error": f"Can't update {pkg}: {err}"}, status=400)
         fix = ""

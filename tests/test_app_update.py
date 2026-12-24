@@ -89,3 +89,32 @@ def test_downloads_go_into_the_agents_own_folder():
     assert "$cp.TempFiles = New-Object System.CodeDom.Compiler.TempFileCollection($buildDir, $false)" in ps
     nt = ps[ps.index("function New-AgentTempDir"):ps.index("function Invoke-ActAppUpdate")]
     assert "Join-Path $DataPath 'tmp'" in nt
+
+
+def test_the_installed_copys_own_architecture():
+    """Owner, 24 Dec: updating 32-bit VLC put the 64-bit one in beside it, leaving two copies."""
+    pytest.importorskip("yaml")
+    assert U.choose(VLC, "x86")["url"].endswith("win32.exe")
+    assert U.choose(VLC, "x64")["url"].endswith("win64.exe")
+    only64 = VLC[:VLC.index("- Architecture: x86")]
+    with pytest.raises(ValueError, match="no 32-bit installer"):
+        U.choose(only64, "x86")
+    neutral = only64.replace("Architecture: x64", "Architecture: neutral")
+    assert U.choose(neutral, "x86")["url"].endswith("win64.exe")   # neutral fits either
+
+
+def test_a_newer_copy_in_the_other_architecture():
+    apps = [{"name": "VLC media player", "version": "3.0.23", "arch": "x86", "scope": "machine"},
+            {"name": "VLC media player", "version": "3.0.24", "arch": "x64", "scope": "machine"},
+            {"name": "7-Zip", "version": "24.08", "arch": "x64", "scope": "machine"}]
+    assert U.newer_copy(apps, 0, "3.0.24") == "64-bit"
+    assert U.newer_copy(apps, 0, "3.0.25") == ""      # both behind: an ordinary update
+    assert U.newer_copy(apps, 2, "24.09") == ""
+
+
+def test_the_device_page_sends_the_copys_architecture():
+    page = (Path(__file__).resolve().parents[1] / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    main = (Path(__file__).resolve().parents[1] / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'data-apparch="${a.arch === "x86" ? "x86" : "x64"}"' in page and 'arch: b.dataset.apparch || "x64"' in page
+    assert "copy of ${esc(a.newer)} is also installed: remove this one" in page
+    assert "app = await appupdate.resolve(session, pkg, latest, arch)" in main

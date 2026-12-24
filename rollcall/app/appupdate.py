@@ -44,11 +44,16 @@ def choose(text: str, arch: str = "x64") -> dict:
     top_sw = m.get("InstallerSwitches") or {}
     top_scope = str(m.get("Scope") or "").lower()
 
+    arch = arch if arch in ("x64", "x86") else "x64"
+    # The installed copy's own architecture, or neutral (1.142, owner 24 Dec: VLC's 64-bit installer went in beside the
+    # 32-bit copy it was meant to update, leaving two). Never the other one: that adds a second copy.
+    fits = (arch, "neutral")
+
     def score(i):
         a = str(i.get("Architecture") or "").lower()
         scope = str(i.get("Scope") or top_scope).lower()
-        return (scope == "user", {arch: 0, "x86": 1, "neutral": 2}.get(a, 9))
-    usable = []
+        return (scope == "user", {arch: 0, "neutral": 1}.get(a, 9))
+    usable, other = [], False
     for i in m["Installers"]:
         if not isinstance(i, dict):
             continue
@@ -56,9 +61,12 @@ def choose(text: str, arch: str = "x64") -> dict:
         url = str(i.get("InstallerUrl") or "")
         if t not in TYPES or not url.startswith("https://") or not re.fullmatch(r"[0-9A-Fa-f]{64}", str(i.get("InstallerSha256") or "")):
             continue
-        if str(i.get("Architecture") or "").lower() not in (arch, "x86", "neutral"):
+        if str(i.get("Architecture") or "").lower() not in fits:
+            other = True
             continue
         usable.append(i)
+    if not usable and other:
+        raise ValueError(f"It has no {'32-bit' if arch == 'x86' else '64-bit'} installer, the kind installed here, so updating would add a second copy")
     if not usable:
         raise ValueError("None of its installers can be run silently by the agent (only msi, exe, Inno, NSIS and WiX are)")
     i = sorted(usable, key=score)[0]
@@ -76,6 +84,20 @@ def choose(text: str, arch: str = "x64") -> dict:
     return {"url": str(i["InstallerUrl"]), "sha256": str(i["InstallerSha256"]).upper(), "itype": t, "args": args, "proc": proc}
 
 
+def newer_copy(apps: list, i: int, to: str) -> str:
+    """Another copy of apps[i] already on version `to` or later in the other architecture: "64-bit" or "32-bit", else
+    "" (owner, 24 Dec: VLC 3.0.24 64-bit beside 3.0.23 32-bit). Updating the old copy would leave two; removing it is
+    the fix."""
+    from actions import _ver
+    me = apps[i] if 0 <= i < len(apps) else {}
+    name, arch = str(me.get("name") or "").casefold(), str(me.get("arch") or "")
+    for j, a in enumerate(apps):
+        if j != i and str(a.get("name") or "").casefold() == name and str(a.get("arch") or "") not in ("", arch) \
+                and a.get("scope") != "user" and _ver(a.get("version")) >= _ver(to):
+            return "32-bit" if a.get("arch") == "x86" else "64-bit"
+    return ""
+
+
 async def resolve(session, package_id: str, version: str, arch: str = "x64") -> dict:
     """Fetches the manifest and chooses its installer (session: an aiohttp ClientSession)."""
     url = manifest_url(package_id, version)
@@ -83,4 +105,4 @@ async def resolve(session, package_id: str, version: str, arch: str = "x64") -> 
         if r.status != 200:
             raise ValueError(f"No winget manifest for {package_id} {version} ({r.status})")
         text = await r.text()
-    return {"app": package_id, "version": version, **choose(text, arch)}
+    return {"app": package_id, "version": version, "arch": arch if arch in ("x64", "x86") else "x64", **choose(text, arch)}

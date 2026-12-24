@@ -37,18 +37,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Self Service "files holding passwords" window (FilesWindow, tray 1.0.3): widen it where the screen allows so each
-  file's location stays on one line (owner, 24 Dec: "just add to list for now").
-- Self Service Software tab: VLC 3.0.23 -> 3.0.24 stuck on "Getting the update ready" after VLC had updated (owner, 24 Dec).
-  "Getting ready" = how "soon": software_newer still says the app is behind, and ss_apps has no installer details
-  (appupdate.resolve, kept in memory only, retried at each reply). To do: find why Rollcall's software list still has
-  the old version; after a failed resolve, say so rather than "getting ready" for ever; a press done before 1.142 has
-  no done_at.
-  Found (owner, 24 Dec): the update installed 64-bit VLC 3.0.24 beside the 32-bit 3.0.23, so both are listed and the
-  32-bit one is still behind. To do: app updates pick the installer of the installed copy's architecture (32-bit for a
-  32-bit install, from the winget manifest's per-architecture installers); and where an app is installed twice (32-bit
-  and 64-bit) with only one behind, say so plainly ("an older 32-bit copy is also installed") rather than offering an
-  update that adds a third.
+(none)
 
 ## Requested features (not started)
 
@@ -89,3 +78,9 @@ agents (staged rollout as usual). So:
   only). tests: test_selfservice (new tests), test_laps_rotate.
 - Agents page (owner, 24 Dec: "should the warning be here?"), 1.142.0-test.2: the "Agents report over plain HTTP" note above the
   download tabs removed (updWarn looked only at a.ssl, so it showed with Rollcall's own HTTPS on).
+- Queued fixes built (owner, 24 Dec: "start on all the fixes now"), 1.142.0-test.3, Windows agent 2.1.5, tray 1.0.4:
+  FilesWindow as wide as the longest path (TextRenderer, up to the screen); appupdate.choose(arch) only the installed
+  copy's architecture or neutral (error "no 32-bit installer"), resolve() takes arch, Self Service passes it (ss_apps
+  key pkg|ver|arch), the device page sends data-apparch; appupdate.newer_copy: an older copy beside a newer one in the
+  other architecture -> Self Service how "dup" (no button), device page "remove this one" and no Update; a failed
+  fetch kept as {"error","at"} -> how "cant", retried every SS_RETRY (6 h). tests: test_app_update, test_selfservice.

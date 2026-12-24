@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.4'
+$AgentVersion = '2.1.5'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6054,7 +6054,7 @@ function Invoke-RollcallActions {
 # press is picked up in seconds; each report run picks up any left too. Every press goes to Rollcall in the report.
 # Not on servers, and gone again (program, task, folders) as soon as Rollcall says it's off here.
 # ---------------------------------------------------------------------------
-$TrayVersion = '1.0.3'
+$TrayVersion = '1.0.4'
 $SsKinds = @{
     updates = 'updates_install'; chrome = 'chrome_update'; edge = 'edge_update'
     defender_update = 'defender_update'; defender_scan = 'defender_scan'; updates_check = 'updates_scan'
@@ -6767,7 +6767,14 @@ namespace RollcallTray
         public FilesWindow(List<string> files)
         {
             Text = "Rollcall: files holding passwords"; FormBorderStyle = FormBorderStyle.FixedToolWindow; TopMost = true; ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White; Font = new Font("Segoe UI", 9.75f); ClientSize = new Size(520, 420);
+            StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White; Font = new Font("Segoe UI", 9.75f);
+            // As wide as the longest location needs, so each stays on one line, up to the screen's width (owner, 24 Dec)
+            int widest = 0;
+            foreach (string f in files) widest = Math.Max(widest, TextRenderer.MeasureText(f, Font).Width);
+            int most = Screen.PrimaryScreen.WorkingArea.Width - 40;
+            int width = Math.Max(520, Math.Min(most, widest + 110));
+            int pathWidth = width - 110;
+            ClientSize = new Size(width, Math.Min(Screen.PrimaryScreen.WorkingArea.Height - 80, Math.Max(240, 90 + files.Count * 34)));
             var top = new Label { Dock = DockStyle.Top, Height = 54, Padding = new Padding(14, 10, 14, 0), ForeColor = Look.Text,
                 Text = files.Count + (files.Count == 1 ? " file" : " files") + " in your folders hold passwords. Move each password to a password manager, then delete the file." };
             var list = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(8, 0, 8, 8) };
@@ -6783,7 +6790,7 @@ namespace RollcallTray
                 string target = full;
                 open.Click += delegate { try { Process.Start("explorer.exe", "/select,\"" + target + "\""); } catch (Exception) { } };
                 row.Controls.Add(open);
-                row.Controls.Add(new Label { Text = f, AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Look.Text, Margin = new Padding(6, 6, 3, 0) });
+                row.Controls.Add(new Label { Text = f, AutoSize = true, MaximumSize = new Size(pathWidth, 0), ForeColor = Look.Text, Margin = new Padding(6, 6, 3, 0) });
                 list.Controls.Add(row);
             }
             Controls.Add(list); Controls.Add(top);
@@ -6928,6 +6935,8 @@ namespace RollcallTray
             else if (how == "busy") AddRow(title, "Updating now. You can close this window.", "", "", "");
             else if (how == "app") AddRow(title, "Close it first, or it closes for you.", Model.Get(a, "offer"), "app_update", "Update", Model.Get(a, "name"));
             else if (how == "soon") AddRow(title, "Getting the update ready. Check back in a few minutes.", "", "", "");
+            else if (how == "cant") AddRow(title, "This can't be updated from here at the moment. IT has been told.", "", "", "");
+            else if (how == "dup") AddRow(title, "A newer " + Model.Get(a, "other") + " copy is installed as well. This older copy is IT's to remove.", "", "", "");
             else if (how == "wait") AddRow(title, "An update is on its way from IT. Nothing for you to do.", "", "", "");
             else AddRow(title, "IT has been told.", "", "", "");
         }
