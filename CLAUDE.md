@@ -37,7 +37,10 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-(none)
+- Media apps read through the agent go amber "waiting for the agent to read it (at its next report)" after every
+  Rollcall restart/update, clearing in a few minutes (owner, 25 Dec, screenshot: Sonarr, Radarr, Lidarr, SABnzbd, Ombi).
+  Likely Host.ma_agent (the agents' last answers) is memory only: keep it across restarts, or treat "no answer yet since
+  start" as unknown (grey, no alert) for MEDIA_STALE after start rather than amber.
 
 ## Requested features (not started)
 
