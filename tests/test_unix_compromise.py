@@ -305,6 +305,8 @@ SP = {"SPApplicationsDataType": [
     {"_name": "Safari", "version": "18.6", "obtained_from": "apple", "path": "/Applications/Safari.app", "signed_by": ["Software Signing"]},
     {"_name": "Keynote", "version": "14.2", "obtained_from": "mac_app_store", "path": "/Applications/Keynote.app", "signed_by": ["Apple Mac OS Application Signing"]},
     {"_name": "Notes Helper", "version": "1.0", "obtained_from": "unknown", "path": "/Users/alex/Applications/Notes Helper.app", "arch_kind": "arch_i64"},
+    {"_name": "Safari", "version": "26.1", "obtained_from": "apple", "path": "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app", "signed_by": ["Software Signing"]},
+    {"_name": "AirScanLegacyDiscovery", "version": "607", "obtained_from": "apple", "path": "/Library/Image Capture/Support/AirScanLegacyDiscovery.app", "signed_by": ["Software Signing"]},
     {"_name": "Archive Utility", "version": "10.15", "obtained_from": "apple", "path": "/System/Library/CoreServices/Applications/Archive Utility.app"},
     {"_name": "Helper", "version": "1", "path": "/Applications/Firefox.app/Contents/MacOS/Helper.app"}]}
 BREW = {"formulae": [{"name": "wget", "installed": [{"version": "1.24.5"}], "versions": {"stable": "1.25.0"}, "outdated": True},
@@ -337,6 +339,7 @@ def test_mac_installed_applications_and_homebrew(tmp_path):
     r = mac_report(env)
     apps = {a["name"]: a for a in r["apps"]}
     assert set(apps) == {"Firefox", "Safari", "Keynote", "Notes Helper", "wget", "jq", "vlc"}  # not the system's or helpers
+    assert sorted(a["version"] for a in r["apps"] if a["name"] == "Safari") == ["18.6", "26.1"]   # the Cryptex's too
     assert apps["Firefox"] == {"name": "Firefox", "version": "133.0.3", "publisher": "Mozilla Corporation", "installed": "2026-12-01",
                                "size_mb": 0, "arch": "arm64", "scope": "machine", "file": "/Applications/Firefox.app"}
     assert apps["Safari"]["publisher"] == "Apple" and apps["Keynote"]["publisher"] == "Mac App Store"
@@ -349,6 +352,8 @@ def test_mac_installed_applications_and_homebrew(tmp_path):
     assert r2["apps_hash"] == r["apps_hash"] and "apps" not in r2   # the same list: only its hash
     s = MAC.read_text()
     assert "apps_reply\n             logs_reply" in s and "HOMEBREW_NO_AUTO_UPDATE=1" in s
+    js = s[s.index("APPS_JS='") + 9:s.index("'\n", s.index("APPS_JS='") + 9)]
+    assert js.rstrip().endswith("function run(argv) { return rcApps(readf(argv[0]), argv[1] ? readf(argv[1]) : \"\"); }")  # no ' inside
 
 
 

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Installed applications on a Mac** (owner, 25 Dec; macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Read with `system_profiler` once a day, or when /Applications changes.
+- **Installed applications on a Mac** (owner, 25 Dec; macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Apple's own are those in Applications (Safari included), not its helpers elsewhere. Read with `system_profiler` once a day, or when /Applications changes.
     - Homebrew's formulae and casks too, with the newer version where Homebrew already knows of one (from its own cache: nothing is downloaded or updated).
     - Apple's own updates are counted by the update check, as before.
 

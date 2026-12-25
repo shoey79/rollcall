@@ -200,8 +200,11 @@ APPS_JS='function rcApps(sp, brew) {
   var ARCH = {arch_arm_i64: "arm64", arch_ios: "arm64", arch_i64: "x64"};
   d.forEach(function (a) {
     var p = String(a.path || "");
-    if (!p || /^\/(System|usr)\//.test(p) || /^\/Library\/Apple\//.test(p) || p.indexOf(".app/") > 0) return;
     var sb = (a.signed_by || [])[0] || "", pub = "";
+    var cryptex = /\/Cryptexes\/App\/System\/Applications\/[^\/]+\.app$/.test(p);   // Safari, macOS 13 on
+    if (!p || p.indexOf(".app/") > 0 || (!cryptex && (/^\/(System|usr)\//.test(p) || /^\/Library\/Apple\//.test(p)))) return;
+    // Apple apps: only those in Applications, not its helpers all over /Library
+    if ((a.obtained_from === "apple" || sb === "Software Signing") && !cryptex && !/^\/Applications\//.test(p)) return;
     var m = /^(?:Developer ID Application|Apple Development|Mac Developer|Apple Distribution): (.*?)(?: \([A-Z0-9]{10}\))?$/.exec(sb);
     if (m) pub = m[1];
     if (a.obtained_from === "apple" || sb === "Software Signing") pub = "Apple";
