@@ -28,7 +28,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 1. [Quick start](#quick-start)
 2. [Using the dashboard](#using-the-dashboard): new or classic, Overview, tabs, Details, adding devices, discovering devices, icons
 3. [Checks](#checks): how status works, presets, custom checks, certificates, SIP, other addresses, Home Assistant sensors
-4. [Watching devices](#watching-devices): SNMP (Cisco and Juniper too), syslog, HPE iLO, VMware, OPNsense, Jellyfin, Plex, Starlink, linked Home Assistant devices (Pi-hole, myenergi), upstream devices
+4. [Watching devices](#watching-devices): SNMP (Cisco and Juniper too), syslog, HPE iLO, VMware, OPNsense, Jellyfin, Plex, Sonarr, Radarr, SABnzbd and Ombi, Starlink, linked Home Assistant devices (Pi-hole, myenergi), upstream devices
 5. [Windows agent](#windows-agent)
 6. [Linux agent](#linux-agent) (with Proxmox), [OpenWrt agent](#openwrt-agent), [pfSense, OPNsense and FreeBSD agent](#pfsense-opnsense-and-freebsd-agent) and [macOS agent](#macos-agent)
 7. [Known vulnerabilities](#known-vulnerabilities): CVE alerts for Windows, Linux, other Windows programs and WordPress, [WordPress sites](#wordpress-sites), and [offline use](#offline-use)
@@ -405,6 +405,7 @@ Tick presets in the Add/Edit form. They're grouped as below, with a search box. 
 | `plex` | Plex | http:32400/identity |
 | `jellyfin` | Jellyfin | http:8096/health |
 | `jellyfin-api` | Jellyfin health (API key) | version, restart, updates, failed tasks and streams; see [Jellyfin](#jellyfin) |
+| `sonarr-api`, `radarr-api`, `lidarr-api`, `readarr-api`, `prowlarr-api`, `bazarr-api`, `sabnzbd-api`, `ombi-api`, `overseerr-api` | Sonarr (API key), Radarr (API key)... | health, queue, free space, updates, requests; see [Download and request apps](#download-and-request-apps) |
 | `plex-api` | Plex (token) | version, updates and what's playing, by whom; see [Plex](#plex) |
 | `emby` | Emby | http:8096/emby/System/Info/Public |
 | `immich` | Immich | http:2283/api/server/ping |
@@ -761,6 +762,29 @@ The `jellyfin` preset only checks that Jellyfin's `/health` page answers. For mo
 - **The address** is `http://<the device's address>:8096` unless you set another, e.g. `https://media.example.local` behind a reverse proxy.
 - **The key** is stored with the device in `hosts.json`, never shown on the dashboard again, and **only ever sent to that address**, in Jellyfin's `Authorization: MediaBrowser Token="…"` header. Redirects aren't followed, so it can't be passed on. Change the address to a different server and the key is cleared, so it has to be entered again. If Jellyfin turns the key down, the check goes amber and says so.
 - Endpoints used: `/health`, `/System/Info`, `/ScheduledTasks` and `/Sessions` (all read-only).
+
+### Download and request apps
+
+Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr, SABnzbd, Ombi, and Overseerr or Jellyseerr, each read by Rollcall itself with the app's own API key, at each check (no agent needed). A device can have any of them: a Docker host running them all side by side is one device with one check per app. Edit the device, tick the app (e.g. **Sonarr (API key)**), and enter its key:
+
+- **Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr:** Settings → General → Security → API Key.
+- **SABnzbd:** Config → General → Security → API Key.
+- **Ombi:** Settings → Configuration → General → Api Key.
+- **Overseerr / Jellyseerr:** Settings → General → API Key.
+
+Leave the address empty for the device's address on the app's usual port (Sonarr 8989, Radarr 7878, Lidarr 8686, Readarr 8787, Prowlarr 9696, Bazarr 6767, SABnzbd 8080, Ombi 5000, Overseerr 5055), or give it with any URL base, e.g. `http://192.168.1.20:8989/sonarr`.
+
+- **Red, with an alert:** the app stops answering. Like a port check, amber at the first miss and red if still failing at the next.
+- **Amber, no alert:**
+  - the app's own warnings and errors (what its *System → Status* page lists, e.g. an indexer or download client failing);
+  - downloads in the queue with errors;
+  - a root or download folder under 5% and 10 GB free;
+  - a paused SABnzbd, or a failed download in the last day, or SABnzbd's own warnings;
+  - a restart Overseerr says it needs;
+  - a key it turns down.
+- **Shown:** the version, an update when the app knows of one, the queue (and SABnzbd's speed and what's left), free space per folder, failed downloads, and requests waiting for approval. The device's **Apps** tab has each one in full.
+
+A key is only ever sent to the address it was entered for (redirects aren't followed). Change the address to another machine and the form asks for the key again. Keys are never shown again and are only included in a backup made with a passphrase, encrypted with it.
 
 ### Plex
 

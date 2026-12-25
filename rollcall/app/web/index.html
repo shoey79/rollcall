@@ -1541,6 +1541,7 @@ body.home-on #qf{display:none!important}
           </div>
           <p class="hint">Create a key in Jellyfin under <b>Dashboard, API Keys</b>. Rollcall reads the version, a pending restart, updates, failed scheduled tasks (amber, no alert) and how many streams are playing; it goes red, with an alert, if Jellyfin stops answering. The key is only ever sent to this address, and isn't shown again; moving the address to another machine means entering the key again (switching to https, the port or its name is fine). Leave the address blank for port 8096 on this device.</p>
         </div>
+        <div id="mediaBox"></div>
         <div id="plexBox" hidden class="snmpbox">
           <div class="fields">
             <label class="field">Plex address<input id="fPxUrl" maxlength="300" autocomplete="off" spellcheck="false" placeholder="http://this device's address:32400"></label>
@@ -4364,7 +4365,7 @@ document.getElementById("dlg").addEventListener("close", async () => {
   await load();
   if (!data.hosts.find(x => x.key === detKey)) return detDlg.close();
   renderDetActions();
-  const refresh = () => detDlg.open && (detMode === "overview" ? openOverview(detKey) : detMode === "ha" ? openHa(detKey) : detMode === "ilo" ? openIlo(detKey) : detMode === "jellyfin" ? openJellyfin(detKey) : detMode === "vmware" ? openVmware(detKey) : detMode === "opnsense" ? openOpnsense(detKey) : detMode === "plex" ? openPlex(detKey) : detMode === "starlink" ? openStarlink(detKey) : detMode === "firetv" ? openFireTV(detKey) : detMode === "snmp" ? openSnmp(detKey) : detMode === "syslog" ? openLogs(detKey) : openDetails(detKey));
+  const refresh = () => detDlg.open && (detMode === "overview" ? openOverview(detKey) : detMode === "ha" ? openHa(detKey) : detMode === "ilo" ? openIlo(detKey) : detMode === "jellyfin" ? openJellyfin(detKey) : detMode === "vmware" ? openVmware(detKey) : detMode === "opnsense" ? openOpnsense(detKey) : detMode === "plex" ? openPlex(detKey) : detMode === "media" ? openMedia(detKey) : detMode === "starlink" ? openStarlink(detKey) : detMode === "firetv" ? openFireTV(detKey) : detMode === "snmp" ? openSnmp(detKey) : detMode === "syslog" ? openLogs(detKey) : openDetails(detKey));
   refresh(); setTimeout(refresh, 4000);  // again once the new checks have run
 });
 // ---- Server details (Windows agent) ----
@@ -4469,7 +4470,7 @@ async function openDetails(key, jump) {
     document.getElementById("detBody").innerHTML = `<p class="empty-note">Couldn't load details.</p>`;
   }
 }
-document.getElementById("detRefresh").addEventListener("click", () => detKey && (detMode === "overview" ? openOverview(detKey) : detMode === "ha" ? openHa(detKey) : detMode === "ilo" ? openIlo(detKey) : detMode === "jellyfin" ? openJellyfin(detKey) : detMode === "vmware" ? openVmware(detKey) : detMode === "opnsense" ? openOpnsense(detKey) : detMode === "plex" ? openPlex(detKey) : detMode === "starlink" ? openStarlink(detKey) : detMode === "firetv" ? openFireTV(detKey) : detMode === "snmp" ? openSnmp(detKey) : detMode === "syslog" ? openLogs(detKey) : openDetails(detKey)));
+document.getElementById("detRefresh").addEventListener("click", () => detKey && (detMode === "overview" ? openOverview(detKey) : detMode === "ha" ? openHa(detKey) : detMode === "ilo" ? openIlo(detKey) : detMode === "jellyfin" ? openJellyfin(detKey) : detMode === "vmware" ? openVmware(detKey) : detMode === "opnsense" ? openOpnsense(detKey) : detMode === "plex" ? openPlex(detKey) : detMode === "media" ? openMedia(detKey) : detMode === "starlink" ? openStarlink(detKey) : detMode === "firetv" ? openFireTV(detKey) : detMode === "snmp" ? openSnmp(detKey) : detMode === "syslog" ? openLogs(detKey) : openDetails(detKey)));
 
 // "Up for" from the last report would freeze, and a device that's been off since yesterday kept saying "Up
 // for 2 h". Down (or unreachable): since when. Up but its agent silent: since its last report. Up and
@@ -6207,6 +6208,7 @@ function deviceSources(h) {
   if (h && h.services.some(x => x.kind === "vmware")) out.push(["vmware", "VMware"]);
   if (h && h.services.some(x => x.kind === "opnsense")) out.push(["opnsense", "OPNsense"]);
   if (h && h.services.some(x => x.kind === "plex")) out.push(["plex", "Plex"]);
+  if (h && h.services.some(x => x.kind === "media")) out.push(["media", "Apps"]);
   if (h && h.services.some(x => x.kind === "starlink")) out.push(["starlink", "Starlink"]);
   if (h && h.services.some(x => x.kind === "firetv")) out.push(["firetv", "Fire TV"]);
   if (h && h.ha_device && data.can_edit === true) out.push(["ha", "Home Assistant"]);
@@ -6236,7 +6238,7 @@ document.getElementById("detTabs").addEventListener("click", e => {
   if (!t || !detKey) return;
   const k = t.dataset.dsrc;
   if (k === "agent") openDetails(detKey); else if (k === "overview") openOverview(detKey); else if (k === "snmp") openSnmp(detKey);
-  else if (k === "ha") openHa(detKey); else if (k === "ilo") openIlo(detKey); else if (k === "jellyfin") openJellyfin(detKey); else if (k === "vmware") openVmware(detKey); else if (k === "opnsense") openOpnsense(detKey); else if (k === "plex") openPlex(detKey); else if (k === "starlink") openStarlink(detKey); else if (k === "firetv") openFireTV(detKey); else openLogs(detKey);
+  else if (k === "ha") openHa(detKey); else if (k === "ilo") openIlo(detKey); else if (k === "jellyfin") openJellyfin(detKey); else if (k === "vmware") openVmware(detKey); else if (k === "opnsense") openOpnsense(detKey); else if (k === "plex") openPlex(detKey); else if (k === "media") openMedia(detKey); else if (k === "starlink") openStarlink(detKey); else if (k === "firetv") openFireTV(detKey); else openLogs(detKey);
 });
 
 // ---- Device overview: what Rollcall knows about a device without an agent, from ping, its
@@ -6591,6 +6593,48 @@ function openPlex(key) {
   if ((px.library || []).length) html += sect("Libraries", `<div class="kv">${px.library.map(l => kv(esc(l.name),
     `${Number(l.count).toLocaleString()} ${({movie: "films", show: "series", artist: "artists", photo: "items"})[l.type] || "items"}${l.episodes != null ? `<br><small class="muted">${Number(l.episodes).toLocaleString()} episodes</small>` : ""}`)).join("")}</div>`);
   body.innerHTML = html;
+  body.scrollTop = top;
+}
+// ---- Download and request apps (mediaapps.py, 1.143): Sonarr, Radarr, SABnzbd, Ombi... with their API keys ----
+const MEDIA_APPS = [["sonarr", "Sonarr", 8989], ["radarr", "Radarr", 7878], ["lidarr", "Lidarr", 8686], ["readarr", "Readarr", 8787],
+  ["prowlarr", "Prowlarr", 9696], ["bazarr", "Bazarr", 6767], ["sabnzbd", "SABnzbd", 8080], ["ombi", "Ombi", 5000], ["overseerr", "Overseerr / Jellyseerr", 5055]];
+(function mediaBoxes() {
+  const box = document.getElementById("mediaBox");
+  if (!box) return;
+  box.innerHTML = MEDIA_APPS.map(([a, name, port]) => `<div id="maBox_${a}" hidden class="snmpbox">
+    <div class="fields">
+      <label class="field">${esc(name)} address<input id="fMaUrl_${a}" maxlength="300" autocomplete="off" spellcheck="false" placeholder="http://this device's address:${port}"></label>
+      <label class="field">${esc(name)} API key<input id="fMaKey_${a}" type="password" maxlength="128" autocomplete="new-password" spellcheck="false"></label>
+    </div>
+    <p class="hint">${a === "sabnzbd" ? "In SABnzbd: <b>Config, General, Security, API Key</b>." : a === "ombi" ? "In Ombi: <b>Settings, Configuration, General, Api Key</b>." : a === "overseerr" ? "In Overseerr or Jellyseerr: <b>Settings, General, API Key</b>." : `In ${esc(name)}: <b>Settings, General, Security, API Key</b>.`} Leave the address empty for this device on port ${port}; add the URL base if ${esc(name)} has one (e.g. <code>http://192.168.1.20:${port}/${a}</code>). Rollcall only reads, at each check: amber for ${esc(name)}'s own warnings and errors${a === "ombi" || a === "overseerr" ? "" : ", a nearly full folder"}${a === "sabnzbd" ? ", a paused queue or failed downloads" : ""}; red, with an alert, if it stops answering. The key is only ever sent to this address.</p>
+  </div>`).join("");
+})();
+function openMedia(key) {
+  const h = data && data.hosts.find(x => x.key === key);
+  if (!h) return;
+  document.getElementById("detTitle").textContent = h.name;
+  detMode = "media"; detKey = key; renderDetActions();
+  showSourceTabs(key, "media");
+  openDetDlg();
+  const body = document.getElementById("detBody"), top = body.scrollTop, media = h.media || {};
+  const kv = (k, v) => v ? `<div><span>${k}</span>${v}</div>` : "";
+  document.getElementById("detSub").textContent = "Download and request apps";
+  let html = "";
+  for (const s of h.services.filter(x => x.kind === "media")) {
+    const a = String(s.desc || "").split(" ").pop(), d = (media[a] || {}).data, name = (MEDIA_APPS.find(x => x[0] === a) || [a, a])[1];
+    if (!d) { html += sect(esc(s.label || name), `<p class="empty-note">${esc(s.detail ? "Couldn't read it: " + s.detail : "Not read yet: it's read at each check.")}</p>`); continue; }
+    const q = d.queue || {}, iss = d.issues || [];
+    let inner = `<div class="kv">${[kv("Version", esc(d.version || "")), kv("Update", d.update ? `<b class="old">${esc(d.update === "newer version" ? "available" : d.update + " available")}</b>` : ""),
+      kv("State", a === "sabnzbd" ? (d.paused ? "<b class=\"old\">Paused</b>" : esc(d.status || "") + (d.speed_kbs ? ` · ${(d.speed_kbs / 1024).toFixed(1)} MB/s` : "")) : ""),
+      kv("Queue", q.total != null && a !== "prowlarr" ? `${q.total}${q.errors ? ' · <b class="old">with errors</b>' : ""}${q.warnings ? " · with warnings" : ""}${d.left_mb ? ` · ${(d.left_mb / 1024).toFixed(1)} GB left` : ""}` : ""),
+      kv("Waiting for approval", d.pending != null ? String(d.pending) : ""), kv("Approved", d.approved != null ? String(d.approved) : ""),
+      kv("Answered in", d.ms == null ? "" : `${d.ms} ms`), kv("Read", d.read_at ? when(new Date(d.read_at * 1000).toISOString()) : "")].join("")}</div>`;
+    if (iss.length) inner += tbl(["", "What it says"], iss.map(i => `<tr><td>${i.level === "error" ? '<b class="old">Error</b>' : "Warning"}</td><td>${esc(i.text)}${i.source ? `<br><small class="muted">${esc(i.source)}</small>` : ""}</td></tr>`));
+    if ((d.disks || []).length) inner += tbl(["Folder", "Free", "Size"], d.disks.map(x => `<tr><td>${esc(x.path)}</td><td>${x.free_gb} GB (${x.free_pct}%)</td><td>${x.total_gb} GB</td></tr>`));
+    if ((d.failed || []).length) inner += tbl(["Failed download", "Why"], d.failed.map(f => `<tr><td>${esc(f.name)}${f.at ? `<br><small class="muted">${when(new Date(f.at * 1000).toISOString())}</small>` : ""}</td><td>${esc(f.why)}</td></tr>`));
+    html += sect(esc(s.label || name), inner);
+  }
+  body.innerHTML = html || sect("Apps", '<p class="empty-note">Tick an app under Edit, with its API key.</p>');
   body.scrollTop = top;
 }
 // ---- Fire TV / Android TV (firetv.py): read over network ADB, read only ----
@@ -10160,6 +10204,7 @@ function updatePicked() {
   document.getElementById("syslogBox").hidden = !form.querySelector('.preset input[value="syslog"]:checked');
   document.getElementById("iloBox").hidden = !form.querySelector('.preset input[value="hpilo"]:checked');
   document.getElementById("jellyfinBox").hidden = !form.querySelector('.preset input[value="jellyfin-api"]:checked');
+  for (const [a] of MEDIA_APPS) document.getElementById("maBox_" + a).hidden = !form.querySelector(`.preset input[value="${a}-api"]:checked`);
   document.getElementById("opnBox").hidden = !form.querySelector('.preset input[value="opnsense-api"]:checked');
   document.getElementById("vmwareBox").hidden = !form.querySelector('.preset input[value="vsphere-api"]:checked, .preset input[value="aria-ops"]:checked, .preset input[value="aria-auto"]:checked, .preset input[value="aria-logs"]:checked');
   document.getElementById("plexBox").hidden = !form.querySelector('.preset input[value="plex-api"]:checked');
@@ -10514,6 +10559,11 @@ async function openDialog(h) {
   document.getElementById("fVmUser").value = h ? (h.vmware_user || "") : "";
   const vmPass = document.getElementById("fVmPass"); vmPass.value = ""; vmPass.placeholder = h && h.vmware_pass_set ? "Unchanged (type to replace)" : "";
   const jfKey = document.getElementById("fJfKey"); jfKey.value = ""; jfKey.placeholder = h && h.jellyfin_key_set ? "Unchanged (type to replace)" : "";
+  for (const [a] of MEDIA_APPS) {
+    const m = (h && h.media || {})[a] || {};
+    document.getElementById("fMaUrl_" + a).value = m.url || "";
+    const k = document.getElementById("fMaKey_" + a); k.value = ""; k.placeholder = m.key_set ? "Unchanged (type to replace)" : "";
+  }
   document.getElementById("fPxUrl").value = h ? (h.plex_url || "") : "";
   const pxKey = document.getElementById("fPxKey"); pxKey.value = ""; pxKey.placeholder = h && h.plex_token_set ? "Unchanged (type to replace)" : "";
   document.getElementById("fSlSrc").value = h ? (h.starlink_source || "local") : "local";
@@ -10607,6 +10657,13 @@ form.addEventListener("submit", async e => {
     const k = document.getElementById("fJfKey").value.trim();
     if (k) body.jellyfin_key = k;
     if (!k && !(editing && editing.jellyfin_key_set)) { err.textContent = "Enter the Jellyfin API key, or untick Jellyfin health (API key)."; return document.getElementById("fJfKey").focus(); }
+  }
+  for (const [a, name] of MEDIA_APPS) {
+    if (document.getElementById("maBox_" + a).hidden) continue;
+    body[a + "_url"] = document.getElementById("fMaUrl_" + a).value.trim();
+    const k = document.getElementById("fMaKey_" + a).value.trim();
+    if (k) body[a + "_key"] = k;
+    if (!k && !(editing && ((editing.media || {})[a] || {}).key_set)) { err.textContent = `Enter the ${name} API key, or untick ${name} (API key).`; return document.getElementById("fMaKey_" + a).focus(); }
   }
   if (!document.getElementById("plexBox").hidden) {
     body.plex_url = document.getElementById("fPxUrl").value.trim();

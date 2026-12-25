@@ -85,6 +85,7 @@ import hadevice
 import ilo as ilolib
 import iprange
 import jellyfin as jflib
+import mediaapps as malib
 import vmware as vmlib
 import opnsense as opnlib
 import oslife
@@ -497,6 +498,8 @@ PRESET_TABLE: list[tuple[str, str, str, list[tuple[str, str]]]] = [
     ("jellyfin", "Jellyfin", _MEDIA, [("Jellyfin", "http:8096/health")]),
     ("jellyfin-api", "Jellyfin health (API key)", _MEDIA, [("Jellyfin", "jellyfin:device")]),
     ("plex-api", "Plex (token)", _MEDIA, [("Plex", "plex:device")]),
+    # Download and request apps, read with their API keys (1.143)
+    *[(f"{a}-api", f"{malib.name(a)} (API key)", _MEDIA, [(malib.name(a), f"media:{a}")]) for a in malib.APPS],
     ("firetv", "Fire TV / Android TV", _MEDIA, [("Fire TV", "firetv:device")]),
     ("emby", "Emby", _MEDIA, [("Emby", "http:8096/emby/System/Info/Public")]),
     ("immich", "Immich", _MEDIA, [("Immich", "http:2283/api/server/ping")]),
@@ -545,6 +548,16 @@ PRESET_NOTES = {
     "aria-logs": "Aria Operations for Logs: version and that the account can log in",
     "jellyfin-api": "Version, pending restart, updates, failed scheduled tasks and active streams (needs a Jellyfin API key)",
     "plex-api": "Version, updates and what's playing, by whom (needs a Plex token)",
+    **{f"{a}-api": d for a, d in {
+        "sonarr": "Sonarr: version, its own health warnings, the download queue, free space and updates (needs its API key)",
+        "radarr": "Radarr: version, its own health warnings, the download queue, free space and updates (needs its API key)",
+        "lidarr": "Lidarr: version, its own health warnings, the download queue, free space and updates (needs its API key)",
+        "readarr": "Readarr: version, its own health warnings, the download queue, free space and updates (needs its API key)",
+        "prowlarr": "Prowlarr: version, indexer health warnings and updates (needs its API key)",
+        "bazarr": "Bazarr: version and its own health issues (needs its API key)",
+        "sabnzbd": "SABnzbd: paused or downloading, speed, the queue, free space, warnings and failed downloads (needs its API key)",
+        "ombi": "Ombi: requests waiting for approval (needs its API key)",
+        "overseerr": "Overseerr or Jellyseerr: version, requests waiting, updates and restarts needed (needs its API key)"}.items()},
     "firetv": "Fire TV stick or Android TV, over network ADB: Fire OS version, CPU, memory, storage, Wi-Fi, apps (read only)",
     "starlink": "Starlink dish: online, outages, obstructions, latency, drops, throughput and the dish's own alerts",
     "printer": "Network printer (raw printing on 9100)",
@@ -602,6 +615,8 @@ def preset_summary(name: str) -> str:
             return "its API, read only"
         if spec == "plex:device":
             return "what's playing, with a Plex token"
+        if kind == "media":
+            return "status, with its API key"
         if spec == "starlink:device":
             return "status, outages and alerts"
         if spec == "firetv:device":
@@ -745,6 +760,8 @@ def parse_check(entry: str, label: str | None = None) -> list[dict]:
         return [{"label": label or "iLO", "kind": "ilo", "port": 443, "url": None, "desc": "ilo"}]
     if low == "jellyfin:device":
         return [{"label": label or "Jellyfin", "kind": "jellyfin", "port": None, "url": None, "desc": "jellyfin api"}]
+    if (m := re.match(r"^media:([a-z]+)$", low)) and m.group(1) in malib.APPS:   # Sonarr, SABnzbd, Ombi... (1.143)
+        return [{"label": label or malib.name(m.group(1)), "kind": "media", "port": None, "url": None, "desc": f"media {m.group(1)}"}]
     if low == "opnsense:device":
         return [{"label": label or "OPNsense", "kind": "opnsense", "port": None, "url": None, "desc": "opnsense api"}]
     if m := re.match(r"^vmware:(vsphere|aria_ops|aria_auto|aria_logs)$", low):
@@ -1134,6 +1151,13 @@ def validate_entry(raw: dict) -> dict:
             if not jflib.KEY_RE.match(key):
                 raise ValueError("That doesn't look like a Jellyfin API key (letters and numbers, usually 32)")
             entry["jellyfin_key"] = key
+    for app in malib.APPS:   # download and request apps (1.143): each its own address and key
+        if f"{app}_url" in raw:
+            url = str(raw.get(f"{app}_url") or "").strip()
+            entry[f"{app}_url"] = malib.clean_url(url, app) if url else ""
+            key = str(raw.get(f"{app}_key") or "").strip()
+            if key:
+                entry[f"{app}_key"] = malib.clean_key(key, app)
     if "plex_url" in raw:
         url = str(raw.get("plex_url") or "").strip()
         entry["plex_url"] = pxlib.clean_url(url) if url else ""
@@ -2146,6 +2170,9 @@ class Host:
     jf_url: str = ""                   # Jellyfin's address ("" = http://<host>:8096)
     jf_key: str = ""                   # Jellyfin API key: only ever sent to jf_url, never shown again
     jf_data: dict | None = None        # its latest reading
+    ma_url: dict = field(default_factory=dict)    # download and request apps (1.143): {app: address} ("" = default port)
+    ma_key: dict = field(default_factory=dict)    # {app: API key}: each only ever sent to its own address
+    ma_data: dict = field(default_factory=dict)   # {app: latest reading}
     im_key: str = ""                   # Immich API key for this device's Linux agent (1.141): sent only to that agent, signed, over HTTPS
     im_key_managed: bool = False       # set (or removed) here: the agent keeps whatever it was installed with until then
     notes: str = ""                    # the admins' own notes on this device (plain text)
@@ -2459,6 +2486,8 @@ class Monitor:
                 **({"vmware_ignore": h.vm_ignore} if h.vm_ignore else {}),
                 **({"jellyfin_url": h.jf_url} if h.jf_url else {}),
                 **({"jellyfin_key": h.jf_key} if h.jf_key else {}),
+                **{f"{a}_url": u for a, u in h.ma_url.items() if u and a in malib.APPS},
+                **{f"{a}_key": k for a, k in h.ma_key.items() if k and a in malib.APPS},
                 **({"immich_key": h.im_key} if h.im_key else {}),
                 **({"immich_key_managed": True} if h.im_key_managed else {}),
                 **({"plex_url": h.px_url} if h.px_url else {}),
@@ -2519,6 +2548,8 @@ class Monitor:
         h.vm_ignore = [str(x)[:200] for x in entry.get("vmware_ignore") or [] if str(x).strip()][:200]
         h.jf_url = str(entry.get("jellyfin_url") or "")[:300]
         h.jf_key = str(entry.get("jellyfin_key") or "")[:128]
+        h.ma_url = {a: str(entry[f"{a}_url"])[:300] for a in malib.APPS if entry.get(f"{a}_url")}
+        h.ma_key = {a: str(entry[f"{a}_key"])[:128] for a in malib.APPS if entry.get(f"{a}_key")}
         h.im_key = str(entry.get("immich_key") or "")[:256]
         h.im_key_managed = entry.get("immich_key_managed") is True
         h.px_url = str(entry.get("plex_url") or "")[:300]
@@ -2555,6 +2586,7 @@ class Monitor:
 
     async def update_host(self, h: Host, entry: dict) -> None:
         old_jf_base = h.jf_url or jflib.default_url(h.host)
+        old_ma_base = {a: h.ma_url.get(a) or malib.default_url(h.host, a) for a in malib.APPS}
         old_vm_base = h.vm_url or vmlib.default_url(h.host)
         old_op_base = h.op_url or opnlib.default_url(h.host)
         old_px_base = h.px_url or pxlib.default_url(h.host)
@@ -2610,6 +2642,20 @@ class Monitor:
                 h.jf_key = ""  # a key only goes to the server it was given for: enter it again for a new one
                 log.info("%s: Jellyfin address changed, so its API key was cleared", h.name)
             h.jf_url, h.jf_data = new_url, None
+        for a in malib.APPS:
+            if not (h.ma_key.get(a) or f"{a}_url" in entry):
+                continue
+            new_url = entry.get(f"{a}_url", h.ma_url.get(a, ""))
+            if entry.get(f"{a}_key"):
+                h.ma_key[a] = entry[f"{a}_key"]
+            elif h.ma_key.get(a) and not malib.same_server(old_ma_base[a], new_url or malib.default_url(entry["host"], a)):
+                h.ma_key.pop(a)  # a key only goes to the server it was given for
+                log.info("%s: %s address changed, so its API key was cleared", h.name, malib.name(a))
+            if new_url:
+                h.ma_url[a] = new_url
+            else:
+                h.ma_url.pop(a, None)
+            h.ma_data.pop(a, None)
         if h.px_key or "plex_url" in entry:
             new_url = entry.get("plex_url", h.px_url)
             new_base = new_url or pxlib.default_url(entry["host"])
@@ -3693,6 +3739,8 @@ class Monitor:
                 return await self.ilo_check(h, now)
             if s.kind == "jellyfin":
                 return await self.jellyfin_check(h)
+            if s.kind == "media":
+                return await self.media_check(h, s.desc.split()[-1])
             if s.kind == "vmware":
                 return await self.vmware_check(h, s, now)
             if s.kind == "opnsense":
@@ -4267,6 +4315,23 @@ class Monitor:
             return (False, None, str(err), "warn") if err.login else (False, None, str(err))
         h.jf_data = d
         return jflib.evaluate(d, None if self.offline() else await jflib.latest_release())
+
+    async def media_check(self, h: Host, app: str) -> tuple:
+        """A download or request app (mediaapps.py: Sonarr, SABnzbd, Ombi...), read with its API key at each check."""
+        if app not in malib.APPS:
+            return False, None, "unknown app"
+        if not h.ma_key.get(app):
+            h.ma_data.pop(app, None)
+            return False, None, f"enter the {malib.name(app)} API key under Edit", "warn"
+        base = h.ma_url.get(app) or malib.default_url(h.ip or h.host, app)
+        try:
+            d = await malib.poll(app, base, h.ma_key[app], health_tls_context(), timeout=max(self.svc_timeout, 10))
+        except malib.AppError as err:
+            h.ma_data.pop(app, None)
+            return (False, None, str(err), "warn") if err.login else (False, None, str(err))
+        d["read_at"] = int(time.time())
+        h.ma_data[app] = d
+        return malib.evaluate(d)
 
     async def plex_check(self, h: Host) -> tuple:
         """Plex: what's playing and the server's state (plex.py), read with its token at each check."""
@@ -8560,6 +8625,7 @@ class Monitor:
         "vmware": "a VMware ESXi host, vCenter Server or Aria appliance, read with a read-only account (hosts, hardware sensors, "
                   "datastores, alarms, appliance health and backups)",
         "jellyfin": "a Jellyfin media server's health, tasks and streams", "plex": "a Plex media server's status and streams",
+        "media": "a download or request app's status (Sonarr, Radarr, SABnzbd, Ombi...)",
         "firetv": "a Fire TV stick or Android TV, read over network ADB (storage, CPU, Wi-Fi, apps, disabled apps)",
         "ilo": "an HPE server's iLO health (fans, temperatures, power supplies, storage)",
         "hadev": "a device's readings from its Home Assistant integration", "ha": "a Home Assistant sensor",
@@ -10293,6 +10359,8 @@ class Monitor:
                 "ha_device": h.ha_device, "ha_device_name": h.ha_device_name, "ha_more": h.ha_more,
                 "ilo": any(s.kind == "ilo" for s in h.services), "ilo_user": h.ilo_user, "ilo_pass_set": bool(h.ilo_pass),
                 "jellyfin_url": h.jf_url, "jellyfin_key_set": bool(h.jf_key), "jellyfin": h.jf_data,
+                "media": {a: {"url": h.ma_url.get(a, ""), "key_set": bool(h.ma_key.get(a)), "data": h.ma_data.get(a)}
+                          for a in malib.APPS if any(s.kind == "media" and s.desc.endswith(" " + a) for s in h.services) or h.ma_key.get(a)},
                 "notes": h.notes, "notes_by": h.notes_by, "notes_at": h.notes_at,
                 "opnsense_url": h.op_url, "opnsense_key_set": bool(h.op_key), "opnsense": h.op_data,
                 "vmware_url": h.vm_url, "vmware_user": h.vm_user, "vmware_pass_set": bool(h.vm_pass),
@@ -12522,6 +12590,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         for url_k, key_k, saved, old, default, what in (
                 ("jellyfin_url", "jellyfin_key", h.jf_key, h.jf_url, jflib.default_url, "Jellyfin API key"),
                 ("plex_url", "plex_token", h.px_key, h.px_url, pxlib.default_url, "Plex token"),
+                *[(f"{a}_url", f"{a}_key", h.ma_key.get(a), h.ma_url.get(a), (lambda host, a=a: malib.default_url(host, a)),
+                   f"{malib.name(a)} API key") for a in malib.APPS],
                 ("vmware_url", "vmware_pass", h.vm_pass, h.vm_url, vmlib.default_url, "VMware password"),
                 ("opnsense_url", "opnsense_key", h.op_key, h.op_url, opnlib.default_url, "OPNsense API key")):
             if url_k not in entry or entry.get(key_k) or not saved:
@@ -14030,7 +14100,7 @@ def open_secrets(blob: bytes, passphrase: str) -> dict:
 # keeps the install's own (the same keys, if it's the same install; agents need downloading again on a new one).
 KEY_FILES = ("update_key.pem", "router_key.json", "agent_tls_key.pem", "agent_tls_ca_key.pem", "firetv_adbkey")
 HOST_SECRETS = ("ilo_pass", "snmp_community", "opnsense_key", "opnsense_secret", "vmware_pass", "jellyfin_key", "plex_token",
-                "starlink_cookie", "immich_key")
+                "starlink_cookie", "immich_key", *(f"{a}_key" for a in malib.APPS))
 V3_SECRETS = ("auth_pass", "priv_pass")
 SEALED_FORMAT = "rollcall-sealed/1"
 

@@ -83,3 +83,11 @@ agents (staged rollout as usual). So:
   /Library/LaunchDaemons, /usr/local/rollcall). Server: MAC_AGENT_SCRIPT, SH_SCRIPTS, OPENSSL_SH, agent_os_key "macos"
   (os starts "macOS"), downloads/updates/auto_update/latest_mac_version; agents.py MACSEC check "Mac security",
   updates check for platform macos. Page: macOS tab and card. CI job "macOS agent (real Mac)". tests/test_macos_agent.py.
+- Download and request apps (owner, 25 Dec: "SABnzbd, Sonarr, Radarr etc." + "Ombi"), 1.143.0-test.2: mediaapps.py (APPS:
+  sonarr/radarr v3, lidarr/readarr/prowlarr v1, bazarr, sabnzbd (key in query; errors in the answer), ombi (Request/count
+  needs the key; Settings/about optional), overseerr (Jellyseerr too); poll/parse/evaluate: amber for health
+  warnings/errors, queue errors, folder < 5% and < 10 GB, SAB paused/failed in 24 h/warnings, Overseerr restart; red when
+  unreachable). Service kind "media" (spec media:<app>, desc "media <app>"), presets <app>-api; Host ma_url/ma_key/ma_data
+  saved flat as <app>_url/<app>_key (in HOST_SECRETS); key cleared on a move to another machine, check_media_keys asks
+  again; snapshot "media" {app: url, key_set, data}. Page: MEDIA_APPS, mediaBox edit fields per ticked app, Apps tab
+  (openMedia). tests/test_media_apps.py. Ombi's about page and Bazarr's health endpoint not checked against real apps.

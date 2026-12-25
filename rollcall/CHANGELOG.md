@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Download and request apps, read with their API keys** (owner, 25 Dec): Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr, SABnzbd, Ombi, and Overseerr or Jellyseerr. Tick the app on a device (e.g. **Sonarr (API key)**) and enter its key. A device can have any number of them, each with its own address and key.
+    - Amber for the app's own health warnings and errors, queue errors, a nearly full folder, a paused SABnzbd or a failed download, requests in Overseerr needing a restart. Red, with an alert, if it stops answering.
+    - Shown: version, update available, the queue (SABnzbd's speed and what's left), free space, failed downloads and requests waiting for approval, with each app in full on the device's new **Apps** tab.
+    - Read only. Each key goes only to its own address, is never shown again, and is in backups only when sealed with a passphrase.
+
 - **A macOS agent** (owner, 24 Dec), for Macs on macOS 10.15 or later. It's a shell script using only what macOS has (curl, openssl, launchd), so nothing needs installing: **Agents → macOS → Download**, then `sudo sh rollcall-agent-macos.sh --install`.
     - It reports uptime, CPU, memory, load, disks (the startup disk and other local disks) and network interfaces with traffic and errors.
     - It reports the macOS updates waiting (checked once a day) and when one was last installed.
