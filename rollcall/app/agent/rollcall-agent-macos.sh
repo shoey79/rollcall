@@ -11,10 +11,15 @@
 #   sh rollcall-agent-macos.sh --report           print the report instead of sending it
 #   sudo sh rollcall-agent-macos.sh               send one report now
 #
+# Where the agent service is turned on in Rollcall (1.1.0), it also runs a second launchd job, com.rollcall.agent.live,
+# that keeps posting a small status (uptime, CPU, memory) every 30 seconds: Rollcall then knows within a minute or two
+# when the Mac has gone, shows a shutdown as Restarting rather than down, and Check now runs the checks at once. It
+# only ever accepts that one request from Rollcall.
+#
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.0.0"
+AGENT_VERSION="1.1.0"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -32,11 +37,13 @@ DIR="${RC_DIR:-/usr/local/rollcall}"   # /usr/local isn't protected by SIP, and 
 STATE="$DIR/token"
 PEM="$DIR/rollcall.pem"; TLSPORT="$DIR/tls_port"
 UPDCHECK="$DIR/update_check"     # the daily update check's answer (softwareupdate -l takes a while)
+PB="${RC_PB:-/usr/libexec/PlistBuddy}"
 LOG="${RC_LOG:-/var/log/rollcall-agent.log}"
 [ -L "$LOG" ] && rm -f "$LOG"
 RUN="${RC_RUN:-/var/run}"
 LOCK="$RUN/rollcall.lock"
 PLIST="${RC_PLIST:-/Library/LaunchDaemons/com.rollcall.agent.plist}"
+LIVE_PLIST="${RC_LIVE_PLIST:-/Library/LaunchDaemons/com.rollcall.agent.live.plist}"
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/rollcall.XXXXXX" 2>/dev/null) || { TMPD="${TMPDIR:-/tmp}/rollcall.$$"; rm -rf "$TMPD"; mkdir -m 700 "$TMPD" || exit 1; }
 find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'rollcall.??????' -user "$(id -u)" -mmin +60 ! -path "$TMPD" -exec rm -rf {} \; 2>/dev/null
 TMP="$TMPD/r"
@@ -163,8 +170,9 @@ updates() {
     else printf '"updates_pending":%s,"security_updates":%s,"pending_reboot":false,' "$(num "$2")" "$(num "$3")"; fi
     # The last update macOS's own updater installed, from the install history
     lp=$(plutil -convert json -o - "$R/Library/Receipts/InstallHistory.plist" 2>/dev/null | tr '{' '\n' \
-        | grep '"processName" *: *"softwareupdated"' | sed -n 's/.*"date" *: *"\([^"]*\)".*/\1/p' | sort | tail -1)
+        | grep '"processName" *: *"\(softwareupdated\|Software Update\)"' | sed -n 's/.*"date" *: *"\([^"]*\)".*/\1/p' | sort | tail -1)
     [ -n "$lp" ] && printf '"last_patch":%s,' "$(js "$lp" 30)"
+    return 0   # (1.1.0, owner 25 Dec) with no update in the history, the line above failed the whole check on 10.15
 }
 
 # --- security basics: each true (on), false (off) or null (couldn't tell) ------------------------------------
@@ -175,6 +183,115 @@ macsec() {
     gk=$(onoff "$(spctl --status 2>/dev/null)")
     sip=$(onoff "$(csrutil status 2>/dev/null)")
     printf '{"filevault":%s,"firewall":%s,"gatekeeper":%s,"sip":%s}' "$fv" "$fw" "$gk" "$sip"
+}
+
+# --- compromise check (1.1.0; Rollcall 1.143, owner 25 Dec): the ways an intruder stays in, every 15 minutes -------
+# Sent only when something changed; Rollcall compares it with this Mac's normal (its first list). Read only. SSH keys
+# go as fingerprints, never the keys.
+pb() { "$PB" -c "Print :$2" "$1" 2>/dev/null; }
+plist_runs() {   # what a launchd plist runs: Program, else ProgramArguments joined
+    p=$(pb "$1" Program)
+    [ -n "$p" ] || p=$(pb "$1" ProgramArguments | sed '1d;$d' | sed 's/^ *//' | tr '\n' ' ' | sed 's/ *$//')
+    printf '%s' "$p"
+}
+item() { printf '{"k":"%s","n":%s,"c":%s,"x":%s}\n' "$1" "$(js "$2" 200)" "$(js "$3" 300)" "$(js "$4" 120)"; }
+launchd_items() {   # launchd_items KIND FOLDER FOR
+    for f in "$2"/*.plist; do
+        [ -f "$f" ] || continue
+        l=$(pb "$f" Label); [ -n "$l" ] || l=$(basename "$f" .plist)
+        case "$l" in com.rollcall.agent|com.rollcall.agent.live) continue ;; esac
+        item "$1" "$l" "$(plist_runs "$f")" "$3"
+    done
+}
+cron_items() {   # cron_items FILE USER ("" for a table that names the user first)
+    grep -v '^[[:space:]]*#' "$1" 2>/dev/null | grep -v '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=' | while read -r a b c d e rest; do
+        [ -n "$a" ] || continue
+        case "$a" in @*) when=$a; rest="$b $c $d $e $rest" ;; *) when="$a $b $c $d $e" ;; esac
+        who=$2
+        if [ -z "$who" ]; then who=${rest%% *}; rest=${rest#* }; fi
+        rest=$(printf '%s' "$rest" | sed 's/[[:space:]]*$//')
+        [ -n "$rest" ] || continue
+        item task "${1#$R} $when" "$rest" "$who"
+    done
+}
+key_items() {   # key_items FILE USER: each key's fingerprint and comment
+    [ -s "$1" ] || return 0
+    ssh-keygen -lf "$1" 2>/dev/null | while read -r bits fp rest; do
+        case "$fp" in SHA256:*|MD5:*) ;; *) continue ;; esac
+        typ=$(printf '%s' "$rest" | sed -n 's/.*(\([A-Z0-9-]*\))$/\1/p'); cm=$(printf '%s' "$rest" | sed 's/ *([A-Z0-9-]*)$//')
+        item sshkey "$2: ${cm:-$typ}" "$fp" "$typ"
+    done
+}
+ioc_report() {
+    {
+        launchd_items service "$R/Library/LaunchDaemons" ""
+        launchd_items launch "$R/Library/LaunchAgents" "everyone"
+        for h in "$R"/Users/*; do
+            [ -d "$h" ] || continue; u=$(basename "$h"); [ "$u" = Shared ] && continue
+            launchd_items launch "$h/Library/LaunchAgents" "$u"
+            key_items "$h/.ssh/authorized_keys" "$u"
+        done
+        key_items "$R/var/root/.ssh/authorized_keys" root
+        [ -f "$R/etc/crontab" ] && cron_items "$R/etc/crontab" ""
+        for t in "$R"/private/var/at/tabs/*; do [ -f "$t" ] && cron_items "$t" "$(basename "$t")"; done
+        for k in LoginHook LogoutHook; do
+            v=$(pb "$R/Library/Preferences/com.apple.loginwindow.plist" "$k")
+            [ -n "$v" ] && item login "$k" "$v" "loginwindow"
+        done
+        for f in "$R/etc/sudoers" "$R"/etc/sudoers.d/*; do
+            [ -f "$f" ] || continue
+            grep -v '^[[:space:]]*#' "$f" | grep -v '^[[:space:]]*$' | grep -v '^[[:space:]]*\(Defaults\|@include\)' | while IFS= read -r l; do
+                item sudo "$l" "" "${f#$R}"
+            done
+        done
+        if [ -z "$R" ]; then
+            profiles list -all 2>/dev/null | sed -n 's/^\([^ []*\)\[[0-9]*\] attribute: profileIdentifier: \(.*\)$/\1|\2/p' | while IFS='|' read -r lv id; do
+                case "$lv" in _computerlevel) lv="the whole Mac" ;; *) lv="for $lv" ;; esac
+                item profile "$id" "" "$lv"
+            done
+        fi
+    } | head -3000 | join > "$TMP.items"
+    printf '{"items":[%s],' "$(cat "$TMP.items")"
+    if [ -z "$R" ]; then
+        roots=$(dscl . -list /Users UniqueID 2>/dev/null | awk '$2 == 0 && $1 != "root" {print $1}' | while read -r u; do jl "$u"; done | head -20 | join)
+        hid=$(dscl . -read /Groups/admin GroupMembership 2>/dev/null | sed 's/^GroupMembership://' | tr ' ' '\n' | while read -r u; do
+            [ -n "$u" ] && [ "$u" != root ] || continue
+            id=$(dscl . -read "/Users/$u" UniqueID 2>/dev/null | awk '{print $2}')
+            hd=$(dscl . -read "/Users/$u" IsHidden 2>/dev/null | awk '{print $2}')
+            { [ "$hd" = 1 ] || { [ -n "$id" ] && [ "$id" -lt 500 ] 2>/dev/null; }; } && jl "$u"
+        done | head -20 | join)
+    fi
+    printf '"root_users":[%s],"hidden_admins":[%s],"unix":{' "$roots" "$hid"
+    st=$(macsec)   # {"filevault":..,"firewall":..,"gatekeeper":..,"sip":..}
+    u=""
+    for k in firewall:fw gatekeeper:gatekeeper sip:sip; do
+        v=$(printf '%s' "$st" | sed -n "s/.*\"${k%%:*}\":\([a-z]*\).*/\1/p")
+        [ "$v" = true ] || [ "$v" = false ] && u="$u${u:+,}\"${k#*:}\":$v"
+    done
+    if [ -z "$R" ]; then
+        launchctl list com.openssh.sshd >/dev/null 2>&1 && v=true || v=false; u="$u${u:+,}\"ssh\":$v"
+        launchctl list com.apple.screensharing >/dev/null 2>&1 && v=true || v=false; u="$u${u:+,}\"screenshare\":$v"
+    fi
+    printf '%s}}' "$u"
+}
+ioc_part() {   # ,"ioc_hash":..,"ioc":.. in the report, when Rollcall has the check on and it's time
+    [ -f "$DIR/ioc_on" ] || return 0
+    now=$(date +%s); at=$(cat "$DIR/ioc_at" 2>/dev/null); sent=$(cat "$DIR/ioc_sent" 2>/dev/null)
+    [ -n "$sent" ] && [ $((now - ${at:-0})) -lt 840 ] && return 0
+    ioc_report > "$TMP.ioc" 2>/dev/null || { err "compromise check failed"; return 0; }
+    h=$(openssl dgst -sha256 < "$TMP.ioc" 2>/dev/null | awk '{print $NF}' | cut -c1-32)
+    echo "$now" > "$TMP.iocat"
+    printf '"ioc_hash":"%s",' "$h"
+    [ "$h" = "$sent" ] || { printf '"ioc":%s,' "$(cat "$TMP.ioc")"; echo "$h" > "$TMP.iocsent"; }
+}
+ioc_reply() {   # after a report Rollcall took
+    [ -f "$TMP.iocat" ] && cp "$TMP.iocat" "$DIR/ioc_at"
+    [ -f "$TMP.iocsent" ] && cp "$TMP.iocsent" "$DIR/ioc_sent"
+    on=$(sed -n 's/.*"compromise": *{ *"on": *\([a-z]*\).*/\1/p' "$TMP.reply" 2>/dev/null | head -1)
+    [ "$on" = true ] && echo 1 > "$DIR/ioc_on"
+    [ "$on" = false ] && rm -f "$DIR/ioc_on" "$DIR/ioc_sent"
+    grep -q '"send_ioc": *true' "$TMP.reply" 2>/dev/null && rm -f "$DIR/ioc_sent" "$DIR/ioc_at"
+    return 0
 }
 
 build_report() {
@@ -191,6 +308,7 @@ build_report() {
     c="\"macsec\":$(macsec)"
     [ -n "$n" ] && c="$c,\"nics\":{\"adapters\":[$n]}"
     printf '"checks":{%s},' "$c"
+    ioc_part
     printf '"errors":[%s],"run_ms":%s}' "$ERRORS" "$(( ($(date +%s) - started) * 1000 ))"
 }
 
@@ -324,6 +442,8 @@ send() {
                  log "Reported over Rollcall's HTTPS: from now on this agent uses only that (plain HTTP only if Rollcall says, signed, that HTTPS is off)"
              fi
              tls_reply
+             ioc_reply
+             service_reply
              self_update ;;
         202) log "Waiting for approval in the Rollcall dashboard" ;;
         401) log "Not enrolled yet: asking to join"
@@ -341,6 +461,94 @@ send() {
         *) log "ERROR Report rejected (HTTP $code)" ;;
     esac
     rm -f "$TMP".*
+}
+
+# --- the agent service (1.1.0): a launchd job kept running, posting its status to Rollcall ---------------------------
+live_plist() {
+    cat <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.rollcall.agent.live</string>
+  <key>ProgramArguments</key><array><string>/bin/sh</string><string>$DIR/agent.sh</string><string>--live</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ExitTimeOut</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/dev/null</string>
+</dict>
+</plist>
+PL
+}
+service_reply() {   # after a report: install or remove the service as Rollcall says
+    on=$(sed -n 's/.*"service": *{ *"on": *\([a-z]*\).*/\1/p' "$TMP.reply" 2>/dev/null | head -1)
+    if [ "$on" = true ]; then
+        live_plist > "$TMP.lp"
+        if ! cmp -s "$TMP.lp" "$LIVE_PLIST"; then
+            cat "$TMP.lp" > "$LIVE_PLIST" && chmod 644 "$LIVE_PLIST" && chown root:wheel "$LIVE_PLIST" 2>/dev/null
+            launchctl unload "$LIVE_PLIST" 2>/dev/null; launchctl load -w "$LIVE_PLIST" 2>/dev/null; log "Agent service started"
+        elif [ -z "$R" ] && ! launchctl list com.rollcall.agent.live >/dev/null 2>&1; then
+            launchctl load -w "$LIVE_PLIST" 2>/dev/null && log "Agent service wasn't running: started it again"
+        fi
+    elif [ "$on" = false ] && [ -f "$LIVE_PLIST" ]; then
+        live_stop; log "Agent service turned off in Rollcall: removed"
+    fi
+    return 0
+}
+live_stop() {
+    echo 1 > "$DIR/live_stopping"
+    launchctl unload -w "$LIVE_PLIST" 2>/dev/null; rm -f "$LIVE_PLIST" "$DIR/live_stopping"
+}
+live_status() {
+    bt=$(sc kern.boottime | sed -n 's/^{ *sec = \([0-9]*\).*/\1/p'); now=$(date +%s)
+    up=$(( now - ${bt:-$now} ))
+    cpu=$(top -l 2 -n 0 -s 1 2>/dev/null | awk '/CPU usage/ {for (i=1;i<=NF;i++) if ($i ~ /idle/) idle=$(i-1)} END {gsub(/%/,"",idle); if (idle!="") printf "%.1f", 100-idle; else print "null"}')
+    mt=$(sc hw.memsize)
+    mem=$(vm_stat 2>/dev/null | awk -v t="${mt:-0}" '/page size of/ {ps=$8} /Pages free/ {f=$3} /Pages inactive/ {i=$3} /Pages speculative/ {s=$3}
+        END {gsub(/\./,"",f); gsub(/\./,"",i); gsub(/\./,"",s); if (ps=="") ps=4096; if (t>0) printf "%.1f", 100-(f+i+s)*ps*100/t; else print "null"}')
+    printf '{"type":"status","up_s":%s,"cpu":%s,"mem":%s,"service":"%s","agent":"%s"}' "$(num "$up")" "${cpu:-null}" "${mem:-null}" "$AGENT_VERSION" "$AGENT_VERSION"
+}
+live_send() {   # live_send FILE [SECONDS]: post it to the first address that answers; the reply in $TMP.reply
+    code=000; secs=${2:-20}
+    for SRV in $(addresses); do
+        CA=""; case "$SRV" in https://*:"$(cat "$TLSPORT" 2>/dev/null)") CA="$PEM" ;; esac
+        set -- -sS -o "$TMP.reply" -w '%{http_code}' -m "$secs" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" --data-binary "@$1"
+        [ "$IGNORE_CERT" = 1 ] && set -- "$@" -k
+        [ -n "$CA" ] && set -- "$@" --cacert "$CA"
+        code=$(curl "$@" "$SRV/agent/live" 2>"$TMP.err" | tail -c 3)
+        [ -n "$code" ] && [ "$code" != 000 ] && break
+        code=000
+    done
+}
+live_bye() {
+    reason=shutdown; [ -f "$DIR/live_stopping" ] && reason=stopped
+    printf '{"type":"bye","reason":"%s"}' "$reason" > "$TMP.bye"; live_send "$TMP.bye" 5
+    exit 0
+}
+live() {
+    [ -s "$STATE" ] || { log "Agent service: not enrolled yet"; sleep 60; exit 0; }
+    token=$(cat "$STATE")
+    trap live_bye TERM INT HUP
+    started=$(cksum < "$DIR/agent.sh" 2>/dev/null); last_run=0; told=""
+    log "Agent service $AGENT_VERSION started"
+    while :; do
+        live_status > "$TMP.st"
+        live_send "$TMP.st"
+        if [ "$code" = 200 ]; then
+            [ -n "$told" ] && log "Agent service: connected to $SRV again"; told=""
+            if grep -q '"run": *true' "$TMP.reply" 2>/dev/null && [ $(( $(date +%s) - last_run )) -ge 60 ]; then
+                last_run=$(date +%s); log "Agent service: Rollcall asked for the checks now"
+                sh "$DIR/agent.sh" </dev/null >/dev/null 2>&1 &
+            fi
+        elif [ -z "$told" ]; then
+            told=1; log "WARN Agent service: Rollcall didn't take its status (HTTP $code$(why))"
+        fi
+        # A new agent (it updated itself): exit, and launchd starts the new one
+        [ "$(cksum < "$DIR/agent.sh" 2>/dev/null)" = "$started" ] || { log "Agent service: the agent was updated; starting again"; exit 0; }
+        sleep "${RC_LIVE_SLEEP:-30}" & wait $!
+    done
 }
 
 install() {
@@ -370,6 +578,7 @@ PL
 }
 
 uninstall() {
+    [ -f "$LIVE_PLIST" ] && live_stop
     launchctl unload -w "$PLIST" 2>/dev/null; rm -f "$PLIST"
     rm -rf "$DIR"; echo "Removed. Remove the device in the Rollcall dashboard too if it's gone for good."
 }
@@ -391,6 +600,7 @@ case "$1" in
     --install) install ;;
     --uninstall) uninstall ;;
     --report) build_report; echo ;;
+    --live) live ;;
     "") take_lock && send ;;
-    *) sed -n '2,15p' "$0"; exit 1 ;;
+    *) sed -n '2,/^$/p' "$0"; exit 1 ;;
 esac

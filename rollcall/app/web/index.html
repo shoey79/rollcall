@@ -1843,7 +1843,7 @@ function svcChips(h) {
     const issues = ag.filter(s => s.status !== "green");
     const ok = ag.length - issues.length;
     out += issues.map(s => chip(s, h)).join("");
-    const osName = h.agent.os_family === "linux" ? "Linux" : "Windows";
+    const osName = {linux: "Linux", macos: "macOS"}[osOf(h)] || "Windows";
     const label = !ag.length ? `${osName}: waiting for first report`
       : issues.length ? `${osName}: ${ok} of ${ag.length} OK` : `${osName} ✓ all ${ok} OK`;
     out += `<span class="svc agentsum ${!ag.length ? "unknown" : "green"}" data-details="${esc(h.key)}" title="${osName} agent: click for details"><i></i>${label}</span>`;
@@ -2701,7 +2701,7 @@ const FIELDS = {
   name:    {label: "Name", ops: {begins: "begins with", contains: "contains", ends: "ends with", is: "is", not: "is not", notcontains: "doesn't contain", regex: "matches pattern"}, ph: "SQL"},
   address: {label: "Hostname or IP", ops: {begins: "begins with", contains: "contains", ends: "ends with", is: "is", not: "is not", notcontains: "doesn't contain", regex: "matches pattern"}, ph: ".example.local"},
   ip:      {label: "IP range", ops: {in: "is in", notin: "is not in"}, ph: "10.0.1.0/24 or 10.0.1.10-50 or 10.0.1.*"},
-  os:      {label: "Operating system", ops: {is: "is", not: "is not"}, values: {windows: "Windows (agent)", linux: "Linux (agent)", none: "No agent"}},
+  os:      {label: "Operating system", ops: {is: "is", not: "is not"}, values: {windows: "Windows (agent)", linux: "Linux (agent)", macos: "macOS (agent)", none: "No agent"}},
   status:  {label: "Status", ops: {is: "is", not: "is not"}, values: {problem: "Needs attention (down, degraded or missed a check)", red: "Down", degraded: "Degraded", amber: "Unresponsive", maintenance: "Paused or off schedule", offschedule: "Off schedule", green: "Up", unknown: "Pending"}},
   role:    {label: "Server role (agent)", ops: {contains: "includes", notcontains: "doesn't include"}, ph: "Domain controller, IIS, Immich"},
   check:   {label: "Service check", ops: {contains: "includes", notcontains: "doesn't include"}, ph: "SQL, HTTPS, Plex"},
@@ -2846,13 +2846,15 @@ function needsAttention(h) {
   if (h.maint_until || h.off_schedule || h.status === "maintenance") return false;
   return h.services.some(s => s.status === "red" || s.status === "amber");
 }
-const osOf = h => h.agent ? (h.agent.os_family || "windows") : "none";
+// The macOS agent says os_family "linux" (so Rollcall reads it as it does Linux), but it gets its own tab (owner, 25 Dec)
+const osOf = h => !h.agent ? "none" : /^macOS/.test(h.agent.os || "") ? "macos" : (h.agent.os_family || "windows");
 const BUILTIN = [
   {id: "home", name: "Overview", rules: [], builtin: true, home: true},
   {id: "all", name: "All", rules: []},
   {id: "problems", name: "Needs attention", rules: [{field: "status", op: "is", value: "problem"}], builtin: true},
   {id: "windows", name: "Windows", rules: [{field: "os", op: "is", value: "windows"}], builtin: true, auto: true},
   {id: "linux", name: "Linux", rules: [{field: "os", op: "is", value: "linux"}], builtin: true, auto: true},
+  {id: "macos", name: "macOS", rules: [{field: "os", op: "is", value: "macos"}], builtin: true, auto: true},
   {id: "noagent", name: "No agent", rules: [{field: "os", op: "is", value: "none"}], builtin: true, auto: true},
 ];
 // Rollcall always opens on the Overview; the list tabs are a click away.
@@ -5105,16 +5107,18 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   if (d.compromise && d.compromise.on) {
     // Compromise check (1.130): what's new since this device's normal, each with Expected
     const cp = d.compromise, day = t => new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
-    const KN = {service: "services", task: "scheduled tasks", run: "Run keys", startup: "startup files", wmi: "WMI subscriptions", ifeo: "program debuggers", defexcl: "Defender exclusions", user: "hidden accounts"};
+    const unix = cp.os === "Linux" || cp.os === "macOS" || ["launch", "sshkey", "sudo", "profile", "login"].some(k => (cp.counts || {})[k]);
+    const KN = {service: "services", task: unix ? "scheduled jobs" : "scheduled tasks", run: "Run keys", startup: "startup files", wmi: "WMI subscriptions", ifeo: "program debuggers",
+      defexcl: "Defender exclusions", user: "hidden accounts", launch: "launch agents", login: "sign-in scripts", sshkey: "SSH keys", sudo: "sudo rules", profile: "configuration profiles"};
     let inner;
-    if (cp.learning) inner = `<p class="empty-note">Learning this device's normal: it needs Windows agent 1.0.89, and its first list (within 15 minutes of that) becomes the normal.</p>`;
+    if (cp.learning) inner = `<p class="empty-note">Learning this device's normal: ${cp.old ? `it needs ${esc(cp.os || "Windows")} agent ${esc(cp.need || "1.0.89")} or later (it updates itself), and its first list` : "its first list"} (within 15 minutes${cp.old ? " of that" : ""}) becomes the normal.</p>`;
     else {
       const f = cp.findings || [];
       inner = !f.length ? `<p class="empty-note">✓ Nothing new since this device's normal (${esc(day(cp.baseline_at))}).</p>`
         : (cp.acked ? `<p class="hint">Acknowledged${cp.acked.by ? " by " + esc(cp.acked.by) : ""}${cp.acked.at ? ", " + esc(day(cp.acked.at)) : ""}: listed until marked Expected, and anything found after it alerts again.</p>` : "")
           + f.map(x => `<div class="cprow">${x.acked ? `<span class="sev k" title="Acknowledged: counts as OK until something else is found">Acknowledged</span>` : `<span class="sev ${x.level === "crit" ? "r" : "a"}">${x.level === "crit" ? "Red" : "Amber"}</span>`}<div><b>${esc(x.title)}</b>${x.gone ? ` <small class="muted">(gone again)</small>` : ""}
             ${cpParts(x)}<small class="muted">Found ${esc(day(x.first))}</small></div>
-            <div class="cpbtns"><button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" title="Part of this device's normal from now on">Expected</button>${["wdigest", "access", "state", "web", "ps"].includes(x.kind) ? "" : ` <button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" data-cpall="1" title="Expected on every device: ${esc(x.kind + ":" + x.name)}">Expected everywhere</button>`}</div></div>`).join("")
+            <div class="cpbtns"><button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" title="Part of this device's normal from now on">Expected</button>${["wdigest", "access", "state", "web", "ps", "preload", "root"].includes(x.kind) ? "" : ` <button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" data-cpall="1" title="Expected on every device: ${esc(x.kind + ":" + x.name)}">Expected everywhere</button>`}</div></div>`).join("")
           + (f.length > 1 ? `<p style="margin:8px 0 0"><button type="button" class="mini edit-only" data-cpexpect="*">All expected</button></p>` : "");
       const counts = Object.entries(cp.counts || {}).filter(([k, n]) => KN[k]).map(([k, n]) => `${n} ${KN[k]}`).join(" · ");
       const wb = cp.web, wu = cp.web_updates || [];
@@ -5633,7 +5637,8 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         ${scope === "host" ? `<button type="button" class="mini edit-only" data-ign-all="${esc(e)}">Apply to all servers</button>` : ""}
         <button type="button" class="mini danger edit-only" data-unign="${esc(e)}" data-scope="${scope}">Stop ignoring</button></div>`}</td></tr>`;
   })));
-  if (!sh && st.service) html += serviceSection(st.service, r.service, r.agent_version, linux);
+  const mac = r.platform === "macos" || /^macOS/.test(r.os || "");
+  if ((!sh || mac) && st.service) html += serviceSection(st.service, r.service, r.agent_version, mac ? "macos" : linux);
   const tm = Object.entries(r.timings || {}).sort((a, b) => b[1] - a[1]);
   if (tm.length || r.run_ms) {
     const secs = ms => ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s";
@@ -7654,13 +7659,15 @@ function sfcSection(sf, cf, chk, ver) {
     : cf.spread ? ` The weekly check starts within ${cf.spread} minutes of the hour, at its own steady time, so devices don't all start together.` : "") : "";
   return sect("System files", inner + `<p class="hint">The check is a read-only <code>sfc /verifyonly</code>, in the background at low priority: it never changes anything. Amber when files don't match what Windows expects. Only <b>Repair</b> changes anything, and only when you press it.${turns}</p>`);
 }
-// The agent service (Windows agent 1.0.72 on, Linux 1.0.29 on): its connection to Rollcall, and this device's choice
+// The agent service (Windows agent 1.0.72 on, Linux 1.0.29 on, macOS 1.1.0 on): its connection to Rollcall, and this device's choice
 function serviceSection(cf, rep, ver, linux) {
-  const need = linux ? "1.0.29" : "1.0.72", old = ver && cmpVer(need, ver) > 0, lv = cf.live, now = Date.now() / 1000;
+  const mac = linux === "macos";
+  if (mac) linux = true;
+  const need = mac ? "1.1.0" : linux ? "1.0.29" : "1.0.72", old = ver && cmpVer(need, ver) > 0, lv = cf.live, now = Date.now() / 1000;
   const hm = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   const when = ts => now - ts < 86400 ? hm(ts) : new Date(ts * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
   let inner = "";
-  if (old) inner += `<p class="empty-note">Needs ${linux ? "Linux" : "Windows"} agent ${need} or later (this one is ${esc(ver)}); it updates itself.</p>`;
+  if (old) inner += `<p class="empty-note">Needs ${mac ? "macOS" : linux ? "Linux" : "Windows"} agent ${need} or later (this one is ${esc(ver)}); it updates itself.</p>`;
   else {
     const st = lv && lv.state, sx = (lv && lv.status) || {};
     const conn = st === "live" ? `<span class="okc">✓ Connected</span> <small class="muted">since ${esc(when(lv.connected_at))}, ${lv.via === "post" ? "posting its status every minute (something on the way doesn't carry a connection kept open)" : "connection kept open"}</small>`
@@ -7683,7 +7690,8 @@ function serviceSection(cf, rep, ver, linux) {
       const n = rep.restarts_24h ?? rep.restarts;
       inner += `<div><span>Restarts</span>${n ? `<b${n >= 3 ? ' class="old"' : ""}>${n}</b>` : "None"} <small class="muted">${rep.restarts_24h != null ? "in the last day" : "since it was last started"}; ${linux ? "systemd" : "Windows"} restarts it if it stops${linux ? "" : ", and so does the agent's next run"}</small></div>`;
     }
-    if ((cf.relay_for || []).length) inner += `<div><span>Relay for</span>${cf.relay_for.map(esc).join(", ")} <small class="muted">checked from here, on this device's network</small></div>`;
+    if (mac) { /* no relay on a Mac */ }
+    else if ((cf.relay_for || []).length) inner += `<div><span>Relay for</span>${cf.relay_for.map(esc).join(", ")} <small class="muted">checked from here, on this device's network</small></div>`;
     else if (cf.on) inner += `<div><span>Relay for</span><span class="muted">Nothing yet. To check devices on this network that Home Assistant can't reach from here, choose this device under <b>Checked from</b> in their Edit.</span></div>`;
     if ((cf.relay_for || []).length && (cf.relay_syslog || (lv && lv.status && lv.status.syslog_listening != null))) {
       const rs = cf.relay_syslog, sx2 = (lv && lv.status) || {};
@@ -7694,9 +7702,10 @@ function serviceSection(cf, rep, ver, linux) {
     if (st === "live" && data && data.can_admin) inner += `<p><button type="button" class="mini" data-agentlogs>Show the agent's logs</button></p>`;
   }
   if (data && data.can_edit && !old) inner += `<div class="sfcset svcset"><label>This device <select class="svcmode">
-      <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all Windows and Linux devices", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
+      <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all devices with an agent", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>
       <option value="on"${cf.mode === "on" ? " selected" : ""}>On</option><option value="off"${cf.mode === "off" ? " selected" : ""}>Off</option></select></label>
       <button type="button" class="mini" data-svcsave>Save</button></div>`;
+  if (mac) return sect("Agent service", inner + `<p class="hint">A second launchd job, <code>com.rollcall.agent.live</code>, that runs the agent's own script in another mode, beside its 5-minute job: nothing is downloaded. It posts a small status (uptime, CPU and memory) every 30 seconds, so Rollcall knows within a minute or two when this Mac has gone (even if it doesn't answer ping), shows a shutdown as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks within half a minute. The only thing it accepts from Rollcall is the request to run the checks. The checks still run every 5 minutes, as before.</p>`);
   if (linux) return sect("Agent service", inner + `<p class="hint">A systemd service, <code>rollcall-agent-live</code>, that runs the agent's own script in a second mode, beside its timer: nothing is downloaded. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a shutdown or restart the computer announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also follows the journal for what Rollcall alerts on (failed SSH, sudo and su logins past the threshold, watched services changing state, any service failing, critical kernel messages) and starts the agent's run the moment one is logged. The only things it accepts from Rollcall are the request to run the checks, an admin's request for its own logs, and, as a relay, the checks of devices on its network. The checks still run every 5 minutes, as before.</p>`);
   return sect("Agent service", inner + `<p class="hint">A small Windows service the agent builds from code inside itself and installs, beside its scheduled task. It keeps a connection open to Rollcall, so Rollcall knows within a minute or two when this device has gone (even if it doesn't answer ping), shows a restart Windows announced as <b>Restarting</b> rather than down, and <b>Check now</b> runs the agent's checks straight away. It also listens to the event logs for what Rollcall alerts on (security events, failed logons past the threshold, watched System events, Defender finding something, and chosen logs' alerting IDs) and starts the agent's run the moment one is written, so the alert comes within a minute or so. The only things it accepts from Rollcall are the request to run the checks, an admin's request for its own logs, and, as a relay, the checks of devices on its network. The checks still run every 5 minutes, as before.</p>`);
 }

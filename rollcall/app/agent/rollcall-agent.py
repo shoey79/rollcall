@@ -57,7 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.6"
+AGENT_VERSION = "2.0.7"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -434,6 +434,146 @@ def upgradable(state):
             pkgs[m.group(1)] = m.group(2)
     state["upgradable"] = {"at": time.time(), "pkgs": pkgs}
     return pkgs
+
+
+# --- compromise check (2.0.7; Rollcall 1.143, owner 25 Dec: "are there indicators of compromise for Linux?") ---------
+# The ways an intruder stays in, listed every 15 minutes and sent when something changed: Rollcall compares them with
+# this computer's normal (its first list). Read only; nothing is changed. SSH keys are sent as fingerprints, never
+# the keys; cron and sudo lines as written (they hold commands, not passwords).
+IOC_EVERY = 840
+UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/lib/systemd/system",
+             "/usr/lib/systemd/system")
+OWN_UNITS = {"rollcall-agent.service", "rollcall-agent.timer", "rollcall-agent-live.service",
+             "pingmonitor-agent.service", "pingmonitor-agent.timer", "pingmonitor-agent-live.service"}
+_CRON_ENV = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=")
+
+
+def _unit_exec(text):
+    """What a unit runs: its first ExecStart (a timer: the unit it starts)."""
+    for key in ("ExecStart", "Unit"):
+        m = re.search(r"^\s*%s\s*=\s*[-@+!:]*(.+)$" % key, text, re.M)
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def _homes():
+    """(user, home) for accounts that can sign in, root included, from /etc/passwd."""
+    out, seen = [], set()
+    for line in read(PREFIX + "/etc/passwd").splitlines():
+        f = line.split(":")
+        if len(f) >= 7 and f[5] and f[5] not in seen and (f[2] == "0" or not re.search(r"(nologin|false|sync|halt|shutdown)$", f[6])):
+            seen.add(f[5])   # a home shared by two accounts (root and toor): read once, as the first
+            out.append((f[0], f[5]))
+    return out[:500]
+
+
+def _ssh_fingerprint(blob):
+    try:
+        raw = base64.b64decode(blob)
+    except (ValueError, TypeError):
+        return ""
+    return "SHA256:" + base64.b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
+
+
+def ssh_keys(path, user):
+    """Each key allowed to sign in, as its fingerprint and comment (never the key)."""
+    out = []
+    for line in read(path).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.search(r"(?:^|\s)((?:ssh|ecdsa|sk)-[a-z0-9@.-]+)\s+([A-Za-z0-9+/=]{40,})(?:\s+(.*))?$", line)
+        if not m:
+            continue
+        fp = _ssh_fingerprint(m.group(2))
+        if fp:
+            opts = line[:m.start()].strip()
+            out.append({"k": "sshkey", "n": limit("%s: %s" % (user, m.group(3) or m.group(1)), 200), "c": fp,
+                        "x": limit(("options " + opts) if opts else m.group(1), 120)})
+    return out
+
+
+def ioc_report():
+    items = []
+    # systemd: services and timers that are switched on, the system's and each user's
+    seen = set()
+    for d in UNIT_DIRS:
+        wants = glob.glob(PREFIX + d + "/*.wants/*.service") + glob.glob(PREFIX + d + "/*.wants/*.timer")
+        for link in sorted(wants):
+            name = os.path.basename(link)
+            if name in seen or name in OWN_UNITS:
+                continue
+            seen.add(name)
+            text = ""
+            for d2 in UNIT_DIRS:
+                text = read(PREFIX + d2 + "/" + name)
+                if text:
+                    break
+            if not text:
+                text = read(link)
+            kind = "task" if name.endswith(".timer") else "service"
+            items.append({"k": kind, "n": name, "c": limit(_unit_exec(text)), "x": "systemd"})
+    for user, home in _homes():
+        for f in sorted(glob.glob(PREFIX + home + "/.config/systemd/user/*.wants/*.service"))[:50]:
+            text = read(f)
+            items.append({"k": "service", "n": os.path.basename(f), "c": limit(_unit_exec(text)), "x": "systemd, for " + user})
+        items += ssh_keys(PREFIX + home + "/.ssh/authorized_keys", user)
+        items += ssh_keys(PREFIX + home + "/.ssh/authorized_keys2", user)
+    # cron: the system's tables, each user's, and the hourly / daily / weekly / monthly folders
+    tabs = [(f, None) for f in [PREFIX + "/etc/crontab"] + sorted(glob.glob(PREFIX + "/etc/cron.d/*"))]
+    tabs += [(f, os.path.basename(f)) for f in sorted(glob.glob(PREFIX + "/var/spool/cron/crontabs/*") + glob.glob(PREFIX + "/var/spool/cron/*"))
+             if os.path.isfile(f)]
+    for path, user in tabs:
+        for line in read(path).splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or _CRON_ENV.match(line):
+                continue
+            if line.startswith("@"):
+                parts = line.split(None, 1)
+                when, rest = parts[0], parts[1] if len(parts) > 1 else ""
+            else:
+                parts = line.split(None, 5)
+                if len(parts) < 6:
+                    continue
+                when, rest = " ".join(parts[:5]), parts[5]
+            who = user
+            if user is None:   # the system's tables name the user first
+                who, _, rest = rest.strip().partition(" ")
+            if "rollcall-agent" in rest or "pingmonitor-agent" in rest:
+                continue
+            items.append({"k": "task", "n": limit("%s %s" % (path[len(PREFIX):], when), 200), "c": limit(rest.strip()), "x": who or ""})
+    for period in ("hourly", "daily", "weekly", "monthly"):
+        for f in sorted(glob.glob(PREFIX + "/etc/cron.%s/*" % period)):
+            if os.path.isfile(f) and not os.path.basename(f).startswith("."):
+                items.append({"k": "task", "n": f[len(PREFIX):], "c": "", "x": "cron " + period})
+    # Sign-in and start-up scripts
+    for f in [PREFIX + "/etc/rc.local"] + sorted(glob.glob(PREFIX + "/etc/profile.d/*.sh")):
+        if os.path.isfile(f):
+            body = [l for l in read(f).splitlines() if l.strip() and not l.strip().startswith("#") and l.strip() != "exit 0"]
+            if body or not f.endswith("rc.local"):
+                h = hashlib.sha256(read(f).encode("utf-8", "replace")).hexdigest()[:12]
+                items.append({"k": "login", "n": f[len(PREFIX):], "c": "contents " + h,
+                              "x": "at start-up" if f.endswith("rc.local") else "at sign-in"})
+    # sudo rules (Defaults lines are settings, not who may do what)
+    for f in [PREFIX + "/etc/sudoers"] + sorted(glob.glob(PREFIX + "/etc/sudoers.d/*")):
+        for line in read(f).splitlines():
+            line = line.strip()
+            if line and not line.startswith(("#", "Defaults", "@include", "@includedir")):
+                items.append({"k": "sudo", "n": limit(line, 200), "c": "", "x": f[len(PREFIX):]})
+    preload = [l.strip() for l in read(PREFIX + "/etc/ld.so.preload").splitlines() if l.strip() and not l.strip().startswith("#")]
+    roots = [l.split(":")[0] for l in read(PREFIX + "/etc/passwd").splitlines() if len(l.split(":")) > 3 and l.split(":")[2] == "0" and l.split(":")[0] != "root"]
+    unix = {}
+    rc, out, _ = run(["ufw", "status"], 10)
+    if rc == 0 and "Status:" in out:
+        unix["fw"] = "Status: active" in out
+    elif shutil.which("firewall-cmd"):
+        unix["fw"] = run(["firewall-cmd", "--state"], 10)[1].strip() == "running"
+    if os.path.exists(PREFIX + "/sys/fs/selinux/enforce"):
+        unix["selinux"] = read(PREFIX + "/sys/fs/selinux/enforce").strip() == "1"
+    if os.path.exists(PREFIX + "/sys/module/apparmor/parameters/enabled"):
+        unix["apparmor"] = read(PREFIX + "/sys/module/apparmor/parameters/enabled").strip().upper().startswith("Y")
+    return {"items": items[:3000], "preload": preload[:20], "root_users": roots[:20], "unix": unix}
 
 
 def apps_hash(apps):
@@ -1188,6 +1328,13 @@ def build_report(state, conf):
                 r["wordpress"] = wps
     with step("password scan"):
         r["secrets"] = secret_report(state)
+    if state.get("ioc_on") and (not state.get("ioc_sent") or time.time() - float(state.get("ioc_at") or 0) >= IOC_EVERY):
+        with step("compromise check"):   # every 15 minutes, sent only when something in it changed (or Rollcall asked)
+            ioc = ioc_report()
+            r["ioc_hash"] = hashlib.sha256(json.dumps(ioc, sort_keys=True).encode()).hexdigest()[:32]
+            if state.get("ioc_sent") != r["ioc_hash"]:
+                r["ioc"] = ioc
+            state["ioc_at"] = time.time()
     if state.get("integrity"):
         r["agent_integrity"] = state["integrity"]  # its own files' permissions had been changed (put back)
     if state.get("messages_log"):
@@ -2985,6 +3132,13 @@ def agent_run(conf, report_only=False):
         state["apps_sent"] = report["apps_hash"]
     if (body or {}).get("send_apps"):
         state["apps_sent"] = None  # Rollcall hasn't got this list: send it next time
+    if "ioc" in report:
+        state["ioc_sent"] = report["ioc_hash"]
+    cp = (body or {}).get("compromise")
+    if isinstance(cp, dict):
+        state["ioc_on"] = cp.get("on") is True   # Rollcall 1.143 on: the compromise check
+    if (body or {}).get("send_ioc"):
+        state["ioc_sent"], state["ioc_at"] = None, 0
     if "hardware" in report:
         state["hw_sent"] = report["hw_hash"]
     if "svc_list" in report:

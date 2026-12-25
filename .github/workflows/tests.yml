@@ -109,6 +109,30 @@ jobs:
           assert r["checks"]["macsec"]["sip"] is not None and r["checks"]["macsec"]["gatekeeper"] is not None
           assert r["checks"]["nics"]["adapters"], "no network interfaces"
           PY
+      - name: Compromise check list, on a real Mac
+        run: |
+          sudo mkdir -p /tmp/rcioc && echo 1 | sudo tee /tmp/rcioc/ioc_on >/dev/null
+          sudo RC_DIR=/tmp/rcioc sh rollcall/app/agent/rollcall-agent-macos.sh --report > ioc.json
+          python3 - <<'PY'
+          import json, sys
+          sys.path.insert(0, "rollcall/app")
+          import compromise as C
+          r = json.load(open("ioc.json"))
+          ioc = r["ioc"]
+          print(json.dumps({"kinds": sorted({i["k"] for i in ioc["items"]}), "n": len(ioc["items"]), "unix": ioc["unix"],
+                            "root_users": ioc["root_users"], "hidden_admins": ioc["hidden_admins"]}, indent=1))
+          print(json.dumps(ioc["items"][:8], indent=1))
+          assert len(r["ioc_hash"]) == 32 and isinstance(ioc["items"], list)
+          assert {"fw", "gatekeeper", "sip", "ssh", "screenshare"} <= set(ioc["unix"]), ioc["unix"]
+          assert all(isinstance(v, bool) for v in ioc["unix"].values())
+          assert not [i for i in ioc["items"] if "com.rollcall" in i["n"]]
+          n = C.normalize(ioc)
+          assert len(n["items"]) == len(ioc["items"]), "items Rollcall dropped"
+          PY
+      - name: Agent service plist
+        run: |
+          sed -n '/^live_plist() {/,/^PL$/p' rollcall/app/agent/rollcall-agent-macos.sh | sed '1,2d;$d' | sed 's|\$DIR|/usr/local/rollcall|' > live.plist
+          plutil -lint live.plist
       - name: Install with launchd, then remove
         run: |
           sudo sh rollcall/app/agent/rollcall-agent-macos.sh --install || true

@@ -6477,7 +6477,8 @@ class Monitor:
         system file check), and each device's details can turn it on or off. The service's code comes inside the agent
         script, which is signed, so this only says whether to install it. (Linux agent 1.0.29 on.)"""
         h = self.hosts.get(agent.get("host_key") or "")
-        if not h or agent.get("os_family") not in (None, "windows", "linux") or agent.get("agent_kind") == "sh":
+        mac = agent_os_key(agent) == "macos"   # macOS agent 1.1.0 on (1.143): status and Check now only
+        if not h or (not mac and (agent.get("os_family") not in (None, "windows", "linux") or agent.get("agent_kind") == "sh")):
             return {"on": False}
         mode = ((self.agent_settings["hosts"].get(h.key) or {}).get("service") or {}).get("mode") or "default"
         if mode == "default":
@@ -6488,6 +6489,8 @@ class Monitor:
             on = mode == "on"
         if not on:
             return {"on": False}
+        if mac:
+            return {"on": True}
         # What it listens for in the event logs (agent 1.0.73 on): what Rollcall alerts on
         return {"on": True, "watch": agentlive.watch(self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS),
                                                       self.opts.get("agent_event_watch", agentlib.DEFAULT_EVENT_WATCH),
@@ -6929,7 +6932,7 @@ class Monitor:
         out = []
         for h in self.hosts.values():
             ag = self.agents.agents.get(h.agent_id) if h.agent_id and self.agents else None
-            if ag and self.service_config({**ag, "host_key": h.key}).get("on"):
+            if ag and agent_os_key(ag) != "macos" and self.service_config({**ag, "host_key": h.key}).get("on"):
                 out.append({"key": h.key, "name": h.name, "live": agentlive.state(self.live.get(h.agent_id), time.time())[0] == "live",
                             "for": sorted(x.name for x in self.hosts.values() if x.relay == h.key)})
         return sorted(out, key=lambda x: x["name"].lower())
@@ -7914,7 +7917,14 @@ class Monitor:
             return None
         d = self.ioc.get(h.agent_id)
         if not d.get("baseline_at"):
-            return {"on": bool(self.opts.get("compromise_check", True)), "learning": True}
+            agent = self.agents.agents.get(h.agent_id) or {}
+            osk = agent_os_key(agent)
+            need = IOC_AGENT_MIN.get(osk)
+            if not need:
+                return None   # the router and firewall agents don't send one
+            return {"on": bool(self.opts.get("compromise_check", True)), "learning": True,
+                    "os": {"windows": "Windows", "linux": "Linux", "macos": "macOS"}[osk], "need": need,
+                    "old": not agentlib.version_at_least(agent.get("agent_version"), need)}
         sv = next((s for s in h.agent_checks if s.key == "agent_compromise"), None)
         ack = ((self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}).get("compromise") if sv and sv.acked else None
         found = ioclib.findings(d, self.ioc_everywhere())
@@ -10235,7 +10245,7 @@ class Monitor:
         if (self.agents.agents.get(h.agent_id) or {}).get("os_family") != "linux":
             settings["sfc"] = self._host_settings(h)["sfc"]  # the System files section: its schedule, this device's choice, Run now
             settings["sfc"] = {**settings["sfc"], "group": self.sfc_group(h), "spread": int(self.opts.get("agent_sfc_spread", 120) or 0)}
-        if (self.agents.agents.get(h.agent_id) or {}).get("agent_kind") != "sh":
+        if (self.agents.agents.get(h.agent_id) or {}).get("agent_kind") != "sh" or agent_os_key(self.agents.agents.get(h.agent_id) or {}) == "macos":
             settings["service"] = {**self.service_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                                    "mode": (hs.get("service") or {}).get("mode") or "default",
                                    "default": str(self.opts.get("agent_service", "off")), "live": self.live_view(h),
@@ -14607,6 +14617,10 @@ def os_title(os_name: str) -> str:
     return {"openwrt": "Router (OpenWrt)", "freebsd": "Firewall (FreeBSD)", "macos": "Mac (macOS)"}.get(os_name, os_name.capitalize())
 
 
+# The agents that send the compromise check's list, and from which version (Linux and macOS: 1.143)
+IOC_AGENT_MIN = {"windows": "1.0.89", "linux": "2.0.7", "macos": "1.1.0"}
+
+
 def agent_os_key(agent: dict, report: dict | None = None) -> str:
     """windows, linux, openwrt (the router agent), freebsd (the firewall agent) or macos: what updates are set for."""
     r = report or {}
@@ -14772,6 +14786,11 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if agent["id"] in monitor.want_svc:
             resp["send_services"] = True
         resp["secret_scan"] = monitor.secret_scan_config(agent)
+        if agent_os_key(agent) in ("linux", "macos"):
+            # Linux agent 2.0.7 / macOS agent 1.1.0 on (1.143): the same list, without the rules (they're Windows')
+            resp["compromise"] = {"on": bool(monitor.opts.get("compromise_check", True))}
+            if agent["id"] in monitor.want_ioc:
+                resp["send_ioc"] = True
         if agent.get("os_family") in (None, "windows") and agent.get("agent_kind") != "sh":
             resp["compromise"] = {"on": bool(monitor.opts.get("compromise_check", True))}  # Windows agent 1.0.89 on
             if monitor.opts.get("compromise_check", True) and "ioc_rules_v" in agent:
@@ -14790,6 +14809,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             resp["service"] = monitor.service_config(agent)  # Windows agent 1.0.72 on: whether to run the agent service
         elif agent.get("os_family") == "linux" and agent.get("agent_kind") != "sh":
             resp["service"] = monitor.service_config(agent)  # Linux agent 1.0.29 on
+        elif agent_os_key(agent) == "macos":
+            resp["service"] = monitor.service_config(agent)  # macOS agent 1.1.0 on (1.143)
         if agent["id"] in monitor.want_secrets:
             resp["send_secrets"] = True
         if agentlib.machine_key_list_due(body):  # Windows agent 1.0.83 on: compares its fixed machine keys locally

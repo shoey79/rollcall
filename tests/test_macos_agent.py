@@ -151,7 +151,7 @@ def test_server_knows_the_mac_agent():
     import main
     assert main.agent_os_key({"agent_kind": "sh", "os": "macOS 12.7.6 (21H1320)"}) == "macos"
     assert main.agent_os_key({"agent_kind": "sh", "os": "pfSense 2.9.2-RELEASE"}) == "freebsd"
-    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.0.0"
+    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.1.0"
     body = main.build_agent_script("macos", "http://192.168.1.10:8101", "k" * 32, False).decode()
     assert 'SERVER="http://192.168.1.10:8101"' in body and "__PM_RC_KEY__" not in body or "RC_KEY='__PM_RC_KEY__'" in body
     page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
@@ -160,7 +160,7 @@ def test_server_knows_the_mac_agent():
 
 def test_agent_is_plain_sh_and_reads_like_the_others():
     s = AGENT.read_text()
-    assert s.startswith("#!/bin/sh\n") and 'AGENT_VERSION="1.0.0"' in s
+    assert s.startswith("#!/bin/sh\n") and 'AGENT_VERSION="1.1.0"' in s
     assert "<key>StartInterval</key><integer>300</integer>" in s and "launchctl load -w" in s
     assert "openssl dgst -sha256 -verify" in s                # updates only when Rollcall signed them
     assert subprocess.run(["sh", "-n", str(AGENT)]).returncode == 0
@@ -171,3 +171,13 @@ def test_nothing_that_breaks_macos_bash_3_2():
     escaped quotes in nested $( ) (the disk sizes came out as awk errors)."""
     s = AGENT.read_text()
     assert "$(case" not in s and 'awk "BEGIN' not in s
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="needs sh")
+def test_no_update_in_the_install_history_is_not_a_failed_check(tmp_path):
+    """(owner, 25 Dec, macOS 10.15.8: "update check failed") A history with no update from macOS's updater in it."""
+    env = make_env(tmp_path)
+    (Path(env["PATH"].split(":")[0]) / "plutil").write_text("#!" + sys.executable + "\nprint('{\"history\": []}')\n")
+    p = subprocess.run(["sh", str(AGENT), "--report"], capture_output=True, text=True, env=env, timeout=60)
+    r = json.loads(p.stdout)
+    assert "update check failed" not in r["errors"] and "last_patch" not in r and r["updates_pending"] == 0

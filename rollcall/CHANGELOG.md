@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Compromise check on Linux and macOS** (owner, 25 Dec; Linux agent 2.0.7, macOS agent 1.1.0). It said it needed a Windows agent; now the Linux and Mac agents send their own list every 15 minutes, compared with each device's normal as on Windows.
+    - Compared: systemd services and timers, cron jobs, launchd daemons and launch agents, sign-in and start-up scripts, SSH keys allowed to sign in (as fingerprints, never the keys), sudo rules and a Mac's configuration profiles and hidden administrators.
+    - Red whenever found: a library in `/etc/ld.so.preload` and a second account with root's user ID.
+    - Protections: the firewall, SELinux or AppArmor, System Integrity Protection and Gatekeeper turned off, and a Mac's Remote Login or Screen Sharing turned on.
+    - Commands running from a temporary folder, downloading and running something, decoding hidden text or opening a shell over the network are called out.
+    - The device page says which agent version it needs, and the router and firewall agents no longer show the check at all.
+
+- **Agent service on a Mac** (owner, 25 Dec; macOS agent 1.1.0). A second launchd job that posts the Mac's status every 30 seconds, so Rollcall knows within a minute or two when it's gone, shows a shutdown as Restarting, and Check now runs at once. Turned on like the Windows and Linux ones (the **Agent service** option, or the Mac's Agent tab); Macs count as workstations.
+
+- **Fix: "update check failed" on a Mac** (macOS agent 1.1.0; owner, 25 Dec, macOS 10.15). With no update from macOS's updater in its install history, the agent called its whole update check failed. It now reports the waiting updates and leaves out when one was last installed.
+
+- **A macOS tab** on the Overview, for devices with the Mac agent (they were under Linux), and **macOS (agent)** in views' Operating system rule.
+
 - **Fix: a Windows agent could stop reporting after updating itself** (Windows agent 2.1.10). Its log said "Agent update: Cannot create a file when that file already exists". Another run of the agent (an action it had just started) still had the old script open, so the old copy was deleted but the new one couldn't take its place, leaving nothing to run.
     - The new version is now swapped in with Windows' own replace, which never leaves the script missing. It's tried again if the file is briefly busy, and put back from the new or old copy if it has somehow gone.
     - The update goes in before an action starts, and waits for the next report while an action is running.

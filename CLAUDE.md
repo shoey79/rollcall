@@ -123,3 +123,13 @@ agents (staged rollout as usual). So:
 - Icon list on phones (owner, 25 Dec video: Icon did nothing on his phone), 1.143.0-test.9: fIconBtn moves #iconGrid after
   the Icon field when narrow (max-width 760px: .iconrow stacks), after .iconrow otherwise, then scrollIntoView.
   tests/test_icon_picker_phone.py.
+- Compromise check on Linux/macOS + Mac agent service + macOS tab (owner, 25 Dec), 1.143.0-test.10, Linux agent 2.0.7, macOS
+  agent 1.1.0: compromise.py kinds launch/login/sshkey/sudo/profile (items), preload/root_users (red always),
+  hidden_admins, unix states fw/selinux/apparmor/sip/gatekeeper/ssh/screenshare (STATES flag True = on is unsafe), unix
+  ODD rules; main IOC_AGENT_MIN, resp compromise/send_ioc for linux+macos, compromise_view learning {os, need, old}
+  (None for router/firewall agents). Linux ioc_report() (systemd wants, user units, cron, profile.d/rc.local, sudoers,
+  authorized_keys fingerprints, ld.so.preload, uid 0, ufw/firewalld, selinux/apparmor); macOS ioc_report/ioc_part/
+  ioc_reply (PlistBuddy RC_PB, ssh-keygen -lf, at/tabs, loginwindow hooks, profiles, dscl). Mac service: --live loop
+  posting /agent/live every 30 s (Bearer token), run on {"run": true} (60 s gap), bye shutdown/stopped (live_stopping),
+  exits when agent.sh changes; com.rollcall.agent.live plist via service_reply; service_config {"on"} for macos, never a
+  relay. Page: osOf macos, BUILTIN macos tab, serviceSection mac. tests/test_unix_compromise.py; Mac CI steps.

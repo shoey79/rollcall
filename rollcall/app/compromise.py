@@ -7,6 +7,13 @@ sign-in screen's accessibility tools). The first list is this device's normal. A
 until someone marks it Expected, on this device or everywhere. A few things are red at once, whenever they're found;
 several new things on one device within an hour go red together.
 
+Linux (agent 2.0.7) and macOS (agent 1.1.0) send the same kind of list (owner, 25 Dec: "are there indicators of
+compromise for Linux and MAC?"): systemd services and timers, cron jobs, launchd daemons and agents, sign-in scripts,
+SSH keys allowed to sign in, sudo rules and configuration profiles, compared with the device's normal; a library
+preloaded into every program (/etc/ld.so.preload) and a second account with root's ID are red whenever found; and
+the protections one switches off (the firewall, SELinux / AppArmor, System Integrity Protection, Gatekeeper) or on
+(Remote Login, Screen Sharing).
+
 It's a second opinion and a set of tripwires, not an EDR: an intruder with full control of a machine can also
 change what its agent says.
 """
@@ -22,7 +29,11 @@ from pathlib import Path
 OK, WARN, CRIT = "ok", "warn", "crit"
 KINDS = {"service": "Service", "task": "Scheduled task", "run": "Run key", "startup": "Startup folder", "wmi": "WMI subscription",
          "ifeo": "Program debugger", "defexcl": "Defender exclusion", "user": "Hidden account", "access": "Accessibility tool",
-         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page", "ps": "PowerShell", "badip": "Known-bad address", "badfile": "Known-bad file"}
+         "wdigest": "Passwords in memory", "state": "Protection switched off", "web": "Web page", "ps": "PowerShell", "badip": "Known-bad address", "badfile": "Known-bad file",
+         # Linux and macOS (1.143)
+         "launch": "Launch agent", "login": "Sign-in script", "sshkey": "SSH key", "sudo": "sudo rule",
+         "profile": "Configuration profile", "preload": "Preloaded library", "root": "Second root account"}
+UNIX_ITEMS = ("launch", "login", "sshkey", "sudo", "profile")
 # Suspicious PowerShell (Windows agent 1.0.91): what each rule means, and whether it's red whenever found
 PS_WORDS = {"cred_dump": ("Credential dumping in PowerShell", "Mimikatz-style commands, or dumping LSASS's memory: how passwords and hashes are stolen", True),
             "amsi_bypass": ("Antivirus scanning switched off in PowerShell", "an AMSI bypass, which stops Defender seeing what a script does", True),
@@ -48,9 +59,20 @@ ODD = [(re.compile(r"-(e|en|enc|enco|encod|encode|encodedcommand)\s+[A-Za-z0-9+/
        (re.compile(r"^\"?[a-z]:\\programdata\\", re.I), "runs from ProgramData"),
        (re.compile(r"\\users\\public\\", re.I), "runs from the Public folder"),
        (re.compile(r"\b(mshta|regsvr32|rundll32|certutil|bitsadmin)(\.exe)?\b.*\bhttps?://", re.I), "fetches something from the internet"),
-       (re.compile(r"(iwr|invoke-webrequest|downloadstring|downloadfile|net\.webclient)", re.I), "downloads something")]
+       (re.compile(r"(iwr|invoke-webrequest|downloadstring|downloadfile|net\.webclient)", re.I), "downloads something"),
+       # Linux and macOS
+       (re.compile(r"(^|[\s\"'=:])/(tmp|var/tmp|dev/shm|private/tmp)/", re.I), "runs from a temporary folder"),
+       (re.compile(r"\b(curl|wget)\b[^|;]*\|\s*(ba|z|da)?sh\b", re.I), "downloads something and runs it"),
+       (re.compile(r"base64\s+(-d|--decode|-D)\b", re.I), "decodes hidden text"),
+       (re.compile(r"/dev/tcp/|\bnc(at)?\b[^|;]*\s-e\s|\bsocat\b[^|;]*exec", re.I), "opens a shell over the network")]
 STATES = {"rdp": ("Remote Desktop turned on", True), "realtime": ("Defender's real-time protection turned off", False),
-          "tamper": ("Defender's tamper protection turned off", False)}
+          "tamper": ("Defender's tamper protection turned off", False),
+          # Linux and macOS (1.143): the agent says each is on (true) or off (false); True here: on is the unsafe way
+          "fw": ("Firewall turned off", False), "selinux": ("SELinux no longer enforcing", False),
+          "apparmor": ("AppArmor turned off", False), "sip": ("System Integrity Protection turned off", False),
+          "gatekeeper": ("Gatekeeper turned off", False), "ssh": ("Remote Login (SSH) turned on", True),
+          "screenshare": ("Screen Sharing turned on", True)}
+UNIX_STATES = ("fw", "selinux", "apparmor", "sip", "gatekeeper", "ssh", "screenshare")
 
 
 def _s(v, n=300) -> str:
@@ -63,7 +85,7 @@ def normalize(ioc) -> dict | None:
         return None
     items = []
     for i in ioc.get("items") or []:
-        if isinstance(i, dict) and i.get("k") in ("service", "task", "run", "startup", "wmi", "ifeo") and i.get("n"):
+        if isinstance(i, dict) and i.get("k") in ("service", "task", "run", "startup", "wmi", "ifeo") + UNIX_ITEMS and i.get("n"):
             h = str(i.get("h") or "").lower()
             items.append({"k": i["k"], "n": _s(i["n"], 200), "c": _s(i.get("c")), "x": _s(i.get("x"), 120),
                           **({"s": _s(i["s"], 80)} if isinstance(i.get("s"), str) else {}),
@@ -81,7 +103,13 @@ def normalize(ioc) -> dict | None:
                 "tamper": d.get("tamper") if isinstance(d.get("tamper"), bool) else None,
                 "exclusions": [{"t": _s(e.get("t"), 10), "v": _s(e.get("v"), 200), "gpo": e.get("gpo") is True}
                                for e in d.get("exclusions") or [] if isinstance(e, dict) and e.get("v")][:300]},
-            "hidden_users": [_s(u, 40) for u in ioc.get("hidden_users") or [] if isinstance(u, str)][:20]}
+            "hidden_users": [_s(u, 40) for u in ioc.get("hidden_users") or [] if isinstance(u, str)][:20],
+            # Linux and macOS (1.143)
+            "preload": [_s(p, 200) for p in ioc.get("preload") or [] if isinstance(p, str) and p.strip()][:20],
+            "root_users": [_s(u, 40) for u in ioc.get("root_users") or [] if isinstance(u, str) and u.strip()][:20],
+            "hidden_admins": [_s(u, 40) for u in ioc.get("hidden_admins") or [] if isinstance(u, str) and u.strip()][:20],
+            "unix": {k: v for k, v in (ioc.get("unix") if isinstance(ioc.get("unix"), dict) else {}).items()
+                     if k in UNIX_STATES and isinstance(v, bool)}}
 
 
 def access_bad(a: dict) -> str | None:
@@ -163,7 +191,7 @@ _GUID = re.compile(r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 _SID = re.compile(r"s-1-5-21(-\d+)+", re.I)
 _VER = re.compile(r"(?<![a-z])\d+(\.\d+){1,3}(?![\d.])", re.I)
 _HEX = re.compile(r"(?<![0-9a-z])[0-9a-f]{16,}(?![0-9a-z])", re.I)
-SAME_ACROSS_UPDATES = ("service", "task", "run", "startup", "wmi", "ifeo")
+SAME_ACROSS_UPDATES = ("service", "task", "run", "startup", "wmi", "ifeo", "launch", "login")
 
 
 def plain(text: str) -> str:
@@ -252,7 +280,16 @@ def entries(ioc: dict) -> dict:
             out[f"defexcl|{e['t']}|{e['v']}".lower()] = {"kind": "defexcl", "name": e["v"], "cmd": "", "extra": e["t"]}
     for u in ioc.get("hidden_users") or []:
         out[f"user|{u}".lower()] = {"kind": "user", "name": u, "cmd": "", "extra": ""}
+    for u in ioc.get("hidden_admins") or []:   # macOS
+        out[f"user|{u}".lower()] = {"kind": "user", "name": u, "cmd": "", "extra": "an administrator hidden from the sign-in window"}
     return out
+
+
+def _unix_always(ioc: dict, out: dict) -> None:
+    for p in ioc.get("preload") or []:
+        out[f"preload|{p}".lower()] = {"kind": "preload", "name": p, "cmd": "", "extra": "", "red": True}
+    for u in ioc.get("root_users") or []:
+        out[f"root|{u}".lower()] = {"kind": "root", "name": u, "cmd": "", "extra": "", "red": True}
 
 
 def always(ioc: dict) -> dict:
@@ -264,6 +301,7 @@ def always(ioc: dict) -> dict:
         why = access_bad(a)
         if why:
             out[f"access|{a['n']}".lower()] = {"kind": "access", "name": a["n"], "cmd": "", "extra": why, "red": True}
+    _unix_always(ioc, out)
     return out
 
 
@@ -278,6 +316,8 @@ def states(ioc: dict) -> dict:
             out[k] = d[k]
     for f in ioc.get("firewall") or []:
         out[f"firewall:{f['n']}"] = f["on"]
+    for k, on in (ioc.get("unix") or {}).items():
+        out[k] = (not on) if STATES[k][1] else on
     return out
 
 
@@ -320,6 +360,16 @@ def parts(e: dict) -> dict | None:
         return {"name": n, "path": c, "info": "Starts this instead", "why": why + ["Usually a developer's setting, or an intruder's trick"]}
     if k == "startup":
         return {"name": n, "path": "", "info": f"{x} bytes", "why": ["It runs when someone signs in"]}
+    if k == "launch":
+        return {"name": n, "path": c, "info": f"For {x}" if x else "", "why": why + ["It runs when someone signs in"]}
+    if k == "login":
+        return {"name": n, "path": c, "info": x, "why": why + ["It runs when someone signs in"]}
+    if k == "sshkey":
+        return {"name": n, "path": "", "info": f"Fingerprint {c}" + (f" · {x}" if x else ""), "why": why + ["Whoever holds this key can sign in without a password"]}
+    if k == "sudo":
+        return {"name": n, "path": "", "info": f"In {x}" if x else "", "why": why}
+    if k == "profile":
+        return {"name": n, "path": "", "info": x, "why": why + ["A profile can change settings, add certificates or send traffic through a proxy"]}
     if k == "badfile":
         return {"name": n, "path": x, "info": f"SHA-256 {e.get('sha256', '')}",
                 "why": [f"On {e.get('src') or 'a'} list of known-bad files as {e.get('what') or 'malware'}",
@@ -352,7 +402,23 @@ def _describe(e: dict) -> tuple[str, str]:
     if k == "defexcl":
         return "Defender told to ignore something", f"{x} exclusion {n}, set on this device (not by Group Policy)."
     if k == "user":
+        if x:  # macOS (1.143)
+            return "Hidden local account", f"{n}: {x}."
         return "Hidden local account", f"{n}: an enabled local account whose name ends in $, which hides it from some lists."
+    if k == "launch":
+        return f"New launch agent{changed}", f"{n} runs {c}" + (f" for {x}" if x else "") + f" when someone signs in.{tail}"
+    if k == "login":
+        return f"New sign-in script{changed}", f"{n}" + (f" ({x})" if x else "") + (f": {c}" if c else "") + f". It runs when someone signs in.{tail}"
+    if k == "sshkey":
+        return "New SSH key allowed to sign in", f"{n} ({c}" + (f", {x}" if x else "") + "): whoever holds this key can sign in without a password."
+    if k == "sudo":
+        return "New sudo rule", f"{n}" + (f" (in {x})" if x else "") + "."
+    if k == "profile":
+        return "New configuration profile", f"{n}" + (f" ({x})" if x else "") + ": a profile can change settings, add certificates or send traffic through a proxy."
+    if k == "preload":
+        return "Library preloaded into every program", f"{n} is in /etc/ld.so.preload, so every program loads it: a favourite way for rootkits to hide. Almost never set on purpose."
+    if k == "root":
+        return "Second account with root's rights", f"{n} has user ID 0, the same as root: anyone signing in as it is root. Almost never set on purpose."
     if k == "access":
         return "Accessibility tool replaced", f"{n} at the sign-in screen: {x}. Replacing it gives anyone at the sign-in screen a SYSTEM command prompt."
     if k == "wdigest":
@@ -382,7 +448,8 @@ def _describe(e: dict) -> tuple[str, str]:
         where = f" in {x}" if x else " (typed, or run without a script file)"
         return t, f"{words}{where}; {e.get('count', 1)} time(s), last {str(e.get('t') or '')[:16].replace('T', ' ')}. From PowerShell's own log (event 4104): only the rule, time and count were sent, never the script."
     if k == "state":
-        return STATES.get(n, (f"Firewall turned off ({n.split(':', 1)[-1]} profile)",))[0], "It was on in this device's normal." if n != "rdp" else "It was off in this device's normal."
+        title, was_off = STATES.get(n, (f"Firewall turned off ({n.split(':', 1)[-1]} profile)", False))
+        return title, "It was off in this device's normal." if was_off else "It was on in this device's normal."
     return KINDS.get(k, k), n
 
 
@@ -457,7 +524,7 @@ class Store:
             for k in cur:
                 known[k] = now
         else:
-            names_known = {"|".join(k.split("|", 2)[:2]) for k in known if k.split("|", 1)[0] in ("service", "task", "run", "wmi", "ifeo")}
+            names_known = {"|".join(k.split("|", 2)[:2]) for k in known if k.split("|", 1)[0] in ("service", "task", "run", "wmi", "ifeo", "launch", "login")}
             for k, e in cur.items():
                 was = signers.get(k)
                 if k in known and was and e.get("signer") is not None and e["signer"] != was and k not in new:
@@ -496,8 +563,8 @@ class Store:
         for k in [k for k, e in new.items() if e["kind"] in ("service", "task", "run") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], svc_names, e.get("cmd") or "")))]:
             new.pop(k)  # listed before Rollcall knew its own, or a per-user copy of a service
         for k, e in new.items():
-            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip", "badfile") and k not in cur
-        for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access") and k not in always(ioc)]:
+            e["gone"] = e["kind"] not in ("state", "wdigest", "access", "web", "ps", "badip", "badfile", "preload", "root") and k not in cur
+        for k in [k for k, e in new.items() if e["kind"] in ("wdigest", "access", "preload", "root") and k not in always(ioc)]:
             new.pop(k)  # put right: nothing to look at any more
         # Each program's SHA-256 (agent 1.0.94), kept to be checked against the known-bad file lists, now and when they change
         d["hashes"] = {nkey(f"{i['k']}|{i['n']}".lower()): {"k": i["k"], "n": i["n"], "p": i.get("p") or "", "h": i["h"]}
@@ -661,7 +728,7 @@ def findings(d: dict, everywhere=()) -> list:
            if not (e["kind"] in ("service", "task", "run") and (own(e) or (e["kind"] == "service" and per_user_base(e["name"], services, e.get("cmd") or ""))))}
     burst = {k for k, e in new.items() if sum(1 for o in new.values() if abs(o["first"] - e["first"]) <= BURST) >= BURST_N}
     for k, e in new.items():
-        if e["kind"] not in ("wdigest", "access", "state") and pattern_hit(everywhere, e):
+        if e["kind"] not in ("wdigest", "access", "state", "preload", "root") and pattern_hit(everywhere, e):
             continue
         title, words = describe(e)
         red = bool(e.get("red")) or k in burst
@@ -698,7 +765,7 @@ def together_key(k: str, e: dict) -> str | None:
         return f"badip|{e.get('name')}"
     if kind == "badfile":
         return f"badfile|{e.get('sha256')}"
-    if kind in ("service", "task", "run", "wmi", "ifeo", "startup", "defexcl", "user"):
+    if kind in ("service", "task", "run", "wmi", "ifeo", "startup", "defexcl", "user", "launch", "login", "sshkey", "sudo", "profile", "preload", "root"):
         if kind == "startup":
             return "startup|" + re.split(r"[\\/]", str(e.get("name") or ""))[-1].lower()
         return k
