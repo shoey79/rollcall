@@ -88,3 +88,49 @@ def test_the_update_swaps_the_script_safely():
     assert "never leave it without a script to run" in fn and "if (@(Get-AgentProcess).Count)" in fn
     run = src[src.index("# The update first: an action starts another PowerShell"):]
     assert run.index("Invoke-AgentUpdate $state") < run.index("Start-ActionTask")
+
+
+class Moved(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/away"):
+            self.send_response(302)
+            self.send_header("Location", "http://192.168.1.50:8989/x?k=1")
+            self.end_headers()
+            return
+        if not self.path.startswith("/sonarr/"):
+            self.send_response(301)
+            self.send_header("Location", "/sonarr" + self.path)
+            self.end_headers()
+            return
+        data = json.dumps({"appName": "Sonarr", "version": "4.0.11", "key": self.headers.get("X-Api-Key")}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@pytest.mark.skipif(not shutil.which(PS), reason="needs PowerShell")
+def test_windows_agent_follows_redirects_only_on_this_computer(tmp_path):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Moved)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        src = (APP / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+        fn = src[src.index("function Get-LocalAnswer"):src.index("function Invoke-MediaJobs")]
+        script = (fn + f"\n$a = Get-LocalAnswer {port} '/api/v3/system/status' 'X-Api-Key' '{KEY}'\n"
+                  "Write-Output ('ONE ' + (ConvertTo-Json -InputObject $a -Compress))\n"
+                  f"$b = Get-LocalAnswer {port} '/away' 'X-Api-Key' '{KEY}'\n"
+                  "Write-Output ('TWO ' + (ConvertTo-Json -InputObject $b -Compress))\n")
+        (tmp_path / "r.ps1").write_text(script, encoding="utf-8-sig")
+        p = subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_path / "r.ps1")], capture_output=True, text=True, timeout=120)
+        assert p.returncode == 0, p.stdout + p.stderr
+        one = json.loads(next(x for x in p.stdout.splitlines() if x.startswith("ONE "))[4:])
+        two = json.loads(next(x for x in p.stdout.splitlines() if x.startswith("TWO "))[4:])
+        assert one["code"] == 200 and json.loads(one["body"]) == {"appName": "Sonarr", "version": "4.0.11", "key": KEY}
+        assert two == {"code": 302, "body": "", "location": "http://192.168.1.50:8989/x"} or \
+               (two["code"] == 302 and two["location"] == "http://192.168.1.50:8989/x" and two["body"] == "")
+    finally:
+        srv.shutdown()

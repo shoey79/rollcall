@@ -161,3 +161,60 @@ def test_answers_from_the_report_become_the_check(tmp_path, monkeypatch):
     assert "needs Windows agent 2.1.9" in asyncio_run(m.media_check(h, "sabnzbd"))[2]
 
 
+
+
+class Redirecting(http.server.BaseHTTPRequestHandler):
+    """Sonarr on localhost with a URL base: anything outside it is sent there; /elsewhere goes off this computer."""
+    seen = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        Redirecting.seen.append((self.path, self.headers.get("X-Api-Key")))
+        if self.path.startswith("/away"):
+            self.send_response(302)
+            self.send_header("Location", "http://192.168.1.50:8989/sonarr/api/v3/system/status?k=1")
+            self.end_headers()
+            return
+        if self.path.startswith("/login"):
+            self.send_response(302)
+            self.send_header("Location", "/sonarr/login?returnUrl=%2Fsonarr")
+            self.end_headers()
+            return
+        if not self.path.startswith("/sonarr/"):
+            self.send_response(301)
+            self.send_header("Location", "/sonarr" + self.path)
+            self.end_headers()
+            return
+        if self.path.startswith("/sonarr/login"):
+            data = b"<html>login</html>"
+        else:
+            data = json.dumps({"appName": "Sonarr", "version": "4.0.11"}).encode() if self.path.endswith("/system/status") else b"[]"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def test_linux_agent_follows_redirects_only_on_this_computer():
+    """Owner, 25 Dec: "redirected (HTTP 302)" reading apps on localhost."""
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        Redirecting.seen = []
+        a = AG.local_answer(port, "/api/v3/system/status", "X-Api-Key", KEY)     # URL base left out: followed
+        assert a["code"] == 200 and json.loads(a["body"])["version"] == "4.0.11"
+        assert [p for p, _ in Redirecting.seen] == ["/api/v3/system/status", "/sonarr/api/v3/system/status"]
+        a = AG.local_answer(port, "/away", "X-Api-Key", KEY)                       # off this computer: not followed
+        assert a == {"code": 302, "body": "", "location": "http://192.168.1.50:8989/sonarr/api/v3/system/status"}
+        with pytest.raises(M.AppError, match="redirected \\(HTTP 302\\) to http://192.168.1.50:8989/sonarr"):
+            M.parse_answers("sonarr", {"status": M.clean_agent_reading({"app": "sonarr", "answers": {"status": a}})["answers"]["status"]})
+        a = AG.local_answer(port, "/login", "X-Api-Key", KEY)                      # to its login page: a web page
+        with pytest.raises(M.AppError, match="answered with a web page, not Sonarr's API"):
+            M.parse_answers("sonarr", {"status": a})
+        with pytest.raises(M.AppError, match="sent it to its login page"):
+            M.parse_answers("sonarr", {"status": {"code": 302, "body": "", "location": "http://192.168.1.50/login"}})
+    finally:
+        srv.shutdown()

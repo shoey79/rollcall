@@ -6,6 +6,11 @@
     - The new version is now swapped in with Windows' own replace, which never leaves the script missing. It's tried again if the file is briefly busy, and put back from the new or old copy if it has somehow gone.
     - The update goes in before an action starts, and waits for the next report while an action is running.
 
+- **Apps read through the agent follow redirects that stay on the computer** (Windows agent 2.1.11, Linux agent 2.0.6). An app sending its API to its URL base or its https port on localhost used to show "redirected (HTTP 302)".
+    - A redirect that stays on this computer (localhost, 127.0.0.1 or ::1, http or https) is followed, up to three times, with the key.
+    - One that points anywhere else isn't, and the key never goes there. The check now says where it pointed, without its query.
+    - A redirect to the app's login page says the app didn't take the key. A web page instead of the API says to check the URL base.
+
 - **Fix: apps read through a Windows agent stayed on "waiting for the agent to read it"** (Windows agent 2.1.10). Windows PowerShell 5.1 passes a list of answers on as one item, so Rollcall couldn't read them. Now also tested in Windows PowerShell 5.1 on GitHub's Windows machines.
 
 - **Group Policy update in Actions** (owner, 25 Dec), for one computer or many: **Group Policy update (gpupdate /force)**, under Group Policy.

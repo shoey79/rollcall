@@ -57,7 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.5"
+AGENT_VERSION = "2.0.6"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -2408,32 +2408,67 @@ def media_answers():
     return got if isinstance(got, list) else None
 
 
-def local_answer(port, pathq, header, key, timeout=10):
-    """One GET on this computer: {"code", "body"} or {"error"}. Never follows a redirect, never through a proxy."""
+LOCAL_NAMES = ("127.0.0.1", "localhost", "::1")
+
+
+def _local_get(scheme, host, port, pathq, headers, timeout):
+    """One GET: (status, body, Location) or {"error"}; ConnectionRefusedError passed on."""
     import http.client
-    for host in ("127.0.0.1", "::1"):
+    import ssl as _ssl
+    if scheme == "https":   # this computer's own app: its certificate is usually its own, so not checked
+        conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=_ssl._create_unverified_context())
+    else:
         conn = http.client.HTTPConnection(host, port, timeout=timeout)
-        try:
-            conn.request("GET", pathq, headers=dict({"Accept": "application/json", "User-Agent": "Rollcall"},
-                                                    **({header: key} if header else {})))
-            resp = conn.getresponse()
-            body = resp.read(2 * 1024 * 1024 + 1)
-            if len(body) > 2 * 1024 * 1024:
-                return {"error": "answer too large"}
-            return {"code": resp.status, "body": body.decode("utf-8", "replace")}
-        except ConnectionRefusedError:
-            if host == "127.0.0.1":
-                continue
-            return {"error": "can't connect (nothing listening on port %d here)" % port}
-        except socket.timeout:
-            return {"error": "no answer (timed out)"}
-        except (OSError, http.client.HTTPException) as err:
-            if host == "127.0.0.1" and isinstance(err, OSError) and getattr(err, "errno", None) in (errno.ECONNREFUSED, errno.EADDRNOTAVAIL):
-                continue
-            return {"error": "can't connect (%s)" % (getattr(err, "strerror", None) or type(err).__name__)}
-        finally:
-            conn.close()
-    return {"error": "can't connect (nothing listening on port %d here)" % port}
+    try:
+        conn.request("GET", pathq, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read(2 * 1024 * 1024 + 1)
+        if len(body) > 2 * 1024 * 1024:
+            return {"error": "answer too large"}
+        return resp.status, body.decode("utf-8", "replace"), resp.getheader("Location") or ""
+    finally:
+        conn.close()
+
+
+def local_answer(port, pathq, header, key, timeout=10):
+    """One GET on this computer: {"code", "body"} or {"error"}. Never through a proxy. A redirect is followed only
+    while it stays on this computer (2.0.6: an app redirecting to its https port or URL base); one elsewhere is
+    returned with where it pointed ("location", without its query), and the key never goes there."""
+    import http.client
+    headers = dict({"Accept": "application/json", "User-Agent": "Rollcall"}, **({header: key} if header else {}))
+    hosts = ["127.0.0.1", "::1"]
+    scheme, hops = "http", 0
+    while True:
+        got = None
+        for host in hosts:
+            try:
+                got = _local_get(scheme, host, port, pathq, headers, timeout)
+                break
+            except ConnectionRefusedError:
+                if host != hosts[-1]:
+                    continue
+                return {"error": "can't connect (nothing listening on port %d here)" % port}
+            except socket.timeout:
+                return {"error": "no answer (timed out)"}
+            except (OSError, http.client.HTTPException) as err:
+                if host != hosts[-1] and isinstance(err, OSError) and getattr(err, "errno", None) in (errno.ECONNREFUSED, errno.EADDRNOTAVAIL):
+                    continue
+                return {"error": "can't connect (%s)" % (getattr(err, "strerror", None) or type(err).__name__)}
+        if isinstance(got, dict):
+            return got
+        status, body, loc = got
+        if not (300 <= status < 400 and loc):
+            return {"code": status, "body": body}
+        here = "%s://%s:%d%s" % (scheme, "[%s]" % hosts[0] if ":" in hosts[0] else hosts[0], port, pathq)
+        nxt = urllib.parse.urlsplit(urllib.parse.urljoin(here, loc))
+        shown = urllib.parse.urlunsplit((nxt.scheme, nxt.netloc, nxt.path, "", ""))
+        if hops >= 3 or (nxt.hostname or "").lower() not in LOCAL_NAMES or nxt.scheme not in ("http", "https"):
+            return {"code": status, "body": "", "location": shown[:200]}
+        hops += 1
+        scheme = nxt.scheme
+        port = nxt.port or (443 if scheme == "https" else 80)
+        hosts = ["::1"] if nxt.hostname == "::1" else ["127.0.0.1", "::1"]
+        pathq = (nxt.path or "/") + ("?" + nxt.query if nxt.query else "")
 
 
 def media_jobs_text(jobs):

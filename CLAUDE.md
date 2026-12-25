@@ -111,3 +111,8 @@ agents (staged rollout as usual). So:
   JSON array as one object), return ,$out; Invoke-AgentUpdate swaps with [IO.File]::Replace (retries 5 x 2 s, restores
   from .new/.old if the script went), skips while Get-AgentProcess finds another run, and runs before Start-ActionTask.
   tests/test_media_agent_windows.py (in the Windows CI job, Windows PowerShell 5.1).
+- Localhost redirects (owner, 25 Dec: "redirected (HTTP 302)" with and without the URL base), 1.143.0-test.7, Windows agent
+  2.1.11, Linux agent 2.0.6: Get-LocalAnswer / local_answer follow up to 3 redirects on 127.0.0.1/localhost/::1 (http or
+  https, certificate not checked: the computer's own app), else return {"code", "body": "", "location"} (no query);
+  mediaapps.redirect_why (login page -> "didn't take the API key"), a web page -> "check the URL base"; _fetch records
+  Location too. Tests in test_media_via_agent.py and test_media_agent_windows.py.

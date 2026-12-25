@@ -129,7 +129,10 @@ async def _fetch(session, url: str, headers: dict, tls, timeout: float) -> dict:
                 body += part
                 if len(body) > MAX_BYTES:
                     return {"error": "answer too large"}
-            return {"code": r.status, "body": bytes(body).decode("utf-8", "replace")}
+            out = {"code": r.status, "body": bytes(body).decode("utf-8", "replace")}
+            if 300 <= r.status < 400 and r.headers.get("Location"):   # where it pointed, without its query
+                out["location"] = r.headers["Location"].split("?")[0][:200]
+            return out
     except asyncio.TimeoutError:
         return {"error": "no answer (timed out)"}
     except aiohttp.ClientConnectorError as err:
@@ -156,6 +159,16 @@ async def poll(app: str, base: str, key: str, tls: ssl.SSLContext | None, timeou
     return parse_answers(app, answers, ms)
 
 
+def redirect_why(app: str, code: int, loc: str) -> str:
+    """What a redirect that wasn't followed means, in words."""
+    if not loc:
+        return f"redirected (HTTP {code}); set the address it redirects to, with its URL base if it has one"
+    if "login" in loc.lower():
+        return (f"{name(app)} sent it to its login page ({loc}): it didn't take the API key. Check the key, and that the "
+                f"address has {name(app)}'s URL base")
+    return f"redirected (HTTP {code}) to {loc}: set that as the address (with its URL base), or check {name(app)}'s URL base"
+
+
 def parse_answers(app: str, answers: dict, ms=None) -> dict:
     """What the app said, from Rollcall or an agent ({name: {"code", "body"} or {"error"}}), read as the app's reading.
     Raises AppError when a needed answer is missing or the key was turned down."""
@@ -180,14 +193,17 @@ def parse_answers(app: str, answers: dict, ms=None) -> dict:
             raise AppError(f"the API key was refused (copy it from {name(app)}'s Settings > General)", login=True)
         if not isinstance(code, int) or code >= 300:
             if need:
-                raise AppError(f"redirected (HTTP {code}); set the address it redirects to, with its URL base if it has one"
-                               if isinstance(code, int) and code < 400 else f"HTTP {code} from {show}")
+                raise AppError(redirect_why(app, code, str(a.get("location") or "")) if isinstance(code, int) and code < 400
+                               else f"HTTP {code} from {show}")
             got[n] = None
             continue
         try:
             got[n] = json.loads(a.get("body") or "")
         except ValueError:
             if need:
+                if str(a.get("body") or "").lstrip()[:1] == "<":   # a web page: the app's own pages, not its API
+                    raise AppError(f"{show} answered with a web page, not {name(app)}'s API: check the address and its URL base "
+                                   f"(Settings > General > URL Base in {name(app)})") from None
                 raise AppError(f"not {name(app)}? {show} didn't answer with JSON") from None
             got[n] = None
     family = APPS[app][2]
@@ -239,7 +255,8 @@ def clean_agent_reading(raw) -> dict | None:
         if a.get("error"):
             ans[n] = {"error": str(a["error"])[:200]}
         elif isinstance(a.get("code"), int):
-            ans[n] = {"code": a["code"], "body": str(a.get("body") or "")[:MAX_BYTES]}
+            ans[n] = {"code": a["code"], "body": str(a.get("body") or "")[:MAX_BYTES],
+                      **({"location": str(a["location"]).split("?")[0][:200]} if a.get("location") else {})}
     return {"app": raw["app"], "at": raw.get("at") if isinstance(raw.get("at"), (int, float)) else None,
             "ms": raw.get("ms") if isinstance(raw.get("ms"), (int, float)) else None, "answers": ans}
 

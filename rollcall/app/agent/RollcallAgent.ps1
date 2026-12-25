@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.10'
+$AgentVersion = '2.1.11'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6596,32 +6596,51 @@ function Get-MediaAnswers {
 }
 
 function Get-LocalAnswer([int]$Port, [string]$PathQuery, [string]$Header, [string]$Key) {
-    # One GET on this computer: @{ code; body } or @{ error }. Never follows a redirect, never through a proxy.
-    foreach ($hostPart in @('127.0.0.1', '[::1]')) {
-        $resp = $null
-        try {
-            $req = [Net.HttpWebRequest]::Create("http://$hostPart`:$Port$PathQuery")
-            $req.AllowAutoRedirect = $false; $req.Timeout = 10000; $req.ReadWriteTimeout = 10000; $req.Proxy = $null
-            $req.Accept = 'application/json'; $req.UserAgent = 'Rollcall'
-            if ($Header) { $req.Headers.Add($Header, $Key) }
-            try { $resp = $req.GetResponse() }
-            catch [Net.WebException] {
-                if ($_.Exception.Response) { $resp = $_.Exception.Response }
-                elseif ($hostPart -eq '127.0.0.1' -and $_.Exception.Status -eq [Net.WebExceptionStatus]::ConnectFailure) { continue }
-                elseif ($_.Exception.Status -eq [Net.WebExceptionStatus]::Timeout) { return @{ error = 'no answer (timed out)' } }
-                else { return @{ error = ("can't connect (" + $_.Exception.Status + ")") } }
-            }
-            $code = [int]$resp.StatusCode
-            $st = $resp.GetResponseStream(); $ms = New-Object IO.MemoryStream; $buf = New-Object byte[] 65536
-            while (($n = $st.Read($buf, 0, $buf.Length)) -gt 0) {
-                $ms.Write($buf, 0, $n)
-                if ($ms.Length -gt 2MB) { return @{ error = 'answer too large' } }
-            }
-            return @{ code = $code; body = [Text.Encoding]::UTF8.GetString($ms.ToArray()) }
-        } catch { return @{ error = ("can't connect (" + $_.Exception.Message + ")") } }
-        finally { if ($resp) { $resp.Close() } }
+    # One GET on this computer: @{ code; body } or @{ error }. Never through a proxy. A redirect is followed only while
+    # it stays on this computer (2.1.11: an app redirecting to its https port or URL base); one elsewhere comes back
+    # with where it pointed (location, without its query), and the key never goes there.
+    $scheme = 'http'; $hosts = @('127.0.0.1', '[::1]'); $hops = 0
+    while ($true) {
+        $got = $null
+        foreach ($hostPart in $hosts) {
+            $resp = $null
+            try {
+                $req = [Net.HttpWebRequest]::Create("$scheme`://$hostPart`:$Port$PathQuery")
+                $req.AllowAutoRedirect = $false; $req.Timeout = 10000; $req.ReadWriteTimeout = 10000; $req.Proxy = $null
+                $req.Accept = 'application/json'; $req.UserAgent = 'Rollcall'
+                if ($scheme -eq 'https') { $req.ServerCertificateValidationCallback = { $true } }   # this computer's own app
+                if ($Header) { $req.Headers.Add($Header, $Key) }
+                try { $resp = $req.GetResponse() }
+                catch [Net.WebException] {
+                    if ($_.Exception.Response) { $resp = $_.Exception.Response }
+                    elseif ($hostPart -ne $hosts[-1] -and $_.Exception.Status -eq [Net.WebExceptionStatus]::ConnectFailure) { continue }
+                    elseif ($_.Exception.Status -eq [Net.WebExceptionStatus]::Timeout) { return @{ error = 'no answer (timed out)' } }
+                    else { return @{ error = ("can't connect (" + $_.Exception.Status + ")") } }
+                }
+                $code = [int]$resp.StatusCode
+                $loc = [string]$resp.Headers['Location']
+                $st = $resp.GetResponseStream(); $ms = New-Object IO.MemoryStream; $buf = New-Object byte[] 65536
+                while (($n = $st.Read($buf, 0, $buf.Length)) -gt 0) {
+                    $ms.Write($buf, 0, $n)
+                    if ($ms.Length -gt 2MB) { return @{ error = 'answer too large' } }
+                }
+                $got = @{ code = $code; body = [Text.Encoding]::UTF8.GetString($ms.ToArray()); loc = $loc; from = "$scheme`://$hostPart`:$Port$PathQuery" }
+                break
+            } catch { return @{ error = ("can't connect (" + $_.Exception.Message + ")") } }
+            finally { if ($resp) { $resp.Close() } }
+        }
+        if (-not $got) { return @{ error = "can't connect (nothing listening on port $Port here)" } }
+        if (-not ($got.code -ge 300 -and $got.code -lt 400 -and $got.loc)) { return @{ code = $got.code; body = $got.body } }
+        $next = $null
+        try { $next = New-Object Uri((New-Object Uri($got.from)), $got.loc) } catch { }
+        $shown = if ($next) { $next.GetLeftPart([UriPartial]::Path) } else { $got.loc -replace '\?.*$', '' }
+        $nh = if ($next) { $next.Host.Trim('[', ']').ToLowerInvariant() } else { '' }
+        if ($hops -ge 3 -or -not $next -or $nh -notin @('127.0.0.1', 'localhost', '::1') -or $next.Scheme -notin @('http', 'https')) {
+            return @{ code = $got.code; body = ''; location = ($shown.Substring(0, [Math]::Min(200, $shown.Length))) }
+        }
+        $hops++; $scheme = $next.Scheme; $Port = $next.Port; $PathQuery = $next.PathAndQuery
+        $hosts = if ($nh -eq '::1') { @('[::1]') } else { @('127.0.0.1', '[::1]') }
     }
-    return @{ error = "can't connect (nothing listening on port $Port here)" }
 }
 
 function Invoke-MediaJobs($MJ, $Serial, [string]$Tail) {
