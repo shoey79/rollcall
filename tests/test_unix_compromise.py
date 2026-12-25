@@ -121,7 +121,7 @@ def test_states_go_the_right_way_round():
                       "Remote Login (SSH) turned on": "It was off in this device's normal."}
 
 
-def make_mac(tmp: Path):
+def make_mac(tmp: Path, no_sha=False):
     r, b = tmp / "root", tmp / "bin"
     b.mkdir()
     pl = lambda path, **kv: w(path, "".join(f"{k}={v}\n" for k, v in kv.items()))
@@ -157,6 +157,8 @@ print(s[a[0]]) if a and a[0] in s else sys.exit(1)""",
         "vm_stat": 'print("Mach Virtual Memory Statistics: (page size of 4096 bytes)\\nPages free:  100000.\\nPages inactive:  400000.\\nPages speculative:  12144.")',
         "launchctl": "import sys; sys.exit(0)",
     }
+    if no_sha:   # as in the add-on's container image: none of the SHA-256 tools (the agent falls back to cksum)
+        tools.update({t: "import sys; sys.exit(127)" for t in ("openssl", "shasum", "sha256sum")})
     for name, body in tools.items():
         p = b / name
         p.write_text(f"#!{sys.executable}\n{body}\n")
@@ -206,8 +208,9 @@ def test_mac_list_only_when_rollcall_has_it_on(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="needs sh")
-def test_mac_sends_the_list_again_only_when_it_changed_or_asked(tmp_path):
-    env = make_mac(tmp_path)
+@pytest.mark.parametrize("no_sha", [False, True])
+def test_mac_sends_the_list_again_only_when_it_changed_or_asked(tmp_path, no_sha):
+    env = make_mac(tmp_path, no_sha)
     d = tmp_path / "rollcall"
     (d / "ioc_on").write_text("1\n")
     h = mac_report(env)["ioc_hash"]

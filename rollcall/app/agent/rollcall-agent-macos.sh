@@ -279,7 +279,8 @@ ioc_part() {   # ,"ioc_hash":..,"ioc":.. in the report, when Rollcall has the ch
     now=$(date +%s); at=$(cat "$DIR/ioc_at" 2>/dev/null); sent=$(cat "$DIR/ioc_sent" 2>/dev/null)
     [ -n "$sent" ] && [ $((now - ${at:-0})) -lt 840 ] && return 0
     ioc_report > "$TMP.ioc" 2>/dev/null || { err "compromise check failed"; return 0; }
-    h=$(openssl dgst -sha256 < "$TMP.ioc" 2>/dev/null | awk '{print $NF}' | cut -c1-32)
+    h=$( { openssl dgst -sha256 || shasum -a 256 || sha256sum; } < "$TMP.ioc" 2>/dev/null | awk 'NR==1 && length($0) > 40 {print ($NF == "-" ? $1 : $NF)}' | cut -c1-32)
+    [ -n "$h" ] || h=$(cksum < "$TMP.ioc" | awk '{printf "%032d", $1}')
     echo "$now" > "$TMP.iocat"
     printf '"ioc_hash":"%s",' "$h"
     [ "$h" = "$sent" ] || { printf '"ioc":%s,' "$(cat "$TMP.ioc")"; echo "$h" > "$TMP.iocsent"; }
