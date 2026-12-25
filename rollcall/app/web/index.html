@@ -159,6 +159,10 @@ dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 26px)}
 .dlg-head{padding:16px 20px 4px}
 .dlg-head h2{margin:0;font-size:17px}
 .dosbar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+/* Install an app: each group's heading stands out from the apps under it (owner, 25 Dec) */
+.instgrp{margin:18px 0 6px;padding-bottom:5px;border-bottom:2px solid var(--accent);color:var(--accent);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em}
+.instgrp:first-of-type{margin-top:8px}
+.instrow{padding-left:10px}
 .dosbar button{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text)}
 .dosbar button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card));color:var(--accent);font-weight:600}
 .dosbar button small{color:var(--muted);font-weight:400}
@@ -4078,9 +4082,9 @@ async function openAppInstall() {
   if (!r.ok) { body.innerHTML = `<p class="empty-note">${esc(j.error || "Couldn't load the list")}</p>`; return; }
   const groups = [...new Set(j.apps.map(a => a.group))];
   body.innerHTML = `<p class="hint">Installed silently for everyone on this computer: the newest version, downloaded from its publisher, checked against the SHA-256 in winget's catalogue, and run by the agent. Already installed? Installing again updates or repairs it.</p>` +
-    groups.map(g => `<h4 style="margin:12px 0 4px">${esc(g)}</h4>` + j.apps.filter(a => a.group === g).map(a =>
-      `<div class="bootrow"><span><b>${esc(a.name)}</b> <small class="muted">${a.latest ? esc(a.latest) : "newest not known yet"}${a.installed ? ` · installed: ${esc(a.installed)}` : ""}</small></span>
-        <button type="button" class="mini" data-appinst="${esc(a.id)}" data-appname="${esc(a.name)}"${a.latest ? "" : " disabled"}>${a.installed ? "Install again" : "Install"}</button></div>`).join("")).join("");
+    groups.map(g => `<h4 class="instgrp">${esc(g)}</h4>` + j.apps.filter(a => a.group === g).map(a =>
+      `<div class="bootrow instrow"><span>${esc(a.name)} <small class="muted">${a.latest ? esc(a.latest) : "newest not known yet"}${a.installed ? ` · installed: ${esc(a.installed)}` : ""}</small></span>
+        <button type="button" class="mini" data-appinst="${esc(a.id)}" data-appname="${esc(a.name)}"${a.latest ? "" : " disabled"}>${!a.installed ? "Install" : a.latest && verLt(a.installed, a.latest) ? "Update" : "Reinstall"}</button></div>`).join("")).join("");
 }
 document.addEventListener("click", async e => {
   if (e.target.closest("[data-appinstopen]") && detKey) { openAppInstall(); return; }
