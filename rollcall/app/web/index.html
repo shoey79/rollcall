@@ -4186,8 +4186,17 @@ async function loadAgentLogs() {
   document.getElementById("alogSub").textContent = ALOG.name;
   note.textContent = `Fetching ${ALOG.name || "its"} logs…`; pre.textContent = "";
   try {
-    const r = await fetch(`api/hosts/${encodeURIComponent(detKey)}/agent-logs`, {cache: "no-store"});
-    const j = await r.json().catch(() => ({}));
+    const key = detKey, started = Date.now();
+    let r, j;
+    for (;;) {
+      r = await fetch(`api/hosts/${encodeURIComponent(key)}/agent-logs`, {cache: "no-store"});
+      j = await r.json().catch(() => ({}));
+      // A Mac (1.143) sends its log with its next report: ask again every 5 seconds while the dialog is open
+      if (r.status !== 202 || !document.getElementById("alogDlg").open || detKey !== key || Date.now() - started > 600000) break;
+      note.textContent = `${j.detail || "Asked for its logs"}…`;
+      await new Promise(res => setTimeout(res, 5000));
+    }
+    if (r.status === 202) return;
     if (!r.ok) { note.textContent = j.error || "Couldn't fetch them"; pre.textContent = ""; return; }
     ALOG = {files: j.files || [], pick: 0, name: j.name || ""};
     note.textContent = `Fetched ${new Date(j.at * 1000).toLocaleTimeString()}`;
@@ -7699,7 +7708,7 @@ function serviceSection(cf, rep, ver, linux) {
     }
     if (sx.service || (rep && rep.version)) inner += `<div><span>Version</span>${esc(sx.service || rep.version)}</div>`;
     inner += `</div>`;
-    if (st === "live" && data && data.can_admin) inner += `<p><button type="button" class="mini" data-agentlogs>Show the agent's logs</button></p>`;
+    if ((st === "live" || mac) && data && data.can_admin) inner += `<p><button type="button" class="mini" data-agentlogs>Show the agent's logs</button></p>`;
   }
   if (data && data.can_edit && !old) inner += `<div class="sfcset svcset"><label>This device <select class="svcmode">
       <option value="default"${cf.mode === "default" ? " selected" : ""}>As the add-on option says (${esc({off: "off", all: "all devices with an agent", servers: "servers", workstations: "workstations"}[cf.default] || cf.default)})</option>

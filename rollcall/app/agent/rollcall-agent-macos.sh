@@ -63,8 +63,9 @@ log() {
 }
 err() { ERRORS="$ERRORS${ERRORS:+,}$(js "$1")"; }
 have() { command -v "$1" >/dev/null 2>&1; }
-js() {
-    printf '%s' "$1" | head -c "${2:-240}" | tr '\011' ' ' | tr -d '\000-\010\013\014\016-\037' |
+js() { printf '%s' "$1" | js_in "${2:-240}"; }
+js_in() {   # stdin as a JSON string, its first N bytes
+    head -c "$1" | tr '\011' ' ' | tr -d '\000-\010\013\014\016-\037' |
         sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r//g' | awk 'BEGIN{ORS=""} {if (NR>1) print "\\n"; print}' |
         { printf '"'; cat; printf '"'; }
 }
@@ -262,6 +263,11 @@ apps_part() {   # ,"apps_hash":..,"apps":.. in the report
     printf '"apps_hash":"%s",' "$h"
     [ "$h" = "$(cat "$DIR/apps_sent" 2>/dev/null)" ] || { printf '"apps":%s,' "$(cat "$DIR/apps.json")"; echo "$h" > "$TMP.appssent"; }
 }
+logs_reply() {
+    [ -f "$TMP.logsent" ] && rm -f "$DIR/send_logs"
+    grep -q '"send_logs": *true' "$TMP.reply" 2>/dev/null && echo 1 > "$DIR/send_logs"
+    return 0
+}
 apps_reply() {
     [ -f "$TMP.appssent" ] && cp "$TMP.appssent" "$DIR/apps_sent"
     grep -q '"send_apps": *true' "$TMP.reply" 2>/dev/null && rm -f "$DIR/apps_sent"
@@ -393,6 +399,10 @@ build_report() {
     printf '"checks":{%s},' "$c"
     ioc_part
     apps_part
+    if [ -f "$DIR/send_logs" ]; then   # an admin asked for this agent's log (1.2.0): its newest 200 KB
+        printf '"agent_logs":[{"name":"rollcall-agent.log","text":%s}],' "$(tail -c 200000 "$LOG" 2>/dev/null | js_in 200000)"
+        : > "$TMP.logsent"
+    fi
     printf '"errors":[%s],"run_ms":%s}' "$ERRORS" "$(( ($(date +%s) - started) * 1000 ))"
 }
 
@@ -528,6 +538,7 @@ send() {
              tls_reply
              ioc_reply
              apps_reply
+             logs_reply
              service_reply
              self_update ;;
         202) log "Waiting for approval in the Rollcall dashboard" ;;
@@ -623,7 +634,8 @@ live() {
         live_send "$TMP.st"
         if [ "$code" = 200 ]; then
             [ -n "$told" ] && log "Agent service: connected to $SRV again"; told=""
-            if grep -q '"run": *true' "$TMP.reply" 2>/dev/null && [ $(( $(date +%s) - last_run )) -ge 60 ]; then
+            lg=""; grep -q '"logs": *true' "$TMP.reply" 2>/dev/null && { lg=1; echo 1 > "$DIR/send_logs"; }
+            if { grep -q '"run": *true' "$TMP.reply" 2>/dev/null && [ $(( $(date +%s) - last_run )) -ge 60 ]; } || { [ -n "$lg" ] && [ $(( $(date +%s) - last_run )) -ge 15 ]; }; then
                 last_run=$(date +%s); log "Agent service: Rollcall asked for the checks now"
                 sh "$DIR/agent.sh" </dev/null >/dev/null 2>&1 &
             fi

@@ -2269,6 +2269,9 @@ class Monitor:
         self._newer: dict = {}       # (agent id, list hash, catalogue) -> {program index: newer version}
         self.want_apps: set = set()  # agents whose software list Rollcall is missing
         self.want_ioc: set = set()  # agents whose compromise-check list Rollcall is missing
+        # A Mac's agent logs (macOS agent 1.2.0; owner, 25 Dec): asked for in a reply, sent with a report
+        self.logs_asked: dict = {}   # agent id -> when an admin asked
+        self.agent_logs: dict = {}   # agent id -> {"at", "files"}
         self.want_dch: set = set()  # agents whose last DC health checks Rollcall is missing (1.138)
         self.boot = multiboot.Store(BOOT_PATH)   # devices combined into one PC, one per OS (#29, 1.143)
         self.dch = dchlib.DcHealth(DCH_DIR)
@@ -6183,6 +6186,11 @@ class Monitor:
             fresh = self.ioc.powershell(agent["id"], psr, self.ioc_everywhere(), now)
             if fresh:
                 log.warning("%s: compromise check: %s", agent.get("hostname"), "; ".join(ioclib.describe(e)[0] for e in fresh[:3]))
+        alogs = report.pop("agent_logs", None) if isinstance(report, dict) else None   # a Mac's logs, when asked (1.143)
+        if isinstance(alogs, list) and agent.get("id") in self.logs_asked:
+            files = [{"name": str(f.get("name") or "log")[:80], "text": str(f.get("text") or "")[-MAC_LOG_MAX:]}
+                     for f in alogs[:3] if isinstance(f, dict)]
+            self.agent_logs[agent["id"]] = {"at": now, "files": files}
         webfiles = report.pop("webfiles", None) if isinstance(report, dict) else None  # web shells (Windows agent 1.0.90)
         if webfiles is not None and self.opts.get("compromise_check", True) and agent.get("id"):
             fresh = self.ioc.web(agent["id"], webfiles, now)
@@ -6656,7 +6664,15 @@ class Monitor:
             rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
             rec["recent"] = agentlive.add_recent(rec.get("recent"), rec["status"], now)
         asked = self.live_run_asked.pop(agent["id"], 0)
-        return {"ok": True, "run": bool(asked and now - asked < 300)}
+        out = {"ok": True, "run": bool(asked and now - asked < 300)}
+        if self.mac_logs_wanted(agent["id"], now):
+            out["logs"] = True   # a Mac's service (1.2.0): send the logs with a report now
+        return out
+
+    def mac_logs_wanted(self, agent_id: str, now: float) -> bool:
+        """An admin asked for this Mac's logs in the last few minutes, and they haven't come since."""
+        asked = self.logs_asked.get(agent_id) or 0
+        return now - asked < MAC_LOG_WAIT and (self.agent_logs.get(agent_id) or {}).get("at", 0) < asked
 
     async def live_run(self, h: Host, force: bool = False) -> str | None:
         """Check now: ask the device's agent service to run the checks (at most once a minute, unless `force`: a
@@ -13321,6 +13337,24 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         h = monitor.hosts.get(req.match_info["key"])
         if not h or not h.agent_id:
             raise web.HTTPNotFound()
+        ag0 = monitor.agents.agents.get(h.agent_id) if monitor.agents else None
+        if ag0 and agent_os_key(ag0) == "macos":
+            # A Mac (1.143): no connection kept open, so its log comes with a report. The page asks again until it has.
+            if not agentlib.version_at_least(ag0.get("agent_version"), "1.2.0"):
+                return web.json_response({"error": f"{h.name}'s logs can't be fetched yet: it needs macOS agent 1.2.0 or later (it updates itself)"}, status=409)
+            now = time.time()
+            got = monitor.agent_logs.get(h.agent_id)
+            if got and now - (monitor.logs_asked.get(h.agent_id) or 0) < MAC_LOG_WAIT and got["at"] >= monitor.logs_asked[h.agent_id]:
+                user = await access.who(req)
+                log.info("%s read %s's agent logs", user["display"] or "someone", h.name)
+                return web.json_response({"name": h.name, "files": got["files"], "at": got["at"]})
+            if not monitor.mac_logs_wanted(h.agent_id, now):
+                monitor.logs_asked[h.agent_id] = now
+                monitor.agent_logs.pop(h.agent_id, None)
+            live = await monitor.live_run(h, force=True)
+            return web.json_response({"pending": True, "name": h.name, "detail":
+                                      f"Asked {h.name} for its logs: they come with its next report" +
+                                      (", in a few seconds (its agent service is connected)" if live else ", within 5 minutes")}, status=202)
         ws = monitor.live_ws_for(h)
         if ws is None:
             return web.json_response({"error": f"{h.name}'s agent service isn't connected just now, so its logs can't be fetched"}, status=409)
@@ -14621,6 +14655,10 @@ def os_title(os_name: str) -> str:
 IOC_AGENT_MIN = {"windows": "1.0.89", "linux": "2.0.7", "macos": "1.1.0"}
 
 
+MAC_LOG_MAX = 200_000    # characters of a Mac's agent log kept (its newest)
+MAC_LOG_WAIT = 600       # how long a request for a Mac's logs stands
+
+
 def agent_os_key(agent: dict, report: dict | None = None) -> str:
     """windows, linux, openwrt (the router agent), freebsd (the firewall agent) or macos: what updates are set for."""
     r = report or {}
@@ -14786,6 +14824,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if agent["id"] in monitor.want_svc:
             resp["send_services"] = True
         resp["secret_scan"] = monitor.secret_scan_config(agent)
+        if agent_os_key(agent) == "macos" and monitor.mac_logs_wanted(agent["id"], time.time()):
+            resp["send_logs"] = True   # macOS agent 1.2.0: its log with the next report
         if agent_os_key(agent) in ("linux", "macos"):
             # Linux agent 2.0.7 / macOS agent 1.1.0 on (1.143): the same list, without the rules (they're Windows')
             resp["compromise"] = {"on": bool(monitor.opts.get("compromise_check", True))}

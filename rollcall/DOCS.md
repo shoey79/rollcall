@@ -1791,6 +1791,8 @@ It copies itself to `/usr/local/rollcall/` (with its token; `/usr/local` isn't t
 
 **Agent service** (1.1.0): where it's on (the add-on option **Agent service**, or the Mac's **Agent** tab), the agent adds a second launchd job, `com.rollcall.agent.live`, running its own script in another mode. It posts a small status (uptime, CPU and memory) every 30 seconds, so Rollcall knows within a minute or two when the Mac has gone, shows a shutdown as **Restarting**, and **Check now** runs the checks within half a minute. It accepts nothing else from Rollcall, and isn't a relay for other devices. Macs count as workstations for the option.
 
+**Its logs** (1.2.0): **Show the agent's logs** on the Mac's **Agent** tab (admins) asks for the agent's log (`/var/log/rollcall-agent.log`, its newest 200 KB), which comes with the Mac's next report: within seconds with the agent service on, else within 5 minutes. The dialog waits for it.
+
 The Overview has a **macOS** tab when any Mac has an agent (Macs were under **Linux** before).
 
 It's read only: it never changes the Mac's settings. It updates itself as the other agents do when **Update macOS agents automatically** is ticked, taking only an update signed with Rollcall's key (checked with macOS's own `openssl`).

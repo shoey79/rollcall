@@ -6,6 +6,8 @@
     - Homebrew's formulae and casks too, with the newer version where Homebrew already knows of one (from its own cache: nothing is downloaded or updated).
     - Apple's own updates are counted by the update check, as before.
 
+- **A Mac's agent logs** (owner, 25 Dec; macOS agent 1.2.0): **Show the agent's logs** on the Mac's **Agent** tab (admins). A Mac keeps no connection open, so Rollcall asks for the log and it comes with the next report: within seconds with the agent service on, else within 5 minutes. The dialog waits for it.
+
 - **A Mac's IPv6 addresses** (owner, 25 Dec; macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
 
 - **Compromise check on Linux and macOS** (owner, 25 Dec; Linux agent 2.0.7, macOS agent 1.1.0). It said it needed a Windows agent; now the Linux and Mac agents send their own list every 15 minutes, compared with each device's normal as on Windows.

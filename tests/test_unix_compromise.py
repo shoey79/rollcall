@@ -230,7 +230,7 @@ def test_mac_service_plist_and_reply_handling():
     p = plistlib.loads(plist.replace("$DIR", "/usr/local/rollcall").encode())
     assert p["Label"] == "com.rollcall.agent.live" and p["KeepAlive"] is True and p["RunAtLoad"] is True
     assert p["ProgramArguments"] == ["/bin/sh", "/usr/local/rollcall/agent.sh", "--live"]
-    assert "ioc_reply\n             apps_reply\n             service_reply\n             self_update" in s   # after a report Rollcall took
+    assert "ioc_reply\n             apps_reply\n             logs_reply\n             service_reply\n             self_update" in s   # after a report Rollcall took
     assert '"run": *true' in s and "sleep \"${RC_LIVE_SLEEP:-30}\" & wait $!" in s   # the trap isn't held up by sleep
 
 
@@ -348,4 +348,33 @@ def test_mac_installed_applications_and_homebrew(tmp_path):
     r2 = mac_report(env)
     assert r2["apps_hash"] == r["apps_hash"] and "apps" not in r2   # the same list: only its hash
     s = MAC.read_text()
-    assert "apps_reply\n             service_reply" in s and "HOMEBREW_NO_AUTO_UPDATE=1" in s
+    assert "apps_reply\n             logs_reply" in s and "HOMEBREW_NO_AUTO_UPDATE=1" in s
+
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="needs sh")
+def test_mac_sends_its_log_when_asked(tmp_path):
+    """(owner, 25 Dec: "the ability to view the mac agent logs") Asked in a reply, sent with a report, tabs and quotes kept safe."""
+    env = make_mac(tmp_path)
+    Path(env["RC_LOG"]).write_text('2026-12-25 17:00:00 Report sent to http://192.168.1.10:8101\n2026-12-25 17:05:00 WARN "quoted"\tand tabbed\n')
+    assert "agent_logs" not in mac_report(env)
+    (tmp_path / "rollcall" / "send_logs").write_text("1\n")
+    r = mac_report(env)
+    (f,) = r["agent_logs"]
+    assert f["name"] == "rollcall-agent.log"
+    assert f["text"].startswith('2026-12-25 17:00:00 Report sent to http://192.168.1.10:8101\n2026-12-25 17:05:00 WARN "quoted" and tabbed\n')
+    s = MAC.read_text()
+    assert 'grep -q \'"send_logs": *true\' "$TMP.reply"' in s and 'grep -q \'"logs": *true\' "$TMP.reply"' in s
+
+
+def test_server_keeps_a_macs_log_only_when_asked():
+    import main
+    src = (APP / "main.py").read_text()
+    assert 'if isinstance(alogs, list) and agent.get("id") in self.logs_asked:' in src
+    assert 'resp["send_logs"] = True   # macOS agent 1.2.0' in src and 'out["logs"] = True' in src
+    m = main.Monitor.__new__(main.Monitor)
+    m.logs_asked, m.agent_logs = {"a": 1000.0}, {}
+    assert m.mac_logs_wanted("a", 1100) and not m.mac_logs_wanted("a", 1000 + main.MAC_LOG_WAIT + 1)
+    m.agent_logs["a"] = {"at": 1050.0, "files": []}
+    assert not m.mac_logs_wanted("a", 1100)   # they came
+    assert "if (r.status !== 202 ||" in PAGE and '(st === "live" || mac) && data && data.can_admin' in PAGE

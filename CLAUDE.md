@@ -134,4 +134,6 @@ agents (staged rollout as usual). So:
 - Mac installed applications (owner, 25 Dec), 1.143.0-test.11, macOS agent 1.2.0: APPS_JS (rcApps, run with osascript -l
   JavaScript; tested under node) from system_profiler SPApplicationsDataType -json (daily, /Applications mtime, or
   until sent) + brew info --json=v2 --installed as brew's owner (available when outdated); apps_part/apps_reply (hash32,
-  send_apps). Owner's Mac is 10.15.8 (Catalina), not Monterey.
+  send_apps). Owner's Mac is 10.15.8 (Catalina), not Monterey. IPv6 (addrs(): not fe80/::1/temporary). Mac logs: page
+  polls GET agent-logs (202 pending); Monitor.logs_asked/agent_logs, mac_logs_wanted (MAC_LOG_WAIT 600 s); reply
+  send_logs / live post "logs" -> $DIR/send_logs -> report "agent_logs" (newest 200 KB, js_in); live_run(force).
