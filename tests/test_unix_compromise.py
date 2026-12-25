@@ -392,3 +392,9 @@ def test_server_keeps_a_macs_log_only_when_asked():
     m.agent_logs["a"] = {"at": 1050.0, "files": []}
     assert not m.mac_logs_wanted("a", 1100)   # they came
     assert "if (r.status !== 202 ||" in PAGE and '(st === "live" || mac) && data && data.can_admin' in PAGE
+
+
+
+def test_mac_has_a_software_tab():
+    """(owner, 25 Dec: no Software tab on the Mac: shell agents' tabs left it out, as for a router)"""
+    assert '!(sh && (k === "events" || (k === "software" && !isMac)))' in PAGE

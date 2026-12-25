@@ -7,7 +7,7 @@
     - If the program is open it's closed first, or the uninstall waits until nobody has it open. It's done when the entry has gone from the list.
     - Programs installed for one user only, and Rollcall's own agent, can't be removed this way.
 
-- **Installed applications on a Mac** (owner, 25 Dec; macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Apple's own are those in Applications (Safari included), not its helpers elsewhere. Read with `system_profiler` once a day, or when /Applications changes; applications in the Applications folders that it misses (it relies on Spotlight, which can be off) are read from their own bundles.
+- **Installed applications on a Mac** (owner, 25 Dec; macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Test build 13 fix: the Software tab wasn't shown for Macs. Apple's own are those in Applications (Safari included), not its helpers elsewhere. Read with `system_profiler` once a day, or when /Applications changes; applications in the Applications folders that it misses (it relies on Spotlight, which can be off) are read from their own bundles.
     - Homebrew's formulae and casks too, with the newer version where Homebrew already knows of one (from its own cache: nothing is downloaded or updated).
     - Apple's own updates are counted by the update check, as before.
 
