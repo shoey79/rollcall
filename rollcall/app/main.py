@@ -2896,15 +2896,47 @@ class Monitor:
         """What the page shows of a combined PC: on the main entry, every OS and which is running; on the others, whose
         PC they're part of."""
         keys = self.boot.members(h.key)
-        if not keys:   # not combined: whether the offer to combine is shown
-            return {"offer": False} if (h.key in self.boot.hidden or not self.opts.get("multiboot_offer", True)) else None
+        if not keys:   # not combined: whether the offer to combine is shown, and any devices that look like this PC
+            if h.key in self.boot.hidden or not self.opts.get("multiboot_offer", True):
+                return {"offer": False}
+            sug = [{"key": o, "name": self.hosts[o].name, "why": p["why"]} for p in self.same_pc()
+                   for o in ([p["b"]] if p["a"] == h.key else [p["a"]] if p["b"] == h.key else []) if o in self.hosts]
+            return {"suggest": sug} if sug else None
         main = keys[0]
         run = next((x.boot_running for x in (self.hosts.get(k) for k in keys) if x and x.boot_running), "")
+        # Every OS of the PC, for the tabs along the top of each one's page (stage 2, owner 25 Dec)
+        pc = [{"key": k, "name": self.hosts[k].name, "os": (self.hosts[k].agent_report or {}).get("os") or "",
+               "running": k == run, "status": self.hosts[k].status, "seen": self.hosts[k].agent_seen}
+              for k in keys if k in self.hosts]
         if h.key != main:
-            return {"of": main, "of_name": self.hosts[main].name if main in self.hosts else main, "running": run == h.key}
-        return {"members": [{"key": k, "name": self.hosts[k].name, "os": (self.hosts[k].agent_report or {}).get("os") or "",
-                             "running": k == run, "status": self.hosts[k].status, "seen": self.hosts[k].agent_seen}
-                            for k in keys if k in self.hosts], "running": run}
+            return {"of": main, "of_name": self.hosts[main].name if main in self.hosts else main, "running": run == h.key, "pc": pc}
+        return {"members": pc, "running": run, "pc": pc}
+
+    def same_pc(self) -> list:
+        """Devices that look like one PC from their hardware (#29 stage 3), worked out at most every 30 seconds."""
+        now = time.time()
+        c = self.__dict__.get("_same_pc_cache")
+        if c and now - c[0] < 30:
+            return c[1]
+        out = []
+        if self.opts.get("multiboot_offer", True):
+            devs = []
+            for h in self.hosts.values():
+                if h.removed or not h.agent_id or not h.agent_report or h.key in self.boot.hidden or multiboot.is_vm(h.agent_report):
+                    continue   # (a VM never dual-boots: owner, 25 Dec, "none of the checks confuse any VMs on the same host")
+                devs.append({"key": h.key, "name": h.name, "serial": multiboot.serial_of(h.agent_report),
+                             "macs": multiboot.macs_of(h.agent_report), "seen": h.agent_seen, "pc": self.boot.members(h.key)})
+            out = multiboot.suggestions(devs, now, AGENT_FRESH, self.boot.not_same)
+        self._same_pc_cache = (now, out)
+        return out
+
+    def same_pc_view(self) -> list:
+        """For the Overview's "Same PC?" panel."""
+        def one(k):
+            x = self.hosts[k]
+            return {"key": k, "name": x.name, "os": (x.agent_report or {}).get("os") or ""}
+        return [{"a": one(p["a"]), "b": one(p["b"]), "why": p["why"]} for p in self.same_pc()
+                if p["a"] in self.hosts and p["b"] in self.hosts][:20]
 
     async def delete_host(self, h: Host) -> None:
         h.removed = True
@@ -10896,8 +10928,17 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         body = await _json_body(req)
         user = await access.who(req)
         other = str(body.get("with") or "")
+        if body.get("not_same"):   # a suggestion that's wrong (#29 stage 3): never suggested again
+            o = str(body["not_same"])
+            if o not in monitor.hosts:
+                return web.json_response({"error": "That device isn't there any more"}, status=400)
+            monitor.boot.dismiss(key, o)
+            monitor.__dict__.pop("_same_pc_cache", None)
+            log.info("%s said %s and %s aren't the same PC", user["display"] or "someone", h.name, monitor.hosts[o].name)
+            return web.json_response({"ok": True, "boot": monitor.boot_view(h)})
         if body.get("hide"):   # "Not needed here": the offer isn't shown on this device (Settings brings it back)
             monitor.boot.hide(key)
+            monitor.__dict__.pop("_same_pc_cache", None)
             return web.json_response({"ok": True, "boot": monitor.boot_view(h)})
         if body.get("hide_all"):   # "Hide on every device": the setting turned off
             try:
@@ -10922,6 +10963,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": f"Couldn't save that: {err}"}, status=500)
         for x in monitor.hosts.values():
             x.next_due = 0   # worked out again at once
+        monitor.__dict__.pop("_same_pc_cache", None)
         return web.json_response({"ok": True, "boot": monitor.boot_view(h)})
 
     async def selfservice_set(req):
@@ -11143,6 +11185,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         snap["actions_on"] = bool(monitor.opts.get("agent_actions"))  # an Actions button on Windows agent devices (admins)
         # The same compromise finding on several devices within a day (1.131): security detail, editors and admins only
         snap["together"] = monitor.compromise_together() if user["can_edit"] else []
+        snap["same_pc"] = monitor.same_pc_view() if user["can_edit"] else []   # devices that look like one PC (#29)
         # This person's dashboard choices (new or classic, light or dark, the tab it opens on), and the new Overview's
         # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
         snap["ui"] = UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic"))

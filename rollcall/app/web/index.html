@@ -158,6 +158,10 @@ dialog::backdrop{background:rgba(10,14,20,.45)}
 dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 26px)}
 .dlg-head{padding:16px 20px 4px}
 .dlg-head h2{margin:0;font-size:17px}
+.dosbar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.dosbar button{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+.dosbar button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card));color:var(--accent);font-weight:600}
+.dosbar button small{color:var(--muted);font-weight:400}
 .dlg-body{padding:8px 20px 4px;overflow-y:auto;overscroll-behavior:contain}
 /* While a window is open, the server list behind it doesn't scroll (phones carry
    on scrolling the page once a window's content reaches its end). */
@@ -1123,7 +1127,7 @@ body.home-on #qf{display:none!important}
 
 <dialog id="detDlg" class="wide" tabindex="-1">
   <form method="dialog" novalidate>
-    <div class="dlg-head"><button type="button" class="dv-back nl-only" id="detBack" title="Back to the list (Esc)">← Back</button><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div></div>
+    <div class="dlg-head"><button type="button" class="dv-back nl-only" id="detBack" title="Back to the list (Esc)">← Back</button><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div><div class="dosbar" id="detOs" role="tablist" aria-label="The PC's operating systems" hidden></div></div>
     <nav class="dtabs" id="detTabs" role="tablist" hidden></nav>
     <div class="dlg-body" id="detBody"></div>
     <div class="dlg-foot"><div class="actions" id="detActions"></div><div><button type="button" id="detRefresh">Refresh</button><button class="primary">Close</button></div></div>
@@ -2508,6 +2512,7 @@ function renderHome() {
   };
   const sel = (id, label, opts, cur) => `<label class="gsort">${label} <select id="${id}" aria-label="${label} at a glance">${Object.entries(opts).map(([k, [n]]) => `<option value="${k}"${k === cur ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
   html += togetherHtml(now);   // security first: before the device grid
+  html += samePcHtml();
   html += `<div class="panel"><h2>At a glance<small>${hosts.length} device${hosts.length === 1 ? "" : "s"} · ${sel("glanceGroup", "group by", groupOpts, gb)} ${sel("glanceSort", "sort by", GLANCE_SORT, gs)}</small></h2>`;
   if (gb === "none") html += `<div class="glance">${sorted.map(glTile).join("")}</div>`;
   else {
@@ -4465,7 +4470,7 @@ async function openDetails(key, jump) {
   if (key !== detKey || jump) {
     // Clear the previous server's details straight away so they don't flash up.
     diskEditing = null; resEditing = false;
-    detTab = "overview";
+    detTab = keepDetTab || "overview"; keepDetTab = null;   // another OS of the same PC: the same tab
     const h = data && data.hosts.find(x => x.key === key);
     document.getElementById("detTitle").textContent = h ? h.name : "Details";
     document.getElementById("detSub").textContent = "Loading…";
@@ -4517,6 +4522,7 @@ function renderDetails(d) {
   const r = d.report || {}, c = r.checks || {}, hist = d.history || {};
   const st = d.settings || {ignore: [], global_ignore: [], config_ignore: [], disks: {}, defaults: {warn: 15, crit: 5}, sec_filters: [], global_sec_filters: []};
   detSettings = st;
+  osBar();
   document.getElementById("detTitle").textContent = d.name;
   document.getElementById("detSub").textContent = d.received
     ? `Last report ${ago(d.received, Date.now() / 1000)} · agent ${r.agent_version || "?"} · ${/^(Python|BusyBox|sh\b)/.test(r.ps_version || "") ? "" : "PowerShell "}${r.ps_version || "?"}`
@@ -6283,10 +6289,42 @@ function bootBox(h) {
   if (b && b.offer === false) return "";   // "Not needed here", or turned off in Settings (Display)
   const others = listedHosts().filter(x => x.key !== h.key).sort((x, y) => collator.compare(x.name, y.name));
   if (!others.length) return "";
-  return `<div class="notesbox edit-only"><div class="nhead"><b>Same PC as another device?</b><small>for a PC that starts more than one operating system</small></div>
+  // Devices that look like this PC from their hardware (#29 stage 3): first, with why
+  const sug = (b && b.suggest) || [];
+  const sugHtml = sug.map(x => `<div class="bootrow"><span>Looks like the same PC as <button type="button" class="linkish" data-device="${esc(x.key)}">${esc(x.name)}</button>: ${esc(x.why)}.</span>
+      <button type="button" class="mini" data-bootpair="${esc(h.key)}" data-with="${esc(x.key)}">Combine</button>
+      <button type="button" class="mini" data-bootnot="${esc(h.key)}" data-with="${esc(x.key)}">Not the same PC</button></div>`).join("");
+  return `<div class="notesbox edit-only"><div class="nhead"><b>Same PC as another device?</b><small>for a PC that starts more than one operating system</small></div>${sugHtml}
     <div class="row-inline"><select data-bootwith="${esc(h.key)}" aria-label="The PC's other operating system"><option value="">Choose the other operating system…</option>${others.map(x => `<option value="${esc(x.key)}">${esc(x.name)}</option>`).join("")}</select>
     <button type="button" class="mini" data-bootgo="${esc(h.key)}">Combine</button>
     <span class="bootno"><button type="button" class="linkish" data-boothide="${esc(h.key)}">Not needed here</button> · <button type="button" class="linkish" data-boothide="*">Hide on every device</button></span></div></div>`;
+}
+// A suggestion (#29 stage 3), on a device's page or the Overview: combine the two, or never suggest them again
+async function bootPair(key, other, notSame) {
+  if (notSame ? !confirm(`${hostName(key)} and ${hostName(other)} aren't the same PC?\n\nRollcall won't suggest them together again.`)
+      : !confirm(`Combine ${hostName(key)} and ${hostName(other)} into one PC?\n\n${hostName(other)} becomes the main entry. Each keeps its own agent, checks and history; whichever is running is monitored, and the others never alert for being off. You can separate them again.`)) return;
+  const r = await fetch(`api/hosts/${encodeURIComponent(key)}/multiboot`, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(notSame ? {not_same: other} : {with: other})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+  await load();
+  if (detKey && detDlg.open) openDetails(detKey);
+}
+document.addEventListener("click", e => {
+  const p = e.target.closest && e.target.closest("[data-bootpair],[data-bootnot]");
+  if (p) bootPair(p.dataset.bootpair || p.dataset.bootnot, p.dataset.with, !!p.dataset.bootnot);
+});
+function samePcHtml() {
+  const g = (data && data.same_pc) || [];
+  if (!g.length) return "";
+  return `<div class="panel edit-only"><h2>Same PC?<small>devices whose hardware matches: one PC starting more than one operating system</small></h2>` + g.map(x =>
+    `<div class="alert" style="cursor:default;align-items:flex-start"><span class="dot unknown"></span>
+      <span class="what"><button type="button" class="namelink" style="display:inline" data-device="${esc(x.a.key)}">${esc(x.a.name)}</button>${x.a.os ? ` <span class="muted">(${esc(osShort(x.a.os, ""))})</span>` : ""}
+        and <button type="button" class="namelink" style="display:inline" data-device="${esc(x.b.key)}">${esc(x.b.name)}</button>${x.b.os ? ` <span class="muted">(${esc(osShort(x.b.os, ""))})</span>` : ""}<br>
+        <small>${esc(x.why[0].toUpperCase() + x.why.slice(1))}</small></span>
+      <span class="when"><button type="button" class="mini" data-bootpair="${esc(x.a.key)}" data-with="${esc(x.b.key)}">Combine</button>
+        <button type="button" class="mini" data-bootnot="${esc(x.a.key)}" data-with="${esc(x.b.key)}">Not the same PC</button></span></div>`).join("") +
+    `<p class="hint" style="margin:6px 14px 10px">From the agents' reports: the same serial number, or the same physical network card. Two devices running at the same time aren't suggested. Combined, whichever is running is monitored and the others never alert for being off.</p></div>`;
 }
 document.addEventListener("click", async e => {
   const hide = e.target.closest("[data-boothide]");
@@ -11223,7 +11261,31 @@ function renderSide() {
 function devBeside() { return newLook() && !matchMedia("(max-width:760px)").matches; }
 // Every kind of device page opens here (agent, plain, SNMP, iLO, VMware, Home Assistant, logs and the rest): in the
 // new look on a desktop, beside Rollcall's menu, which stays usable; on a phone, and in classic, the whole screen
+// One PC, several operating systems (#29 stage 2, owner 25 Dec): a tab for each of the PC's operating systems along the
+// top of each one's page, the running one with a green dot; choosing one opens its page on the same tab
+function osShort(os, name) {
+  const t = String(os || "").replace(/^Microsoft\s+/i, "");
+  const m = /^(Windows(?: Server)?\s+\S+|macOS\s+\d+(?:\.\d+)?|[A-Za-z][\w-]*(?:\s+Linux)?\s+\d+(?:\.\d+)?)/.exec(t);
+  return m ? m[1] : (t.split(/\s+/).slice(0, 2).join(" ") || name);
+}
+function osBar() {
+  const el = document.getElementById("detOs");
+  const h = detMode === "agent" && detKey && data && data.hosts.find(x => x.key === detKey);
+  const pc = h && h.boot && h.boot.pc;
+  if (!pc || pc.length < 2) { el.hidden = true; el.innerHTML = ""; return; }
+  el.innerHTML = pc.map(m => `<button type="button" role="tab" data-bootos="${esc(m.key)}" class="${m.key === detKey ? "on" : ""}" aria-selected="${m.key === detKey}" title="${esc(m.name)}${m.running ? ": running now" : ": not running"}">
+    <span class="dot ${m.running ? "green" : "unknown"}"></span>${esc(osShort(m.os, m.name))}${osShort(m.os, m.name) !== m.name ? ` <small>${esc(m.name)}</small>` : ""}</button>`).join("");
+  el.hidden = false;
+}
+let keepDetTab = null;
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-bootos]");
+  if (!b || b.dataset.bootos === detKey) return;
+  keepDetTab = detTab;
+  openDetails(b.dataset.bootos);
+});
 function openDetDlg() {
+  osBar();
   if (detDlg.open) return;
   if (devBeside()) detDlg.show(); else detDlg.showModal();
   if (newLook()) detDlg.focus();   // a page, not a form: no button lit up on opening

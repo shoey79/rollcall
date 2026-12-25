@@ -41,10 +41,7 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- #29 stages 2 (tab per OS on the main entry's page) and 3 (suggestions by BIOS serial + MAC). tomvining's answers (via
-  the owner, 25 Dec: "wants the cake and everything else"): the OSes' computer names may differ or match, addresses
-  may differ or match; Windows, Ubuntu and macOS on one PC, an agent on each. So match on hardware (serial, MACs), not
-  names or addresses.
+(none)
 
 ## Built, waiting for release
 
@@ -140,3 +137,10 @@ agents (staged rollout as usual). So:
   send_apps). Owner's Mac is 10.15.8 (Catalina), not Monterey. IPv6 (addrs(): not fe80/::1/temporary). Mac logs: page
   polls GET agent-logs (202 pending); Monitor.logs_asked/agent_logs, mac_logs_wanted (MAC_LOG_WAIT 600 s); reply
   send_logs / live post "logs" -> $DIR/send_logs -> report "agent_logs" (newest 200 KB, js_in); live_run(force).
+- #29 stages 2 and 3 (owner, 25 Dec: "Do 2 and 3 now before release"; tomvining: names/addresses may differ or match,
+  Windows+Ubuntu+macOS each with an agent), 1.143.0-test.12: multiboot serial_of (placeholders out), macs_of (physical,
+  not locally administered/multicast/zero), suggestions (same serial / shared MAC; not both reporting within AGENT_FRESH;
+  not_same pairs in multiboot.json; PC size limit); Monitor.same_pc (30 s cache, off with multiboot_offer, hidden keys
+  out), same_pc_view (snapshot "same_pc", editors), boot_view "suggest" / "pc" (every page of a PC); POST multiboot
+  {"not_same"}. Page: #detOs osBar/osShort (tab per OS, keepDetTab), samePcHtml on the Overview, bootBox suggestions,
+  bootPair. tests in test_multiboot.py.

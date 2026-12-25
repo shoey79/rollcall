@@ -123,3 +123,111 @@ def test_not_needed_here_and_bringing_it_back(tmp_path, monkeypatch):
     src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
     assert 'if changes.get("multiboot_offer") is True:' in src and 'await live.save({"multiboot_offer": False}' in src
     assert 'data-boothide="*"' in PAGE and "Not needed here" in PAGE and "if (b && b.offer === false) return" in PAGE
+
+
+# --- stage 2 (a tab for each OS on the PC's pages) and stage 3 (suggestions from the hardware) -------------------
+# (owner, 25 Dec, from tomvining's answers: names and addresses may differ or match; Windows, Ubuntu and macOS, an
+# agent on each)
+def rep(serial="", macs=(), virtual=(), os_="Windows 11 Pro"):
+    return {"os": os_, "serial": serial, "checks": {"nics": {"adapters": [{"name": f"n{i}", "mac": m} for i, m in enumerate(macs)]
+                                                            + [{"name": f"v{i}", "mac": m, "virtual": True} for i, m in enumerate(virtual)]}}}
+
+
+def test_hardware_identity():
+    assert multiboot.serial_of({"serial": "PF2ABC12"}) == "PF2ABC12"
+    for junk in ("", "0", "000000000", "To be filled by O.E.M.", "Default string", "System Serial Number", "None", "N/A", "xxxxxx", "123"):
+        assert multiboot.serial_of({"serial": junk}) == "", junk
+    r = rep(macs=["A4-5E-60-00-00-01", "3a:00:00:00:00:03", "00:00:00:00:00:00", "01:00:5e:00:00:01"], virtual=["00:15:5d:00:00:09"])
+    assert multiboot.macs_of(r) == {"a45e60000001"}   # not made-up (locally administered), zero, multicast or virtual
+
+
+def test_suggestions():
+    now = 10_000.0
+    devs = [{"key": "pc01", "name": "PC01", "serial": "PF2ABC12", "macs": {"a45e60000001"}, "seen": now - 3600, "pc": []},
+            {"key": "pc01-ubuntu", "name": "ubuntu", "serial": "PF2ABC12", "macs": {"a45e60000001"}, "seen": now - 60, "pc": []},
+            {"key": "pc01-mac", "name": "Hackintosh", "serial": "", "macs": {"a45e60000001", "a45e60000002"}, "seen": now - 7200, "pc": []},
+            {"key": "srv01", "name": "SRV01", "serial": "SRV-1", "macs": {"a45e600000ff"}, "seen": now - 30, "pc": []},
+            {"key": "lap01", "name": "LAP01", "serial": "LAPTOP-9", "macs": {"a45e600000ff"}, "seen": now - 20, "pc": []}]   # a dock's network card
+    out = multiboot.suggestions(devs, now, 600)
+    pairs = [(p["a"], p["b"]) for p in out]
+    assert pairs[0] == ("pc01", "pc01-ubuntu") and out[0]["why"] == "the same serial number (PF2ABC12) and the same network card (a4:5e:60:00:00:01)"
+    sets = {frozenset(p) for p in pairs}
+    assert {frozenset(("pc01", "pc01-mac")), frozenset(("pc01-mac", "pc01-ubuntu"))} <= sets
+    assert frozenset(("lap01", "srv01")) not in sets   # both running now: two computers sharing a dock, not one PC
+    left = multiboot.suggestions(devs, now, 600, {"pc01|pc01-mac", "pc01-mac|pc01-ubuntu"})
+    assert [(p["a"], p["b"]) for p in left] == [("pc01", "pc01-ubuntu")]
+    devs[1]["pc"] = devs[0]["pc"] = ["pc01", "pc01-ubuntu"]   # already one PC: the Mac is suggested with it, not they together
+    pairs = [(p["a"], p["b"]) for p in multiboot.suggestions(devs, now, 600)]
+    assert ("pc01", "pc01-ubuntu") not in pairs and ("pc01", "pc01-mac") in pairs
+
+
+def test_suggested_on_the_page_and_overview(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "BOOT_PATH", tmp_path / "multiboot.json")
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "pc01", "name": "PC01", "host": "10.0.1.30", "checks": []},
+                                           {"id": "pc01-ubuntu", "name": "ubuntu", "host": "10.0.1.31", "checks": []},
+                                           {"id": "pc01-mac", "name": "PC01 Mac", "host": "10.0.1.32", "checks": []}])
+    win, lin, mac = m.hosts["pc01"], m.hosts["pc01-ubuntu"], m.hosts["pc01-mac"]
+    now = time.time()
+    for h, r, seen in ((win, rep("PF2ABC12", ["a4:5e:60:00:00:01"]), now - 3600),
+                       (lin, rep("PF2ABC12", ["a4:5e:60:00:00:01"], os_="Ubuntu 24.04.1 LTS"), now - 60),
+                       (mac, rep("", ["a4:5e:60:00:00:01"], os_="macOS 15.2 (24C101)"), now - 9000)):
+        h.agent_id, h.agent_report, h.agent_seen = "a-" + h.key, r, seen
+    v = m.boot_view(win)
+    assert {x["key"] for x in v["suggest"]} == {"pc01-ubuntu", "pc01-mac"} and "serial number" in v["suggest"][0]["why"]
+    assert len(m.same_pc_view()) == 3 and m.same_pc_view()[0]["a"]["os"] == "Windows 11 Pro"
+    m.boot.dismiss("pc01", "pc01-mac")                                   # "Not the same PC"
+    m.__dict__.pop("_same_pc_cache", None)
+    assert {x["key"] for x in m.boot_view(win)["suggest"]} == {"pc01-ubuntu"}
+    assert multiboot.Store(tmp_path / "multiboot.json").not_same == {"pc01|pc01-mac"}   # kept
+    m.boot.combine("pc01-ubuntu", "pc01", lambda k: k in m.hosts)
+    m.__dict__.pop("_same_pc_cache", None)
+    # Stage 2: every page of the PC has its operating systems, for the tabs along the top
+    assert [x["key"] for x in m.boot_view(win)["pc"]] == [x["key"] for x in m.boot_view(lin)["pc"]] == ["pc01", "pc01-ubuntu"]
+    m.opts["multiboot_offer"] = False                                    # offers off: no suggestions either
+    m.__dict__.pop("_same_pc_cache", None)
+    assert m.same_pc() == [] and m.boot_view(mac) == {"offer": False}
+    m.boot.forget("pc01-mac")
+    assert m.boot.not_same == set()
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'snap["same_pc"] = monitor.same_pc_view() if user["can_edit"] else []' in src and 'if body.get("not_same"):' in src
+
+
+def test_page_os_tabs_and_suggestions():
+    assert 'id="detOs" role="tablist"' in PAGE and "function osBar()" in PAGE and "keepDetTab = detTab;" in PAGE
+    assert 'detTab = keepDetTab || "overview"; keepDetTab = null;' in PAGE
+    assert "html += samePcHtml();" in PAGE and "data-bootnot=" in PAGE and "Looks like the same PC as" in PAGE
+    import subprocess, shutil
+    if shutil.which("node"):
+        fn = PAGE[PAGE.index("function osShort("):PAGE.index("function osBar()")]
+        out = subprocess.run(["node", "-e", fn + """
+for (const [os, n] of [["Microsoft Windows 11 Pro", "PC01"], ["Ubuntu 24.04.1 LTS", "u"], ["macOS 10.15.8 (19H2036)", "m"],
+    ["Windows Server 2022 Datacenter", "s"], ["Debian GNU/Linux 12 (bookworm)", "d"], ["", "PC02"]]) console.log(osShort(os, n));"""],
+                             capture_output=True, text=True, timeout=30).stdout.splitlines()
+        assert out[:6] == ["Windows 11", "Ubuntu 24.04", "macOS 10.15", "Windows Server 2022", "Debian GNU/Linux", "PC02"], out
+
+
+
+def test_vms_are_never_suggested(tmp_path, monkeypatch):
+    """(owner, 25 Dec: "make sure none of the checks confuse any VMs etc on the same host")"""
+    r = rep(macs=["00:50:56:00:00:01", "00:0c:29:00:00:02", "00:15:5d:00:00:03", "08:00:27:00:00:04", "00:16:3e:00:00:05", "00:1c:42:00:00:06"])
+    assert multiboot.macs_of(r) == set()             # hypervisors' MAC prefixes: never a PC's card
+    monkeypatch.setattr(main, "BOOT_PATH", tmp_path / "multiboot.json")
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "hv01", "name": "HV01", "host": "10.0.1.40", "checks": []},
+                                           {"id": "vm01", "name": "VM01", "host": "10.0.1.41", "checks": []},
+                                           {"id": "vm02", "name": "VM02", "host": "10.0.1.42", "checks": []}])
+    now = time.time()
+    # A host and two cloned VMs that kept its serial and a physical-looking MAC, the VMs switched off just now
+    for k, virt, seen in (("hv01", False, now - 30), ("vm01", True, now - 3600), ("vm02", True, now - 7200)):
+        h = m.hosts[k]
+        h.agent_id, h.agent_seen = "a-" + k, seen
+        h.agent_report = {**rep("HOST-SERIAL-1", ["a4:5e:60:00:00:01"]), "virtual": virt}
+    assert m.same_pc() == [] and m.boot_view(m.hosts["vm01"]) is None and m.boot_view(m.hosts["hv01"]) is None
+    # As each agent says it: Windows and Linux name the hypervisor, the Mac says true; a model name as a backstop
+    for r, vm in (({"virtual": "Hyper-V"}, True), ({"virtual": "KVM / QEMU"}, True), ({"virtual": True}, True), ({"virtual": ""}, False),
+                  ({"virtual": False}, False), ({"hw_model": "Virtual Machine"}, True), ({"hw_model": "VMware7,1"}, True),
+                  ({"hw_model": "OptiPlex 7090"}, False), ({}, False)):
+        assert multiboot.is_vm(r) is vm, r
+    for k in ("vm01", "vm02"):
+        m.hosts[k].agent_report["virtual"] = "VMware"
+    m.__dict__.pop("_same_pc_cache", None)
+    assert m.same_pc() == []

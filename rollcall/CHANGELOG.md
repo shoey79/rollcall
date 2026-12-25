@@ -60,6 +60,8 @@
     - With none running, the main entry stands for the PC and alerts by its own monitoring schedule.
     - Each keeps its own agent, checks and history. **Separate again** puts them back as they were.
     - **Not needed here** hides the offer on a device, and **Hide on every device** turns it off everywhere. **Settings → Display → Offer "Same PC as another device?"** brings it back, on every device.
+    - **Suggested from the hardware** (stage 3): devices with the same serial number or the same physical network card are suggested as one PC, on the Overview (**Same PC?**) and on the device's page, with **Combine** and **Not the same PC**. Names and addresses aren't used, as they may differ or match. Two devices running at the same time aren't suggested, and neither are virtual machines (a VM doesn't dual-boot; cloned VMs can share a serial or MAC address).
+    - **A tab for each operating system** (stage 2) along the top of each one's page, the running one with a green dot, opening on the same tab.
 
 ## 1.142.0 - 2026-12-24
 
