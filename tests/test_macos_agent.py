@@ -164,3 +164,10 @@ def test_agent_is_plain_sh_and_reads_like_the_others():
     assert "<key>StartInterval</key><integer>300</integer>" in s and "launchctl load -w" in s
     assert "openssl dgst -sha256 -verify" in s                # updates only when Rollcall signed them
     assert subprocess.run(["sh", "-n", str(AGENT)]).returncode == 0
+
+
+def test_nothing_that_breaks_macos_bash_3_2():
+    """A real Mac (CI, 25 Dec): macOS's /bin/sh is bash 3.2, which can't parse a case inside $( ), and misreads
+    escaped quotes in nested $( ) (the disk sizes came out as awk errors)."""
+    s = AGENT.read_text()
+    assert "$(case" not in s and 'awk "BEGIN' not in s

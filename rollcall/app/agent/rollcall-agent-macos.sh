@@ -101,6 +101,9 @@ system_info() {
 }
 
 # --- disks: the startup disk (its Data volume, where files are kept) and other local disks under /Volumes ----
+# (macOS's /bin/sh is bash 3.2: no case inside $( ), and no escaped quotes inside nested $( ) - both break there)
+gb() { awk -v k="$1" 'BEGIN { printf "%.3f", k / 1048576 }'; }
+has_ca() { case "$TLS_CA" in *"BEGIN CERTIFICATE"*) echo true ;; *) [ -s "$PEM" ] && echo true || echo false ;; esac; }
 disks() {
     df -kPl 2>/dev/null | awk 'NR>1 && $2>0 {m=$6; for (i=7;i<=NF;i++) m=m" "$i; print $2 "|" $4 "|" $1 "|" m}' | while IFS='|' read -r size free dev mnt; do
         case "$mnt" in
@@ -110,7 +113,7 @@ disks() {
             *) continue ;;   # the system's own volumes (Preboot, VM, Update...) share the startup disk's space
         esac
         printf '{"name":%s,"label":%s,"size_gb":%s,"free_gb":%s}\n' "$(js "$name" 80)" "$(js "$dev" 80)" \
-            "$(awk "BEGIN{printf \"%.3f\", $size/1048576}")" "$(awk "BEGIN{printf \"%.3f\", $free/1048576}")"
+            "$(gb "$size")" "$(gb "$free")"
     done | head -20 | join
 }
 
@@ -177,7 +180,7 @@ macsec() {
 build_report() {
     started=$(date +%s)
     printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","platform":"macos","ps_version":"sh (macOS)","collected":"%s","tls_capable":true,"tls_ca":%s,"tls_ca_id":"%s","sigcheck":%s,' \
-        "$AGENT_VERSION" "$(utc)" "$(case "$TLS_CA" in *"BEGIN CERTIFICATE"*) echo true ;; *) [ -s "$PEM" ] && echo true || echo false ;; esac)" \
+        "$AGENT_VERSION" "$(utc)" "$(has_ca)" \
         "$TLS_CA_ID" "$(sig_ok && echo true || echo false)"
     system_info || err "system info failed"
     updates || err "update check failed"
