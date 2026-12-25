@@ -2241,9 +2241,12 @@ function filterIcons() {
 }
 document.getElementById("iconGrid").addEventListener("input", e => { if (e.target.id === "iconFilter") { iconQuery = e.target.value; filterIcons(); } });
 document.getElementById("fIconBtn").addEventListener("click", () => {
-  const g = document.getElementById("iconGrid"), open = g.hidden;
-  g.hidden = !open; document.getElementById("fIconBtn").setAttribute("aria-expanded", String(open));
-  if (open) renderIconGrid();
+  const g = document.getElementById("iconGrid"), btn = document.getElementById("fIconBtn"), open = g.hidden;
+  // On a phone the fields stack, so the list goes straight under the Icon button (it opened below "Line under the
+  // name", out of sight under the Save bar: owner, 25 Dec), and is scrolled to either way
+  if (open) (matchMedia("(max-width:760px)").matches ? btn.closest(".field") : btn.closest(".iconrow")).after(g);
+  g.hidden = !open; btn.setAttribute("aria-expanded", String(open));
+  if (open) { renderIconGrid(); requestAnimationFrame(() => g.scrollIntoView({block: "nearest", behavior: "smooth"})); }
 });
 document.getElementById("iconGrid").addEventListener("click", async e => {
   const del = e.target.closest("[data-delicon]");

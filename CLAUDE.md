@@ -120,3 +120,6 @@ agents (staged rollout as usual). So:
   setting multiboot_offer (display; config.yaml, en.yaml, settingslib); boot_view {"offer": false} when hidden or off;
   POST multiboot {"hide"} / {"hide_all"} (saves the setting off); settings_post with multiboot_offer true -> show_all.
   Page: bootBox links "Not needed here" / "Hide on every device". test_multiboot.py.
+- Icon list on phones (owner, 25 Dec video: Icon did nothing on his phone), 1.143.0-test.9: fIconBtn moves #iconGrid after
+  the Icon field when narrow (max-width 760px: .iconrow stacks), after .iconrow otherwise, then scrollIntoView.
+  tests/test_icon_picker_phone.py.

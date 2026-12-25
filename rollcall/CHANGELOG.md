@@ -6,6 +6,8 @@
     - The new version is now swapped in with Windows' own replace, which never leaves the script missing. It's tried again if the file is briefly busy, and put back from the new or old copy if it has somehow gone.
     - The update goes in before an action starts, and waits for the next report while an action is running.
 
+- **Fix: choosing a device's icon on a phone.** Tapping **Icon** in Edit seemed to do nothing: the fields stack on a phone, and the list opened below "Line under the name", out of sight under the Save bar. It now opens straight under the Icon button and scrolls into view.
+
 - **Apps read through the agent follow redirects that stay on the computer** (Windows agent 2.1.11, Linux agent 2.0.6). An app sending its API to its URL base or its https port on localhost used to show "redirected (HTTP 302)".
     - A redirect that stays on this computer (localhost, 127.0.0.1 or ::1, http or https) is followed, up to three times, with the key.
     - One that points anywhere else isn't, and the key never goes there. The check now says where it pointed, without its query.
