@@ -5791,6 +5791,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   for (const x of d.checks || []) if (x.status !== "green" && JUMP[x.key]) bad[JUMP[x.key][0]] = (bad[JUMP[x.key][0]] || 0) + 1;
   if (T.sectop) { T.security = T.sectop + (T.security || ""); delete T.sectop; }
   { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + bootBox(hh) + (newLook() ? devSummaryHtml(d) : "") + (T.overview || ""); }  // what needs acknowledging first
+  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh && T.network) T.network = latencySect(hh) + T.network; }   // (owner, 25 Dec)
   // nothing there from a router; a Mac (shell agent too) has its applications (owner, 25 Dec: the tab wasn't there)
   const isMac = r.platform === "macos" || /^macOS/.test(r.os || "");
   const order = Object.keys(names).filter(k => T[k] && !(sh && (k === "events" || (k === "software" && !isMac))));
@@ -5808,6 +5809,19 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   body.scrollTop = top;
   fillMetrics();
   fillElog();
+}
+// Its latency at the top of the Network tab too (owner, 25 Dec), as the dashboard's Latency column has it
+function latencySect(h) {
+  const now = data.now || Date.now() / 1000;
+  const how = h.check_by === "ha" ? "Checked by its Home Assistant app reporting, not by ping"
+    : h.check_by === "agent" ? "Checked by its agent reporting in, not by ping"
+    : h.via_agent ? "Not answering ping just now: up because its agent is reporting" : "";
+  const ms = h.latency_ms;
+  const up = h.uptime_24h;
+  return sect("Latency", `<div class="kv">
+    <div><span>Ping</span>${ms == null ? `<span class="muted">${esc(how || "No answer to the last ping")}</span>` : `<b>${esc(ms)} ms</b>${ms >= 100 ? ` <small class="old">slow</small>` : ""}`}${h.last_check ? ` <small class="muted">checked ${esc(ago(h.last_check, now))}</small>` : ""}</div>
+    ${h.relay_name ? `<div><span>Checked from</span>${esc(h.relay_name)}</div>` : ""}
+    <div><span>Uptime (24 h)</span>${up == null ? "—" : up.toFixed(up === 100 ? 0 : 1) + "%"}</div></div>`);
 }
 // Metrics graphs (disk space, network traffic, CPU and memory) in a device's details.
 // mCfg: what each graph shows, filled while the details are built; mOpen: which are open, and their range.

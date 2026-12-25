@@ -19,6 +19,8 @@
 
 - **A Mac's IPv6 addresses** (owner, 25 Dec; macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
 
+- **Latency on the device's Network tab** (owner, 25 Dec): the ping time, when it was checked, where from (a relay) and the last 24 hours' uptime, at the top of the Network tab as well as in the dashboard's Latency column.
+
 - **Spam and email threats on the Overview show the subject** (owner, 25 Dec): each sender's newest subject line, and how many other subjects it sent (editors and admins, as before).
 
 - **Fix: a new Mac agent waited half an hour before updating** (owner, 25 Dec). A new agent version goes to one device first, and Rollcall waited 30 minutes for a server to try it before a workstation could. Macs are all workstations, so every Mac update waited. The wait now applies only where that kind of agent has servers.
