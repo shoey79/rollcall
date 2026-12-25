@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.11'
+$AgentVersion = '2.1.12'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5264,6 +5264,7 @@ $ActionList = @{
     sfc_scan        = @('now')
     sc_install      = @('now')
     laps_rotate     = @('now')
+    app_uninstall   = @('idle', 'warn', 'now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5286,6 +5287,7 @@ function Get-ActionText($A, [string]$Device) {
     if ([string]$A.action -eq 'fix_on' -or [string]$A.action -eq 'fix_undo') { $t += "fix=$([string]$A.fix)`n" }
     if ([string]$A.action -eq 'dc_health') { $t += "tests=$(@($A.tests | ForEach-Object { [string]$_ }) -join ',')`n" }
     if ([string]$A.action -eq 'sc_install') { $t += "sc=$([string]$A.sc)`n" }
+    if ([string]$A.action -eq 'app_uninstall') { $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`ncode=$([string]$A.code)`narch=$([string]$A.arch)`n" }
     return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
@@ -5375,6 +5377,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
             if ([string]$a.action -eq 'app_update') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$f] = [string]$a.$f } }
             if ([string]$a.action -eq 'fix_on' -or [string]$a.action -eq 'fix_undo') { $item.fix = [string]$a.fix }
             if ([string]$a.action -eq 'dc_health') { $item.tests = @($a.tests | ForEach-Object { [string]$_ }) }
+            if ([string]$a.action -eq 'app_uninstall') { foreach ($f in 'app', 'version', 'code', 'arch') { $item[$f] = [string]$a.$f } }
             [void]$list.Add($item)
             $null = Get-SeenActions @{ $id = [long]$a.expires }
             Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
@@ -5736,6 +5739,90 @@ function Invoke-ActAppUpdate($A) {
     } finally { Remove-TreeSafe $tmpDir }
 }
 
+# Uninstalling one program from Rollcall (2.1.12; owner 25 Dec: "both 32 and 64 bit versions of VLC"). Rollcall names
+# only the entry: its Uninstall key, 64- or 32-bit, and the name and version it listed. How to remove it comes from
+# this computer's own registry (only administrators can change HKLM): Windows Installer for an MSI, else the
+# program's own quiet uninstall command, else NSIS's /S or Inno Setup's /VERYSILENT where the uninstaller is one of
+# those. Anything else isn't run, as it would sit waiting for someone to click. Done when the entry has gone.
+function Get-UninstallKeyPath($A) {
+    $code = [string]$A.code
+    if (-not $code -or $code -match '[\\/*?\r\n]') { return $null }
+    $base = $(if ([string]$A.arch -eq 'x86' -and [Environment]::Is64BitOperatingSystem) { 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' }
+        else { 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' })
+    $p = Join-Path $base $code
+    if (Test-Path -LiteralPath $p) { return $p }
+    return $null
+}
+
+function Split-CommandLine([string]$Line) {
+    # "C:\path\x.exe" /a /b  or  C:\path\x.exe /a: returns the program and the rest
+    $Line = [Environment]::ExpandEnvironmentVariables($Line.Trim())
+    if ($Line -match '^"([^"]+)"\s*(.*)$') { return @($Matches[1], $Matches[2].Trim()) }
+    if ($Line -match '^(.+?\.exe)(\s+.*)?$') { return @($Matches[1], ([string]$Matches[2]).Trim()) }
+    return $null
+}
+
+function Test-NsisUninstaller([string]$Exe) {
+    # NSIS writes "Nullsoft" into the programs it builds
+    try {
+        $fs = [IO.File]::OpenRead($Exe)
+        try {
+            $buf = New-Object byte[] ([Math]::Min(4MB, $fs.Length)); $n = $fs.Read($buf, 0, $buf.Length)
+            return ([Text.Encoding]::ASCII.GetString($buf, 0, $n)).Contains('Nullsoft')
+        } finally { $fs.Dispose() }
+    } catch { return $false }
+}
+
+function Get-UninstallCommand($K, [string]$Code) {
+    $u = ([string]$K.UninstallString).Trim(); $q = ([string]$K.QuietUninstallString).Trim()
+    if ($Code -match '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$' -and ($K.WindowsInstaller -eq 1 -or $u -match 'msiexec')) {
+        return @{ file = "$env:SystemRoot\System32\msiexec.exe"; args = "/x $Code /qn /norestart"; how = 'Windows Installer' }
+    }
+    if ($q) { $p = Split-CommandLine $q; if ($p) { return @{ file = $p[0]; args = $p[1]; how = 'its quiet uninstall' } } }
+    if ($u) {
+        $p = Split-CommandLine $u
+        if ($p -and (Test-Path -LiteralPath $p[0] -PathType Leaf)) {
+            if ((Split-Path -Leaf $p[0]) -match '^unins\d{3}\.exe$') { return @{ file = $p[0]; args = ("$($p[1]) /VERYSILENT /SUPPRESSMSGBOXES /NORESTART").Trim(); how = 'Inno Setup' } }
+            if (Test-NsisUninstaller $p[0]) { return @{ file = $p[0]; args = ("$($p[1]) /S").Trim(); how = 'NSIS' } }
+        }
+    }
+    return $null
+}
+
+function Invoke-ActAppUninstall($A) {
+    $name = Limit-Text ([string]$A.app) 80
+    $path = Get-UninstallKeyPath $A
+    if (-not $path) { return @{ state = 'done'; detail = "$name isn't installed any more" } }
+    $k = Get-ItemProperty -LiteralPath $path -ErrorAction Stop
+    if (([string]$k.DisplayName).Trim() -ne [string]$A.app) { return @{ state = 'failed'; detail = "That entry is now $(Limit-Text ([string]$k.DisplayName) 80), not $name, so nothing was removed" } }
+    if (([string]$k.DisplayVersion).Trim() -ne [string]$A.version) { return @{ state = 'failed'; detail = "$name is now version $(Limit-Text ([string]$k.DisplayVersion) 40), not $([string]$A.version): nothing was removed. Refresh its software list and try again" } }
+    $cmd = Get-UninstallCommand $k ([string]$A.code)
+    if (-not $cmd) { return @{ state = 'failed'; detail = "$name doesn't say how to uninstall it without someone clicking through it, so it wasn't started" } }
+    # The program itself, from its icon: closed first (idle waits for that; warn tells whoever is signed in)
+    $exe = (([string]$k.DisplayIcon).Trim().Trim('"') -replace '"?,\s*-?\d+$', '').Trim('"')
+    $proc = $(if ($exe -match '\\([^\\]+)\.exe$') { $Matches[1] } else { '' })
+    $open = { $proc -and @(Get-Process -Name $proc -ErrorAction SilentlyContinue).Count -gt 0 }
+    if ($A.mode -eq 'idle' -and (& $open)) { return @{ state = 'waiting'; detail = "Waiting for $name to be closed" } }
+    if ($A.mode -eq 'warn' -and (& $open)) {
+        $mins = [int]$A.warn
+        $sent = Send-ActionNotice ("IT will close $name $(if ($mins) { "in $mins minutes" } else { 'in a minute' }) to remove it.`r`n`r`nPlease save anything open in it before then.")
+        Set-ActionProgress $A "Told $sent session(s); closing $name at $((Get-Date).AddMinutes([Math]::Max(1, $mins)).ToString('HH:mm'))"
+        Start-Sleep -Seconds ([Math]::Max(60, $mins * 60))
+    }
+    if ($proc) { Get-Process -Name $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+    Set-ActionProgress $A "Uninstalling $name $([string]$A.version) ($($cmd.how))"
+    $p = Start-Process -FilePath $cmd.file -ArgumentList $cmd.args -PassThru -WindowStyle Hidden
+    if (-not $p.WaitForExit(1800000)) { try { $p.Kill() } catch { }; return @{ state = 'failed'; detail = "The uninstaller didn't finish within half an hour" } }
+    $code = $p.ExitCode
+    # NSIS copies its uninstaller elsewhere and returns at once: done once the entry has gone (up to 3 minutes)
+    for ($i = 0; $i -lt 90 -and (Test-Path -LiteralPath $path); $i++) { Start-Sleep -Seconds 2 }
+    if (-not (Test-Path -LiteralPath $path)) {
+        $more = $(if ($code -eq 3010 -or $code -eq 1641) { '; it needs a restart to finish' } else { '' })
+        return @{ state = 'done'; detail = "Uninstalled $name $([string]$A.version)$more" }
+    }
+    return @{ state = 'failed'; detail = "$name is still listed after its uninstaller finished (code $code)" }
+}
+
 # Turning on a fix that needs a setting as well as its update (1.0.101, owner 17 Dec). Rollcall sends only the fix's
 # name; what each one writes is this fixed list, here in the agent. null removes a value left over that turned the fix
 # off, so Windows goes back to its enforced default. The values there before are kept in fix-undo.json for Undo.
@@ -6061,6 +6148,7 @@ function Invoke-RollcallActions {
                         'sfc_scan' { Invoke-ActSfcScan $next }
                         'sc_install' { Invoke-ActScInstall $next }
                         'laps_rotate' { Invoke-ActLapsRotate $next }
+                        'app_uninstall' { Invoke-ActAppUninstall $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }

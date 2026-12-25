@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Uninstall a program from Rollcall** (owner, 25 Dec; Windows agent 2.1.12). An **Uninstall** button by each program on a Windows device's **Software** list (admins, with Actions on), e.g. to remove the older of two VLC copies, 32- and 64-bit.
+    - Rollcall names only the entry, by its Uninstall key, name and version. The agent checks it's still that program and version, then removes it silently: with Windows Installer for an MSI, the program's own quiet uninstall where it has one, or NSIS's or Inno Setup's silent switch. One that would wait for someone to click isn't started.
+    - If the program is open it's closed first, or the uninstall waits until nobody has it open. It's done when the entry has gone from the list.
+    - Programs installed for one user only, and Rollcall's own agent, can't be removed this way.
+
 - **Installed applications on a Mac** (owner, 25 Dec; macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Apple's own are those in Applications (Safari included), not its helpers elsewhere. Read with `system_profiler` once a day, or when /Applications changes; applications in the Applications folders that it misses (it relies on Spotlight, which can be off) are read from their own bundles.
     - Homebrew's formulae and casks too, with the newer version where Homebrew already knows of one (from its own cache: nothing is downloaded or updated).
     - Apple's own updates are counted by the update check, as before.

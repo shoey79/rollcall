@@ -5764,6 +5764,7 @@ class Monitor:
                 out.append({"id": a["id"], "action": a["action"], "mode": a["mode"], "warn": int(a.get("warn") or 0),
                             "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev)),
                             **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] == "app_update" else {}),
+                            **({k: a.get(k) or "" for k in actlib.UNINSTALL_FIELDS} if a["action"] == "app_uninstall" else {}),
                             **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {}),
                             **({"tests": list(a.get("tests") or [])} if a["action"] == "dc_health" else {})})
             except Exception as err:  # noqa: BLE001
@@ -10773,7 +10774,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
 
     def _action_row(a: dict) -> dict:
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
-                "label": actlib.ACTIONS[a["action"]][0] + (f": {patchfix.BY_KEY[a['fix']]['title']}" if a.get("fix") in patchfix.BY_KEY else ""),
+                "label": actlib.ACTIONS[a["action"]][0] + (f": {patchfix.BY_KEY[a['fix']]['title']}" if a.get("fix") in patchfix.BY_KEY else "")
+                + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] == "app_uninstall" else ""),
                 **({"fix": a["fix"]} if a.get("fix") else {})}
 
     def _action_why_not(h, a, action: str = "") -> str:
@@ -10876,7 +10878,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                      and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))
                      and (k not in actlib.RDWEB_ONLY or actlib.has_rdweb(h.agent_report))
                      and (k not in actlib.LAPS_ONLY or actlib.has_windows_laps(h.agent_report))
-                     and k not in actlib.SELF_ONLY],
+                     and k not in actlib.SELF_ONLY and k not in actlib.SOFTWARE_ONLY],
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
 
@@ -11027,6 +11029,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     app = await appupdate.resolve(session, pkg, latest, arch)
             except (ValueError, OSError, asyncio.TimeoutError) as err:
                 return web.json_response({"error": f"Can't update {pkg}: {err}"}, status=400)
+        if body.get("action") == "app_uninstall":
+            # One program from its Software list (1.143, owner 25 Dec): only what the agent listed, by its Uninstall key
+            try:
+                app = actlib.uninstall_entry(monitor.software(h.agent_id).get("apps") or [], str(body.get("app") or ""),
+                                             str(body.get("code") or ""), str(body.get("arch") or ""))
+            except ValueError as err:
+                return web.json_response({"error": str(err)}, status=400)
         fix = ""
         if body.get("action") in actlib.FIX_ACTIONS:
             # Turn on a fix (1.135, owner 17 Dec): only one listed for this device, and only once it's been tested

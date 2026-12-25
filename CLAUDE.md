@@ -144,3 +144,12 @@ agents (staged rollout as usual). So:
   out), same_pc_view (snapshot "same_pc", editors), boot_view "suggest" / "pc" (every page of a PC); POST multiboot
   {"not_same"}. Page: #detOs osBar/osShort (tab per OS, keepDetTab), samePcHtml on the Overview, bootBox suggestions,
   bootPair. tests in test_multiboot.py.
+- Rollout fix (owner, 25 Dec: the iMac took 45 min to update), 1.143.0-test.12: _rollout_allows waits 30 min for a server
+  only if _rollout_has_servers(os). VMs never suggested as one PC (multiboot.is_vm, VM_OUIS).
+- Uninstall a program (owner, 25 Dec: "UNINSTALL apps... VLC 32 and 64 bit"), 1.143.0-test.13, Windows agent 2.1.12:
+  actions app_uninstall (idle/warn/now; UNINSTALL_FIELDS app/version/code/arch signed; ONE_AT_A_TIME, SOFTWARE_ONLY,
+  ACTION_MIN 2.1.12), uninstall_entry (from the device's own software list; not per-user, not Rollcall); agent
+  Get-UninstallKeyPath (HKLM 64/WOW6432Node by arch), Get-UninstallCommand (MSI /x /qn, QuietUninstallString, Inno
+  unins###.exe /VERYSILENT, NSIS "Nullsoft" /S, else refuse), Invoke-ActAppUninstall (name+version must match, closes
+  DisplayIcon's process, done when the key is gone). Page: Uninstall button in the Software list (data-appuninst).
+  tests/test_app_uninstall.py (pwsh; also in the Windows CI job).

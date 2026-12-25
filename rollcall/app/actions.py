@@ -45,13 +45,18 @@ ACTIONS = {
     "sc_install": ("Install from Software Center", ("now",)),   # one update Software Center offers, by name (signed)
     # 1.141 (owner, 24 Dec): Windows LAPS's own Reset-LapsPassword, so an overdue password needn't wait for LAPS
     "laps_rotate": ("Rotate the LAPS password now", ("now",)),
+    # 1.143 (owner, 25 Dec: "the ability to UNINSTALL apps... VLC where both 32 and 64 bit versions existed"): one
+    # program from the device's software list, by its Uninstall key; the agent finds how to remove it silently itself
+    "app_uninstall": ("Uninstall an app", ("idle", "warn", "now")),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
+UNINSTALL_FIELDS = ("app", "version", "code", "arch")   # which entry: its name, version and Uninstall key (64- or 32-bit)
 FIX_ACTIONS = ("fix_on", "fix_undo")
 NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the firmware they stay
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
-ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3"}
+ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
+                         "app_uninstall": "2.1.12"}
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -64,7 +69,7 @@ MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in
 MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
-                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate"),
+                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
@@ -76,7 +81,9 @@ def has_windows_laps(report: dict | None) -> bool:
     laps = ((report or {}).get("checks") or {}).get("laps")
     # Windows LAPS proper, backing up somewhere: not legacy emulation, and not "none" (nobody could read the new one)
     return isinstance(laps, dict) and laps.get("product") == "Windows LAPS" and str(laps.get("backup") or "").lower() != "none"
-ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install")
+ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
+                 "app_uninstall")
+SOFTWARE_ONLY = ("app_uninstall",)   # only from a device's Software list (it names one program there), never on many devices
 SELF_ONLY = ("sc_install",)   # only offered through Self Service (it names one update the computer's own Software Center offers)
 RDWEB_ONLY = ("rdweb_test", "rdweb_publish")   # only offered on a server whose agent reports the RD web client
 
@@ -113,6 +120,8 @@ def signed_text(a: dict, device: str) -> bytes:
         t += f"tests={','.join(a.get('tests') or [])}\n"
     if a["action"] == "sc_install":    # which of Software Center's updates (1.141)
         t += f"sc={a.get('sc') or ''}\n"
+    if a["action"] == "app_uninstall":   # which program (1.143): the agent checks the name and version still match
+        t += "".join(f"{k}={a.get(k) or ''}\n" for k in UNINSTALL_FIELDS)
     return t.encode("utf-8")
 
 
@@ -261,6 +270,7 @@ class Actions:
         self.expire(now)
         live = [a for a in self.items if a["key"] == key and a["state"] not in FINAL]
         if any(a["action"] == action and (action != "app_update" or a.get("app") == (app or {}).get("app"))
+               and (action != "app_uninstall" or (a.get("code"), a.get("arch")) == ((app or {}).get("code"), (app or {}).get("arch")))
                and (action not in FIX_ACTIONS or a.get("fix") == fix) for a in live):
             raise ValueError("That's already on its way to this device")
         if len(live) >= PER_DEVICE:
@@ -271,6 +281,10 @@ class Actions:
             if not app or not all(app.get(k) for k in ("app", "version", "url", "sha256", "itype")):
                 raise ValueError("Which app, and its installer, are needed")
             a.update({k: str(app.get(k) or "")[:500] for k in APP_FIELDS})
+        if action == "app_uninstall":
+            if not app or not app.get("app") or not app.get("code"):
+                raise ValueError("Which program?")
+            a.update({k: str(app.get(k) or "")[:150] for k in UNINSTALL_FIELDS})
         if action in FIX_ACTIONS:
             import patchfix
             if fix not in patchfix.BY_KEY:
@@ -336,3 +350,18 @@ class Actions:
         if changed:
             self.save()
         return changed
+
+
+def uninstall_entry(apps: list, name: str, code: str, arch: str) -> dict:
+    """The program to uninstall, from the device's own software list (1.143): it must be there, installed for the whole
+    computer (a per-user copy needs that user), and not Rollcall's own agent. Returns the fields to sign, or raises."""
+    for x in apps or []:
+        if str(x.get("code") or "") == code and str(x.get("arch") or "") == arch and str(x.get("name") or "") == name:
+            if x.get("scope") == "user":
+                raise ValueError(f"{name} is installed for one user only: it can't be removed from Rollcall")
+            if "rollcall" in name.lower():
+                raise ValueError("Rollcall's own agent can't be uninstalled this way")
+            if not code or any(c in code for c in "\\/*?\n\r"):
+                raise ValueError("That entry can't be named safely")
+            return {"app": name[:150], "version": str(x.get("version") or "")[:150], "code": code[:150], "arch": arch[:12]}
+    raise ValueError(f"{name or 'That program'} isn't in this device's software list any more")

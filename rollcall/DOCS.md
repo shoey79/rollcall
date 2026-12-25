@@ -2011,6 +2011,8 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 
 ---
 
+
+**Uninstalling a program** (Windows agent 2.1.12): **Uninstall** by a program on the device's **Software** list, straight away (closing it if open) or once nobody has it open. Rollcall sends only which entry it is (its Uninstall key, name and version, 64- or 32-bit); the agent checks it's still that version, then removes it silently with Windows Installer (MSI), the program's own quiet uninstall command, or NSIS's or Inno Setup's silent switch. Anything else would wait for someone to click, so it isn't started. It's done once the entry has gone. Programs installed for one user only, and Rollcall's own agent, can't be removed this way.
 ### Self Service
 
 ![The Self Service window: on or off, which computers, what users can do](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/selfservice.png)
