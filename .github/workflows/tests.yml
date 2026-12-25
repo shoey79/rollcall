@@ -133,6 +133,7 @@ jobs:
         run: |
           sudo mkdir -p /tmp/rcapps
           time sudo RC_DIR=/tmp/rcapps sh rollcall/app/agent/rollcall-agent-macos.sh --report > apps.json
+          system_profiler SPApplicationsDataType -json | python3 -c "import json,sys; print([a for a in json.load(sys.stdin)['SPApplicationsDataType'] if 'Safari' in a.get('_name','')])"
           python3 - <<'PY'
           import json
           r = json.load(open("apps.json"))
