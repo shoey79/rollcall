@@ -163,6 +163,10 @@ dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 26px)}
 .instgrp{margin:18px 0 6px;padding-bottom:5px;border-bottom:2px solid var(--accent);color:var(--accent);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em}
 .instgrp:first-of-type{margin-top:8px}
 .instrow{padding-left:10px}
+.appact{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.appact.running,.appact.waiting,.appact.sent{color:var(--accent);border-color:var(--accent)}
+.appact.done{color:var(--green, #3fb950);border-color:currentColor}
+.appact.failed{color:var(--red, #f85149);border-color:currentColor}
 .appwhen{border:1px solid var(--line);border-radius:10px;padding:8px 12px 10px;margin:10px 0 0}
 .appwhen legend{font-size:12px;font-weight:600;color:var(--muted);padding:0 4px}
 .appwhen select{font-size:12px;padding:2px 6px;margin-left:4px}
@@ -4053,6 +4057,16 @@ document.addEventListener("click", async e => {
 });
 // Uninstall or install a program (1.143, owner 25 Dec): asked in Rollcall's own dialog, not the browser's prompts.
 // Uninstall: straight away (closing it if open), once nobody has it open, or after telling whoever is signed in.
+// How far an install or uninstall asked of this device has got (1.143), as a chip; "" to offer the button again
+function appActState(list, action, match) {
+  const x = (list || []).find(y => y.action === action && match(y));
+  if (!x || ["cancelled", "expired"].includes(x.state)) return "";
+  const un = action === "app_uninstall";
+  const words = {sent: un ? "Uninstall asked" : "Install asked", waiting: un ? "Uninstall waiting" : "Install waiting",
+                 running: un ? "Uninstalling…" : "Installing…", done: un ? "Uninstalled" : "Installed", failed: un ? "Uninstall failed" : "Install failed"};
+  const tip = x.state === "sent" ? "Sent: the agent picks it up at its next report, or within a minute with its agent service" : (x.detail || "");
+  return `<span class="appact ${x.state}" title="${esc(tip)}">${esc(words[x.state] || x.state)}</span>${x.state === "failed" && x.detail ? ` <small class="muted">${esc(x.detail)}</small>` : ""}`;
+}
 function appAskDlg() {
   let dlg = document.getElementById("appAskDlg");
   if (!dlg) {
@@ -4118,10 +4132,12 @@ async function openAppInstall() {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { body.innerHTML = `<p class="empty-note">${esc(j.error || "Couldn't load the list")}</p>`; return; }
   const groups = [...new Set(j.apps.map(a => a.group))];
+  const acts = (lastDetails && lastDetails.key === detKey && lastDetails.app_actions) || [];
   body.innerHTML = `<p class="hint">Installed silently for everyone on this computer: the newest version, downloaded from its publisher, checked against the SHA-256 in winget's catalogue, and run by the agent. Already installed? Installing again updates or repairs it.</p>` +
     groups.map(g => `<h4 class="instgrp">${esc(g)}</h4>` + j.apps.filter(a => a.group === g).map(a =>
       `<div class="bootrow instrow"><span>${esc(a.name)} <small class="muted">${a.latest ? esc(a.latest) : "newest not known yet"}${a.installed ? ` · installed: ${esc(a.installed)}` : ""}</small></span>
-        <button type="button" class="mini" data-appinst="${esc(a.id)}" data-appname="${esc(a.name)}"${a.latest ? "" : " disabled"}>${!a.installed ? "Install" : a.latest && verLt(a.installed, a.latest) ? "Update" : "Reinstall"}</button></div>`).join("")).join("");
+        ${appActState(acts, "app_install", x => x.app === a.id) && !/failed/.test(appActState(acts, "app_install", x => x.app === a.id)) ? appActState(acts, "app_install", x => x.app === a.id)
+          : `${appActState(acts, "app_install", x => x.app === a.id)} <button type="button" class="mini" data-appinst="${esc(a.id)}" data-appname="${esc(a.name)}"${a.latest ? "" : " disabled"}>${!a.installed ? "Install" : a.latest && verLt(a.installed, a.latest) ? "Update" : "Reinstall"}</button>`}</div>`).join("")).join("");
 }
 document.addEventListener("click", async e => {
   if (e.target.closest("[data-appinstopen]") && detKey) { openAppInstall(); return; }
@@ -5710,7 +5726,13 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       // Uninstall (1.143, owner 25 Dec): admins, Actions on, a Windows agent; programs installed for the whole computer
       const unHost = data && data.hosts.find(x => x.key === detKey);
       const canUn = !linux && !sh && actAllowed(unHost) && unHost.agent.os_family === "windows";
-      const unBtn = a => canUn && a.scope !== "user" && a.code && !/rollcall/i.test(a.name) ? ` <button type="button" class="mini danger" data-appuninst="${esc(a.code)}" data-arch="${esc(a.arch || "")}" data-appname="${esc(a.name)}" data-appver="${esc(a.version || "")}" title="Remove it silently from this device">Uninstall</button>` : "";
+      const unBtn = a => {
+        if (!(canUn && a.scope !== "user" && a.code && !/rollcall/i.test(a.name))) return "";
+        // Already asked (owner, 25 Dec: it went back to Uninstall after a reload): how far it's got, not the button again
+        const asked = appActState(d.app_actions, "app_uninstall", x => x.code === a.code && x.arch === (a.arch || ""));
+        if (asked && !/appact failed/.test(asked)) return ` ${asked}`;
+        return `${asked ? " " + asked : ""} <button type="button" class="mini danger" data-appuninst="${esc(a.code)}" data-arch="${esc(a.arch || "")}" data-appname="${esc(a.name)}" data-appver="${esc(a.version || "")}" title="Remove it silently from this device">Uninstall</button>`;
+      };
       const wg = sw.winget || {};
       const macSw = /^macOS/.test(r.os || "");
       const src = macSw ? "Newer versions come from Homebrew's own list, for what it installed; macOS's own updates are in the update check."

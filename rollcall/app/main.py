@@ -2912,6 +2912,23 @@ class Monitor:
             return {"of": main, "of_name": self.hosts[main].name if main in self.hosts else main, "running": run == h.key, "pc": pc}
         return {"members": pc, "running": run, "pc": pc}
 
+    def app_actions_view(self, h: Host) -> list:
+        """The installs and uninstalls asked of this device: still on their way, or finished in the last day, so its
+        Software list shows them rather than offering the button again (1.143)."""
+        now, out, seen = time.time(), [], set()
+        for a in self.actions.for_device(h.key) if getattr(self, "actions", None) else []:   # newest first
+            if a["action"] not in actlib.SOFTWARE_ONLY:
+                continue
+            k = (a["action"], a.get("app"), a.get("code") or "", a.get("arch") or "")
+            if k in seen:
+                continue
+            seen.add(k)
+            if a["state"] in actlib.FINAL and now - float(a.get("updated") or a.get("at") or 0) > 86400:
+                continue
+            out.append({"action": a["action"], "app": a.get("app") or "", "code": a.get("code") or "", "arch": a.get("arch") or "",
+                        "state": a["state"], "detail": a.get("detail") or "", "at": a.get("at")})
+        return out
+
     def same_pc(self) -> list:
         """Devices that look like one PC from their hardware (#29 stage 3), worked out at most every 30 seconds."""
         now = time.time()
@@ -10338,6 +10355,7 @@ class Monitor:
                   else ("winget" if self.winget else None), "winget": self.winget_info}
         return {"key": h.key, "name": h.name, "agent": self._agent_summary(h), "report": r, "history": hist,
                 "immich_key": self.immich_key_view(h),   # the device's Immich section (1.141): whether set, never the key
+                "app_actions": self.app_actions_view(h),   # installs and uninstalls asked for (owner, 25 Dec: "Sent" was forgotten)
                 "settings": settings, "software": {k: sw.get(k) for k in ("updated", "apps", "first", "updates_from", "winget")} | {"changes": (sw.get("changes") or [])[-100:]} if sw else None,
                 "vulns": self.vulns_view(h) if include_security else None,
                 "fixes": [{**f, **({"tested": self.agent_settings.get("fixes_tested", {})[f["key"]]}
