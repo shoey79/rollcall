@@ -10,6 +10,8 @@
 
 - **A Mac's IPv6 addresses** (owner, 25 Dec; macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
 
+- **Fix: a new Mac agent waited half an hour before updating** (owner, 25 Dec). A new agent version goes to one device first, and Rollcall waited 30 minutes for a server to try it before a workstation could. Macs are all workstations, so every Mac update waited. The wait now applies only where that kind of agent has servers.
+
 - **Compromise check on Linux and macOS** (owner, 25 Dec; Linux agent 2.0.7, macOS agent 1.1.0). It said it needed a Windows agent; now the Linux and Mac agents send their own list every 15 minutes, compared with each device's normal as on Windows.
     - Compared: systemd services and timers, cron jobs, launchd daemons and launch agents, sign-in and start-up scripts, SSH keys allowed to sign in (as fingerprints, never the keys), sudo rules and a Mac's configuration profiles and hidden administrators.
     - Red whenever found: a library in `/etc/ld.so.preload` and a second account with root's user ID.

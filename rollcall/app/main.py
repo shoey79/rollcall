@@ -8658,13 +8658,20 @@ class Monitor:
             # Prefer a server as the pilot; take any device if no server has asked within 30 minutes
             ws = report.get("workstation") is True or agent.get("workstation") is True
             r.setdefault("waiting_since", now)
-            if ws and now - r["waiting_since"] < 1800:
+            # (owner, 25 Dec: the iMac waited half an hour for each new Mac agent) only when this kind has servers
+            if ws and now - r["waiting_since"] < 1800 and self._rollout_has_servers(os_name):
                 return False
             r.update(state="testing", pilot=agent["id"], pilot_name=agent.get("hostname"), chosen=now, sent=None)
             self._save_agent_settings()
             log.info("%s agent %s: trying it on %s first", os_title(os_name), latest, agent.get("hostname"))
             return True
         return r["pilot"] == agent["id"]
+
+    def _rollout_has_servers(self, os_name: str) -> bool:
+        """Any device with this kind of agent that isn't a workstation (Macs never are)."""
+        return any(h.agent_id and not h.removed and (h.agent_report or {}).get("workstation") is not True
+                   and agent_os_key(self.agents.agents.get(h.agent_id) or {}, h.agent_report) == os_name
+                   for h in self.hosts.values())
 
     def rollout_seen(self, agent: dict, report: dict) -> None:
         """A report arrived: if it's the pilot running the new version, roll it out to everyone."""

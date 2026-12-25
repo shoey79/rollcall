@@ -19,6 +19,7 @@ def fake_monitor():
     m = types.SimpleNamespace(agent_settings={"auto_update": {"windows": True}, "hosts": {}}, sent=[],
                               ROLLOUT_WAIT=M.ROLLOUT_WAIT, ROLLOUT_REPICK=M.ROLLOUT_REPICK)
     m._save_agent_settings = lambda: None
+    m._rollout_has_servers = lambda os_name: True
     for name in ("rollout", "_rollout_allows", "rollout_seen", "rollout_sent"):
         setattr(m, name, types.MethodType(getattr(M, name), m))
     m._rollout_failed = lambda os_name, r: (r.update(state="failed"), m.sent.append(os_name))
@@ -89,3 +90,19 @@ def test_single_agent_that_goes_quiet_is_still_reported(monkeypatch):
     assert m.sent == []
     m.rollout_watch(t[0] + M.ROLLOUT_WAIT + 60)       # no other agent asks; the timer notices
     assert m.agent_settings["rollout"]["windows"]["state"] == "failed" and m.sent == ["windows"]
+
+
+
+def test_no_servers_of_that_kind_no_wait(monkeypatch):
+    """(owner, 25 Dec: the iMac waited half an hour for each new Mac agent) Macs are all workstations: no server to wait for."""
+    m = fake_monitor()
+    m._rollout_has_servers = lambda os_name: False
+    monkeypatch.setattr(main.time, "time", lambda: 1000.0)
+    assert offer(m, agent(1, ws=True)) is True        # the pilot at once
+
+
+def test_has_servers_counts_only_that_kind():
+    h = lambda key, ws, os_: types.SimpleNamespace(agent_id="a-" + key, removed=False, agent_report={"workstation": ws, "os": os_})  # noqa: E731
+    m = types.SimpleNamespace(hosts={"m": h("m", True, "macOS 10.15.8 (19H2036)"), "w": h("w", False, "Windows Server 2022")},
+                              agents=types.SimpleNamespace(agents={"a-m": {"agent_kind": "sh", "os": "macOS 10.15.8"}, "a-w": {"os_family": "windows"}}))
+    assert M._rollout_has_servers(m, "macos") is False and M._rollout_has_servers(m, "windows") is True
