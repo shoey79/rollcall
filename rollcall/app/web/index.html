@@ -731,6 +731,8 @@ ul.bklog{margin:4px 0 6px;padding-left:18px;font-size:.92em}
 .snmpbox{margin-top:10px;padding:10px 12px;border:1px dashed var(--line);border-radius:8px}
 .snmpbox .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 12px;margin-bottom:6px}
 .snmpbox select,.snmpbox input{font:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);min-width:0;width:100%}
+.snmpbox label.boxopt{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:2px 0 6px;cursor:pointer}
+.snmpbox label.boxopt input{width:auto;flex:none;margin:2px 0 0;padding:0}.snmpbox label.boxopt small{display:block;margin-top:2px}
 tr.bad td{background:color-mix(in srgb,var(--red) 8%,transparent)}
 tr.warn td{background:color-mix(in srgb,var(--amber) 8%,transparent)}
 ul.plain{margin:0;padding-left:18px}
@@ -6606,7 +6608,7 @@ const MEDIA_APPS = [["sonarr", "Sonarr", 8989], ["radarr", "Radarr", 7878], ["li
       <label class="field">${esc(name)} address<input id="fMaUrl_${a}" maxlength="300" autocomplete="off" spellcheck="false" placeholder="http://this device's address:${port}"></label>
       <label class="field">${esc(name)} API key<input id="fMaKey_${a}" type="password" maxlength="128" autocomplete="new-password" spellcheck="false"></label>
     </div>
-    <label class="check"><input type="checkbox" id="fMaVia_${a}" data-mavia="${a}"> Read it through this device's agent <small class="muted">(for ${esc(name)} listening on localhost only: the address is then on the device itself, e.g. http://localhost:${port}; needs Windows agent 2.1.9 or Linux agent 2.0.5, reporting over Rollcall's HTTPS)</small></label>
+    <label class="boxopt"><input type="checkbox" id="fMaVia_${a}" data-mavia="${a}"><span>Read it through this device's agent <small class="muted">(for ${esc(name)} listening on localhost only: the address is then on the device itself, e.g. http://localhost:${port}; needs Windows agent 2.1.9 or Linux agent 2.0.5, reporting over Rollcall's HTTPS)</small></span></label>
     <p class="hint">${a === "sabnzbd" ? "In SABnzbd: <b>Config, General, Security, API Key</b>." : a === "ombi" ? "In Ombi: <b>Settings, Configuration, General, Api Key</b>." : a === "overseerr" ? "In Overseerr or Jellyseerr: <b>Settings, General, API Key</b>." : `In ${esc(name)}: <b>Settings, General, Security, API Key</b>.`} Leave the address empty for this device on port ${port}; add the URL base if ${esc(name)} has one (e.g. <code>http://192.168.1.20:${port}/${a}</code>). Rollcall only reads, at each check: amber for ${esc(name)}'s own warnings and errors${a === "ombi" || a === "overseerr" ? "" : ", a nearly full folder"}${a === "sabnzbd" ? ", a paused queue or failed downloads" : ""}; red, with an alert, if it stops answering. The key is only ever sent to this address.</p>
   </div>`).join("");
 })();

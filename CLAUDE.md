@@ -104,3 +104,5 @@ agents (staged rollout as usual). So:
   MediaApps/MediaRequests tables, read 127.0.0.1 then ::1, no redirects/proxy, right after the reply; answers in
   DataPath media-answers.json (no key) sent with the next report then removed. Page: fMaVia_<app> tick box, "Read by".
   tests/test_media_via_agent.py (incl. the Windows functions in pwsh).
+- Tick box layout (owner, 25 Dec: "doesn't sit nicely"), 1.143.0-test.5: .snmpbox label.boxopt (the box beside its text;
+  .snmpbox input made every input 100% wide).
