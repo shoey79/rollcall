@@ -41,7 +41,10 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-- #29 stages 2 (tab per OS on the main entry's page) and 3 (suggestions by BIOS serial + MAC) after tomvining answers.
+- #29 stages 2 (tab per OS on the main entry's page) and 3 (suggestions by BIOS serial + MAC). tomvining's answers (via
+  the owner, 25 Dec: "wants the cake and everything else"): the OSes' computer names may differ or match, addresses
+  may differ or match; Windows, Ubuntu and macOS on one PC, an agent on each. So match on hardware (serial, MACs), not
+  names or addresses.
 
 ## Built, waiting for release
 
