@@ -129,6 +129,22 @@ jobs:
           n = C.normalize(ioc)
           assert len(n["items"]) == len(ioc["items"]), "items Rollcall dropped"
           PY
+      - name: Installed applications, on a real Mac (system_profiler and macOS's JavaScript)
+        run: |
+          sudo mkdir -p /tmp/rcapps
+          time sudo RC_DIR=/tmp/rcapps sh rollcall/app/agent/rollcall-agent-macos.sh --report > apps.json
+          python3 - <<'PY'
+          import json
+          r = json.load(open("apps.json"))
+          print(r["errors"]); apps = r["apps"]
+          print(len(apps), "applications;", json.dumps(apps[:6], indent=1))
+          assert not [e for e in r["errors"] if "applications" in e], r["errors"]
+          assert len(apps) > 3 and all(a["name"] and "version" in a for a in apps)
+          assert any(a["name"] == "Safari" and a["publisher"] == "Apple" for a in apps), "no Safari"
+          assert not [a for a in apps if (a.get("file") or "").startswith("/System/")]
+          print("Homebrew:", len([a for a in apps if a["publisher"].startswith("Homebrew")]), "packages,",
+                len([a for a in apps if a["publisher"].startswith("Homebrew") and a.get("available")]), "with newer versions")
+          PY
       - name: Agent service plist
         run: |
           sed -n '/^live_plist() {/,/^PL$/p' rollcall/app/agent/rollcall-agent-macos.sh | sed '1,2d;$d' | sed 's|\$DIR|/usr/local/rollcall|' > live.plist

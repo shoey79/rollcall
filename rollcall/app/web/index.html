@@ -5594,7 +5594,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         + `<p class="hint">Newest: <b>${esc(L.version || "not known yet")}</b>${L.from === "your servers" ? " (the newest on your servers; CyberPanel's own list hasn't been read)" : L.version ? " (from cyberpanel.net)" : ""}.
           To upgrade: in CyberPanel, <b>Version Management</b>, or as root on this server: <code>sh &lt;(curl https://raw.githubusercontent.com/usmannasir/cyberpanel/stable/preUpgrade.sh)</code>. Take a snapshot first: CyberPanel can't go back to an older version. Its WordPress sites are checked on the WordPress tab, as for Apache and nginx.</p>`);
     }
-    if (!sw || !sw.apps) html += sect("Installed software", `<p class="empty-note">${r.agent_version ? `Not reported yet. It needs ${linux ? "Linux agent 1.0.14" : "Windows agent 1.0.33"} or later, and arrives with the next report after the agent updates.` : ""}</p>`);
+    if (!sw || !sw.apps) html += sect("Installed software", `<p class="empty-note">${r.agent_version ? `Not reported yet. It needs ${/^macOS/.test(r.os || "") ? "macOS agent 1.2.0" : linux ? "Linux agent 1.0.14" : "Windows agent 1.0.33"} or later, and arrives with the next report after the agent updates.` : ""}</p>`);
     else {
       const ch = (sw.changes || []).filter(x => x.at >= Date.now() / 1000 - 30 * 86400).slice().reverse();
       const verb = {installed: "Installed", removed: "Removed", updated: "Updated", downgraded: "Downgraded"};

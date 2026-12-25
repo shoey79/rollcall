@@ -42,8 +42,6 @@ Remove each line once it's released.
 ## Requested features (not started)
 
 - #29 stages 2 (tab per OS on the main entry's page) and 3 (suggestions by BIOS serial + MAC) after tomvining answers.
-- macOS agent later: software list (system_profiler SPApplicationsDataType, slow: daily) for the Software tab and
-  vulnerabilities; the owner has a 2015 iMac (Monterey) to test on.
 
 ## Built, waiting for release
 
@@ -133,3 +131,7 @@ agents (staged rollout as usual). So:
   posting /agent/live every 30 s (Bearer token), run on {"run": true} (60 s gap), bye shutdown/stopped (live_stopping),
   exits when agent.sh changes; com.rollcall.agent.live plist via service_reply; service_config {"on"} for macos, never a
   relay. Page: osOf macos, BUILTIN macos tab, serviceSection mac. tests/test_unix_compromise.py; Mac CI steps.
+- Mac installed applications (owner, 25 Dec), 1.143.0-test.11, macOS agent 1.2.0: APPS_JS (rcApps, run with osascript -l
+  JavaScript; tested under node) from system_profiler SPApplicationsDataType -json (daily, /Applications mtime, or
+  until sent) + brew info --json=v2 --installed as brew's owner (available when outdated); apps_part/apps_reply (hash32,
+  send_apps). Owner's Mac is 10.15.8 (Catalina), not Monterey.

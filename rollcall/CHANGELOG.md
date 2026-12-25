@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Installed applications on a Mac** (owner, 25 Dec; macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Read with `system_profiler` once a day, or when /Applications changes.
+    - Homebrew's formulae and casks too, with the newer version where Homebrew already knows of one (from its own cache: nothing is downloaded or updated).
+    - Apple's own updates are counted by the update check, as before.
+
+- **A Mac's IPv6 addresses** (owner, 25 Dec; macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
+
 - **Compromise check on Linux and macOS** (owner, 25 Dec; Linux agent 2.0.7, macOS agent 1.1.0). It said it needed a Windows agent; now the Linux and Mac agents send their own list every 15 minutes, compared with each device's normal as on Windows.
     - Compared: systemd services and timers, cron jobs, launchd daemons and launch agents, sign-in and start-up scripts, SSH keys allowed to sign in (as fingerprints, never the keys), sudo rules and a Mac's configuration profiles and hidden administrators.
     - Red whenever found: a library in `/etc/ld.so.preload` and a second account with root's user ID.

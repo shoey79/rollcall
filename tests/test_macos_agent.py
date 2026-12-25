@@ -24,7 +24,7 @@ SYSCTL = {"hw.model": "iMac16,2", "kern.hv_vmm_present": "0", "kern.boottime": "
           "hw.memsize": str(16 * 1024 ** 3), "vm.loadavg": "{ 1.50 1.20 1.00 }", "hw.ncpu": "4"}
 IFCONFIG = {
     "lo0": "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000",
-    "en0": "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\tether a4:5e:60:00:00:01\n\tinet 192.168.1.40 netmask 0xffffff00 broadcast 192.168.1.255\n\tmedia: autoselect (1000baseT <full-duplex,flow-control,energy-efficient-ethernet>)\n\tstatus: active",
+    "en0": "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\tether a4:5e:60:00:00:01\n\tinet6 fe80::1c2b:3d4e:5f60:7182%en0 prefixlen 64 secured scopeid 0x4\n\tinet 192.168.1.40 netmask 0xffffff00 broadcast 192.168.1.255\n\tinet6 2001:db8:10::40 prefixlen 64 autoconf secured\n\tinet6 2001:db8:10::9f3a prefixlen 64 autoconf temporary\n\tmedia: autoselect (1000baseT <full-duplex,flow-control,energy-efficient-ethernet>)\n\tstatus: active",
     "en1": "en1: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\tether a4:5e:60:00:00:02\n\tmedia: autoselect\n\tstatus: inactive",
     "awdl0": "awdl0: flags=8943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST> mtu 1484\n\tether 3a:00:00:00:00:03\n\tstatus: active",
     "utun0": "utun0: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380",
@@ -66,7 +66,7 @@ sys.exit(1)""",
         "ifconfig": f"""import json, sys
 s = {d}["ifconfig"]; a = sys.argv[1:]
 if a == ["-l"]: print(" ".join(s)); sys.exit(0)
-if a == ["-a", "inet"]: print("\\n".join(s.values())); sys.exit(0)
+if a in (["-a", "inet"], ["-a"]): print("\\n".join(s.values())); sys.exit(0)
 if a and a[0] in s: print(s[a[0]]); sys.exit(0)
 sys.exit(1)""",
         "netstat": f"import json; print({d}['netstat'], end='')",
@@ -118,12 +118,13 @@ def test_report_from_a_mac(tmp_path):
     assert r["virtual"] is False and r["workstation"] is True
     assert r["cpu_pct"] == 20.0 and r["cpu_cores"] == 4 and r["load"] == [1.5, 1.2, 1.0]           # top's second sample
     assert r["mem_total_mb"] == 16384 and r["mem_free_mb"] == 2000      # (100000 + 400000 + 12144) pages of 4 KB
-    assert r["boot_time"] == "2025-11-24T16:00:00Z" and r["ips"] == ["192.168.1.40"]
+    assert r["boot_time"] == "2025-11-24T16:00:00Z" and r["ips"] == ["192.168.1.40", "2001:db8:10::40"]
     assert [d["name"] for d in r["disks"]] == ["Macintosh HD", "Backup Disk"]                  # not / or the system volumes
     assert r["disks"][0]["free_gb"] == 286.102
     assert r["updates_pending"] == 0 and r["security_updates"] == 0 and r["last_patch"] == "2026-12-10T21:15:00Z"
     nics = {n["name"]: n for n in r["checks"]["nics"]["adapters"]}
     assert set(nics) == {"en0", "en1"}                                   # not loopback, AirDrop or VPN tunnels
+    assert nics["en0"]["ips"] == ["192.168.1.40", "2001:db8:10::40"]   # IPv6 too, not link-local or temporary
     assert nics["en0"]["desc"] == "Ethernet" and nics["en0"]["speed_mbps"] == 1000 and nics["en0"]["rx_errors"] == 2
     assert nics["en0"]["rx_bytes"] == 4000000000 and nics["en0"]["tx_errors"] == 1 and nics["en1"]["status"] == "down"
     assert r["checks"]["macsec"] == {"filevault": True, "firewall": True, "gatekeeper": True, "sip": True}
@@ -151,7 +152,7 @@ def test_server_knows_the_mac_agent():
     import main
     assert main.agent_os_key({"agent_kind": "sh", "os": "macOS 12.7.6 (21H1320)"}) == "macos"
     assert main.agent_os_key({"agent_kind": "sh", "os": "pfSense 2.9.2-RELEASE"}) == "freebsd"
-    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.1.0"
+    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.2.0"
     body = main.build_agent_script("macos", "http://192.168.1.10:8101", "k" * 32, False).decode()
     assert 'SERVER="http://192.168.1.10:8101"' in body and "__PM_RC_KEY__" not in body or "RC_KEY='__PM_RC_KEY__'" in body
     page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
@@ -160,7 +161,7 @@ def test_server_knows_the_mac_agent():
 
 def test_agent_is_plain_sh_and_reads_like_the_others():
     s = AGENT.read_text()
-    assert s.startswith("#!/bin/sh\n") and 'AGENT_VERSION="1.1.0"' in s
+    assert s.startswith("#!/bin/sh\n") and 'AGENT_VERSION="1.2.0"' in s
     assert "<key>StartInterval</key><integer>300</integer>" in s and "launchctl load -w" in s
     assert "openssl dgst -sha256 -verify" in s                # updates only when Rollcall signed them
     assert subprocess.run(["sh", "-n", str(AGENT)]).returncode == 0

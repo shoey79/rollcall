@@ -2,8 +2,9 @@
 # Rollcall agent for macOS: a shell script, so nothing needs installing (macOS has curl and openssl).
 #
 # Reports to the Rollcall add-on every 5 minutes (launchd): uptime, CPU, memory, load, disks, network interfaces
-# with their traffic and errors, macOS updates waiting (checked once a day) and when one was last installed, and
-# the security basics: FileVault, the firewall, Gatekeeper and System Integrity Protection. Read only: it never
+# with their traffic and errors, macOS updates waiting (checked once a day) and when one was last installed, the
+# security basics (FileVault, the firewall, Gatekeeper and System Integrity Protection), the installed applications
+# and Homebrew packages (once a day), and the compromise check's list. Read only: it never
 # changes the Mac's settings. Works on macOS 10.15 and later (a 2015 iMac's Monterey included).
 #
 #   sudo sh rollcall-agent-macos.sh --install     copy to /usr/local/rollcall and run every 5 minutes
@@ -19,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.1.0"
+AGENT_VERSION="1.2.0"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -75,6 +76,11 @@ sc() { sysctl -n "$1" 2>/dev/null; }
 
 
 # --- the Mac itself ------------------------------------------------------------------------------------------
+# Addresses from ifconfig: IPv4, and IPv6 (1.2.0; owner, 25 Dec) other than link-local, loopback and the temporary
+# privacy addresses macOS makes a new one of each day
+addrs() {
+    awk '($1=="inet" && $2!~/^127\./ && $2!~/^169\.254\./) || ($1=="inet6" && $2!~/^fe80/ && $2!="::1" && $0!~/temporary|deprecated|detached/) {sub(/%.*/, "", $2); print $2}'
+}
 os_version() { sw_vers -productVersion 2>/dev/null; }
 
 system_info() {
@@ -97,8 +103,8 @@ system_info() {
     cores=$(sc hw.ncpu)
     # CPU use over a second: top's second sample ("CPU usage: 3.3% user, 5.0% sys, 91.6% idle")
     cpu=$(top -l 2 -n 0 -s 1 2>/dev/null | awk '/CPU usage/ {for (i=1;i<=NF;i++) if ($i ~ /idle/) idle=$(i-1)} END {gsub(/%/,"",idle); if (idle!="") printf "%.1f", 100-idle; else print "null"}')
-    ips=$(ifconfig -a inet 2>/dev/null | awk '$1=="inet" && $2!~/^127\./ && $2!~/^169\.254\./ {print $2}')
-    ipj=$(for i in $ips; do jl "$i"; done | head -8 | join)
+    ips=$(ifconfig -a 2>/dev/null | addrs)
+    ipj=$(for i in $ips; do jl "$i"; done | head -16 | join)
     printf '"hostname":%s,"fqdn":%s,"os":%s,"os_build":%s,"os_id":"macos","os_version_id":%s,"hw_model":%s,"hw_vendor":"Apple","virtual":%s,' \
         "$(js "$HOSTNAME" 60)" "$(js "$fq" 120)" "$(js "$os" 120)" "$(js "$build" 60)" "$(js "$pv" 30)" "$(js "$model" 80)" "$virt"
     [ -n "$serial" ] && printf '"serial":%s,' "$(js "$serial" 60)"
@@ -140,7 +146,7 @@ nics() {
         [ "$st" = up ] || speed=0
         mac=$(echo "$i" | awk '$1=="ether"{print $2; exit}')
         desc=$(networksetup -listallhardwareports 2>/dev/null | awk -v d="$n" '/^Hardware Port:/ {sub(/^Hardware Port: /, ""); p=$0} $0=="Device: " d {print p; exit}')
-        ipj=$(echo "$i" | awk '$1=="inet"{print $2}' | while read -r a; do jl "$a"; done | head -8 | join)
+        ipj=$(echo "$i" | addrs | while read -r a; do jl "$a"; done | head -16 | join)
         set -- $(awk -v n="$n" '$1==n{print $2, $3, $4, $5, $6, $7, $8; exit}' "$TMP.ns")
         virt=true; case "$n" in en*) virt=false ;; esac
         printf '{"name":%s,"desc":%s,"status":"%s","speed_mbps":%s,"mac":%s,"virtual":%s,"media":"","ips":[%s]' \
@@ -183,6 +189,83 @@ macsec() {
     gk=$(onoff "$(spctl --status 2>/dev/null)")
     sip=$(onoff "$(csrutil status 2>/dev/null)")
     printf '{"filevault":%s,"firewall":%s,"gatekeeper":%s,"sip":%s}' "$fv" "$fw" "$gk" "$sip"
+}
+
+# --- installed applications (1.2.0; owner 25 Dec): system_profiler once a day (it's slow), or when /Applications
+# changes or Rollcall asks; Homebrew's formulae and casks too, with the newer versions Homebrew already knows of
+# (its own cache: nothing is downloaded). Read with macOS's JavaScript (osascript), which every Mac has.
+APPS_JS='function rcApps(sp, brew) {
+  var out = [], d = (JSON.parse(sp || "{}").SPApplicationsDataType) || [];
+  var ARCH = {arch_arm_i64: "arm64", arch_ios: "arm64", arch_i64: "x64"};
+  d.forEach(function (a) {
+    var p = String(a.path || "");
+    if (!p || /^\/(System|usr)\//.test(p) || /^\/Library\/Apple\//.test(p) || p.indexOf(".app/") > 0) return;
+    var sb = (a.signed_by || [])[0] || "", pub = "";
+    var m = /^(?:Developer ID Application|Apple Development|Mac Developer|Apple Distribution): (.*?)(?: \([A-Z0-9]{10}\))?$/.exec(sb);
+    if (m) pub = m[1];
+    if (a.obtained_from === "apple" || sb === "Software Signing") pub = "Apple";
+    else if (a.obtained_from === "mac_app_store" || /^Apple Mac OS Application Signing/.test(sb)) pub = pub || "Mac App Store";
+    var user = (/^\/Users\/([^\/]+)\//.exec(p) || [])[1] || "";
+    var e = {name: String(a._name || "").slice(0, 150), version: String(a.version || "").slice(0, 60), publisher: pub.slice(0, 100),
+      installed: String(a.lastModified || "").slice(0, 10), size_mb: 0, arch: ARCH[a.arch_kind] || "", scope: user ? "user" : "machine",
+      file: p.slice(0, 260)};
+    if (user) e.user = user.slice(0, 60);
+    if (e.name) out.push(e);
+  });
+  var b = brew ? JSON.parse(brew) : {};
+  (b.formulae || []).forEach(function (f) {
+    var v = ((f.installed || [])[0] || {}).version || "";
+    var e = {name: String(f.name).slice(0, 150), version: String(v).slice(0, 60), publisher: "Homebrew", installed: "", size_mb: 0, arch: "", scope: "machine"};
+    if (f.outdated && f.versions && f.versions.stable) e.available = String(f.versions.stable).slice(0, 60);
+    out.push(e);
+  });
+  (b.casks || []).forEach(function (c) {
+    var e = {name: String(c.token).slice(0, 150), version: String(c.installed || "").slice(0, 60), publisher: "Homebrew (cask)", installed: "", size_mb: 0, arch: "", scope: "machine"};
+    if (c.outdated && c.version) e.available = String(c.version).slice(0, 60);
+    out.push(e);
+  });
+  out.sort(function (x, y) { var a = x.name.toLowerCase(), c = y.name.toLowerCase(); return a < c ? -1 : a > c ? 1 : (x.version < y.version ? -1 : 1); });
+  return JSON.stringify(out.slice(0, 5000));
+}
+function readf(p) { var s = $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null); return s.isNil() ? "" : s.js; }
+function run(argv) { return rcApps(readf(argv[0]), argv[1] ? readf(argv[1]) : ""); }'
+hash32() {   # hash32 FILE: 32 hex characters of its SHA-256 (cksum where there's no SHA-256 tool)
+    h=$( { openssl dgst -sha256 || shasum -a 256 || sha256sum; } < "$1" 2>/dev/null | awk 'NR==1 && length($0) > 40 {print ($NF == "-" ? $1 : $NF)}' | cut -c1-32)
+    [ -n "$h" ] || h=$(cksum < "$1" | awk '{printf "%032d", $1}')
+    printf '%s' "$h"
+}
+brew_json() {   # Homebrew's installed formulae and casks, as its owner (Homebrew won't run as root)
+    for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+        [ -x "$R$b" ] || continue
+        o=$(stat -f %Su "$R$b" 2>/dev/null || stat -c %U "$R$b" 2>/dev/null)
+        [ -n "$o" ] && [ "$o" != root ] || continue
+        sudo -u "$o" -H env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 "$R$b" info --json=v2 --installed 2>/dev/null
+        return
+    done
+}
+apps_part() {   # ,"apps_hash":..,"apps":.. in the report
+    now=$(date +%s); at=$(cat "$DIR/apps_at" 2>/dev/null)
+    mt=$(stat -f %m "$R/Applications" 2>/dev/null || stat -c %Y "$R/Applications" 2>/dev/null)
+    if [ ! -s "$DIR/apps.json" ] || [ $((now - ${at:-0})) -ge 86400 ] || [ "$mt" != "$(cat "$DIR/apps_mtime" 2>/dev/null)" ] || [ ! -s "$DIR/apps_sent" ]; then
+        system_profiler SPApplicationsDataType -json > "$TMP.sp" 2>/dev/null
+        brew_json > "$TMP.brew"
+        printf '%s\n' "$APPS_JS" > "$TMP.js"
+        set -- "$TMP.sp"; [ -s "$TMP.brew" ] && set -- "$TMP.sp" "$TMP.brew"
+        if [ -s "$TMP.sp" ] && osascript -l JavaScript "$TMP.js" "$@" > "$TMP.apps" 2>"$TMP.jserr" && [ -s "$TMP.apps" ]; then
+            mkdir -p "$DIR"; cp "$TMP.apps" "$DIR/apps.json"; echo "$now" > "$DIR/apps_at"; echo "$mt" > "$DIR/apps_mtime"
+        else
+            err "installed applications: $(head -c 120 "$TMP.jserr" 2>/dev/null)"
+        fi
+    fi
+    [ -s "$DIR/apps.json" ] || return 0
+    h=$(hash32 "$DIR/apps.json")
+    printf '"apps_hash":"%s",' "$h"
+    [ "$h" = "$(cat "$DIR/apps_sent" 2>/dev/null)" ] || { printf '"apps":%s,' "$(cat "$DIR/apps.json")"; echo "$h" > "$TMP.appssent"; }
+}
+apps_reply() {
+    [ -f "$TMP.appssent" ] && cp "$TMP.appssent" "$DIR/apps_sent"
+    grep -q '"send_apps": *true' "$TMP.reply" 2>/dev/null && rm -f "$DIR/apps_sent"
+    return 0
 }
 
 # --- compromise check (1.1.0; Rollcall 1.143, owner 25 Dec): the ways an intruder stays in, every 15 minutes -------
@@ -279,8 +362,7 @@ ioc_part() {   # ,"ioc_hash":..,"ioc":.. in the report, when Rollcall has the ch
     now=$(date +%s); at=$(cat "$DIR/ioc_at" 2>/dev/null); sent=$(cat "$DIR/ioc_sent" 2>/dev/null)
     [ -n "$sent" ] && [ $((now - ${at:-0})) -lt 840 ] && return 0
     ioc_report > "$TMP.ioc" 2>/dev/null || { err "compromise check failed"; return 0; }
-    h=$( { openssl dgst -sha256 || shasum -a 256 || sha256sum; } < "$TMP.ioc" 2>/dev/null | awk 'NR==1 && length($0) > 40 {print ($NF == "-" ? $1 : $NF)}' | cut -c1-32)
-    [ -n "$h" ] || h=$(cksum < "$TMP.ioc" | awk '{printf "%032d", $1}')
+    h=$(hash32 "$TMP.ioc")
     echo "$now" > "$TMP.iocat"
     printf '"ioc_hash":"%s",' "$h"
     [ "$h" = "$sent" ] || { printf '"ioc":%s,' "$(cat "$TMP.ioc")"; echo "$h" > "$TMP.iocsent"; }
@@ -310,6 +392,7 @@ build_report() {
     [ -n "$n" ] && c="$c,\"nics\":{\"adapters\":[$n]}"
     printf '"checks":{%s},' "$c"
     ioc_part
+    apps_part
     printf '"errors":[%s],"run_ms":%s}' "$ERRORS" "$(( ($(date +%s) - started) * 1000 ))"
 }
 
@@ -444,6 +527,7 @@ send() {
              fi
              tls_reply
              ioc_reply
+             apps_reply
              service_reply
              self_update ;;
         202) log "Waiting for approval in the Rollcall dashboard" ;;

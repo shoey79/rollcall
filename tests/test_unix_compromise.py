@@ -230,7 +230,7 @@ def test_mac_service_plist_and_reply_handling():
     p = plistlib.loads(plist.replace("$DIR", "/usr/local/rollcall").encode())
     assert p["Label"] == "com.rollcall.agent.live" and p["KeepAlive"] is True and p["RunAtLoad"] is True
     assert p["ProgramArguments"] == ["/bin/sh", "/usr/local/rollcall/agent.sh", "--live"]
-    assert "ioc_reply\n             service_reply\n             self_update" in s   # after a report Rollcall took
+    assert "ioc_reply\n             apps_reply\n             service_reply\n             self_update" in s   # after a report Rollcall took
     assert '"run": *true' in s and "sleep \"${RC_LIVE_SLEEP:-30}\" & wait $!" in s   # the trap isn't held up by sleep
 
 
@@ -275,7 +275,7 @@ def test_mac_service_posts_status_runs_checks_and_says_goodbye(tmp_path):
     paths = {x[0] for x in _Live.posts}
     assert paths == {"/agent/live"} and all(x[1] == "Bearer " + "t" * 64 for x in _Live.posts)
     st = _Live.posts[0][2]
-    assert st["type"] == "status" and st["cpu"] == 20.0 and st["service"] == "1.1.0" and st["up_s"] > 0 and 0 < st["mem"] < 100
+    assert st["type"] == "status" and st["cpu"] == 20.0 and st["service"] == "1.2.0" and st["up_s"] > 0 and 0 < st["mem"] < 100
     assert (d / "runs").read_text().count("ran") == 1   # Check now: once, however many posts after it
     assert _Live.posts[-1][2] == {"type": "bye", "reason": "shutdown"}
 
@@ -283,7 +283,7 @@ def test_mac_service_posts_status_runs_checks_and_says_goodbye(tmp_path):
 def test_server_side():
     import main
     assert main.IOC_AGENT_MIN == {"windows": "1.0.89", "linux": "2.0.7", "macos": "1.1.0"}
-    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.1.0"
+    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.2.0"
     src = (APP / "main.py").read_text()
     assert 'if agent_os_key(agent) in ("linux", "macos"):\n            # Linux agent 2.0.7 / macOS agent 1.1.0 on' in src
     assert 'elif agent_os_key(agent) == "macos":\n            resp["service"] = monitor.service_config(agent)' in src
@@ -296,3 +296,56 @@ def test_page_mac_tab_and_learning_words():
     assert "macos: \"macOS (agent)\"" in PAGE
     assert "it needs ${esc(cp.os || \"Windows\")} agent ${esc(cp.need || \"1.0.89\")} or later" in PAGE
     assert "com.rollcall.agent.live" in PAGE
+
+
+# --- installed applications on a Mac (macOS agent 1.2.0; owner, 25 Dec) -----------------------------------------
+SP = {"SPApplicationsDataType": [
+    {"_name": "Firefox", "version": "133.0.3", "obtained_from": "identified_developer", "path": "/Applications/Firefox.app",
+     "lastModified": "2026-12-01T10:00:00Z", "arch_kind": "arch_arm_i64", "signed_by": ["Developer ID Application: Mozilla Corporation (43AQ936H96)", "Developer ID Certification Authority", "Apple Root CA"]},
+    {"_name": "Safari", "version": "18.6", "obtained_from": "apple", "path": "/Applications/Safari.app", "signed_by": ["Software Signing"]},
+    {"_name": "Keynote", "version": "14.2", "obtained_from": "mac_app_store", "path": "/Applications/Keynote.app", "signed_by": ["Apple Mac OS Application Signing"]},
+    {"_name": "Notes Helper", "version": "1.0", "obtained_from": "unknown", "path": "/Users/alex/Applications/Notes Helper.app", "arch_kind": "arch_i64"},
+    {"_name": "Archive Utility", "version": "10.15", "obtained_from": "apple", "path": "/System/Library/CoreServices/Applications/Archive Utility.app"},
+    {"_name": "Helper", "version": "1", "path": "/Applications/Firefox.app/Contents/MacOS/Helper.app"}]}
+BREW = {"formulae": [{"name": "wget", "installed": [{"version": "1.24.5"}], "versions": {"stable": "1.25.0"}, "outdated": True},
+                     {"name": "jq", "installed": [{"version": "1.7.1"}], "versions": {"stable": "1.7.1"}, "outdated": False}],
+        "casks": [{"token": "vlc", "installed": "3.0.20", "version": "3.0.21", "outdated": True}]}
+OSASCRIPT = r"""#!/usr/bin/env node
+// stands in for osascript -l JavaScript: runs the agent's own rcApps() with node
+const fs = require("fs"), a = process.argv.slice(2).filter(x => x !== "-l" && x !== "JavaScript");
+const src = fs.readFileSync(a[0], "utf8").split("\nfunction readf")[0];
+const rcApps = new Function(src + "; return rcApps;")();
+process.stdout.write(rcApps(fs.readFileSync(a[1], "utf8"), a[2] ? fs.readFileSync(a[2], "utf8") : ""));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("sh") or not shutil.which("node"), reason="needs sh and node")
+def test_mac_installed_applications_and_homebrew(tmp_path):
+    env = make_mac(tmp_path)
+    b = Path(env["PATH"].split(":")[0])
+    (tmp_path / "sp.json").write_text(json.dumps(SP))
+    (b / "system_profiler").write_text(f"#!/bin/sh\ncat {tmp_path / 'sp.json'}\n")
+    (b / "osascript").write_text(OSASCRIPT)
+    (b / "sudo").write_text(f"#!/bin/sh\n[ \"$1\" = -u ] && shift 3\nexec \"$@\"\n")   # sudo -u owner -H ...
+    brew = Path(env["RC_ROOT"]) / "usr/local/bin/brew"
+    brew.parent.mkdir(parents=True)
+    brew.write_text(f"#!/bin/sh\necho '{json.dumps(BREW)}'\n")
+    for t in ("system_profiler", "osascript", "sudo", ):
+        (b / t).chmod(0o755)
+    brew.chmod(0o755)
+    (Path(env["RC_ROOT"]) / "Applications").mkdir()
+    r = mac_report(env)
+    apps = {a["name"]: a for a in r["apps"]}
+    assert set(apps) == {"Firefox", "Safari", "Keynote", "Notes Helper", "wget", "jq", "vlc"}  # not the system's or helpers
+    assert apps["Firefox"] == {"name": "Firefox", "version": "133.0.3", "publisher": "Mozilla Corporation", "installed": "2026-12-01",
+                               "size_mb": 0, "arch": "arm64", "scope": "machine", "file": "/Applications/Firefox.app"}
+    assert apps["Safari"]["publisher"] == "Apple" and apps["Keynote"]["publisher"] == "Mac App Store"
+    assert apps["Notes Helper"]["scope"] == "user" and apps["Notes Helper"]["user"] == "alex"
+    assert apps["wget"]["available"] == "1.25.0" and "available" not in apps["jq"] and apps["vlc"]["available"] == "3.0.21"
+    assert apps["vlc"]["publisher"] == "Homebrew (cask)" and len(r["apps_hash"]) == 32
+    d = tmp_path / "rollcall"
+    (d / "apps_sent").write_text(r["apps_hash"])
+    r2 = mac_report(env)
+    assert r2["apps_hash"] == r["apps_hash"] and "apps" not in r2   # the same list: only its hash
+    s = MAC.read_text()
+    assert "apps_reply\n             service_reply" in s and "HOMEBREW_NO_AUTO_UPDATE=1" in s
