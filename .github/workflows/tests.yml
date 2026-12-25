@@ -114,10 +114,10 @@ jobs:
           sudo sh rollcall/app/agent/rollcall-agent-macos.sh --install || true
           plutil -lint /Library/LaunchDaemons/com.rollcall.agent.plist
           sudo launchctl list | grep com.rollcall.agent
-          test -x /usr/local/rollcall/agent.sh
+          sudo test -x /usr/local/rollcall/agent.sh   # root's only (umask 077)
           sudo tail -3 /var/log/rollcall-agent.log
           sudo sh /usr/local/rollcall/agent.sh --uninstall
-          test ! -e /Library/LaunchDaemons/com.rollcall.agent.plist && test ! -e /usr/local/rollcall
+          sudo test ! -e /Library/LaunchDaemons/com.rollcall.agent.plist && sudo test ! -e /usr/local/rollcall
 
   container:
     name: Add-on container (Home Assistant base image)
