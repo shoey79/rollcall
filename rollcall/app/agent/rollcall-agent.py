@@ -36,6 +36,7 @@ Other options: --uninstall, --report (print the report, send nothing).
 import stat
 import argparse
 import base64
+import errno
 import hashlib
 import hmac
 import concurrent.futures
@@ -56,7 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.4"
+AGENT_VERSION = "2.0.5"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -1149,6 +1150,9 @@ def build_report(state, conf):
         roles.append("CyberPanel")
     r["roles"] = roles
     r["immich_key_id"] = immich_key_id(conf.get("immich_api_key") or "")  # which key it has, never the key (2.0.2)
+    media = media_answers()   # apps read on localhost since the last report (2.0.5)
+    if media is not None:
+        r["media"] = media
     r["events"] = {"counts": {}, "recent": []}
     with step("journal"):
         r["events"] = event_report(state)
@@ -2375,6 +2379,115 @@ def immich_key_text(key):
     return ("rollcall-immich-key/1\nsha256=%s\n" % hashlib.sha256(key.encode()).hexdigest()).encode()
 
 
+# --- Download and request apps listening on localhost only (2.0.5; owner, 25 Dec: SABnzbd on localhost) -----------
+# Rollcall's reply names the apps to read here, with their keys, signed with its key and this reply's serial. Each is
+# read at once, only with the fixed requests below and only on this computer (127.0.0.1, or ::1); the answers (never a
+# key) are kept for the next report. Nothing is changed in the apps. A Docker container published on 127.0.0.1 counts.
+MEDIA_APPS = {
+    "sonarr": ("/api/v3", "X-Api-Key", "arr"), "radarr": ("/api/v3", "X-Api-Key", "arr"),
+    "lidarr": ("/api/v1", "X-Api-Key", "arr"), "readarr": ("/api/v1", "X-Api-Key", "arr"),
+    "prowlarr": ("/api/v1", "X-Api-Key", "arr"), "bazarr": ("/api", "X-API-KEY", "bazarr"),
+    "sabnzbd": ("/api", "", "sab"), "ombi": ("/api/v1", "ApiKey", "ombi"), "overseerr": ("/api/v1", "X-Api-Key", "seerr"),
+}
+MEDIA_REQUESTS = {
+    "arr": (("status", "/system/status"), ("health", "/health"), ("queue", "/queue/status"), ("disks", "/diskspace"), ("update", "/update")),
+    "bazarr": (("status", "/system/status"), ("health", "/system/health")),
+    "sab": (("version", "?mode=version&output=json"), ("queue", "?mode=queue&output=json&limit=0"),
+            ("history", "?mode=history&output=json&limit=10&failed_only=1")),
+    "ombi": (("count", "/Request/count"), ("about", "/Settings/about")),
+    "seerr": (("status", "/status"), ("count", "/request/count")),
+}
+MEDIA_SKIP = {"prowlarr": ("queue", "disks")}
+MEDIA_PATH = os.path.join(DATA_DIR, "media-answers.json")
+MEDIA_UPD_PATH = os.path.join(DATA_DIR, "media-update.json")
+
+
+def media_answers():
+    """The answers read after the last report, for this one; None when there are none."""
+    got = load_json(MEDIA_PATH, None)
+    return got if isinstance(got, list) else None
+
+
+def local_answer(port, pathq, header, key, timeout=10):
+    """One GET on this computer: {"code", "body"} or {"error"}. Never follows a redirect, never through a proxy."""
+    import http.client
+    for host in ("127.0.0.1", "::1"):
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        try:
+            conn.request("GET", pathq, headers=dict({"Accept": "application/json", "User-Agent": "Rollcall"},
+                                                    **({header: key} if header else {})))
+            resp = conn.getresponse()
+            body = resp.read(2 * 1024 * 1024 + 1)
+            if len(body) > 2 * 1024 * 1024:
+                return {"error": "answer too large"}
+            return {"code": resp.status, "body": body.decode("utf-8", "replace")}
+        except ConnectionRefusedError:
+            if host == "127.0.0.1":
+                continue
+            return {"error": "can't connect (nothing listening on port %d here)" % port}
+        except socket.timeout:
+            return {"error": "no answer (timed out)"}
+        except (OSError, http.client.HTTPException) as err:
+            if host == "127.0.0.1" and isinstance(err, OSError) and getattr(err, "errno", None) in (errno.ECONNREFUSED, errno.EADDRNOTAVAIL):
+                continue
+            return {"error": "can't connect (%s)" % (getattr(err, "strerror", None) or type(err).__name__)}
+        finally:
+            conn.close()
+    return {"error": "can't connect (nothing listening on port %d here)" % port}
+
+
+def media_jobs_text(jobs):
+    lines = "".join("app=%s;port=%s;base=%s;key=%s\n" % (j.get("app"), j.get("port"), j.get("base"), j.get("key"))
+                    for j in sorted(jobs, key=lambda j: str(j.get("app"))))
+    return ("rollcall-media/1\n" + lines).encode()
+
+
+def run_media_jobs(mj, with_serial, tail):
+    """Reads the apps Rollcall named (signed) on this computer, keeping the answers for the next report."""
+    if os.path.exists(MEDIA_PATH):   # a report went: its answers are with Rollcall
+        try:
+            os.remove(MEDIA_PATH)
+        except OSError:
+            pass
+    if not isinstance(mj, dict) or not with_serial:
+        return
+    jobs = [j for j in mj.get("jobs") or [] if isinstance(j, dict)]
+    if not rollcall_signed(media_jobs_text(jobs) + tail, mj.get("sig")):
+        log("WARN Rollcall's list of apps to read here didn't have a good signature; not read")
+        return
+    prev = {str(u.get("app")): u.get("at") for u in load_json(MEDIA_UPD_PATH, []) or [] if isinstance(u, dict)}
+    out, upd = [], []
+    for j in jobs:
+        app, base, key = str(j.get("app")), str(j.get("base") or ""), str(j.get("key") or "")
+        port = j.get("port") if isinstance(j.get("port"), int) and not isinstance(j.get("port"), bool) else 0
+        if app not in MEDIA_APPS or not 1 <= port <= 65535 or not re.match(r"^(/[A-Za-z0-9_~\-][A-Za-z0-9._~\-]*)*$", base) \
+                or not re.match(r"^[A-Za-z0-9_=+/\-]{16,128}$", key):
+            log("WARN Rollcall asked to read an app this agent doesn't know how to (%s); skipped" % app[:20])
+            continue
+        api, header, family = MEDIA_APPS[app]
+        now = time.time()
+        answers, first, t0 = {}, None, time.monotonic()
+        for name, path in MEDIA_REQUESTS[family]:
+            if name in MEDIA_SKIP.get(app, ()):
+                continue
+            if name == "update" and isinstance(prev.get(app), (int, float)) and now - prev[app] < 3600:
+                continue   # hourly is plenty
+            pq = base + api + path + ("" if header else "&apikey=" + urllib.parse.quote(key, safe=""))
+            a = local_answer(port, pq, header, key)
+            if first is None:
+                first = round((time.monotonic() - t0) * 1000, 1)
+            answers[name] = a
+            if name == "update" and "code" in a:
+                upd.append({"app": app, "at": now})
+            if "error" in a and len(answers) == 1:
+                break   # not there at all: no point asking the rest
+        if not any(u["app"] == app for u in upd) and isinstance(prev.get(app), (int, float)):
+            upd.append({"app": app, "at": prev[app]})
+        out.append({"app": app, "at": now, "ms": first, "answers": answers})
+    save_json(MEDIA_PATH, out)
+    save_json(MEDIA_UPD_PATH, upd)
+
+
 def take_immich_key(conf, ik, tail, path=None):
     """The Immich API key set (or removed) on the dashboard (2.0.2): only signed by Rollcall with this reply's serial,
     kept in the settings file that only root can read. True when it changed."""
@@ -2913,6 +3026,10 @@ def agent_run(conf, report_only=False):
         state["servers"] = pushed
     if with_serial and signed and (body or {}).get("immich_key") is not None:
         take_immich_key(conf, body["immich_key"], tail)
+    try:
+        run_media_jobs((body or {}).get("media_jobs"), with_serial, tail)
+    except Exception as err:  # noqa: BLE001
+        log("WARN Apps on this computer: %s" % err)
     if signed:
         state["route"] = clean_route((body or {}).get("route"))  # None: not set under Agents (any more)
         if not state["route"]:

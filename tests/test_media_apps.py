@@ -189,3 +189,16 @@ def test_a_device_with_sonarr_and_sabnzbd(tmp_path, monkeypatch):
     assert "sonarr_key" not in clean[0] and secrets["srv01"]["sonarr_key"] == KEY
     h.ma_key.pop("sonarr")
     assert asyncio.run(m.media_check(h, "sonarr")) == (False, None, "enter the Sonarr API key under Edit", "warn")
+
+
+def test_the_apps_tab_finds_each_reading_and_lines_fit():
+    """Owner, 25 Dec: the Apps tab said "Couldn't read it: <the reading>", and the line was cut off."""
+    page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'String(s.target || s.desc || "")' in page                    # the page gets "target", not "desc"
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert '"target": s.desc' in src
+    long = "Multiple root folders are missing: " + ", ".join(f"/mnt/media/folder{i}" for i in range(20))
+    d = {"app": "radarr", "version": "6.4.4.10685", "issues": [{"level": "error", "text": long, "source": ""}] * 2
+         + [{"level": "warning", "text": "x", "source": ""}], "update": "6.5.0.11000"}
+    detail = M.evaluate(d)[2]
+    assert len(detail) <= 240 and detail.endswith("update available (6.5.0.11000)") and "..." in detail

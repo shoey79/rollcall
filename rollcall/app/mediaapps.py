@@ -97,81 +97,151 @@ def same_server(a: str, b: str) -> bool:
         return False
 
 
-async def _get(session, url: str, headers: dict, tls, timeout: float, app: str, show: str = ""):
-    """GET one answer as JSON. `show` is the path as it may be shown (SABnzbd's key is in its query)."""
-    show = show or urlparse(url).path
+# Each app's requests, the same for Rollcall and for an agent reading an app on localhost (the agents have this list
+# built in too, and never ask for anything else): (name, path after the API path, needed). SABnzbd's key goes in the
+# query; the others' in a header.
+REQUESTS = {
+    "arr": (("status", "/system/status", True), ("health", "/health", False), ("queue", "/queue/status", False),
+            ("disks", "/diskspace", False), ("update", "/update", False)),
+    "bazarr": (("status", "/system/status", True), ("health", "/system/health", False)),
+    "sab": (("version", "?mode=version&output=json", True), ("queue", "?mode=queue&output=json&limit=0", True),
+            ("history", "?mode=history&output=json&limit=10&failed_only=1", False)),
+    "ombi": (("count", "/Request/count", True), ("about", "/Settings/about", False)),
+    "seerr": (("status", "/status", True), ("count", "/request/count", False)),
+}
+SKIP = {"prowlarr": ("queue", "disks")}   # Prowlarr finds releases; it has no queue or download folders
+BASE_RE = re.compile(r"^(/[A-Za-z0-9_~\-][A-Za-z0-9._~\-]*)*$")   # no segment starting with a dot (no "..")   # a URL base, e.g. /sonarr
+
+
+def requests(app: str) -> list:
+    """[(name, path, needed)] for this app: path is everything after the address and URL base."""
+    _, _, family, api, _ = APPS[app]
+    return [(n, api + p, need) for n, p, need in REQUESTS[family] if n not in SKIP.get(app, ())]
+
+
+async def _fetch(session, url: str, headers: dict, tls, timeout: float) -> dict:
+    """One answer as the agents give it: {"code", "body"} or {"error"}."""
     try:
         async with session.get(url, headers={"Accept": "application/json", "User-Agent": "Rollcall", **headers}, ssl=tls,
                                allow_redirects=False, timeout=aiohttp.ClientTimeout(total=timeout)) as r:
-            if r.status in (401, 403):
-                raise AppError(f"the API key was refused (copy it from {name(app)}'s Settings > General)", login=True)
-            if 300 <= r.status < 400:
-                raise AppError(f"redirected (HTTP {r.status}); set the address it redirects to, with its URL base if it has one")
-            if r.status >= 400:
-                raise AppError(f"HTTP {r.status} from {show}")
             body = bytearray()
             async for part in r.content.iter_chunked(65536):
                 body += part
                 if len(body) > MAX_BYTES:
-                    raise AppError("answer too large")
-            try:
-                return json.loads(bytes(body))
-            except ValueError:
-                raise AppError(f"not {name(app)}? {show} didn't answer with JSON") from None
+                    return {"error": "answer too large"}
+            return {"code": r.status, "body": bytes(body).decode("utf-8", "replace")}
     except asyncio.TimeoutError:
-        raise AppError("no answer (timed out)") from None
+        return {"error": "no answer (timed out)"}
     except aiohttp.ClientConnectorError as err:
-        raise AppError((getattr(err, "strerror", None) or "can't connect").lower()) from None
+        return {"error": (getattr(err, "strerror", None) or "can't connect").lower()}
     except aiohttp.ClientError as err:
-        raise AppError(f"connection failed ({type(err).__name__})") from None
-
-
-async def _try(coro):
-    """An optional part: None when it can't be read (an older version without it), but a refused key still says so."""
-    try:
-        return await coro
-    except AppError as err:
-        if err.login:
-            raise
-        return None
+        return {"error": f"connection failed ({type(err).__name__})"}
 
 
 async def poll(app: str, base: str, key: str, tls: ssl.SSLContext | None, timeout: float = 15.0) -> dict:
-    """Read the app. Raises AppError if it can't be reached or turns the key down."""
+    """Read the app from Rollcall. Raises AppError if it can't be reached or turns the key down."""
     if app not in APPS:
         raise AppError("unknown app")
-    _, _, family, api, header = APPS[app]
-    h = {header: key} if header else {}
+    header = APPS[app][4]
+    answers, ms = {}, None
     t0 = time.monotonic()
     async with aiohttp.ClientSession() as s:
-        g = lambda path: _get(s, base + api + path, h, tls, timeout, app)  # noqa: E731
-        if family == "arr":
-            st = await g("/system/status")
-            ms = round((time.monotonic() - t0) * 1000, 1)
-            health = await _try(g("/health"))
-            queue = None if app in NO_QUEUE else await _try(g("/queue/status"))
-            disks = None if app in NO_QUEUE else await _try(g("/diskspace"))
-            upd = await _try(g("/update"))
-            return parse_arr(app, st, health, queue, disks, upd, ms)
-        if family == "bazarr":
-            st = await g("/system/status")
-            ms = round((time.monotonic() - t0) * 1000, 1)
-            return parse_bazarr(st, await _try(g("/system/health")), ms)
-        if family == "sab":
-            q = lambda mode, extra="": _get(s, f"{base}{api}?mode={mode}&output=json&apikey={quote(key, safe='')}{extra}",  # noqa: E731
-                                            {}, tls, timeout, app, show=f"{api}?mode={mode}")
-            ver = await q("version")
-            ms = round((time.monotonic() - t0) * 1000, 1)
-            queue = await q("queue", "&limit=0")
-            hist = await _try(q("history", "&limit=10&failed_only=1"))
-            return parse_sab(ver, queue, hist, ms)
-        if family == "ombi":   # the counts need the key, so they prove it; the version is a bonus
-            count = await g("/Request/count")
-            ms = round((time.monotonic() - t0) * 1000, 1)
-            return parse_requests(app, await _try(g("/Settings/about")), count, ms)
-        st = await g("/status")   # Overseerr / Jellyseerr
-        ms = round((time.monotonic() - t0) * 1000, 1)
-        return parse_requests(app, st, await _try(g("/request/count")), ms)
+        for n, path, need in requests(app):
+            url = base + path + (f"&apikey={quote(key, safe='')}" if not header else "")
+            answers[n] = await _fetch(s, url, {header: key} if header else {}, tls, timeout)
+            if ms is None:
+                ms = round((time.monotonic() - t0) * 1000, 1)
+            if need and "error" in answers[n] and n == requests(app)[0][0]:
+                break   # can't be reached: no point asking the rest
+    return parse_answers(app, answers, ms)
+
+
+def parse_answers(app: str, answers: dict, ms=None) -> dict:
+    """What the app said, from Rollcall or an agent ({name: {"code", "body"} or {"error"}}), read as the app's reading.
+    Raises AppError when a needed answer is missing or the key was turned down."""
+    if app not in APPS:
+        raise AppError("unknown app")
+    got = {}
+    for n, path, need in requests(app):
+        a = answers.get(n) if isinstance(answers, dict) else None
+        show = path.split("&")[0]
+        if not isinstance(a, dict):
+            if need:
+                raise AppError(f"no answer from {show}")
+            got[n] = None
+            continue
+        if a.get("error"):
+            if need:
+                raise AppError(str(a["error"])[:160])
+            got[n] = None
+            continue
+        code = a.get("code")
+        if code in (401, 403):
+            raise AppError(f"the API key was refused (copy it from {name(app)}'s Settings > General)", login=True)
+        if not isinstance(code, int) or code >= 300:
+            if need:
+                raise AppError(f"redirected (HTTP {code}); set the address it redirects to, with its URL base if it has one"
+                               if isinstance(code, int) and code < 400 else f"HTTP {code} from {show}")
+            got[n] = None
+            continue
+        try:
+            got[n] = json.loads(a.get("body") or "")
+        except ValueError:
+            if need:
+                raise AppError(f"not {name(app)}? {show} didn't answer with JSON") from None
+            got[n] = None
+    family = APPS[app][2]
+    if family == "arr":
+        return parse_arr(app, got["status"], got["health"], got.get("queue"), got.get("disks"), got["update"], ms)
+    if family == "bazarr":
+        return parse_bazarr(got["status"], got["health"], ms)
+    if family == "sab":
+        return parse_sab(got["version"], got["queue"], got["history"], ms)
+    if family == "ombi":
+        return parse_requests(app, got["about"], got["count"], ms)
+    return parse_requests(app, got["status"], got["count"], ms)
+
+
+# --- read through the device's agent (owner, 25 Dec: SABnzbd listening on localhost only) ---------------------------
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "[::1]")
+
+
+def local_target(url: str, app: str) -> tuple:
+    """(port, URL base) for an app the agent reads on its own computer: the address must be localhost. Raises ValueError."""
+    if not url:
+        return APPS[app][1], ""
+    u = urlparse(clean_url(url, app))
+    if (u.hostname or "").lower() not in LOCAL_HOSTS:
+        raise ValueError(f"Read through the agent, the {name(app)} address is on the device itself: like http://localhost:{APPS[app][1]}")
+    if u.scheme != "http":
+        raise ValueError(f"Read through the agent, {name(app)} is read over plain http on the device itself")
+    base = (u.path or "").rstrip("/")
+    if not BASE_RE.match(base):
+        raise ValueError(f"The {name(app)} URL base can only have letters, numbers and . _ ~ -")
+    return u.port or APPS[app][1], base
+
+
+def jobs_text(jobs: list) -> bytes:
+    """What Rollcall signs: which apps the agent reads, where, and with which key (one line each, sorted)."""
+    lines = "".join(f"app={j['app']};port={j['port']};base={j['base']};key={j['key']}\n" for j in sorted(jobs, key=lambda j: j["app"]))
+    return ("rollcall-media/1\n" + lines).encode()
+
+
+def clean_agent_reading(raw) -> dict | None:
+    """One app's answers from an agent's report: {"app", "at", "ms", "answers": {name: {"code", "body"} or {"error"}}}."""
+    if not isinstance(raw, dict) or raw.get("app") not in APPS or not isinstance(raw.get("answers"), dict):
+        return None
+    names = {n for n, _, _ in requests(raw["app"])}
+    ans = {}
+    for n, a in raw["answers"].items():
+        if n not in names or not isinstance(a, dict):
+            continue
+        if a.get("error"):
+            ans[n] = {"error": str(a["error"])[:200]}
+        elif isinstance(a.get("code"), int):
+            ans[n] = {"code": a["code"], "body": str(a.get("body") or "")[:MAX_BYTES]}
+    return {"app": raw["app"], "at": raw.get("at") if isinstance(raw.get("at"), (int, float)) else None,
+            "ms": raw.get("ms") if isinstance(raw.get("ms"), (int, float)) else None, "answers": ans}
 
 
 def _num(v):
@@ -287,10 +357,11 @@ def evaluate(d: dict, now: float | None = None) -> tuple:
     app, bits, warn = d.get("app"), [f"{name(d.get('app'))} {d.get('version') or ''}".strip()], []
     errs = [i for i in d.get("issues") or [] if i["level"] == "error"]
     wrn = [i for i in d.get("issues") or [] if i["level"] == "warning"]
+    cut = lambda t: t if len(t) <= 90 else t[:87].rstrip(" ,;:") + "..."  # noqa: E731  (the Apps tab has them in full)
     if errs:
-        warn.append(f"{len(errs)} error{'s' if len(errs) > 1 else ''}: {errs[0]['text']}")
+        warn.append(f"{len(errs)} error{'s' if len(errs) > 1 else ''}: {cut(errs[0]['text'])}")
     if wrn:
-        warn.append(f"{len(wrn)} warning{'s' if len(wrn) > 1 else ''}: {wrn[0]['text']}" if not errs else f"{len(wrn)} warning(s)")
+        warn.append(f"{len(wrn)} warning{'s' if len(wrn) > 1 else ''}: {cut(wrn[0]['text'])}" if not errs else f"{len(wrn)} warning(s)")
     q = d.get("queue") or {}
     if app == "sabnzbd":
         if d.get("paused"):
@@ -316,5 +387,5 @@ def evaluate(d: dict, now: float | None = None) -> tuple:
         bits.append(f"{d['pending']} request{'s' if d['pending'] > 1 else ''} waiting for approval")
     if d.get("update"):
         bits.append(f"update available ({d['update']})" if d["update"] != "newer version" else "update available")
-    detail = "; ".join(warn + bits)[:300]
+    detail = "; ".join(warn + bits)[:240]   # what a check's line holds
     return (True, d.get("ms"), detail, "warn") if warn else (True, d.get("ms"), detail)

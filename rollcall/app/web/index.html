@@ -6606,6 +6606,7 @@ const MEDIA_APPS = [["sonarr", "Sonarr", 8989], ["radarr", "Radarr", 7878], ["li
       <label class="field">${esc(name)} address<input id="fMaUrl_${a}" maxlength="300" autocomplete="off" spellcheck="false" placeholder="http://this device's address:${port}"></label>
       <label class="field">${esc(name)} API key<input id="fMaKey_${a}" type="password" maxlength="128" autocomplete="new-password" spellcheck="false"></label>
     </div>
+    <label class="check"><input type="checkbox" id="fMaVia_${a}" data-mavia="${a}"> Read it through this device's agent <small class="muted">(for ${esc(name)} listening on localhost only: the address is then on the device itself, e.g. http://localhost:${port}; needs Windows agent 2.1.9 or Linux agent 2.0.5, reporting over Rollcall's HTTPS)</small></label>
     <p class="hint">${a === "sabnzbd" ? "In SABnzbd: <b>Config, General, Security, API Key</b>." : a === "ombi" ? "In Ombi: <b>Settings, Configuration, General, Api Key</b>." : a === "overseerr" ? "In Overseerr or Jellyseerr: <b>Settings, General, API Key</b>." : `In ${esc(name)}: <b>Settings, General, Security, API Key</b>.`} Leave the address empty for this device on port ${port}; add the URL base if ${esc(name)} has one (e.g. <code>http://192.168.1.20:${port}/${a}</code>). Rollcall only reads, at each check: amber for ${esc(name)}'s own warnings and errors${a === "ombi" || a === "overseerr" ? "" : ", a nearly full folder"}${a === "sabnzbd" ? ", a paused queue or failed downloads" : ""}; red, with an alert, if it stops answering. The key is only ever sent to this address.</p>
   </div>`).join("");
 })();
@@ -6621,10 +6622,10 @@ function openMedia(key) {
   document.getElementById("detSub").textContent = "Download and request apps";
   let html = "";
   for (const s of h.services.filter(x => x.kind === "media")) {
-    const a = String(s.desc || "").split(" ").pop(), d = (media[a] || {}).data, name = (MEDIA_APPS.find(x => x[0] === a) || [a, a])[1];
+    const a = String(s.target || s.desc || "").split(" ").pop(), d = (media[a] || {}).data, name = (MEDIA_APPS.find(x => x[0] === a) || [a, a])[1];
     if (!d) { html += sect(esc(s.label || name), `<p class="empty-note">${esc(s.detail ? "Couldn't read it: " + s.detail : "Not read yet: it's read at each check.")}</p>`); continue; }
     const q = d.queue || {}, iss = d.issues || [];
-    let inner = `<div class="kv">${[kv("Version", esc(d.version || "")), kv("Update", d.update ? `<b class="old">${esc(d.update === "newer version" ? "available" : d.update + " available")}</b>` : ""),
+    let inner = `<div class="kv">${[kv("Version", esc(d.version || "")), kv("Read by", d.via === "agent" ? "this device's agent, on localhost" : ""), kv("Update", d.update ? `<b class="old">${esc(d.update === "newer version" ? "available" : d.update + " available")}</b>` : ""),
       kv("State", a === "sabnzbd" ? (d.paused ? "<b class=\"old\">Paused</b>" : esc(d.status || "") + (d.speed_kbs ? ` · ${(d.speed_kbs / 1024).toFixed(1)} MB/s` : "")) : ""),
       kv("Queue", q.total != null && a !== "prowlarr" ? `${q.total}${q.errors ? ' · <b class="old">with errors</b>' : ""}${q.warnings ? " · with warnings" : ""}${d.left_mb ? ` · ${(d.left_mb / 1024).toFixed(1)} GB left` : ""}` : ""),
       kv("Waiting for approval", d.pending != null ? String(d.pending) : ""), kv("Approved", d.approved != null ? String(d.approved) : ""),
@@ -10562,6 +10563,7 @@ async function openDialog(h) {
   for (const [a] of MEDIA_APPS) {
     const m = (h && h.media || {})[a] || {};
     document.getElementById("fMaUrl_" + a).value = m.url || "";
+    document.getElementById("fMaVia_" + a).checked = m.via === "agent";
     const k = document.getElementById("fMaKey_" + a); k.value = ""; k.placeholder = m.key_set ? "Unchanged (type to replace)" : "";
   }
   document.getElementById("fPxUrl").value = h ? (h.plex_url || "") : "";
@@ -10661,6 +10663,7 @@ form.addEventListener("submit", async e => {
   for (const [a, name] of MEDIA_APPS) {
     if (document.getElementById("maBox_" + a).hidden) continue;
     body[a + "_url"] = document.getElementById("fMaUrl_" + a).value.trim();
+    if (document.getElementById("fMaVia_" + a).checked) body[a + "_via"] = "agent";
     const k = document.getElementById("fMaKey_" + a).value.trim();
     if (k) body[a + "_key"] = k;
     if (!k && !(editing && ((editing.media || {})[a] || {}).key_set)) { err.textContent = `Enter the ${name} API key, or untick ${name} (API key).`; return document.getElementById("fMaKey_" + a).focus(); }

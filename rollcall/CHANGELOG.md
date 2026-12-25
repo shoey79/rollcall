@@ -10,6 +10,8 @@
     - Amber for the app's own health warnings and errors, queue errors, a nearly full folder, a paused SABnzbd or a failed download, requests in Overseerr needing a restart. Red, with an alert, if it stops answering.
     - Shown: version, update available, the queue (SABnzbd's speed and what's left), free space, failed downloads and requests waiting for approval, with each app in full on the device's new **Apps** tab.
     - Read only. Each key goes only to its own address, is never shown again, and is in backups only when sealed with a passphrase.
+    - Test build 2 fix: the Apps tab said "Couldn't read it" above each reading. The check's line is now short enough not to be cut off; the Apps tab has the app's messages in full.
+    - **Apps listening on localhost only** can be read through the device's agent instead: tick **Read it through this device's agent** (Windows agent 2.1.9, Linux agent 2.0.5). Rollcall sends the key signed, only over its HTTPS. The agent reads the app at once with its own fixed requests, on its own computer only, and sends the answers (never the key) with its next report.
 
 - **A macOS agent** (owner, 24 Dec), for Macs on macOS 10.15 or later. It's a shell script using only what macOS has (curl, openssl, launchd), so nothing needs installing: **Agents → macOS → Download**, then `sudo sh rollcall-agent-macos.sh --install`.
     - It reports uptime, CPU, memory, load, disks (the startup disk and other local disks) and network interfaces with traffic and errors.

@@ -1158,6 +1158,9 @@ def validate_entry(raw: dict) -> dict:
             key = str(raw.get(f"{app}_key") or "").strip()
             if key:
                 entry[f"{app}_key"] = malib.clean_key(key, app)
+            if raw.get(f"{app}_via") == "agent":   # read on the device itself by its agent (it listens on localhost)
+                malib.local_target(entry[f"{app}_url"], app)
+                entry[f"{app}_via"] = "agent"
     if "plex_url" in raw:
         url = str(raw.get("plex_url") or "").strip()
         entry["plex_url"] = pxlib.clean_url(url) if url else ""
@@ -2173,6 +2176,8 @@ class Host:
     ma_url: dict = field(default_factory=dict)    # download and request apps (1.143): {app: address} ("" = default port)
     ma_key: dict = field(default_factory=dict)    # {app: API key}: each only ever sent to its own address
     ma_data: dict = field(default_factory=dict)   # {app: latest reading}
+    ma_via: set = field(default_factory=set)      # apps read through this device's agent, on localhost (1.143)
+    ma_agent: dict = field(default_factory=dict)  # {app: the agent's latest answers, with "got"}
     im_key: str = ""                   # Immich API key for this device's Linux agent (1.141): sent only to that agent, signed, over HTTPS
     im_key_managed: bool = False       # set (or removed) here: the agent keeps whatever it was installed with until then
     notes: str = ""                    # the admins' own notes on this device (plain text)
@@ -2488,6 +2493,7 @@ class Monitor:
                 **({"jellyfin_key": h.jf_key} if h.jf_key else {}),
                 **{f"{a}_url": u for a, u in h.ma_url.items() if u and a in malib.APPS},
                 **{f"{a}_key": k for a, k in h.ma_key.items() if k and a in malib.APPS},
+                **{f"{a}_via": "agent" for a in sorted(h.ma_via) if a in malib.APPS},
                 **({"immich_key": h.im_key} if h.im_key else {}),
                 **({"immich_key_managed": True} if h.im_key_managed else {}),
                 **({"plex_url": h.px_url} if h.px_url else {}),
@@ -2550,6 +2556,7 @@ class Monitor:
         h.jf_key = str(entry.get("jellyfin_key") or "")[:128]
         h.ma_url = {a: str(entry[f"{a}_url"])[:300] for a in malib.APPS if entry.get(f"{a}_url")}
         h.ma_key = {a: str(entry[f"{a}_key"])[:128] for a in malib.APPS if entry.get(f"{a}_key")}
+        h.ma_via = {a for a in malib.APPS if entry.get(f"{a}_via") == "agent"}
         h.im_key = str(entry.get("immich_key") or "")[:256]
         h.im_key_managed = entry.get("immich_key_managed") is True
         h.px_url = str(entry.get("plex_url") or "")[:300]
@@ -2655,7 +2662,12 @@ class Monitor:
                 h.ma_url[a] = new_url
             else:
                 h.ma_url.pop(a, None)
+            if f"{a}_url" in entry:   # the form says how it's read each time it's saved
+                h.ma_via.discard(a)
+                if entry.get(f"{a}_via") == "agent":
+                    h.ma_via.add(a)
             h.ma_data.pop(a, None)
+            h.ma_agent.pop(a, None)
         if h.px_key or "plex_url" in entry:
             new_url = entry.get("plex_url", h.px_url)
             new_base = new_url or pxlib.default_url(entry["host"])
@@ -4323,6 +4335,8 @@ class Monitor:
         if not h.ma_key.get(app):
             h.ma_data.pop(app, None)
             return False, None, f"enter the {malib.name(app)} API key under Edit", "warn"
+        if app in h.ma_via:
+            return self.media_agent_state(h, app)
         base = h.ma_url.get(app) or malib.default_url(h.ip or h.host, app)
         try:
             d = await malib.poll(app, base, h.ma_key[app], health_tls_context(), timeout=max(self.svc_timeout, 10))
@@ -4332,6 +4346,81 @@ class Monitor:
         d["read_at"] = int(time.time())
         h.ma_data[app] = d
         return malib.evaluate(d)
+
+    MEDIA_AGENT_MIN = {"windows": "2.1.9", "linux": "2.0.5"}
+    MEDIA_STALE = 20 * 60   # the agent's answers older than this: it isn't reading the app any more
+
+    def media_agent_state(self, h: Host, app: str) -> tuple:
+        """An app read by the device's agent on localhost: its answers came with the agent's last report."""
+        agent = self.agents.agents.get(h.agent_id) if h.agent_id else None
+        if not agent:
+            h.ma_data.pop(app, None)
+            return False, None, "read through the agent, but this device has no agent", "warn"
+        osk = agent_os_key(agent)
+        need = self.MEDIA_AGENT_MIN.get(osk)
+        if not need or not agentlib.version_at_least(agent.get("agent_version"), need):
+            return False, None, (f"needs {osk.title()} agent {need} or later to read it" if need else
+                                 "only the Windows and Linux agents can read it"), "warn"
+        got = h.ma_agent.get(app)
+        if not got:
+            why = h.__dict__.get("_ma_why", {}).get(app)
+            return False, None, why or "waiting for the agent to read it (at its next report)", "warn"
+        age = time.time() - got.get("got", 0)
+        if age > self.MEDIA_STALE:
+            return False, None, f"the agent hasn't read it for {int(age // 60)} minutes"
+        try:
+            d = malib.parse_answers(app, got["answers"], got.get("ms"))
+        except malib.AppError as err:
+            h.ma_data.pop(app, None)
+            return (False, None, str(err), "warn") if err.login else (False, None, str(err))
+        d["read_at"] = int(got.get("at") or got.get("got") or time.time())
+        d["via"] = "agent"
+        h.ma_data[app] = d
+        return malib.evaluate(d)
+
+    def media_reply(self, agent: dict, body: dict, via: str, serial) -> dict:
+        """The apps this agent reads on localhost, with their keys: {"media_jobs": {"jobs": [...], "sig"}}. Only over
+        Rollcall's HTTPS and signed with this reply's serial; the agent uses each key there and then, never saves it."""
+        h = self.hosts.get(agent.get("host_key") or "")
+        if not h or not h.ma_via or not isinstance(serial, int):
+            return {}
+        osk = agent_os_key(agent, body)
+        need = self.MEDIA_AGENT_MIN.get(osk)
+        if not need or not agentlib.version_at_least(body.get("agent_version") or agent.get("agent_version"), need):
+            return {}
+        why = h.__dict__.setdefault("_ma_why", {})
+        jobs = []
+        for app in sorted(h.ma_via):
+            if not h.ma_key.get(app) or not any(s.kind == "media" and s.desc.endswith(" " + app) for s in h.services):
+                continue
+            if via not in ("https", "own_cert"):
+                why[app] = "the agent reads it once it reports over Rollcall's HTTPS (the key only goes that way)"
+                continue
+            try:
+                port, base = malib.local_target(h.ma_url.get(app, ""), app)
+            except ValueError as err:
+                why[app] = str(err)
+                continue
+            why.pop(app, None)
+            jobs.append({"app": app, "port": port, "base": base, "key": h.ma_key[app]})
+        if not jobs:
+            return {}
+        return {"media_jobs": {"jobs": jobs, "sig": SIGNER.sign(malib.jobs_text(jobs) + f"serial={serial}\n".encode())}}
+
+    def media_in(self, agent: dict, raw, now: float) -> None:
+        """The apps the agent read on localhost since its last report (its answers, never a key)."""
+        h = self.hosts.get(agent.get("host_key") or "")
+        if not h or not isinstance(raw, list):
+            return
+        for r in raw[:len(malib.APPS)]:
+            got = malib.clean_agent_reading(r)
+            if not got or got["app"] not in h.ma_via:
+                continue
+            old = (h.ma_agent.get(got["app"]) or {}).get("answers") or {}
+            if "update" not in got["answers"] and "update" in old:   # asked for only hourly: the last one stands
+                got["answers"]["update"] = old["update"]
+            got["got"] = now
+            h.ma_agent[got["app"]] = got
 
     async def plex_check(self, h: Host) -> tuple:
         """Plex: what's playing and the server's state (plex.py), read with its token at each check."""
@@ -6050,6 +6139,9 @@ class Monitor:
             for a in self.actions.record(agent["host_key"], done, now):
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
+        media_in = report.pop("media", None) if isinstance(report, dict) else None   # apps read on localhost (1.143)
+        if media_in is not None and agent.get("host_key"):
+            self.media_in(agent, media_in, now)
         ss_in = report.pop("self_service", None) if isinstance(report, dict) else None   # Self Service (Windows agent 2.1.0)
         if isinstance(ss_in, dict) and agent.get("host_key"):
             self.self_service_in(agent, ss_in, now)
@@ -10359,7 +10451,8 @@ class Monitor:
                 "ha_device": h.ha_device, "ha_device_name": h.ha_device_name, "ha_more": h.ha_more,
                 "ilo": any(s.kind == "ilo" for s in h.services), "ilo_user": h.ilo_user, "ilo_pass_set": bool(h.ilo_pass),
                 "jellyfin_url": h.jf_url, "jellyfin_key_set": bool(h.jf_key), "jellyfin": h.jf_data,
-                "media": {a: {"url": h.ma_url.get(a, ""), "key_set": bool(h.ma_key.get(a)), "data": h.ma_data.get(a)}
+                "media": {a: {"url": h.ma_url.get(a, ""), "key_set": bool(h.ma_key.get(a)), "data": h.ma_data.get(a),
+                              **({"via": "agent"} if a in h.ma_via else {})}
                           for a in malib.APPS if any(s.kind == "media" and s.desc.endswith(" " + a) for s in h.services) or h.ma_key.get(a)},
                 "notes": h.notes, "notes_by": h.notes_by, "notes_at": h.notes_at,
                 "opnsense_url": h.op_url, "opnsense_key_set": bool(h.op_key), "opnsense": h.op_data,
@@ -14727,6 +14820,10 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             resp.update(monitor.immich_key_reply(agent, body, _arrived_via(req), resp.get("sig_serial")))  # Linux agent 2.0.2 on
         except Exception as err:  # noqa: BLE001
             log.warning("Couldn't sign the Immich API key for the agent: %s", err)
+        try:
+            resp.update(monitor.media_reply(agent, body, _arrived_via(req), resp.get("sig_serial")))  # Windows 2.1.9, Linux 2.0.5 on
+        except Exception as err:  # noqa: BLE001
+            log.warning("Couldn't sign the apps for the agent to read: %s", err)
         return web.json_response(resp)
 
     async def update(req):

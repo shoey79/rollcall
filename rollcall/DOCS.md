@@ -784,6 +784,12 @@ Leave the address empty for the device's address on the app's usual port (Sonarr
   - a key it turns down.
 - **Shown:** the version, an update when the app knows of one, the queue (and SABnzbd's speed and what's left), free space per folder, failed downloads, and requests waiting for approval. The device's **Apps** tab has each one in full.
 
+**An app listening on localhost only** (SABnzbd set to listen on 127.0.0.1, say, or a Docker container published only on the host's 127.0.0.1): tick **Read it through this device's agent**, and give the address as it is on the device itself, e.g. `http://localhost:8080`, or leave it empty for the usual port. The device's agent reads the app instead of Rollcall:
+- Rollcall sends the app, port and key in its reply to that agent, signed with its key, and only when the agent reports over Rollcall's HTTPS.
+- The agent reads it there and then, only with its own fixed requests (the same ones Rollcall makes) and only on its own computer. It keeps the answers, never the key, for its next report, so readings are up to one report (5 minutes) behind.
+- Rollcall reads the answers as it reads its own, with the same amber and red. It goes red if the agent hasn't read the app for 20 minutes.
+- Needs Windows agent 2.1.9 or Linux agent 2.0.5.
+
 A key is only ever sent to the address it was entered for (redirects aren't followed). Change the address to another machine and the form asks for the key again. Keys are never shown again and are only included in a backup made with a passphrase, encrypted with it.
 
 ### Plex

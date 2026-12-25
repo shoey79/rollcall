@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.8'
+$AgentVersion = '2.1.9'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -4724,6 +4724,7 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
     if (Test-Path -LiteralPath $ActionsPath) { try { $report.actions_done = @(Get-ActionsDone) } catch { } }  # how far each action from Rollcall got
     try { $ssr = Get-SelfServiceReport; if ($ssr) { $report.self_service = $ssr } } catch { }   # Self Service (2.1.0)
+    try { $mr = Get-MediaAnswers; if ($null -ne $mr) { $report.media = $mr } } catch { }   # apps read on localhost (2.1.9)
     try { $report.services = Measure-Step 'services' { Get-ServiceReport $allServices $discovery } } catch { Add-CollectorError 'services' $_ }
     try {
         # Every service this computer has (1.0.69), so Rollcall can offer them to watch: names and how each starts,
@@ -6556,6 +6557,110 @@ function Invoke-ActGpRefresh($A) {
     }
     $n = $users.Count
     return @{ state = 'done'; detail = "Got the latest computer settings, and user settings for $n signed-in user$(if ($n -ne 1) { 's' })" }
+}
+
+# --- Download and request apps listening on localhost only (agent 2.1.9; owner, 25 Dec: SABnzbd on localhost) -------
+# Rollcall's reply names the apps to read here, with their keys, signed with its key and this reply's serial. Each is
+# read at once, only with the fixed requests below and only on this computer (127.0.0.1, or ::1); the answers (never a
+# key) are kept for the next report. Nothing is changed in the apps.
+$MediaApps = @{
+    sonarr   = @{ api = '/api/v3'; header = 'X-Api-Key'; family = 'arr' }
+    radarr   = @{ api = '/api/v3'; header = 'X-Api-Key'; family = 'arr' }
+    lidarr   = @{ api = '/api/v1'; header = 'X-Api-Key'; family = 'arr' }
+    readarr  = @{ api = '/api/v1'; header = 'X-Api-Key'; family = 'arr' }
+    prowlarr = @{ api = '/api/v1'; header = 'X-Api-Key'; family = 'arr'; skip = @('queue', 'disks') }
+    bazarr   = @{ api = '/api'; header = 'X-API-KEY'; family = 'bazarr' }
+    sabnzbd  = @{ api = '/api'; header = ''; family = 'sab' }
+    ombi     = @{ api = '/api/v1'; header = 'ApiKey'; family = 'ombi' }
+    overseerr = @{ api = '/api/v1'; header = 'X-Api-Key'; family = 'seerr' }
+}
+$MediaRequests = @{
+    arr    = @(@('status', '/system/status'), @('health', '/health'), @('queue', '/queue/status'), @('disks', '/diskspace'), @('update', '/update'))
+    bazarr = @(@('status', '/system/status'), @('health', '/system/health'))
+    sab    = @(@('version', '?mode=version&output=json'), @('queue', '?mode=queue&output=json&limit=0'), @('history', '?mode=history&output=json&limit=10&failed_only=1'))
+    ombi   = @(@('count', '/Request/count'), @('about', '/Settings/about'))
+    seerr  = @(@('status', '/status'), @('count', '/request/count'))
+}
+$MediaAnswersPath = Join-Path $DataPath 'media-answers.json'
+
+function Get-MediaAnswers {
+    # The answers read after the last report, for this one; $null when there are none
+    if (-not (Test-Path -LiteralPath $MediaAnswersPath)) { return $null }
+    $raw = [IO.File]::ReadAllText($MediaAnswersPath, [Text.Encoding]::UTF8)
+    return @(@($raw | ConvertFrom-Json) | ForEach-Object { [ordered]@{ app = $_.app; at = $_.at; ms = $_.ms; answers = $_.answers } })
+}
+
+function Get-LocalAnswer([int]$Port, [string]$PathQuery, [string]$Header, [string]$Key) {
+    # One GET on this computer: @{ code; body } or @{ error }. Never follows a redirect, never through a proxy.
+    foreach ($hostPart in @('127.0.0.1', '[::1]')) {
+        $resp = $null
+        try {
+            $req = [Net.HttpWebRequest]::Create("http://$hostPart`:$Port$PathQuery")
+            $req.AllowAutoRedirect = $false; $req.Timeout = 10000; $req.ReadWriteTimeout = 10000; $req.Proxy = $null
+            $req.Accept = 'application/json'; $req.UserAgent = 'Rollcall'
+            if ($Header) { $req.Headers.Add($Header, $Key) }
+            try { $resp = $req.GetResponse() }
+            catch [Net.WebException] {
+                if ($_.Exception.Response) { $resp = $_.Exception.Response }
+                elseif ($hostPart -eq '127.0.0.1' -and $_.Exception.Status -eq [Net.WebExceptionStatus]::ConnectFailure) { continue }
+                elseif ($_.Exception.Status -eq [Net.WebExceptionStatus]::Timeout) { return @{ error = 'no answer (timed out)' } }
+                else { return @{ error = ("can't connect (" + $_.Exception.Status + ")") } }
+            }
+            $code = [int]$resp.StatusCode
+            $st = $resp.GetResponseStream(); $ms = New-Object IO.MemoryStream; $buf = New-Object byte[] 65536
+            while (($n = $st.Read($buf, 0, $buf.Length)) -gt 0) {
+                $ms.Write($buf, 0, $n)
+                if ($ms.Length -gt 2MB) { return @{ error = 'answer too large' } }
+            }
+            return @{ code = $code; body = [Text.Encoding]::UTF8.GetString($ms.ToArray()) }
+        } catch { return @{ error = ("can't connect (" + $_.Exception.Message + ")") } }
+        finally { if ($resp) { $resp.Close() } }
+    }
+    return @{ error = "can't connect (nothing listening on port $Port here)" }
+}
+
+function Invoke-MediaJobs($MJ, $Serial, [string]$Tail) {
+    # A report went: its answers are with Rollcall
+    if (Test-Path -LiteralPath $MediaAnswersPath) { Remove-Item -LiteralPath $MediaAnswersPath -Force -ErrorAction SilentlyContinue }
+    if (-not $MJ -or $null -eq $Serial) { return }
+    $jobs = @($MJ.jobs | Where-Object { $_ })
+    $text = "rollcall-media/1`n"
+    foreach ($j in @($jobs | Sort-Object { [string]$_.app } -Culture '')) { $text += "app=$($j.app);port=$($j.port);base=$($j.base);key=$($j.key)`n" }
+    if (-not (Test-RollcallSignature ([Text.Encoding]::UTF8.GetBytes($text + $Tail)) ([string]$MJ.sig))) {
+        Write-AgentLog "WARN Rollcall's list of apps to read here didn't have a good signature; not read"
+        return
+    }
+    $prev = @{}
+    $oldPath = "$MediaAnswersPath.update"
+    if (Test-Path -LiteralPath $oldPath) { try { foreach ($u in @([IO.File]::ReadAllText($oldPath) | ConvertFrom-Json)) { $prev[[string]$u.app] = [double]$u.at } } catch { } }
+    $out = @(); $upd = @()
+    foreach ($j in $jobs) {
+        $app = [string]$j.app; $def = $MediaApps[$app]
+        $port = 0; [void][int]::TryParse([string]$j.port, [ref]$port)
+        $base = [string]$j.base; $key = [string]$j.key
+        if (-not $def -or $port -lt 1 -or $port -gt 65535 -or $base -notmatch '^(/[A-Za-z0-9_~\-][A-Za-z0-9._~\-]*)*$' -or $key -notmatch '^[A-Za-z0-9_=+/\-]{16,128}$') {
+            Write-AgentLog "WARN Rollcall asked to read an app this agent doesn't know how to ($app); skipped"; continue
+        }
+        $now = [double][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $answers = [ordered]@{}; $t0 = Get-Date; $first = $null
+        foreach ($r in $MediaRequests[$def.family]) {
+            $name = $r[0]
+            if ($def.skip -and $def.skip -contains $name) { continue }
+            if ($name -eq 'update' -and $prev.ContainsKey($app) -and ($now - $prev[$app]) -lt 3600) { continue }   # hourly is plenty
+            $pq = $base + $def.api + $r[1]
+            if (-not $def.header) { $pq += '&apikey=' + [Uri]::EscapeDataString($key) }
+            $a = Get-LocalAnswer $port $pq $def.header $key
+            if ($null -eq $first) { $first = [math]::Round(((Get-Date) - $t0).TotalMilliseconds, 1) }
+            $answers[$name] = $a
+            if ($name -eq 'update' -and $a.code) { $upd += @{ app = $app; at = $now } }
+            if ($a.error -and $answers.Count -eq 1) { break }   # not there at all: no point asking the rest
+        }
+        if (-not ($upd | Where-Object { $_.app -eq $app }) -and $prev.ContainsKey($app)) { $upd += @{ app = $app; at = $prev[$app] } }
+        $out += [ordered]@{ app = $app; at = $now; ms = $first; answers = $answers }
+    }
+    $enc = New-Object Text.UTF8Encoding $false
+    [IO.File]::WriteAllText($MediaAnswersPath, (ConvertTo-Json -InputObject @($out) -Depth 6 -Compress), $enc)
+    [IO.File]::WriteAllText($oldPath, (ConvertTo-Json -InputObject @($upd) -Depth 3 -Compress), $enc)
 }
 
 # Rotate the LAPS password now (agent 2.1.3; owner, 24 Dec): Windows LAPS's own Reset-LapsPassword, run as SYSTEM. LAPS
@@ -9079,6 +9184,9 @@ function Invoke-AgentRun([switch]$ReportOnly) {
         try { Receive-SelfService $state $res.body.self_service } catch { Write-AgentLog "WARN Self Service: $($_.Exception.Message)" }
     }
     try { Invoke-SelfServiceRequests } catch { Write-AgentLog "WARN Self Service: $($_.Exception.Message)" }
+    if ($res.body) {
+        try { Invoke-MediaJobs $res.body.media_jobs $serial $tail } catch { Write-AgentLog "WARN Apps on this computer: $($_.Exception.Message)" }
+    }
     if (Test-Path -LiteralPath $ActionsPath) { try { Start-ActionTask } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" } }
     if ($res.body -and $res.body.agent_update) {
         try { Invoke-AgentUpdate $state $res.body.agent_update } catch { Write-AgentLog "WARN Agent update: $($_.Exception.Message)" }

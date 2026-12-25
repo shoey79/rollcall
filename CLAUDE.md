@@ -95,3 +95,12 @@ agents (staged rollout as usual). So:
   "Group Policy update (gpupdate /force)"); Invoke-ActGpRefresh: computer as before, then signed-in users (explorer.exe
   owners) via a one-off task "Rollcall Agent (gpupdate users)" (GroupId S-1-5-32-545, /target:user /force /wait:120),
   run, 90 s, deleted. tests/test_gpupdate_action.py.
+- Apps via the agent on localhost (owner, 25 Dec: SABnzbd on localhost only; Windows now, Linux "too"), 1.143.0-test.4,
+  Windows agent 2.1.9, Linux agent 2.0.5: mediaapps REQUESTS/requests()/parse_answers (one reader for Rollcall's own
+  polls and the agents' answers), local_target (localhost only, port + URL base, no dot-led segments), jobs_text
+  ("rollcall-media/1" + app=;port=;base=;key= lines, sorted) + serial, clean_agent_reading. Host ma_via (<app>_via
+  "agent"), ma_agent; Monitor.media_reply (HTTPS only, MEDIA_AGENT_MIN, why per app in _ma_why), media_in (report
+  "media"; "update" asked hourly, last kept), media_agent_state (stale after MEDIA_STALE 20 min). Agents: fixed
+  MediaApps/MediaRequests tables, read 127.0.0.1 then ::1, no redirects/proxy, right after the reply; answers in
+  DataPath media-answers.json (no key) sent with the next report then removed. Page: fMaVia_<app> tick box, "Read by".
+  tests/test_media_via_agent.py (incl. the Windows functions in pwsh).
