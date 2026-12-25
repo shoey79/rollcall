@@ -9162,7 +9162,7 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 });
 // Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
-const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["LAPS", ["laps_rotate"]]];
+const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
 let actHost = null, actInfo = null, actPick = null, actLast = "";
 function actAllowed(h) {

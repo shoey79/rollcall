@@ -91,3 +91,7 @@ agents (staged rollout as usual). So:
   saved flat as <app>_url/<app>_key (in HOST_SECRETS); key cleared on a move to another machine, check_media_keys asks
   again; snapshot "media" {app: url, key_set, data}. Page: MEDIA_APPS, mediaBox edit fields per ticked app, Apps tab
   (openMedia). tests/test_media_apps.py. Ombi's about page and Bazarr's health endpoint not checked against real apps.
+- gpupdate in Actions (owner, 25 Dec), 1.143.0-test.3, Windows agent 2.1.8: ACT_GROUPS "Group Policy" [gp_refresh] (label
+  "Group Policy update (gpupdate /force)"); Invoke-ActGpRefresh: computer as before, then signed-in users (explorer.exe
+  owners) via a one-off task "Rollcall Agent (gpupdate users)" (GroupId S-1-5-32-545, /target:user /force /wait:120),
+  run, 90 s, deleted. tests/test_gpupdate_action.py.

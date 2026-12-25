@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Group Policy update in Actions** (owner, 25 Dec), for one computer or many: **Group Policy update (gpupdate /force)**, under Group Policy.
+    - The agent gets the computer's settings, then runs `gpupdate /target:user` in each signed-in user's own session for their settings, as the Group Policy console's "Group Policy Update" does. A console window may show for a moment.
+    - User settings need Windows agent 2.1.8; older agents get the computer's settings only. Self Service's "get the latest settings" gets both too.
+
 - **Download and request apps, read with their API keys** (owner, 25 Dec): Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr, SABnzbd, Ombi, and Overseerr or Jellyseerr. Tick the app on a device (e.g. **Sonarr (API key)**) and enter its key. A device can have any number of them, each with its own address and key.
     - Amber for the app's own health warnings and errors, queue errors, a nearly full folder, a paused SABnzbd or a failed download, requests in Overseerr needing a restart. Red, with an alert, if it stops answering.
     - Shown: version, update available, the queue (SABnzbd's speed and what's left), free space, failed downloads and requests waiting for approval, with each app in full on the device's new **Apps** tab.

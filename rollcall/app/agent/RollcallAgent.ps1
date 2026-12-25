@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.7'
+$AgentVersion = '2.1.8'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6525,7 +6525,37 @@ function Invoke-ActGpRefresh($A) {
     if ($r.missing) { return @{ state = 'failed'; detail = 'gpupdate.exe is not on this computer' } }
     if ($r.timedout) { return @{ state = 'failed'; detail = 'Stopped after 6 minutes without finishing' } }
     if ($r.code -ne 0) { return @{ state = 'failed'; detail = "gpupdate exit code $($r.code)" } }
-    return @{ state = 'done'; detail = 'Got the latest settings from IT' }
+    # User settings too, for each signed-in user (agent 2.1.8; owner, 25 Dec: gpupdate from Actions): run as SYSTEM,
+    # gpupdate only reaches the computer's settings, so a one-off task runs it in each user's own session, as the
+    # Group Policy console's "Group Policy Update" does (a console window may show for a moment).
+    $users = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
+        try { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction Stop).User } catch { $null } } | Where-Object { $_ } | Sort-Object -Unique)
+    if (-not $users.Count) { return @{ state = 'done'; detail = 'Got the latest computer settings (nobody signed in for user settings)' } }
+    $task = 'Rollcall Agent (gpupdate users)'
+    $gp = Join-Path $env:SystemRoot 'System32\gpupdate.exe'
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals><Principal id="Users"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT10M</ExecutionTimeLimit><Hidden>true</Hidden><Enabled>true</Enabled></Settings>
+  <Actions Context="Users"><Exec><Command>$gp</Command><Arguments>/target:user /force /wait:120</Arguments></Exec></Actions>
+</Task>
+"@
+    $f = Join-Path (New-AgentTempDir) 'gpupdate-users.xml'
+    $ErrorActionPreference = 'Continue'
+    try {
+        [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
+        $null = & schtasks.exe /Create /TN $task /XML $f /F 2>&1
+        if ($LASTEXITCODE -ne 0) { return @{ state = 'done'; detail = "Got the latest computer settings; couldn't start the user settings update (schtasks exit code $LASTEXITCODE)" } }
+        $null = & schtasks.exe /Run /TN $task 2>&1
+        Start-Sleep -Seconds 90   # long enough for gpupdate to start in each session (it carries on after the task goes)
+    } finally {
+        $null = & schtasks.exe /Delete /TN $task /F 2>&1
+        Remove-TreeSafe (Split-Path $f)
+    }
+    $n = $users.Count
+    return @{ state = 'done'; detail = "Got the latest computer settings, and user settings for $n signed-in user$(if ($n -ne 1) { 's' })" }
 }
 
 # Rotate the LAPS password now (agent 2.1.3; owner, 24 Dec): Windows LAPS's own Reset-LapsPassword, run as SYSTEM. LAPS

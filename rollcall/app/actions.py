@@ -39,7 +39,7 @@ ACTIONS = {
     "rdweb_test": ("Install the newest RD web client on the test page", ("now",)),
     "rdweb_publish": ("Publish the RD web client to users", ("now",)),
     # 1.141, Self Service's Tools tab (owner, 22 Dec), from Rollcall too: Windows' own tools, nothing else
-    "gp_refresh": ("Get the latest settings (gpupdate)", ("now",)),
+    "gp_refresh": ("Group Policy update (gpupdate /force)", ("now",)),   # in Actions too since 1.143; user settings from agent 2.1.8
     "net_fix": ("Fix the network connection (renew address, clear DNS)", ("now",)),
     "sfc_scan": ("Check system files (no repair)", ("now",)),
     "sc_install": ("Install from Software Center", ("now",)),   # one update Software Center offers, by name (signed)
