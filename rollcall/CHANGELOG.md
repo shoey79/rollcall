@@ -36,6 +36,7 @@
     - The one running is monitored as usual. The others show as not running and never alert for being off. Rollcall tells which is running from the agents, as a ping answers for whichever is up.
     - With none running, the main entry stands for the PC and alerts by its own monitoring schedule.
     - Each keeps its own agent, checks and history. **Separate again** puts them back as they were.
+    - **Not needed here** hides the offer on a device, and **Hide on every device** turns it off everywhere. **Settings → Display → Offer "Same PC as another device?"** brings it back, on every device.
 
 ## 1.142.0 - 2026-12-24
 

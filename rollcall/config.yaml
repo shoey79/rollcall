@@ -1,5 +1,5 @@
 name: Rollcall
-version: "1.143.0-test.7"
+version: "1.143.0-test.8"
 slug: ping_monitor
 description: "Who's up, and how are they doing? Server monitoring by ping, service checks, Home Assistant sensors and optional Windows and Linux agents (disk, services, containers, logs, security, updates), with a dashboard and alerts."
 url: https://github.com/shoey79/rollcall
@@ -129,6 +129,7 @@ options:
   ui_style: classic
   ip_ranges: []
   rdp_links: true
+  multiboot_offer: true
   api_enabled: false
   overview_cards:
     - disks
@@ -287,6 +288,7 @@ schema:
   ip_ranges:
     - str
   rdp_links: bool
+  multiboot_offer: bool
   api_enabled: bool
   overview_cards:
     - str

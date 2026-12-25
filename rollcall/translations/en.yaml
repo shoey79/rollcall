@@ -320,6 +320,9 @@ configuration:
   overview_cards:
     name: Overview cards
     description: "The cards under Keep an eye on in the Overview (new look), for everyone: disks, backups, outages, restarts, replication, agents, signins, vulns, email, firewall, defender, certs, software, patches, support, power, printers, dhcp, vpn. Tick them in Rollcall's Settings. Anyone can still hide a card for themselves with its ×, and a card with nothing to show stays hidden."
+  multiboot_offer:
+    name: Offer "Same PC as another device?"
+    description: "On: devices' pages offer combining them with another device, for a PC that starts more than one operating system. Turning it on again also brings it back on devices where Not needed here was pressed."
   rdp_links:
     name: Remote Desktop buttons
     description: "A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password."

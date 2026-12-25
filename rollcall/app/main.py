@@ -351,6 +351,7 @@ DEFAULTS = {
     "ui_style": "classic",
     "ip_ranges": [],
     "rdp_links": True,
+    "multiboot_offer": True,   # the "Same PC as another device?" box on devices' pages (1.143)
     "api_enabled": False,
     "overview_cards": ["disks", "backups", "certs", "signins"],   # the Overview's cards (1.139)
     "app_updates": False,
@@ -2892,8 +2893,8 @@ class Monitor:
         """What the page shows of a combined PC: on the main entry, every OS and which is running; on the others, whose
         PC they're part of."""
         keys = self.boot.members(h.key)
-        if not keys:
-            return None
+        if not keys:   # not combined: whether the offer to combine is shown
+            return {"offer": False} if (h.key in self.boot.hidden or not self.opts.get("multiboot_offer", True)) else None
         main = keys[0]
         run = next((x.boot_running for x in (self.hosts.get(k) for k in keys) if x and x.boot_running), "")
         if h.key != main:
@@ -10869,6 +10870,15 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         body = await _json_body(req)
         user = await access.who(req)
         other = str(body.get("with") or "")
+        if body.get("hide"):   # "Not needed here": the offer isn't shown on this device (Settings brings it back)
+            monitor.boot.hide(key)
+            return web.json_response({"ok": True, "boot": monitor.boot_view(h)})
+        if body.get("hide_all"):   # "Hide on every device": the setting turned off
+            try:
+                await live.save({"multiboot_offer": False}, user["display"] or "") if live else monitor.opts.update(multiboot_offer=False)
+            except (ValueError, RuntimeError) as err:
+                return web.json_response({"error": f"Not saved: {err}"}, status=502)
+            return web.json_response({"ok": True})
         try:
             if other:
                 if other not in monitor.hosts:
@@ -11212,6 +11222,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         user = await access.who(req)
         try:
             result = await live.save(changes, user["display"] or "")
+            if changes.get("multiboot_offer") is True:   # back on: on every device, those hidden one by one too
+                monitor.boot.show_all()
         except ValueError as err:
             problems = err.args[0] if err.args and isinstance(err.args[0], dict) else {}
             return web.json_response({"error": "Some settings need changing first.", "errors": problems}, status=400)

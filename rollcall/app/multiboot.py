@@ -20,17 +20,21 @@ class Store:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.links: dict[str, str] = {}
+        self.hidden: set[str] = set()   # devices where "Not needed here" was pressed (the offer to combine isn't shown)
         try:
             raw = json.loads(self.path.read_text())
             links = raw.get("links") if isinstance(raw, dict) else None
             if isinstance(links, dict):
                 self.links = {str(k): str(v) for k, v in links.items() if isinstance(k, str) and isinstance(v, str) and k != v}
+            hid = raw.get("hidden") if isinstance(raw, dict) else None
+            if isinstance(hid, list):
+                self.hidden = {str(k) for k in hid if isinstance(k, str)}
         except (OSError, ValueError):
             pass
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"links": self.links}, indent=1))
+        tmp.write_text(json.dumps({"links": self.links, "hidden": sorted(self.hidden)}, indent=1))
         os.replace(tmp, self.path)
 
     def main_of(self, key: str) -> str:
@@ -79,6 +83,18 @@ class Store:
         """A device was removed: take it out (its PC carries on with the others)."""
         if key in self.links or key in self.links.values():
             self.separate(key)
+        if key in self.hidden:
+            self.hidden.discard(key)
+            self.save()
+
+    def hide(self, key: str) -> None:
+        self.hidden.add(key)
+        self.save()
+
+    def show_all(self) -> None:
+        if self.hidden:
+            self.hidden.clear()
+            self.save()
 
 
 def running(members: list[dict], now: float, fresh: float) -> str:

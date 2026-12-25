@@ -100,3 +100,26 @@ def test_api_and_page(tmp_path, monkeypatch):
     assert "if (bootOther(h)) return false;" in PAGE and "function bootBox(h)" in PAGE and "bootBox(hh)" in PAGE
     assert "listedHosts().map(bootRunner)" in PAGE and "${bootLine(h)}" in PAGE
     json.dumps(multiboot.Store(tmp_path / "x.json").links)
+
+
+def test_not_needed_here_and_bringing_it_back(tmp_path, monkeypatch):
+    """Owner, 25 Dec: a "Not needed here" for the offer, with a way for admins to bring it back."""
+    monkeypatch.setattr(main, "BOOT_PATH", tmp_path / "multiboot.json")
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "pc01", "name": "PC01", "host": "10.0.1.30", "checks": []},
+                                           {"id": "srv01", "name": "SRV01", "host": "10.0.1.31", "checks": []}])
+    pc, srv = m.hosts["pc01"], m.hosts["srv01"]
+    assert m.boot_view(srv) is None                                     # offered
+    m.boot.hide("srv01")
+    assert m.boot_view(srv) == {"offer": False} and m.boot_view(pc) is None
+    assert multiboot.Store(tmp_path / "multiboot.json").hidden == {"srv01"}   # kept
+    m.opts["multiboot_offer"] = False                                   # "Hide on every device"
+    assert m.boot_view(pc) == {"offer": False}
+    m.opts["multiboot_offer"] = True
+    m.boot.show_all()                                                   # Settings: turned back on
+    assert m.boot_view(srv) is None and multiboot.Store(tmp_path / "multiboot.json").hidden == set()
+    m.boot.hide("srv01")
+    m.boot.forget("srv01")                                              # a removed device is forgotten
+    assert m.boot.hidden == set()
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'if changes.get("multiboot_offer") is True:' in src and 'await live.save({"multiboot_offer": False}' in src
+    assert 'data-boothide="*"' in PAGE and "Not needed here" in PAGE and "if (b && b.offer === false) return" in PAGE

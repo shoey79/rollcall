@@ -54,6 +54,7 @@ tr.maintenance td{background:color-mix(in srgb,var(--blue) 7%,transparent)}
 tr.othersep td{padding:14px 10px 4px;border-bottom:none;color:var(--muted)}tr.othergrp td{padding:2px 10px 4px;font-size:12.5px;color:var(--muted)}
 .linkish{background:none;border:none;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
 .bootrow{display:flex;align-items:center;gap:6px;margin:4px 0;flex-wrap:wrap}.bootrow .mini{margin-left:auto}
+.bootno{margin-left:auto;font-size:12px;color:var(--muted)}.bootno .linkish{color:var(--muted)}
 .model.boots .linkish{font-weight:500}
 tr.vmoff td{color:var(--muted)}tr.vmoff td b{color:var(--muted);font-weight:600}
 tr.degraded td{background:color-mix(in srgb,var(--orange) 7%,transparent)}
@@ -6262,12 +6263,26 @@ function bootBox(h) {
       <button type="button" class="mini edit-only" data-bootsep="${esc(h.key)}">Separate again</button></div>
       <div class="ntext">Listed under <button type="button" class="linkish" data-device="${esc(b.of)}">${esc(b.of_name)}</button>, with the PC's other operating systems.</div></div>`;
   }
+  if (b && b.offer === false) return "";   // "Not needed here", or turned off in Settings (Display)
   const others = listedHosts().filter(x => x.key !== h.key).sort((x, y) => collator.compare(x.name, y.name));
   if (!others.length) return "";
   return `<div class="notesbox edit-only"><div class="nhead"><b>Same PC as another device?</b><small>for a PC that starts more than one operating system</small></div>
     <div class="row-inline"><select data-bootwith="${esc(h.key)}" aria-label="The PC's other operating system"><option value="">Choose the other operating system…</option>${others.map(x => `<option value="${esc(x.key)}">${esc(x.name)}</option>`).join("")}</select>
-    <button type="button" class="mini" data-bootgo="${esc(h.key)}">Combine</button></div></div>`;
+    <button type="button" class="mini" data-bootgo="${esc(h.key)}">Combine</button>
+    <span class="bootno"><button type="button" class="linkish" data-boothide="${esc(h.key)}">Not needed here</button> · <button type="button" class="linkish" data-boothide="*">Hide on every device</button></span></div></div>`;
 }
+document.addEventListener("click", async e => {
+  const hide = e.target.closest("[data-boothide]");
+  if (!hide) return;
+  const all = hide.dataset.boothide === "*";
+  if (all && !confirm('Hide "Same PC as another device?" on every device?\n\nTo bring it back: Manage, Settings, Dashboard and access, Display: Offer "Same PC as another device?".')) return;
+  const key = all ? detKey : hide.dataset.boothide;
+  const r = await fetch(`api/hosts/${encodeURIComponent(key)}/multiboot`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(all ? {hide_all: true} : {hide: true})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+  await load();
+  if (detKey) openDetails(detKey);
+});
 document.addEventListener("click", async e => {
   const go = e.target.closest("[data-bootgo]"), sep = e.target.closest("[data-bootsep]");
   if (!go && !sep) return;

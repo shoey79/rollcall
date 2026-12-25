@@ -116,3 +116,7 @@ agents (staged rollout as usual). So:
   https, certificate not checked: the computer's own app), else return {"code", "body": "", "location"} (no query);
   mediaapps.redirect_why (login page -> "didn't take the API key"), a web page -> "check the URL base"; _fetch records
   Location too. Tests in test_media_via_agent.py and test_media_agent_windows.py.
+- "Not needed here" for Same PC (owner, 25 Dec), 1.143.0-test.8: multiboot Store.hidden (in multiboot.json), hide/show_all;
+  setting multiboot_offer (display; config.yaml, en.yaml, settingslib); boot_view {"offer": false} when hidden or off;
+  POST multiboot {"hide"} / {"hide_all"} (saves the setting off); settings_post with multiboot_offer true -> show_all.
+  Page: bootBox links "Not needed here" / "Hide on every device". test_multiboot.py.
