@@ -63,7 +63,7 @@ log() {
 err() { ERRORS="$ERRORS${ERRORS:+,}$(js "$1")"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 js() {
-    printf '%s' "$1" | head -c "${2:-240}" | tr -d '\000-\010\013\014\016-\037' |
+    printf '%s' "$1" | head -c "${2:-240}" | tr '\011' ' ' | tr -d '\000-\010\013\014\016-\037' |
         sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r//g' | awk 'BEGIN{ORS=""} {if (NR>1) print "\\n"; print}' |
         { printf '"'; cat; printf '"'; }
 }
