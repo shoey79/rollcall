@@ -317,7 +317,8 @@ OSASCRIPT = r"""#!/usr/bin/env node
 const fs = require("fs"), a = process.argv.slice(2).filter(x => x !== "-l" && x !== "JavaScript");
 const src = fs.readFileSync(a[0], "utf8").split("\nfunction readf")[0];
 const rcApps = new Function(src + "; return rcApps;")();
-process.stdout.write(rcApps(fs.readFileSync(a[1], "utf8"), a[2] ? fs.readFileSync(a[2], "utf8") : ""));
+const rd = f => f ? fs.readFileSync(f, "utf8") : "";
+process.stdout.write(rcApps(rd(a[1]), rd(a[2]), rd(a[3])));
 """
 
 
@@ -335,10 +336,18 @@ def test_mac_installed_applications_and_homebrew(tmp_path):
     for t in ("system_profiler", "osascript", "sudo", ):
         (b / t).chmod(0o755)
     brew.chmod(0o755)
-    (Path(env["RC_ROOT"]) / "Applications").mkdir()
+    apps_dir = Path(env["RC_ROOT"]) / "Applications"
+    # Bundles system_profiler missed (it relies on Spotlight, off on some Macs): read from their Info.plist
+    w(apps_dir / "Scanned.app/Contents/Info.plist", "CFBundleName=Scanned\nCFBundleShortVersionString=2.1\nCFBundleIdentifier=com.example.scanned\n")
+    w(apps_dir / "Utilities/Terminal.app/Contents/Info.plist", "CFBundleName=Terminal\nCFBundleShortVersionString=2.12\nCFBundleIdentifier=com.apple.Terminal\n")
+    w(apps_dir / "Firefox.app/Contents/Info.plist", "CFBundleName=Firefox\nCFBundleShortVersionString=133.0.3\nCFBundleIdentifier=org.mozilla.firefox\n")
     r = mac_report(env)
     apps = {a["name"]: a for a in r["apps"]}
-    assert set(apps) == {"Firefox", "Safari", "Keynote", "Notes Helper", "wget", "jq", "vlc"}  # not the system's or helpers
+    assert set(apps) == {"Firefox", "Safari", "Keynote", "Notes Helper", "wget", "jq", "vlc", "Scanned", "Terminal"}  # not the system's or helpers
+    assert [a["name"] for a in r["apps"]].count("Firefox") == 1           # listed by both: once
+    assert apps["Scanned"] == {"name": "Scanned", "version": "2.1", "publisher": "", "installed": "", "size_mb": 0, "arch": "",
+                               "scope": "machine", "file": "/Applications/Scanned.app"}
+    assert apps["Terminal"]["publisher"] == "Apple" and apps["Terminal"]["file"] == "/Applications/Utilities/Terminal.app"
     assert sorted(a["version"] for a in r["apps"] if a["name"] == "Safari") == ["18.6", "26.1"]   # the Cryptex's too
     assert apps["Firefox"] == {"name": "Firefox", "version": "133.0.3", "publisher": "Mozilla Corporation", "installed": "2026-12-01",
                                "size_mb": 0, "arch": "arm64", "scope": "machine", "file": "/Applications/Firefox.app"}
@@ -353,7 +362,7 @@ def test_mac_installed_applications_and_homebrew(tmp_path):
     s = MAC.read_text()
     assert "apps_reply\n             logs_reply" in s and "HOMEBREW_NO_AUTO_UPDATE=1" in s
     js = s[s.index("APPS_JS='") + 9:s.index("'\n", s.index("APPS_JS='") + 9)]
-    assert js.rstrip().endswith("function run(argv) { return rcApps(readf(argv[0]), argv[1] ? readf(argv[1]) : \"\"); }")  # no ' inside
+    assert js.rstrip().endswith('argv[2] ? readf(argv[2]) : ""); }')  # the whole script: no ' inside it
 
 
 

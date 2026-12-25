@@ -195,8 +195,16 @@ macsec() {
 # --- installed applications (1.2.0; owner 25 Dec): system_profiler once a day (it's slow), or when /Applications
 # changes or Rollcall asks; Homebrew's formulae and casks too, with the newer versions Homebrew already knows of
 # (its own cache: nothing is downloaded). Read with macOS's JavaScript (osascript), which every Mac has.
-APPS_JS='function rcApps(sp, brew) {
-  var out = [], d = (JSON.parse(sp || "{}").SPApplicationsDataType) || [];
+APPS_JS='function rcApps(sp, brew, scan) {
+  var out = [], d = (JSON.parse(sp || "{}").SPApplicationsDataType) || [], seen = {};
+  // Bundles read straight from the Applications folders, for any system_profiler missed (it relies on Spotlight)
+  d.forEach(function (a) { seen[String(a.path || "")] = 1; });
+  String(scan || "").split("\n").forEach(function (l) {
+    var f = l.split("\t");
+    if (f.length < 4 || seen[f[0]]) return;
+    d.push({path: f[0], _name: f[1] || f[0].replace(/^.*\//, "").replace(/\.app$/, ""), version: f[2],
+            obtained_from: /^com\.apple\./.test(f[3]) ? "apple" : ""});
+  });
   var ARCH = {arch_arm_i64: "arm64", arch_ios: "arm64", arch_i64: "x64"};
   d.forEach(function (a) {
     var p = String(a.path || "");
@@ -232,7 +240,7 @@ APPS_JS='function rcApps(sp, brew) {
   return JSON.stringify(out.slice(0, 5000));
 }
 function readf(p) { var s = $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null); return s.isNil() ? "" : s.js; }
-function run(argv) { return rcApps(readf(argv[0]), argv[1] ? readf(argv[1]) : ""); }'
+function run(argv) { return rcApps(readf(argv[0]), argv[1] ? readf(argv[1]) : "", argv[2] ? readf(argv[2]) : ""); }'
 hash32() {   # hash32 FILE: 32 hex characters of its SHA-256 (cksum where there's no SHA-256 tool)
     h=$( { openssl dgst -sha256 || shasum -a 256 || sha256sum; } < "$1" 2>/dev/null | awk 'NR==1 && length($0) > 40 {print ($NF == "-" ? $1 : $NF)}' | cut -c1-32)
     [ -n "$h" ] || h=$(cksum < "$1" | awk '{printf "%032d", $1}')
@@ -254,8 +262,14 @@ apps_part() {   # ,"apps_hash":..,"apps":.. in the report
         system_profiler SPApplicationsDataType -json > "$TMP.sp" 2>/dev/null
         brew_json > "$TMP.brew"
         printf '%s\n' "$APPS_JS" > "$TMP.js"
-        set -- "$TMP.sp"; [ -s "$TMP.brew" ] && set -- "$TMP.sp" "$TMP.brew"
-        if [ -s "$TMP.sp" ] && osascript -l JavaScript "$TMP.js" "$@" > "$TMP.apps" 2>"$TMP.jserr" && [ -s "$TMP.apps" ]; then
+        for b in "$R"/Applications/*.app "$R"/Applications/*/*.app "$R"/Users/*/Applications/*.app; do
+            [ -f "$b/Contents/Info.plist" ] || continue
+            printf '%s\t%s\t%s\t%s\n' "${b#$R}" "$(pb "$b/Contents/Info.plist" CFBundleName)" \
+                "$(pb "$b/Contents/Info.plist" CFBundleShortVersionString)" "$(pb "$b/Contents/Info.plist" CFBundleIdentifier)"
+        done > "$TMP.scan"
+        [ -s "$TMP.sp" ] || echo '{}' > "$TMP.sp"
+        set -- "$TMP.sp" "$TMP.brew" "$TMP.scan"
+        if osascript -l JavaScript "$TMP.js" "$@" > "$TMP.apps" 2>"$TMP.jserr" && [ -s "$TMP.apps" ]; then
             mkdir -p "$DIR"; cp "$TMP.apps" "$DIR/apps.json"; echo "$now" > "$DIR/apps_at"; echo "$mt" > "$DIR/apps_mtime"
         else
             err "installed applications: $(head -c 120 "$TMP.jserr" 2>/dev/null)"
