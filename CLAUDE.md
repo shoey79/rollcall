@@ -163,4 +163,4 @@ agents (staged rollout as usual). So:
 - Not yet tested or pushed (owner, 25 Dec: "DONT run tests just yet"), for test.14: Install an app headings (.instgrp) and
   Update/Reinstall labels; uninstall/install asked in Rollcall's own dialog (appAsk/appAskDlg; warn 5-60 min); details
   "app_actions" (Monitor.app_actions_view: SOFTWARE_ONLY actions on their way or finished in the last day) shown with
-  appActState chips in the Software list and the install list. Latency section at the top of the Network tab (latencySect).
+  appActState chips in the Software list and the install list. Latency section at the top of the Network tab (latencySect). Failed sign-in sources' reverse DNS (Monitor.ptr_names: cache 6 h, 2 s cap, 40 at once; host_details adds top[].source_name; page "= name").

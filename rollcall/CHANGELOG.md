@@ -19,6 +19,8 @@
 
 - **A Mac's IPv6 addresses** (owner, 25 Dec; macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
 
+- **Failed sign-ins show the name of the address they came from** (owner, 25 Dec): Rollcall looks up each address's name by reverse DNS and shows it beside the address on the Security tab (e.g. "admin from 192.168.1.50 = pc01.contoso.local (PC01)"). Looked up when the page opens, at most two seconds, and kept for six hours.
+
 - **Latency on the device's Network tab** (owner, 25 Dec): the ping time, when it was checked, where from (a relay) and the last 24 hours' uptime, at the top of the Network tab as well as in the dashboard's Latency column.
 
 - **Spam and email threats on the Overview show the subject** (owner, 25 Dec): each sender's newest subject line, and how many other subjects it sent (editors and admins, as before).

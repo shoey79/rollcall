@@ -2912,6 +2912,41 @@ class Monitor:
             return {"of": main, "of_name": self.hosts[main].name if main in self.hosts else main, "running": run == h.key, "pc": pc}
         return {"members": pc, "running": run, "pc": pc}
 
+    PTR_TTL, PTR_WAIT, PTR_MAX = 6 * 3600, 2.0, 40
+
+    async def ptr_names(self, addrs) -> dict:
+        """{address: its name} by reverse DNS (owner, 25 Dec: the name against a failed sign-in's address). Cached for
+        a few hours, a failed lookup too; at most PTR_WAIT seconds for the lot, so the page is never held up."""
+        cache = self.__dict__.setdefault("_ptr", {})
+        now, want = time.time(), []
+        for a in dict.fromkeys(str(x or "").strip() for x in addrs or []):
+            try:
+                ip = ipaddress.ip_address(a)
+            except ValueError:
+                continue
+            if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+                continue
+            c = cache.get(a)
+            if not c or now - c[1] > self.PTR_TTL:
+                want.append(a)
+        loop = asyncio.get_running_loop()
+
+        async def one(a):
+            try:
+                host, _ = await loop.getnameinfo((a, 0), socket.NI_NAMEREQD)
+                cache[a] = (host if host != a else "", time.time())
+            except (OSError, socket.gaierror):
+                cache[a] = ("", time.time())
+        if want:
+            try:
+                await asyncio.wait_for(asyncio.gather(*(one(a) for a in want[:self.PTR_MAX])), self.PTR_WAIT)
+            except asyncio.TimeoutError:
+                pass   # those not back yet are looked up next time
+        if len(cache) > 5000:
+            for k in sorted(cache, key=lambda k: cache[k][1])[:1000]:
+                cache.pop(k, None)
+        return {a: cache[a][0] for a in (str(x or "").strip() for x in addrs or []) if a in cache and cache[a][0]}
+
     def app_actions_view(self, h: Host) -> list:
         """The installs and uninstalls asked of this device: still on their way, or finished in the last day, so its
         Software list shows them rather than offering the button again (1.143)."""
@@ -11957,7 +11992,17 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not h:
             raise web.HTTPNotFound()
         user = await access.who(req)
-        return web.json_response(monitor.details(h, include_security=user["can_edit"]))
+        d = monitor.details(h, include_security=user["can_edit"])
+        # The names of the addresses failed sign-ins came from (owner, 25 Dec), by a reverse DNS lookup, cached
+        try:
+            tops = [t for x in ((d.get("history") or {}).get("failed_logons") or []) for t in (x.get("top") or []) if isinstance(t, dict)]
+            names = await monitor.ptr_names([t.get("source") for t in tops])
+            for t in tops:
+                if names.get(t.get("source")):
+                    t["source_name"] = names[t["source"]]
+        except Exception as err:  # noqa: BLE001
+            log.debug("Reverse lookups for failed sign-ins: %s", err)
+        return web.json_response(d)
 
     async def agent_ignore(req):
         h = monitor.hosts.get(req.match_info["key"])
