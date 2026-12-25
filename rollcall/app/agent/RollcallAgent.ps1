@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.9'
+$AgentVersion = '2.1.10'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6587,7 +6587,12 @@ function Get-MediaAnswers {
     # The answers read after the last report, for this one; $null when there are none
     if (-not (Test-Path -LiteralPath $MediaAnswersPath)) { return $null }
     $raw = [IO.File]::ReadAllText($MediaAnswersPath, [Text.Encoding]::UTF8)
-    return @(@($raw | ConvertFrom-Json) | ForEach-Object { [ordered]@{ app = $_.app; at = $_.at; ms = $_.ms; answers = $_.answers } })
+    # Assigned first: Windows PowerShell 5.1 passes a JSON list on as one object, so piping it straight on gave one
+    # item holding them all, which Rollcall couldn't read (2.1.10; "waiting for the agent to read it" for ever)
+    $parsed = ConvertFrom-Json $raw
+    $out = @()
+    foreach ($x in $parsed) { $out += [ordered]@{ app = [string]$x.app; at = $x.at; ms = $x.ms; answers = $x.answers } }
+    return ,$out
 }
 
 function Get-LocalAnswer([int]$Port, [string]$PathQuery, [string]$Header, [string]$Key) {
@@ -6632,7 +6637,7 @@ function Invoke-MediaJobs($MJ, $Serial, [string]$Tail) {
     }
     $prev = @{}
     $oldPath = "$MediaAnswersPath.update"
-    if (Test-Path -LiteralPath $oldPath) { try { foreach ($u in @([IO.File]::ReadAllText($oldPath) | ConvertFrom-Json)) { $prev[[string]$u.app] = [double]$u.at } } catch { } }
+    if (Test-Path -LiteralPath $oldPath) { try { $ul = ConvertFrom-Json ([IO.File]::ReadAllText($oldPath)); foreach ($u in $ul) { $prev[[string]$u.app] = [double]$u.at } } catch { } }
     $out = @(); $upd = @()
     foreach ($j in $jobs) {
         $app = [string]$j.app; $def = $MediaApps[$app]
@@ -7270,6 +7275,7 @@ function Invoke-AgentUpdate($State, $Offer) {
     # was installed before 1.0.60): update that, or it would never update again
     if ($PSCommandPath -and (Split-Path $PSCommandPath -Parent) -eq $DataPath -and (Split-Path $PSCommandPath -Leaf) -in $OldScriptName, $NewScriptName) { $dest = $PSCommandPath }
     if (-not (Test-Path $dest)) { Write-AgentLog "WARN An update is waiting, but $dest isn't here to update (run the agent from its installed copy)"; return }  # only an installed agent updates itself
+    if (@(Get-AgentProcess).Count) { Write-AgentLog 'An update is waiting; another run of the agent is busy (an action, say), so it goes in at the next report'; return }
     $active = if ($script:ActiveServer) { $script:ActiveServer } else { @(Get-ServerList)[0] }
     $uri = $active + '/agent/update?os=windows&sig=rsa&server=' + [uri]::EscapeDataString((@($Server -split '[,;\s]+' | Where-Object { $_ } | ForEach-Object { $_.Trim().TrimEnd('/') }) -join ','))
     if ($IgnoreCertificate) { $uri += '&ignore_cert=1' }
@@ -7296,8 +7302,21 @@ function Invoke-AgentUpdate($State, $Offer) {
     if ($errs -and $errs.Count) { throw "The update doesn't parse ($($errs[0].Message)), so it was not installed" }
     $new = "$dest.new"
     [IO.File]::WriteAllText($new, $text, (New-Object Text.UTF8Encoding $true))
-    Copy-Item -Path $dest -Destination "$dest.old" -Force
-    Move-Item -Path $new -Destination $dest -Force
+    # Swapped in with Windows' own ReplaceFile, which keeps the old copy as .old and never leaves the agent's script
+    # missing (2.1.10; owner, 25 Dec: "Cannot create a file when that file already exists", then the agent stopped:
+    # Move-Item deleted the old copy while another run still had it open, and couldn't put the new one in its place).
+    # A file that's briefly busy is tried again; if it still can't be swapped, the old copy stays and it's tried at
+    # the next report.
+    $done = $false; $why = ''
+    for ($try = 1; $try -le 5 -and -not $done; $try++) {
+        try { [IO.File]::Replace($new, $dest, "$dest.old", $true); $done = $true }
+        catch { $why = $_.Exception.Message; Start-Sleep -Seconds 2 }
+    }
+    if (-not (Test-Path -LiteralPath $dest)) {   # never leave it without a script to run
+        if (Test-Path -LiteralPath $new) { Copy-Item -LiteralPath $new -Destination $dest -Force }
+        elseif (Test-Path -LiteralPath "$dest.old") { Copy-Item -LiteralPath "$dest.old" -Destination $dest -Force }
+    }
+    if (-not $done) { throw "couldn't swap in the new version ($why); still on $AgentVersion, tried again at the next report" }
     Write-AgentLog "Updated the agent from $AgentVersion to $($Offer.version); the new version runs from the next report"
 }
 
@@ -9187,10 +9206,11 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     if ($res.body) {
         try { Invoke-MediaJobs $res.body.media_jobs $serial $tail } catch { Write-AgentLog "WARN Apps on this computer: $($_.Exception.Message)" }
     }
-    if (Test-Path -LiteralPath $ActionsPath) { try { Start-ActionTask } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" } }
+    # The update first: an action starts another PowerShell on this same script, which mustn't be swapped under it
     if ($res.body -and $res.body.agent_update) {
         try { Invoke-AgentUpdate $state $res.body.agent_update } catch { Write-AgentLog "WARN Agent update: $($_.Exception.Message)" }
     }
+    if (Test-Path -LiteralPath $ActionsPath) { try { Start-ActionTask } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" } }
     Register-StartupTask
     Set-TaskTimeLimit
     $svcConf = if ($res.body) { $res.body.service } else { $null }

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fix: a Windows agent could stop reporting after updating itself** (Windows agent 2.1.10). Its log said "Agent update: Cannot create a file when that file already exists". Another run of the agent (an action it had just started) still had the old script open, so the old copy was deleted but the new one couldn't take its place, leaving nothing to run.
+    - The new version is now swapped in with Windows' own replace, which never leaves the script missing. It's tried again if the file is briefly busy, and put back from the new or old copy if it has somehow gone.
+    - The update goes in before an action starts, and waits for the next report while an action is running.
+
+- **Fix: apps read through a Windows agent stayed on "waiting for the agent to read it"** (Windows agent 2.1.10). Windows PowerShell 5.1 passes a list of answers on as one item, so Rollcall couldn't read them. Now also tested in Windows PowerShell 5.1 on GitHub's Windows machines.
+
 - **Group Policy update in Actions** (owner, 25 Dec), for one computer or many: **Group Policy update (gpupdate /force)**, under Group Policy.
     - The agent gets the computer's settings, then runs `gpupdate /target:user` in each signed-in user's own session for their settings, as the Group Policy console's "Group Policy Update" does. A console window may show for a moment.
     - User settings need Windows agent 2.1.8; older agents get the computer's settings only. Self Service's "get the latest settings" gets both too.

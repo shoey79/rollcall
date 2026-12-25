@@ -161,24 +161,3 @@ def test_answers_from_the_report_become_the_check(tmp_path, monkeypatch):
     assert "needs Windows agent 2.1.9" in asyncio_run(m.media_check(h, "sabnzbd"))[2]
 
 
-@pytest.mark.skipif(not shutil.which("pwsh"), reason="needs PowerShell")
-def test_windows_agent_reads_on_localhost(tmp_path, sab):
-    """The Windows agent's own functions, in PowerShell 7, against SABnzbd on localhost."""
-    src = (APP / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
-    part = src[src.index("$MediaApps = @{"):src.index("# Rotate the LAPS password now")]
-    part = part.replace("$MediaAnswersPath = Join-Path $DataPath 'media-answers.json'", f"$MediaAnswersPath = '{tmp_path / 'm.json'}'")
-    jobs = json.dumps({"jobs": [{"app": "sabnzbd", "port": sab, "base": "", "key": KEY}], "sig": "ok"})
-    script = ("function Write-AgentLog($m) { Write-Host $m }\n"
-              "function Test-RollcallSignature([byte[]]$Data, [string]$Signature) { [IO.File]::WriteAllBytes('" + str(tmp_path / "signed.txt") + "', $Data); $Signature -eq 'ok' }\n"
-              + part + f"\n$mj = '{jobs}' | ConvertFrom-Json\nInvoke-MediaJobs $mj 7 \"serial=7`n\"\n"
-              "ConvertTo-Json -InputObject (Get-MediaAnswers) -Depth 6 -Compress\n")
-    (tmp_path / "t.ps1").write_text(script)
-    p = subprocess.run(["pwsh", "-NoProfile", "-File", str(tmp_path / "t.ps1")], capture_output=True, text=True, timeout=120)
-    assert p.returncode == 0, p.stderr
-    assert (tmp_path / "signed.txt").read_bytes() == M.jobs_text([{"app": "sabnzbd", "port": sab, "base": "", "key": KEY}]) + b"serial=7\n"
-    got = json.loads(p.stdout.strip().splitlines()[-1])
-    got = got if isinstance(got, list) else [got]
-    assert KEY not in (tmp_path / "m.json").read_text()
-    d = M.parse_answers("sabnzbd", got[0]["answers"], got[0]["ms"])
-    assert d["version"] == "4.5.1" and d["queue"]["total"] == 3
-    assert [p.split("&")[0] for p, _ in SabHandler.seen] == ["/api?mode=version", "/api?mode=queue", "/api?mode=history"]

@@ -106,3 +106,8 @@ agents (staged rollout as usual). So:
   tests/test_media_via_agent.py (incl. the Windows functions in pwsh).
 - Tick box layout (owner, 25 Dec: "doesn't sit nicely"), 1.143.0-test.5: .snmpbox label.boxopt (the box beside its text;
   .snmpbox input made every input 100% wide).
+- Fixes (owner, 25 Dec: apps via agent "dead"; an agent stopped after "Agent update: Cannot create a file when that file
+  already exists"), 1.143.0-test.6, Windows agent 2.1.10: Get-MediaAnswers assigns ConvertFrom-Json first (5.1 gives a
+  JSON array as one object), return ,$out; Invoke-AgentUpdate swaps with [IO.File]::Replace (retries 5 x 2 s, restores
+  from .new/.old if the script went), skips while Get-AgentProcess finds another run, and runs before Start-ActionTask.
+  tests/test_media_agent_windows.py (in the Windows CI job, Windows PowerShell 5.1).
