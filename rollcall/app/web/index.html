@@ -163,6 +163,9 @@ dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 26px)}
 .instgrp{margin:18px 0 6px;padding-bottom:5px;border-bottom:2px solid var(--accent);color:var(--accent);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em}
 .instgrp:first-of-type{margin-top:8px}
 .instrow{padding-left:10px}
+.appwhen{border:1px solid var(--line);border-radius:10px;padding:8px 12px 10px;margin:10px 0 0}
+.appwhen legend{font-size:12px;font-weight:600;color:var(--muted);padding:0 4px}
+.appwhen select{font-size:12px;padding:2px 6px;margin-left:4px}
 .dosbar button{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text)}
 .dosbar button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card));color:var(--accent);font-weight:600}
 .dosbar button small{color:var(--muted);font-weight:400}
@@ -4048,20 +4051,54 @@ document.addEventListener("click", async e => {
   b.textContent = r.ok ? "Sent" : "Update"; b.disabled = r.ok;
   if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
 });
-// Uninstall a program from its Software list (1.143, owner 25 Dec): straight away (closing it if open), once nobody has
-// it open, or after telling whoever is signed in
-document.addEventListener("click", async e => {
+// Uninstall or install a program (1.143, owner 25 Dec): asked in Rollcall's own dialog, not the browser's prompts.
+// Uninstall: straight away (closing it if open), once nobody has it open, or after telling whoever is signed in.
+function appAskDlg() {
+  let dlg = document.getElementById("appAskDlg");
+  if (!dlg) {
+    dlg = document.createElement("dialog"); dlg.id = "appAskDlg";
+    dlg.innerHTML = `<form method="dialog" novalidate><div class="dlg-head"><h2 id="appAskTitle"></h2><div class="sub" id="appAskSub"></div></div>
+      <div class="dlg-body" id="appAskBody"></div><p class="failtxt" id="appAskErr" hidden style="margin:0 20px 8px"></p>
+      <div class="dlg-foot"><div></div><div><button type="button" id="appAskCancel">Cancel</button><button type="button" class="primary" id="appAskGo"></button></div></div></form>`;
+    document.body.appendChild(dlg);
+    dlg.querySelector("#appAskCancel").addEventListener("click", () => dlg.close());
+  }
+  return dlg;
+}
+function appAsk({title, sub, body, go, danger, send, done}) {
+  const dlg = appAskDlg(), btn = dlg.querySelector("#appAskGo"), err = dlg.querySelector("#appAskErr");
+  dlg.querySelector("#appAskTitle").textContent = title;
+  dlg.querySelector("#appAskSub").textContent = sub;
+  dlg.querySelector("#appAskBody").innerHTML = body;
+  err.hidden = true; btn.textContent = go; btn.disabled = false;
+  btn.classList.toggle("danger", !!danger);
+  btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = "Sending…";
+    const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(send(dlg))});
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) { dlg.close(); if (done) done(); return; }
+    err.textContent = j.error || `That didn't work (${r.status})`; err.hidden = false; btn.disabled = false; btn.textContent = go;
+  };
+  dlg.showModal();
+}
+document.addEventListener("click", e => {
   const b = e.target.closest("[data-appuninst]");
   if (!b || !detKey) return;
-  const what = `${b.dataset.appname} ${b.dataset.appver}${b.dataset.arch === "x86" ? " (32-bit)" : ""}`.trim();
-  if (!confirm(`Uninstall ${what} from ${hostName(detKey)}?\n\nIt's removed silently. If it's open, it's closed first.`)) return;
-  const now = confirm(`OK: straight away (it's closed if open).\nCancel: wait until nobody has it open.`);
-  b.disabled = true; b.textContent = "Sending…";
-  const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({key: detKey, action: "app_uninstall", app: b.dataset.appname, code: b.dataset.appuninst, arch: b.dataset.arch, mode: now ? "now" : "idle", hours: 24})});
-  const j = await r.json().catch(() => ({}));
-  b.textContent = r.ok ? "Sent" : "Uninstall"; b.disabled = r.ok;
-  if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
+  const key = detKey, what = `${b.dataset.appname} ${b.dataset.appver}${b.dataset.arch === "x86" ? " (32-bit)" : ""}`.trim();
+  appAsk({title: `Uninstall ${b.dataset.appname}?`, sub: hostName(key), go: "Uninstall", danger: true,
+    body: `<p style="margin-top:0"><b>${esc(what)}</b> is removed silently from <b>${esc(hostName(key))}</b>, for everyone on the computer.</p>
+      <fieldset class="appwhen"><legend>When</legend>
+        <label class="schedopt"><input type="radio" name="appWhen" value="now" checked> <span><b>Straight away</b><br><small class="muted">If it's open, it's closed first, without asking</small></span></label>
+        <label class="schedopt"><input type="radio" name="appWhen" value="idle"> <span><b>Once nobody has it open</b><br><small class="muted">The agent checks at each report, for up to a day</small></span></label>
+        <label class="schedopt"><input type="radio" name="appWhen" value="warn"> <span><b>Warn whoever is signed in, then close it</b><br><small class="muted">A message on their screen, then it's closed after
+          <select id="appWarnMin" aria-label="Minutes to wait">${[5, 10, 15, 30, 60].map(m => `<option value="${m}"${m === 10 ? " selected" : ""}>${m} minutes</option>`).join("")}</select></small></span></label>
+      </fieldset>`,
+    send: dlg => {
+      const mode = (dlg.querySelector('input[name="appWhen"]:checked') || {}).value || "now";
+      return {key, action: "app_uninstall", app: b.dataset.appname, code: b.dataset.appuninst, arch: b.dataset.arch, mode,
+              warn: mode === "warn" ? +dlg.querySelector("#appWarnMin").value : 0, hours: 24};
+    },
+    done: () => { b.textContent = "Sent"; b.disabled = true; }});
 });
 // Install an app from Rollcall's list (1.143, owner 25 Dec): browsers, players, compression, passwords and so on, each
 // its newest version's installer from winget, checked by its SHA-256 and run silently for the whole computer
@@ -4090,13 +4127,11 @@ document.addEventListener("click", async e => {
   if (e.target.closest("[data-appinstopen]") && detKey) { openAppInstall(); return; }
   const b = e.target.closest("[data-appinst]");
   if (!b || !detKey) return;
-  if (!confirm(`Install ${b.dataset.appname} on ${hostName(detKey)}?\n\nIt's installed silently, for everyone on the computer.`)) return;
-  b.disabled = true; b.textContent = "Sending…";
-  const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({key: detKey, action: "app_install", app: b.dataset.appinst, mode: "now", hours: 24})});
-  const j = await r.json().catch(() => ({}));
-  b.textContent = r.ok ? "Sent" : "Install"; b.disabled = r.ok;
-  if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
+  const key = detKey, verb = b.textContent.trim();
+  appAsk({title: `${verb} ${b.dataset.appname}?`, sub: hostName(key), go: verb,
+    body: `<p style="margin-top:0"><b>${esc(b.dataset.appname)}</b> is installed silently on <b>${esc(hostName(key))}</b>, for everyone on the computer: the newest version, downloaded from its publisher and checked against its SHA-256 before it runs.</p>`,
+    send: () => ({key, action: "app_install", app: b.dataset.appinst, mode: "now", hours: 24}),
+    done: () => { b.textContent = "Sent"; b.disabled = true; }});
 });
 // Rotate the LAPS password now (1.141, owner 24 Dec)
 document.addEventListener("click", async e => {
