@@ -1,0 +1,73 @@
+"""Installing an app from Rollcall's own list (owner, 25 Dec: "safe applications... browsers, players (VLC etc),
+compression tools, password management tools and anything else useful"). Names and versions are made up.
+
+Run from the repository root:  python3 -m pytest tests/test_app_install.py
+"""
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+APP = ROOT / "rollcall" / "app"
+sys.path.insert(0, str(APP))
+import actions as A  # noqa: E402
+import appupdate as U  # noqa: E402
+
+AGENT = (APP / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+PAGE = (APP / "web" / "index.html").read_text(encoding="utf-8")
+
+
+def test_the_list():
+    ids = [c[0] for c in U.CATALOG]
+    assert len(ids) == len(set(i.casefold() for i in ids))
+    groups = {c[2] for c in U.CATALOG}
+    assert {"Browsers", "Media", "Compression", "Passwords"} <= groups
+    for want in ("Google.Chrome", "Mozilla.Firefox", "VideoLAN.VLC", "7zip.7zip", "KeePassXCTeam.KeePassXC", "Bitwarden.Bitwarden"):
+        assert U.catalog_entry(want.lower())
+    assert U.catalog_entry("Spotify.Spotify") is None   # per-user only: the agent would install it for SYSTEM
+    for c in U.CATALOG:
+        U.manifest_url(c[0], "1.0")   # every id is one Rollcall can look up
+
+
+def test_installed_and_32_bit_fallback(monkeypatch):
+    apps = [{"name": "VLC media player", "version": "3.0.21", "scope": "machine"}, {"name": "KeePassXC", "version": "2.7.9", "scope": "user"}]
+    assert U.installed_as(apps, U.catalog_entry("VideoLAN.VLC")) == "3.0.21"
+    assert U.installed_as(apps, U.catalog_entry("KeePassXCTeam.KeePassXC")) == ""   # one user's copy isn't everyone's
+
+    async def fake(session, pid, version, arch="x64"):
+        if arch == "x64":
+            raise ValueError("It has no 64-bit installer, the kind installed here, so updating would add a second copy")
+        return {"app": pid, "version": version, "arch": arch}
+    monkeypatch.setattr(U, "resolve", fake)
+    assert asyncio.run(U.resolve_install(None, "WinSCP.WinSCP", "6.3.6"))["arch"] == "x86"   # nothing there to clash with
+
+    async def bad(session, pid, version, arch="x64"):
+        raise ValueError("It only installs per user, so it can't be updated for everyone")
+    monkeypatch.setattr(U, "resolve", bad)
+    with pytest.raises(ValueError, match="per user"):
+        asyncio.run(U.resolve_install(None, "X.Y", "1"))
+
+
+def test_signed_like_an_update_and_run_by_the_same_code(tmp_path):
+    assert A.ACTIONS["app_install"] == ("Install an app", ("now",)) and A.ACTION_MIN["app_install"] == "2.1.12"
+    assert "app_install" in A.SOFTWARE_ONLY and "app_install" in A.ONE_AT_A_TIME and "app_install" in A.OS_ACTIONS["windows"]
+    acts = A.Actions(tmp_path / "a.json")
+    spec = {"app": "VideoLAN.VLC", "version": "3.0.21", "url": "https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe",
+            "sha256": "A" * 64, "itype": "nullsoft", "args": "/S", "proc": "vlc"}
+    a = acts.add("pc01", "app_install", "now", 0, 24, "admin", app=spec)
+    t = A.signed_text(a, "0123456789abcdef").decode()
+    assert "action=app_install\n" in t and "url=https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe\n" in t and "sha256=" + "A" * 64 in t
+    with pytest.raises(ValueError, match="already on its way"):
+        acts.add("pc01", "app_install", "now", 0, 24, "admin", app=spec)
+    assert "if ([string]$A.action -eq 'app_update' -or [string]$A.action -eq 'app_install') {" in AGENT
+    assert "'app_install' { Invoke-ActAppUpdate $next }" in AGENT and "app_install     = @('now')" in AGENT
+
+
+def test_server_and_page():
+    src = (APP / "main.py").read_text(encoding="utf-8")
+    assert 'entry = appupdate.catalog_entry(str(body.get("app") or ""))' in src and "appupdate.resolve_install(session, entry[0], latest)" in src
+    assert 'app.router.add_get("/api/hosts/{key}/app-catalog", admin_only(host_app_catalog))' in src
+    assert 'if a["action"] in ("app_update", "app_install") else {}' in src
+    assert "data-appinstopen" in PAGE and 'action: "app_install", app: b.dataset.appinst' in PAGE

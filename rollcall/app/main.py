@@ -5267,7 +5267,8 @@ class Monitor:
             if m is not None and (m["total"] or any(self.fw.has(k).get("mail") for k in fws)):
                 virus = sum(n for t, n in m["types"].items() if "virus" in t.lower())
                 rows = [{"key": x["host"], "name": x["what"] if detail else "A sender",
-                         "small": f"to {x['to']} {'person' if x['to'] == 1 else 'people'} · {'Virus' if 'virus' in x['type'].lower() else 'Spam'}",
+                         "small": f"to {x['to']} {'person' if x['to'] == 1 else 'people'} · {'Virus' if 'virus' in x['type'].lower() else 'Spam'}"
+                         + (f" · “{x['subjects'][0]}”" + (f" and {len(x['subjects']) - 1} more" if len(x["subjects"]) > 1 else "") if x.get("subjects") else ""),
                          "right": str(x["count"]), "tone": "red" if "virus" in x["type"].lower() else ""} for x in m["top"]] if detail else []
                 out["email"] = {"kind": "stats", "big": [[f"{m['total'] - virus:,}", "spam", ""], [str(virus), "viruses", "red" if virus else ""]],
                                 "bars": ovlib.hours(m["times"], now), "rows": rows}
@@ -5763,7 +5764,7 @@ class Monitor:
             try:
                 out.append({"id": a["id"], "action": a["action"], "mode": a["mode"], "warn": int(a.get("warn") or 0),
                             "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev)),
-                            **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] == "app_update" else {}),
+                            **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] in ("app_update", "app_install") else {}),
                             **({k: a.get(k) or "" for k in actlib.UNINSTALL_FIELDS} if a["action"] == "app_uninstall" else {}),
                             **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {}),
                             **({"tests": list(a.get("tests") or [])} if a["action"] == "dc_health" else {})})
@@ -10775,7 +10776,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     def _action_row(a: dict) -> dict:
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
                 "label": actlib.ACTIONS[a["action"]][0] + (f": {patchfix.BY_KEY[a['fix']]['title']}" if a.get("fix") in patchfix.BY_KEY else "")
-                + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] == "app_uninstall" else ""),
+                + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] in ("app_uninstall", "app_install") else ""),
                 **({"fix": a["fix"]} if a.get("fix") else {})}
 
     def _action_why_not(h, a, action: str = "") -> str:
@@ -11029,6 +11030,19 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     app = await appupdate.resolve(session, pkg, latest, arch)
             except (ValueError, OSError, asyncio.TimeoutError) as err:
                 return web.json_response({"error": f"Can't update {pkg}: {err}"}, status=400)
+        if body.get("action") == "app_install":
+            # An app from Rollcall's own list (1.143, owner 25 Dec), its newest version's installer from its winget manifest
+            entry = appupdate.catalog_entry(str(body.get("app") or ""))
+            if not entry:
+                return web.json_response({"error": "That app isn't on Rollcall's list of apps it installs"}, status=400)
+            latest = monitor.winget.latest(entry[0]) if monitor.winget else None
+            if not latest:
+                return web.json_response({"error": "The winget catalogue doesn't know its newest version yet (Rollcall needs internet, or an imported catalogue)"}, status=400)
+            try:
+                async with ClientSession() as session:
+                    app = await appupdate.resolve_install(session, entry[0], latest)
+            except (ValueError, OSError, asyncio.TimeoutError) as err:
+                return web.json_response({"error": f"Can't install {entry[1]}: {err}"}, status=400)
         if body.get("action") == "app_uninstall":
             # One program from its Software list (1.143, owner 25 Dec): only what the agent listed, by its Uninstall key
             try:
@@ -13391,6 +13405,16 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.Response(body=("\r\n".join(lines) + "\r\n").encode("utf-8"), content_type="application/x-rdp",
                             headers={"Content-Disposition": f'attachment; filename="{name}.rdp"', "Cache-Control": "no-store"})
 
+    async def host_app_catalog(req):
+        """The apps Rollcall can install on this device (1.143, owner 25 Dec): each with what's installed now and the newest."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h or not h.agent_id:
+            raise web.HTTPNotFound()
+        apps = monitor.software(h.agent_id).get("apps") or []
+        return web.json_response({"apps": [{"id": c[0], "name": c[1], "group": c[2], "installed": appupdate.installed_as(apps, c),
+                                            "latest": (monitor.winget.latest(c[0]) if monitor.winget else None) or ""}
+                                           for c in appupdate.CATALOG]})
+
     async def host_agent_logs(req):
         """This device's agent logs, fetched now through its agent service (1.135, owner 17 Dec): admins only."""
         h = monitor.hosts.get(req.match_info["key"])
@@ -13998,6 +14022,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/known-bad", editor_only(host_known_bad))
     app.router.add_get("/api/hosts/{key}/rdp", editor_only(host_rdp))
     app.router.add_get("/api/hosts/{key}/agent-logs", admin_only(host_agent_logs))
+    app.router.add_get("/api/hosts/{key}/app-catalog", admin_only(host_app_catalog))
     app.router.add_get("/api/hosts/{key}/dc-health", admin_only(host_dc_health))
     app.router.add_get("/api/hosts/{key}/dc-health/{id}", admin_only(host_dc_health_run))
     app.router.add_route("GET", "/api/hosts/{key}/web/{target}/{path:.*}", admin_only(host_web))

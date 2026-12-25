@@ -106,3 +106,69 @@ async def resolve(session, package_id: str, version: str, arch: str = "x64") -> 
             raise ValueError(f"No winget manifest for {package_id} {version} ({r.status})")
         text = await r.text()
     return {"app": package_id, "version": version, "arch": arch if arch in ("x64", "x86") else "x64", **choose(text, arch)}
+
+
+# Installing an app from Rollcall (1.143, owner 25 Dec: "safe applications... browsers, players (VLC etc), compression
+# tools, password management tools and anything else useful"). Only these, by their winget package: each checked to
+# have a silent installer for the whole computer (a per-user installer run by the agent would install for SYSTEM).
+# (package id, name shown, group, the start of its name in Apps & features, to show it's installed)
+CATALOG = [
+    ("Google.Chrome", "Google Chrome", "Browsers", "Google Chrome"),
+    ("Mozilla.Firefox", "Mozilla Firefox", "Browsers", "Mozilla Firefox"),
+    ("VideoLAN.VLC", "VLC media player", "Media", "VLC media player"),
+    ("Audacity.Audacity", "Audacity", "Media", "Audacity"),
+    ("HandBrake.HandBrake", "HandBrake", "Media", "HandBrake"),
+    ("OBSProject.OBSStudio", "OBS Studio", "Media", "OBS Studio"),
+    ("7zip.7zip", "7-Zip", "Compression", "7-Zip"),
+    ("Giorgiotani.Peazip", "PeaZip", "Compression", "PeaZip"),
+    ("KeePassXCTeam.KeePassXC", "KeePassXC", "Passwords", "KeePassXC"),
+    ("DominikReichl.KeePass", "KeePass", "Passwords", "KeePass Password Safe"),
+    ("Bitwarden.Bitwarden", "Bitwarden", "Passwords", "Bitwarden"),
+    ("Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader", "Documents and PDF", "Adobe Acrobat"),
+    ("SumatraPDF.SumatraPDF", "SumatraPDF", "Documents and PDF", "SumatraPDF"),
+    ("TheDocumentFoundation.LibreOffice", "LibreOffice", "Documents and PDF", "LibreOffice"),
+    ("Notepad++.Notepad++", "Notepad++", "Documents and PDF", "Notepad++"),
+    ("Mozilla.Thunderbird", "Mozilla Thunderbird", "Email and meetings", "Mozilla Thunderbird"),
+    ("Zoom.Zoom", "Zoom Workplace", "Email and meetings", "Zoom"),
+    ("GIMP.GIMP", "GIMP", "Graphics", "GIMP"),
+    ("Inkscape.Inkscape", "Inkscape", "Graphics", "Inkscape"),
+    ("Greenshot.Greenshot", "Greenshot", "Graphics", "Greenshot"),
+    ("TeamViewer.TeamViewer", "TeamViewer", "Remote support", "TeamViewer"),
+    ("PuTTY.PuTTY", "PuTTY", "Remote support", "PuTTY"),
+    ("WinSCP.WinSCP", "WinSCP", "Remote support", "WinSCP"),
+    ("voidtools.Everything", "Everything (file search)", "Utilities", "Everything"),
+    ("AntibodySoftware.WizTree", "WizTree (disk space)", "Utilities", "WizTree"),
+    ("CPUID.CPU-Z", "CPU-Z", "Utilities", "CPUID CPU-Z"),
+    ("Microsoft.PowerToys", "Microsoft PowerToys", "Utilities", "PowerToys"),
+    ("WinMerge.WinMerge", "WinMerge", "Utilities", "WinMerge"),
+    ("Microsoft.VisualStudioCode", "Visual Studio Code", "Development", "Microsoft Visual Studio Code"),
+    ("Git.Git", "Git", "Development", "Git"),
+    ("Python.Python.3.12", "Python 3.12", "Development", "Python 3.12"),
+    ("Microsoft.DotNet.DesktopRuntime.8", ".NET 8 Desktop Runtime", "Runtimes", "Microsoft Windows Desktop Runtime - 8"),
+    ("Microsoft.VCRedist.2015+.x64", "Visual C++ Redistributable (x64)", "Runtimes", "Microsoft Visual C++ 2015-"),
+    ("Oracle.JavaRuntimeEnvironment", "Java 8 Runtime", "Runtimes", "Java 8"),
+]
+CATALOG_IDS = {c[0].casefold(): c for c in CATALOG}
+
+
+def catalog_entry(package_id: str):
+    return CATALOG_IDS.get(str(package_id or "").casefold())
+
+
+def installed_as(apps: list, entry) -> str:
+    """The version installed of a catalogue app ("" if it isn't), from the device's software list."""
+    want = entry[3].casefold()
+    for a in apps or []:
+        if str(a.get("name") or "").casefold().startswith(want) and a.get("scope") != "user":
+            return str(a.get("version") or "?")
+    return ""
+
+
+async def resolve_install(session, package_id: str, version: str) -> dict:
+    """The installer for a new install: 64-bit where there is one, else 32-bit (nothing's there to clash with)."""
+    try:
+        return await resolve(session, package_id, version, "x64")
+    except ValueError as err:
+        if "64-bit" not in str(err):
+            raise
+        return await resolve(session, package_id, version, "x86")

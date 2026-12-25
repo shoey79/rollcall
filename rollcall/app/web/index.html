@@ -4059,6 +4059,41 @@ document.addEventListener("click", async e => {
   b.textContent = r.ok ? "Sent" : "Uninstall"; b.disabled = r.ok;
   if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
 });
+// Install an app from Rollcall's list (1.143, owner 25 Dec): browsers, players, compression, passwords and so on, each
+// its newest version's installer from winget, checked by its SHA-256 and run silently for the whole computer
+async function openAppInstall() {
+  let dlg = document.getElementById("appInstDlg");
+  if (!dlg) {
+    dlg = document.createElement("dialog"); dlg.id = "appInstDlg"; dlg.className = "wide";
+    dlg.innerHTML = `<form method="dialog" novalidate><div class="dlg-head"><h2>Install an app</h2><div class="sub" id="appInstSub"></div></div>
+      <div class="dlg-body" id="appInstBody"></div><div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div></form>`;
+    document.body.appendChild(dlg);
+  }
+  document.getElementById("appInstSub").textContent = hostName(detKey);
+  const body = document.getElementById("appInstBody");
+  body.innerHTML = `<p class="empty-note">Loading…</p>`;
+  dlg.showModal();
+  const r = await fetch(`api/hosts/${encodeURIComponent(detKey)}/app-catalog`, {cache: "no-store"});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { body.innerHTML = `<p class="empty-note">${esc(j.error || "Couldn't load the list")}</p>`; return; }
+  const groups = [...new Set(j.apps.map(a => a.group))];
+  body.innerHTML = `<p class="hint">Installed silently for everyone on this computer: the newest version, downloaded from its publisher, checked against the SHA-256 in winget's catalogue, and run by the agent. Already installed? Installing again updates or repairs it.</p>` +
+    groups.map(g => `<h4 style="margin:12px 0 4px">${esc(g)}</h4>` + j.apps.filter(a => a.group === g).map(a =>
+      `<div class="bootrow"><span><b>${esc(a.name)}</b> <small class="muted">${a.latest ? esc(a.latest) : "newest not known yet"}${a.installed ? ` · installed: ${esc(a.installed)}` : ""}</small></span>
+        <button type="button" class="mini" data-appinst="${esc(a.id)}" data-appname="${esc(a.name)}"${a.latest ? "" : " disabled"}>${a.installed ? "Install again" : "Install"}</button></div>`).join("")).join("");
+}
+document.addEventListener("click", async e => {
+  if (e.target.closest("[data-appinstopen]") && detKey) { openAppInstall(); return; }
+  const b = e.target.closest("[data-appinst]");
+  if (!b || !detKey) return;
+  if (!confirm(`Install ${b.dataset.appname} on ${hostName(detKey)}?\n\nIt's installed silently, for everyone on the computer.`)) return;
+  b.disabled = true; b.textContent = "Sending…";
+  const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({key: detKey, action: "app_install", app: b.dataset.appinst, mode: "now", hours: 24})});
+  const j = await r.json().catch(() => ({}));
+  b.textContent = r.ok ? "Sent" : "Install"; b.disabled = r.ok;
+  if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
+});
 // Rotate the LAPS password now (1.141, owner 24 Dec)
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-lapsrot]");
@@ -5647,7 +5682,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         : wg.off ? "Checking for newer versions is turned off (the <code>software_updates</code> option)."
         : wg.error ? `Newer versions can't be checked at the moment: the winget catalogue couldn't be downloaded (${esc(wg.error)}).`
         : "Newer versions will show once the winget catalogue has downloaded (a minute or so after the add-on starts).";
-      html += sect(`Installed software (${sw.apps.length})`, `<div class="swtools"><input type="search" class="swfilter" placeholder="Filter by name or publisher" aria-label="Filter installed software">
+      html += sect(`Installed software (${sw.apps.length})`, `<div class="swtools"><input type="search" class="swfilter" placeholder="Filter by name or publisher" aria-label="Filter installed software">${canUn ? ` <button type="button" class="mini" data-appinstopen title="Install an app from Rollcall's list of well-known ones">Install an app…</button>` : ""}
         ${nNew ? `<label class="row-inline swnewonly"><input type="checkbox" class="swnew"> Only the <b>${nNew}</b> with a newer version</label>` : ""}
         ${nVul ? `<label class="row-inline swnewonly"><input type="checkbox" class="swvul"> Only the <b>${nVul}</b> with known vulnerabilities</label>` : ""}</div>
         <p class="hint" style="margin:6px 0">${macSw ? "Applications, and Homebrew's packages" : linux ? "Packages from the package manager" : "As listed in Apps &amp; features"}; the list was last updated ${sw.updated ? when(new Date(sw.updated * 1000).toISOString()) : "?"} (the agent sends it when something changes). ${src}</p>` +

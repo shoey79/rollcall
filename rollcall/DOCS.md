@@ -2012,6 +2012,8 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 ---
 
 
+**Installing an app** (Windows agent 2.1.12): **Install an app…** on the device's **Software** list opens Rollcall's list of well-known apps (browsers, media players, compression and password tools, document and PDF tools, email and meetings, graphics, remote support, utilities, development tools and runtimes), showing which are installed already. Each is installed silently for everyone on the computer: the newest version in winget's catalogue, downloaded from its publisher, checked against its SHA-256 and run by the agent, as app updates are. Only apps with a silent installer for the whole computer are listed; 64-bit where there is one.
+
 **Uninstalling a program** (Windows agent 2.1.12): **Uninstall** by a program on the device's **Software** list, straight away (closing it if open) or once nobody has it open. Rollcall sends only which entry it is (its Uninstall key, name and version, 64- or 32-bit); the agent checks it's still that version, then removes it silently with Windows Installer (MSI), the program's own quiet uninstall command, or NSIS's or Inno Setup's silent switch. Anything else would wait for someone to click, so it isn't started. It's done once the entry has gone. Programs installed for one user only, and Rollcall's own agent, can't be removed this way.
 ### Self Service
 

@@ -48,6 +48,9 @@ ACTIONS = {
     # 1.143 (owner, 25 Dec: "the ability to UNINSTALL apps... VLC where both 32 and 64 bit versions existed"): one
     # program from the device's software list, by its Uninstall key; the agent finds how to remove it silently itself
     "app_uninstall": ("Uninstall an app", ("idle", "warn", "now")),
+    # 1.143 (owner, 25 Dec): an app from Rollcall's own list (appupdate.CATALOG), its installer named and signed as for
+    # an update
+    "app_install": ("Install an app", ("now",)),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")   # which entry: its name, version and Uninstall key (64- or 32-bit)
@@ -56,7 +59,7 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
-                         "app_uninstall": "2.1.12"}
+                         "app_uninstall": "2.1.12", "app_install": "2.1.12"}
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -69,7 +72,7 @@ MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in
 MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
-                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall"),
+                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
@@ -82,8 +85,8 @@ def has_windows_laps(report: dict | None) -> bool:
     # Windows LAPS proper, backing up somewhere: not legacy emulation, and not "none" (nobody could read the new one)
     return isinstance(laps, dict) and laps.get("product") == "Windows LAPS" and str(laps.get("backup") or "").lower() != "none"
 ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
-                 "app_uninstall")
-SOFTWARE_ONLY = ("app_uninstall",)   # only from a device's Software list (it names one program there), never on many devices
+                 "app_uninstall", "app_install")
+SOFTWARE_ONLY = ("app_uninstall", "app_install")   # only from a device's Software list (it names one program there), never on many devices
 SELF_ONLY = ("sc_install",)   # only offered through Self Service (it names one update the computer's own Software Center offers)
 RDWEB_ONLY = ("rdweb_test", "rdweb_publish")   # only offered on a server whose agent reports the RD web client
 
@@ -112,7 +115,7 @@ def signed_text(a: dict, device: str) -> bytes:
     """What's signed for an agent (it builds the same from the reply, with its own device tag)."""
     t = (f"rollcall-action/1\nid={a['id']}\ndevice={device}\naction={a['action']}\nmode={a['mode']}\n"
          f"warn={int(a.get('warn') or 0)}\nexpires={int(a['expires'])}\n")
-    if a["action"] == "app_update":   # exactly which file, its SHA-256 and how it's run
+    if a["action"] in ("app_update", "app_install"):   # exactly which file, its SHA-256 and how it's run
         t += "".join(f"{k}={a.get(k) or ''}\n" for k in APP_FIELDS)
     if a["action"] in FIX_ACTIONS:     # which fix: the agent knows what each one writes
         t += f"fix={a.get('fix') or ''}\n"
@@ -269,7 +272,7 @@ class Actions:
             raise ValueError("Choose how long it may wait")
         self.expire(now)
         live = [a for a in self.items if a["key"] == key and a["state"] not in FINAL]
-        if any(a["action"] == action and (action != "app_update" or a.get("app") == (app or {}).get("app"))
+        if any(a["action"] == action and (action not in ("app_update", "app_install") or a.get("app") == (app or {}).get("app"))
                and (action != "app_uninstall" or (a.get("code"), a.get("arch")) == ((app or {}).get("code"), (app or {}).get("arch")))
                and (action not in FIX_ACTIONS or a.get("fix") == fix) for a in live):
             raise ValueError("That's already on its way to this device")
@@ -277,7 +280,7 @@ class Actions:
             raise ValueError(f"This device already has {PER_DEVICE} actions waiting")
         a = {"id": secrets.token_hex(8), "key": str(key), "action": action, "mode": mode, "warn": warn, "by": str(by or "")[:80],
              "at": now, "expires": now + hours * 3600, "state": "sent", "detail": "", "updated": now, **({"batch": batch} if batch else {})}
-        if action == "app_update":
+        if action in ("app_update", "app_install"):
             if not app or not all(app.get(k) for k in ("app", "version", "url", "sha256", "itype")):
                 raise ValueError("Which app, and its installer, are needed")
             a.update({k: str(app.get(k) or "")[:500] for k in APP_FIELDS})

@@ -5265,6 +5265,7 @@ $ActionList = @{
     sc_install      = @('now')
     laps_rotate     = @('now')
     app_uninstall   = @('idle', 'warn', 'now')
+    app_install     = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5281,7 +5282,7 @@ function Get-ActionText($A, [string]$Device) {
     # An action as the exact text Rollcall signed (see actions.py in the add-on). An app update signs exactly which
     # file to fetch, its SHA-256 and how to run it, so nothing else can be run that way.
     $t = "rollcall-action/1`nid=$([string]$A.id)`ndevice=$Device`naction=$([string]$A.action)`nmode=$([string]$A.mode)`nwarn=$([int]$A.warn)`nexpires=$([long]$A.expires)`n"
-    if ([string]$A.action -eq 'app_update') {
+    if ([string]$A.action -eq 'app_update' -or [string]$A.action -eq 'app_install') {
         $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`nurl=$([string]$A.url)`nsha256=$([string]$A.sha256)`nitype=$([string]$A.itype)`nargs=$([string]$A.args)`nproc=$([string]$A.proc)`n"
     }
     if ([string]$A.action -eq 'fix_on' -or [string]$A.action -eq 'fix_undo') { $t += "fix=$([string]$A.fix)`n" }
@@ -5374,7 +5375,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
             }
             $item = @{ id = $id; action = [string]$a.action; mode = [string]$a.mode; warn = [int]$a.warn; expires = [long]$a.expires
                 sig = [string]$a.sig; state = 'queued'; detail = '' }
-            if ([string]$a.action -eq 'app_update') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$f] = [string]$a.$f } }
+            if ([string]$a.action -eq 'app_update' -or [string]$a.action -eq 'app_install') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$f] = [string]$a.$f } }
             if ([string]$a.action -eq 'fix_on' -or [string]$a.action -eq 'fix_undo') { $item.fix = [string]$a.fix }
             if ([string]$a.action -eq 'dc_health') { $item.tests = @($a.tests | ForEach-Object { [string]$_ }) }
             if ([string]$a.action -eq 'app_uninstall') { foreach ($f in 'app', 'version', 'code', 'arch') { $item[$f] = [string]$a.$f } }
@@ -6149,6 +6150,7 @@ function Invoke-RollcallActions {
                         'sc_install' { Invoke-ActScInstall $next }
                         'laps_rotate' { Invoke-ActLapsRotate $next }
                         'app_uninstall' { Invoke-ActAppUninstall $next }
+                        'app_install' { Invoke-ActAppUpdate $next }   # the same: one signed installer, checked and run silently
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }

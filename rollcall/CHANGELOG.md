@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Install an app from Rollcall** (owner, 25 Dec; Windows agent 2.1.12): **Install an app…** on a Windows device's **Software** list (admins, with Actions on) opens Rollcall's list of well-known apps, in groups: browsers (Chrome, Firefox), media (VLC, Audacity, HandBrake, OBS Studio), compression (7-Zip, PeaZip), passwords (KeePassXC, KeePass, Bitwarden), documents and PDF, email and meetings, graphics, remote support, utilities, development tools and runtimes.
+    - Each is installed silently for everyone on the computer: its newest version from winget's catalogue, downloaded from the publisher, checked against its SHA-256 and run by the agent, as app updates are.
+    - Only apps with a silent installer for the whole computer are on the list (one that installs per user would install for the agent's own account). The list shows what's installed already; installing again updates or repairs it.
+
 - **Uninstall a program from Rollcall** (owner, 25 Dec; Windows agent 2.1.12). An **Uninstall** button by each program on a Windows device's **Software** list (admins, with Actions on), e.g. to remove the older of two VLC copies, 32- and 64-bit.
     - Rollcall names only the entry, by its Uninstall key, name and version. The agent checks it's still that program and version, then removes it silently: with Windows Installer for an MSI, the program's own quiet uninstall where it has one, or NSIS's or Inno Setup's silent switch. One that would wait for someone to click isn't started.
     - If the program is open it's closed first, or the uninstall waits until nobody has it open. It's done when the entry has gone from the list.
@@ -14,6 +18,8 @@
 - **A Mac's agent logs** (owner, 25 Dec; macOS agent 1.2.0): **Show the agent's logs** on the Mac's **Agent** tab (admins). A Mac keeps no connection open, so Rollcall asks for the log and it comes with the next report: within seconds with the agent service on, else within 5 minutes. The dialog waits for it.
 
 - **A Mac's IPv6 addresses** (owner, 25 Dec; macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
+
+- **Spam and email threats on the Overview show the subject** (owner, 25 Dec): each sender's newest subject line, and how many other subjects it sent (editors and admins, as before).
 
 - **Fix: a new Mac agent waited half an hour before updating** (owner, 25 Dec). A new agent version goes to one device first, and Rollcall waited 30 minutes for a server to try it before a workstation could. Macs are all workstations, so every Mac update waited. The wait now applies only where that kind of agent has servers.
 

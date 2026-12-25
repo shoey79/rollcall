@@ -161,3 +161,19 @@ def test_the_page_draws_them_and_settings_ticks_them():
         if k not in ("disks", "backups", "certs", "signins"):
             assert f"  {k}: [" in PAGE or f" {k}: [" in PAGE, k
     assert 'f.key === "overview_cards"' in PAGE and "Nothing to show yet: needs" in PAGE
+
+
+def test_email_rows_have_the_subject(tmp_path):
+    """(owner, 25 Dec: "include the subject line of the email in quarantine") the newest subject, and how many others."""
+    db = sqlite3.connect(tmp_path / "fw.db")
+    st = sophoslog.EventStore(db)
+    line = 'log_type="Anti-Spam" log_component="SMTP" from_email_address="offers@deals.example" to_email_address="a@contoso.local" email_subject="{s}"'
+    for i, s in enumerate(["You have won", "Final notice", "You have won"]):
+        st.add("fw01", NOW - 300 + i * 100, line.format(s=s))
+    st.add("fw01", NOW - 50, 'log_type="Anti-Spam" log_component="SMTP" from_email_address="x@spam.example" to_email_address="a@contoso.local"')
+    st.flush()
+    top = {x["what"]: x for x in st.last_day("mail", NOW)["top"]}
+    assert top["offers@deals.example"]["subjects"] == ["You have won", "Final notice"]   # newest first, once each
+    assert top["x@spam.example"]["subjects"] == []
+    src = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert '+ (f" · “{x[\'subjects\'][0]}”" + (f" and {len(x[\'subjects\']) - 1} more"' in src

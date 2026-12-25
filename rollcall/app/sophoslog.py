@@ -180,9 +180,13 @@ class EventStore:
             types[t] += 1
             if kind == "mail":
                 k = (d.get("sender") or "(no sender)").strip().lower()
-                x = top.setdefault(k, {"what": d.get("sender") or "(no sender)", "count": 0, "to": set(), "type": t, "host": host})
+                x = top.setdefault(k, {"what": d.get("sender") or "(no sender)", "count": 0, "to": set(), "type": t, "host": host,
+                                       "subjects": {}})
                 if d.get("recipient"):
                     x["to"].add(str(d["recipient"]).lower())
+                sub = str(d.get("subject") or "").strip()
+                if sub:   # (owner, 25 Dec: "include the subject line of the email in quarantine") the newest first
+                    x["subjects"][sub] = max(ts, x["subjects"].get(sub, 0))
             else:
                 k = d.get("src_ip") or "?"
                 x = top.setdefault(k, {"what": k, "count": 0, "msg": d.get("message") or "", "type": t, "host": host,
@@ -192,6 +196,8 @@ class EventStore:
         for x in tops:
             if "to" in x:
                 x["to"] = len(x["to"])
+            if "subjects" in x:
+                x["subjects"] = [k[:120] for k, _ in sorted(x["subjects"].items(), key=lambda kv: -kv[1])]
         return {"times": times, "types": dict(types), "top": tops, "total": len(times)}
 
     def rename(self, old: str, new: str) -> None:

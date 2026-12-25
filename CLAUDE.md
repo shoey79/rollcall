@@ -153,3 +153,10 @@ agents (staged rollout as usual). So:
   unins###.exe /VERYSILENT, NSIS "Nullsoft" /S, else refuse), Invoke-ActAppUninstall (name+version must match, closes
   DisplayIcon's process, done when the key is gone). Page: Uninstall button in the Software list (data-appuninst).
   tests/test_app_uninstall.py (pwsh; also in the Windows CI job).
+- Install an app (owner, 25 Dec: "safe applications... browsers, players, compression, password management"), 1.143.0-test.13,
+  Windows agent 2.1.12: appupdate.CATALOG (id, name, group, installed-name prefix; checked against real winget manifests
+  25 Dec: machine-wide silent installers only; Brave/Rufus no silent, Spotify/Teams per-user left out), catalog_entry,
+  installed_as, resolve_install (x64 then x86); action app_install (now; APP_FIELDS signed; agent runs Invoke-ActAppUpdate);
+  GET /api/hosts/{key}/app-catalog (admins). Page: "Install an app..." dialog (openAppInstall). tests/test_app_install.py.
+- Email threats subject (owner, 25 Dec), 1.143.0-test.13: sophoslog.last_day mail top "subjects" (newest first); Overview
+  email row small line adds the newest subject and "and N more". test in test_overview_more.py.
