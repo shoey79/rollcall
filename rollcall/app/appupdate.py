@@ -21,7 +21,7 @@ SILENT = {"nullsoft": "/S", "inno": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /S
 TYPES = ("msi", "wix", "nullsoft", "inno", "exe", "burn")
 # Apps that may be updated this way unless Settings says otherwise: common ones without their own updater turned on
 DEFAULT_ALLOW = ["VideoLAN.VLC", "7zip.7zip", "Notepad++.Notepad++", "Mozilla.Firefox", "Zoom.Zoom",
-                 "Adobe.Acrobat.Reader.64-bit", "Oracle.JavaRuntimeEnvironment", "WinSCP.WinSCP", "PuTTY.PuTTY"]
+                 "Adobe.Acrobat.Reader.64-bit", "Oracle.JavaRuntimeEnvironment", "WinSCP.WinSCP", "PuTTY.PuTTY", "RARLab.WinRAR"]
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$")
 _VER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,60}$")
 

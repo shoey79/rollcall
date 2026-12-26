@@ -313,7 +313,7 @@ configuration:
     description: "An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only."
   app_update_allow:
     name: Apps that may be updated
-    description: "winget IDs, e.g. VideoLAN.VLC, 7zip.7zip, Notepad++.Notepad++. Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP and PuTTY."
+    description: "winget IDs, e.g. VideoLAN.VLC, 7zip.7zip, Notepad++.Notepad++. Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP, PuTTY and WinRAR."
   api_enabled:
     name: API
     description: "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused."
