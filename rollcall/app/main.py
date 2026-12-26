@@ -2438,7 +2438,7 @@ class Monitor:
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
         self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
         self.blips = bliplib.Blips(BLIPS_PATH)       # devices that keep missing a check together (1.144)
-        self.fw = fwlib.Lookups()                    # the newest patch for each phone model (1.144)
+        self.patches = fwlib.Lookups()               # the newest patch for each phone model (1.144)
         self.alerts_open = esclib.Alerts(ESCALATE_PATH)   # red alerts sent: acknowledged, escalated (1.144)
         self._esc_at = 0.0
         self.ss_apps: dict = {}                      # app updates resolved for Self Service offers: "pkg|version" -> spec
@@ -4182,7 +4182,7 @@ class Monitor:
             dv = d["devices"][0]["device"]
             try:
                 async with ClientSession() as session:
-                    newest, err = await self.fw.newest(session, dv.get("manufacturer") or "", dv.get("model") or "", h.fw_region)
+                    newest, err = await self.patches.newest(session, dv.get("manufacturer") or "", dv.get("model") or "", h.fw_region)
             except Exception as e:  # noqa: BLE001 - never stop the device's own check
                 newest, err = None, str(e)[:120]
             phone.updates(d, newest, err)

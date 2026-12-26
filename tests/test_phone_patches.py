@@ -106,3 +106,9 @@ def test_wired_in():
     page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
     assert "phone.updates(d, newest, err)" in src and 'entry["fw_region"] = csc' in src
     assert 'id="fFwRegion"' in page and "body.fw_region = " in page and "function haTileLink(t)" in page
+
+
+def test_firewall_store_untouched():
+    """self.fw is the Sophos firewall's event store; the phone patch lookups are self.patches (a clash broke Settings)."""
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert "self.patches = fwlib.Lookups()" in src and "self.fw = fwlib" not in src
