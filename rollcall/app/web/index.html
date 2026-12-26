@@ -1625,6 +1625,8 @@ body.home-on #qf{display:none!important}
           <div id="haDevLinked"></div>
           <input type="search" id="haDevSearch" class="preset-filter" placeholder="Search Home Assistant devices, e.g. pi-hole" autocomplete="off" spellcheck="false">
           <div id="haDevResults" class="haresults"></div>
+          <label class="field" style="margin-top:8px;max-width:340px">Phone's region code <small>(Samsung, optional)</small><input id="fFwRegion" maxlength="3" autocomplete="off" spellcheck="false" placeholder="e.g. EVR or BTU" style="text-transform:uppercase"></label>
+          <p class="hint" style="margin:4px 0 0">For a Samsung phone, Rollcall reads Samsung's release notes for its model to see whether its security patch is the newest. Updates reach each network at different times, so give its region code if you know it: it's in the address of the phone's own update notes (e.g. doc.samsungmobile.com/SM-S928B/<b>EVR</b>/doc.html). Empty: the unbranded UK and European ones are tried.</p>
         </div>
         <label class="schedopt"><input type="checkbox" id="fHaSenOn"> <span><b>Add Home Assistant sensors as checks</b><button type="button" class="tip" aria-label="More about this">i<span class="tiptext">Any Home Assistant sensor can be a check on this device, e.g. an access point's CPU and memory from the UniFi integration. <b>Add</b> one from the search and it appears under Custom checks, where you can change its limit. CPU and memory start as a problem above 90%, temperatures above 80; anything else just needs to be available.</span></button></span></label>
         <div id="haSenBox" class="subbox" hidden>
@@ -6992,6 +6994,10 @@ function wifiBox(h) {
   if (w.since) bits.push(`connected ${esc(ago(w.since, data.now).replace(" ago", ""))}`);
   return sect("Network", `<p style="margin:0">${bits.filter(Boolean).join(" · ")}</p><p class="hint">From <button type="button" class="namelink" style="display:inline" data-device="${esc(w.via_key)}">${esc(w.via)}</button> (UniFi).</p>`);
 }
+// A tile's link, e.g. Samsung's release notes for a phone's newest patch (1.144): https only
+function haTileLink(t) {
+  return t && /^https:\/\/[^\s"<>]+$/.test(t.url || "") ? ` · <a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">release notes</a>` : "";
+}
 function openPlex(key) {
   const h = data && data.hosts.find(x => x.key === key);
   if (!h) return;
@@ -7393,7 +7399,7 @@ async function openHa(key) {
   showSourceTabs(key, "ha");
   document.getElementById("detSub").textContent = hd ? [hd.device.integration, hd.device.name].filter(Boolean).join(" · ") : "Home Assistant";
   if (!hd) { document.getElementById("detBody").innerHTML = `<p class="empty-note">${esc((svc && svc.detail) || "Not read yet: it's read at each check. Try Check now.")}</p>`; return; }
-  const tiles = (hd.tiles || []).map(t => `<div class="tile ${t.level === "warn" ? "warm" : t.level === "crit" ? "hot" : ""}"><span class="lbl">${esc(t.label)}</span><b${typeof t.value === "number" ? "" : ' style="font-size:19px;padding:4px 0 3px"'}>${typeof t.value === "number" ? t.value.toLocaleString() + esc(t.unit || "") : esc(String(t.value))}</b>${t.sub ? `<small>${esc(t.sub)}</small>` : ""}</div>`).join("");
+  const tiles = (hd.tiles || []).map(t => `<div class="tile ${t.level === "warn" ? "warm" : t.level === "crit" ? "hot" : ""}"><span class="lbl">${esc(t.label)}</span><b${typeof t.value === "number" ? "" : ' style="font-size:19px;padding:4px 0 3px"'}>${typeof t.value === "number" ? t.value.toLocaleString() + esc(t.unit || "") : esc(String(t.value))}</b>${t.sub ? `<small>${esc(t.sub)}${haTileLink(t)}</small>` : ""}</div>`).join("");
   const probs = (hd.items || []).filter(i => i.level !== "info");
   document.getElementById("detBody").innerHTML = (tiles ? `<div class="tiles" style="margin-bottom:14px">${tiles}</div>` : "")
     + sect("Checks", probs.length ? `<div class="checklist">${probs.map(i => `<div><span class="dot ${i.level === "crit" ? "red" : "amber"}" style="margin-top:4px"></span><span><b>${esc(i.what)}</b><small>${esc(i.detail)}</small></span></div>`).join("")}</div>`
@@ -7484,7 +7490,7 @@ function renderOverview(h, sn, lg, ha, kb) {
   for (const t of ftTiles(h.firetv)) tiles.push(tile(esc(t[0]), esc(t[1]), esc(t[2] || ""), t[3] || "", "firetv"));
   const hd = ha && ha.data;
   for (const t of (hd && hd.tiles) || [])
-    tiles.push(tile(esc(t.label), typeof t.value === "number" ? t.value.toLocaleString() + (t.unit ? esc(t.unit) : "") : esc(String(t.value)), esc(t.sub || ""),
+    tiles.push(tile(esc(t.label), typeof t.value === "number" ? t.value.toLocaleString() + (t.unit ? esc(t.unit) : "") : esc(String(t.value)), esc(t.sub || "") + haTileLink(t),
       t.level === "warn" ? "warm" : t.level === "crit" ? "hot" : "", "ha"));
   if (lg) tiles.push(tile("Log alerts", String(lg.pending || 0), `${lg.count_24h} message${lg.count_24h === 1 ? "" : "s"} today${lg.last ? " · last " + ago(lg.last, now) : ""}`,
     lg.pending ? (lg.status === "red" ? "hot" : "warm") : "", "logs"));
@@ -11044,6 +11050,7 @@ async function openDialog(h) {
   prevLinked = [];
   document.getElementById("haDevBox").hidden = !linkedDevs.length;
   document.getElementById("fHaDevOn").checked = linkedDevs.length > 0;
+  document.getElementById("fFwRegion").value = h ? (h.fw_region || "") : "";
   document.getElementById("fHaSenOn").checked = false;
   document.getElementById("haSenBox").hidden = true;
   document.getElementById("fRdOn").checked = false;
@@ -11079,6 +11086,7 @@ form.addEventListener("submit", async e => {
     no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, ignore_one: document.getElementById("fIgnoreOne").checked, no_rdp: document.getElementById("fNoRdp").checked, web_ports: document.getElementById("fWebPorts").value, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
     voice: document.getElementById("fVoice").checked && !document.getElementById("fNoAlerts").checked};
   body.ha_device = linkedDevs.length ? linkedDevs[0].id : ""; body.ha_device_name = linkedDevs.length ? linkedDevs[0].name : "";
+  body.fw_region = linkedDevs.length ? document.getElementById("fFwRegion").value.trim().toUpperCase() : "";
   body.ha_more = linkedDevs.slice(1).map(x => ({id: x.id, name: x.name}));
   body.checks = body.checks.filter(c => c.toLowerCase() !== "hadev:device");
   if (linkedDevs.length) body.checks.push("hadev:device");

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Is a phone's security patch the newest for it?** (owner, 26 Dec). For a phone linked through the Home Assistant Companion app, Rollcall now compares its security patch level with the newest available.
+  - For a Samsung, the newest comes from Samsung's release notes for that model, found from the model in Home Assistant. Updates reach each network at different times, so a **region code** box in Edit (for example EVR or BTU) picks the right notes. Left empty, the unbranded UK and European ones are tried.
+  - Any other Android phone is compared with Google's monthly Android security bulletin.
+  - The phone's page gets an **Update available** tile with the build, its release date and a link to the release notes. It's amber once a Samsung release is more than a week old and not installed, or once the phone is more than a month behind the bulletin.
+  - Read about twice a day per model. Only the model and region are sent, in the page address. If a page can't be read, the phone's page says it couldn't check.
+
 - **Fix: Microsoft's runtimes "can't update"** (owner, 26 Dec). These failed with "has no 64-bit (or 32-bit) installer, the kind installed here".
   - The VC++ 2013 x64 runtime lists itself among Windows' 32-bit programs. A package made for one kind, like `Microsoft.VCRedist.2013.x64`, is now taken as that kind.
   - VSTOR's only installer is marked 32-bit but installs the 64-bit runtime. A 64-bit copy may now be updated by the maker's only installer when that installer is 32-bit.

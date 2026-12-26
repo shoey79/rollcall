@@ -96,3 +96,37 @@ def profile(d: dict, ents: list[dict], today: date | None = None) -> None:
     if seen:
         tiles.append({"label": "Last report", "value": time.strftime("%d %b, %H:%M", time.localtime(seen)), "level": ""})
     d["summary"] = "Phone: " + ", ".join(bits) if bits else "Phone"
+
+
+UPDATE_GRACE_DAYS = 7    # a Samsung release this old, not installed: amber (it may take a few days to reach the phone)
+
+
+def updates(d: dict, newest: dict | None, err: str = "", today: date | None = None) -> None:
+    """The newest patch for this phone (firmware.py: Samsung's release notes for its model, else Google's monthly
+    bulletin), beside the one it has (owner, 26 Dec: put "2&2 together"). Amber when it's behind for long enough."""
+    tiles, items = d["tiles"], d["items"]
+    patch = next((t["value"] for t in tiles if t.get("label") == "Security patch"), "")
+    if not patch:
+        return
+    today = today or date.today()
+    if not newest:
+        if err:
+            items.append({"level": "info", "what": "Newest patch", "detail": f"couldn't check: {err}"})
+        return
+    np, sam = newest["patch"], newest.get("source") == "Samsung"
+    import firmware   # (kept separate: phone.py only reads what Home Assistant has)
+    if not firmware.behind(patch, newest):
+        tiles.append({"label": "Newest for it" if sam else "Newest Android patch", "value": np, "level": "",
+                      "sub": ("✓ installed" + (f" · {newest['build']}" if newest.get("build") else ""))})
+        return
+    age = patch_age(newest.get("date") or np, today) or 0
+    late = age > UPDATE_GRACE_DAYS if sam else (patch_age(patch, today) or 0) - (patch_age(np, today) or 0) > 35
+    sub = (f"{newest['build']} · released {newest['date']}" if sam and newest.get("date") else
+           f"{newest['build']}" if sam else "this month's Android security bulletin")
+    tiles.append({"label": "Update available" if sam else "Newest Android patch", "value": np, "level": "warn" if late else "", "sub": sub,
+                  "url": newest.get("url") or ""})
+    what = (f"Samsung released {np} for this model" + (f" ({newest['build']}, {newest['date']})" if newest.get("build") else "")
+            if sam else f"the newest Android security patch is {np}")
+    items.append({"level": "warn" if late else "info", "what": "Security update",
+                  "detail": f"{what}; this phone has {patch}: install it under Settings, Software update"})
+

@@ -106,6 +106,8 @@ import starlink as sllib
 import unifi as unlib
 import escalate as esclib
 import search as searchlib
+import firmware as fwlib
+import phone
 import firetv as ftlib
 import dbhealth as dblib
 import hints as hintlib
@@ -1094,6 +1096,10 @@ def validate_entry(raw: dict) -> dict:
             raise ValueError("Unknown Home Assistant device")
         entry["ha_device"] = dev
         entry["ha_device_name"] = str(raw.get("ha_device_name") or "").strip()[:100] if dev else ""
+        csc = str(raw.get("fw_region") or "").strip().upper()   # a Samsung's region code, for its newest patch (1.144)
+        if csc and not fwlib.CSC_RE.match(csc):
+            raise ValueError("The region code is three letters or numbers, e.g. EVR or BTU")
+        entry["fw_region"] = csc
         # More Home Assistant devices for the same thing (1.93.0), e.g. a myenergi hub and Harvi beside the Zappi
         more, seen = [], {dev}
         for x in (raw.get("ha_more") or [])[:HA_MORE_MAX] if dev and isinstance(raw.get("ha_more"), list) else []:
@@ -2282,6 +2288,7 @@ class Host:
     ha_device: str = ""                # linked Home Assistant device id ("" = none)
     ha_device_name: str = ""
     ha_more: list = field(default_factory=list)  # more linked HA devices: [{"id", "name"}] (1.93.0)
+    fw_region: str = ""                # a Samsung phone's region code (CSC) for its newest patch, "" = try the usual ones
     ha_data: dict | None = None        # its entities as last read, with what Rollcall made of them
     parent: str = ""                   # the upstream device it's reached through (its key), e.g. a router; "" = none
     mgmt: str = ""                     # its management controller (an iDRAC's or iLO's key); "" = found by serial number, "none" = never
@@ -2431,6 +2438,7 @@ class Monitor:
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
         self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
         self.blips = bliplib.Blips(BLIPS_PATH)       # devices that keep missing a check together (1.144)
+        self.fw = fwlib.Lookups()                    # the newest patch for each phone model (1.144)
         self.alerts_open = esclib.Alerts(ESCALATE_PATH)   # red alerts sent: acknowledged, escalated (1.144)
         self._esc_at = 0.0
         self.ss_apps: dict = {}                      # app updates resolved for Self Service offers: "pkg|version" -> spec
@@ -2546,6 +2554,7 @@ class Monitor:
                 **({"parent": h.parent} if h.parent else {}),
                 **({"mgmt": h.mgmt} if h.mgmt else {}),
                 **({"ha_device": h.ha_device, "ha_device_name": h.ha_device_name} if h.ha_device else {}),
+                **({"fw_region": h.fw_region} if h.fw_region else {}),
                 **({"ha_more": h.ha_more} if h.ha_device and h.ha_more else {}),
                 **({"snmp_community": h.snmp_community} if h.snmp_community else {}),
                 **({"snmp_version": "3", "snmp_v3": h.snmp_v3} if h.snmp_version == "3" else
@@ -2612,6 +2621,7 @@ class Monitor:
         h.mgmt = str(entry.get("mgmt") or "")[:80]
         h.ha_device = str(entry.get("ha_device") or "")[:64]
         h.ha_device_name = str(entry.get("ha_device_name") or "")[:100]
+        h.fw_region = str(entry.get("fw_region") or "")[:3]
         h.ha_more = [{"id": str(x.get("id"))[:64], "name": str(x.get("name") or "")[:100]} for x in (entry.get("ha_more") or [])
                      if isinstance(x, dict) and x.get("id")][:5] if h.ha_device else []
         h.snmp_version = entry.get("snmp_version") if entry.get("snmp_version") in ("1", "3") else "2c"
@@ -2817,6 +2827,8 @@ class Monitor:
                 h.ha_data = None
             h.ha_device, h.ha_device_name = entry["ha_device"], entry.get("ha_device_name", "")
             h.ha_more = list(entry.get("ha_more") or []) if h.ha_device else []
+            if entry.get("fw_region", "") != h.fw_region:
+                h.fw_region, h.ha_data = entry.get("fw_region", ""), None
         if "snmp_version" in entry:
             h.snmp_version = entry["snmp_version"]
             if h.snmp_version == "3":
@@ -4165,6 +4177,16 @@ class Monitor:
             else:
                 missing.append(x.get("name") or x["id"])
         d = hadevice.read_many(parts, states, missing)
+        if any(t.get("label") == "Security patch" for t in d["tiles"]):
+            # A phone: is its patch the newest for its model? (firmware.py, 1.144)
+            dv = d["devices"][0]["device"]
+            try:
+                async with ClientSession() as session:
+                    newest, err = await self.fw.newest(session, dv.get("manufacturer") or "", dv.get("model") or "", h.fw_region)
+            except Exception as e:  # noqa: BLE001 - never stop the device's own check
+                newest, err = None, str(e)[:120]
+            phone.updates(d, newest, err)
+            d["newest"] = newest
         d["read"] = now
         h.ha_data = d
         h.ha_device_name = d["devices"][0]["device"]["name"] or h.ha_device_name
@@ -11065,7 +11087,7 @@ class Monitor:
                 "starting_until": startup_until(h, time.time()),
                 "checks": h.checks,
                 "snmp": any(s.kind == "snmp" for s in h.services), "snmp_community_set": bool(h.snmp_community),
-                "ha_device": h.ha_device, "ha_device_name": h.ha_device_name, "ha_more": h.ha_more,
+                "ha_device": h.ha_device, "ha_device_name": h.ha_device_name, "ha_more": h.ha_more, "fw_region": h.fw_region,
                 "ilo": any(s.kind == "ilo" for s in h.services), "ilo_user": h.ilo_user, "ilo_pass_set": bool(h.ilo_pass),
                 "jellyfin_url": h.jf_url, "jellyfin_key_set": bool(h.jf_key), "jellyfin": h.jf_data,
                 "media": {a: {"url": h.ma_url.get(a, ""), "key_set": bool(h.ma_key.get(a)), "data": h.ma_data.get(a),

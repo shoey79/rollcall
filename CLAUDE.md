@@ -149,3 +149,9 @@ agents (staged rollout as usual). So:
   ha:/reading:<id> (exact id).
   appupdate.choose(text, arch, package_id): package id ending .x64/.x86 sets the kind; a 64-bit copy may use a lone x86
   installer (VSTOR's bootstrapper); a lone x64 installer never for a 32-bit copy (VLC).
+  Phone patches (owner, 26 Dec, "put 2&2 together"): firmware.py (samsung: doc.samsungmobile.com/<model>/<CSC>/doc.html ->
+  <model>/<id>/eng.html, samsung_releases parses Build Number / Android version / Release Date / Security patch level;
+  CSC from Host.fw_region (Edit, fFwRegion in haDevBox) or DEFAULT_CSCS BTU, EUX, DBT, XEU, XAA; android: asb-overview
+  newest YYYY-MM-05 not after this month; Lookups cache 12 h, errors 1 h). hadev_check: phones (a Security patch tile)
+  get phone.updates (tile "Update available"/"Newest for it", item warn after UPDATE_GRACE_DAYS 7 for Samsung or >35
+  days behind the bulletin). Page haTileLink for tile url. tests/test_phone_patches.py.
