@@ -1,9 +1,9 @@
-"""Each person's own dashboard choices (owner's request, 9 Dec): the new or classic style, light, dark or the device's
-own setting, and which tab Rollcall opens on.
+"""Each person's own dashboard choices (owner's request, 9 Dec): light, dark or the device's own setting, which tab
+Rollcall opens on, and columns. (The classic style was retired in 1.144, owner 26 Dec: everyone has the new look; an
+old page still sending "style" is accepted and ignored.)
 
 Kept here, by Home Assistant user id, rather than in the browser, so a choice follows the person to any computer or
-phone, the way What's new does. Someone who hasn't chosen gets the `ui_style` option (Settings, Display), "classic"
-unless an admin changes it, the device's own light or dark, and the Overview.
+phone, the way What's new does. Someone who hasn't chosen gets the device's own light or dark, and the Overview.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 log = logging.getLogger("ping_monitor")
 
-STYLES = ("classic", "new")
+STYLES = ("classic", "new")   # still accepted from an old page, and ignored
 THEMES = ("auto", "light", "dark")
 _TAB = re.compile(r"^[a-z0-9]{1,16}$")   # a tab's id (main.clean_views), or "" for the Overview
 MAX_USERS = 500
@@ -39,9 +39,10 @@ def clean(changes) -> dict:
         raise ValueError("expected an object")
     out = {}
     for k, v in changes.items():
-        if k == "style":
+        if k == "style":   # from an old page (before 1.144): checked, then not kept
             if v not in STYLES:
                 raise ValueError("style is classic or new")
+            continue
         elif k == "theme":
             if v not in THEMES:
                 raise ValueError("theme is auto, light or dark")
@@ -92,18 +93,15 @@ class UiPrefs:
         except (OSError, ValueError) as e:
             log.warning("Couldn't read the dashboard choices (%s); starting afresh", e)
 
-    def get(self, uid: str, default_style: str) -> dict:
+    def get(self, uid: str) -> dict:
         self._load()
         mine = self.users.get(uid or "local") or {}
-        style = mine.get("style") if mine.get("style") in STYLES else (default_style if default_style in STYLES else "classic")
-        return {"style": style, "theme": mine.get("theme") if mine.get("theme") in THEMES else "auto",
+        return {"style": "new", "theme": mine.get("theme") if mine.get("theme") in THEMES else "auto",
                 "start": str(mine.get("start") or ""), "fold_tabs": mine.get("fold_tabs") is True,
                 "eol_open": mine.get("eol_open") is True,
                 "uptime_range": mine.get("uptime_range") if mine.get("uptime_range") in ("24h", "7d", "30d") else "7d",
                 "columns": mine.get("columns") if isinstance(mine.get("columns"), list) else None,
-                "tab_columns": {t: c for t, c in (mine.get("tab_columns") or {}).items() if isinstance(c, list)},
-                "chosen": "style" in mine,
-                "default_style": default_style}
+                "tab_columns": {t: c for t, c in (mine.get("tab_columns") or {}).items() if isinstance(c, list)}}
 
     def set(self, uid: str, changes: dict) -> None:
         changes = clean(changes)

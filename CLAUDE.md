@@ -91,3 +91,8 @@ agents (staged rollout as usual). So:
   Not yet tested (owner: hold testing until he says): Actions dialog actRefresh button + actWhen, actPoll every 10 s while
   sent/waiting/running and open (quiet: only #actHist redrawn when actPick set), actHistHtml split out.
   Per day lists newest first (fw.per_day and elog v.per_day .slice().reverse() in the page; API stays oldest first).
+  Classic look retired (owner, 26 Dec): body always has ui-new; cl-only/nl-only, the uiseg switch, "Try the new look",
+  newLook() branches, the classic tiles and dbTile removed; uiprefs.get(uid) always style "new" (an old page's style
+  checked then not kept); ui_style gone from config.yaml, en.yaml, settingslib, main.DEFAULTS, DOCS ("The layout") and
+  README. test_new_look updated (test_classic_is_gone, test_the_dashboard_in_a_browser). Other browser tests that
+  expected classic (#tabs .tab, tiles) may need updating when the suite runs.

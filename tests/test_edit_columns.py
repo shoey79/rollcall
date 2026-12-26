@@ -1,5 +1,5 @@
 """Edit columns on the device list (1.133, owner 12 Dec): each person chooses, adds and orders the list's columns,
-for every tab or one tab, kept by Rollcall (uiprefs.py) like the new or classic look."""
+for every tab or one tab, kept by Rollcall (uiprefs.py) like the other dashboard choices."""
 import re
 import sys
 from pathlib import Path
@@ -26,12 +26,12 @@ def test_choices_are_kept_per_person_and_per_tab(tmp_path):
     p.set("u1", {"columns": ["ip", "agent_version", "os"]})
     p.set("u1", {"tab_columns": {"srv": ["agent_version", "disk", "updates", "restart"]}})
     p.set("u1", {"tab_columns": {"net": ["ip", "latency"]}})
-    got = p.get("u1", "classic")
+    got = p.get("u1")
     assert got["columns"] == ["ip", "agent_version", "os"]
     assert got["tab_columns"] == {"srv": ["agent_version", "disk", "updates", "restart"], "net": ["ip", "latency"]}
     p.set("u1", {"tab_columns": {"srv": None}})                   # back to the person's usual columns there
-    assert uiprefs.UiPrefs(tmp_path / "ui.json").get("u1", "classic")["tab_columns"] == {"net": ["ip", "latency"]}
-    assert p.get("u2", "classic")["columns"] is None              # someone else: the standard ones
+    assert uiprefs.UiPrefs(tmp_path / "ui.json").get("u1")["tab_columns"] == {"net": ["ip", "latency"]}
+    assert p.get("u2")["columns"] is None              # someone else: the standard ones
 
 
 @pytest.mark.parametrize("bad", [{"columns": ["ip", "ip"]}, {"columns": ["status"]}, {"columns": ["nope"]}, {"columns": "ip"},

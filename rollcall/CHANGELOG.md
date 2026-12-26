@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The classic dashboard has been retired** (owner, 26 Dec: "the new becomes the norm"). Everyone now gets the side menu, the Overview with charts and a page for each device, including people who had chosen Classic. The **New / Classic** switch, **Try the new look**, and the **Dashboard style for new users** setting (`ui_style`) are gone. Each person's other choices (light or dark, the tab Rollcall opens on, columns) are kept.
+
 - **Per day lists show today first** (owner, 26 Dec), with earlier days below. This covers the firewall's Email, Attacks and Messages logs and a device's event log summary.
 
 - **A device's Actions list updates itself** (owner, 26 Dec). While something is on its way (sent, waiting or running), it's read again every 10 seconds until everything has finished. If you're partway through choosing an action, only the History list changes, so nothing you've picked is lost. A **Refresh** button at the bottom reads it again straight away, and the time it was last read shows beside it.

@@ -349,7 +349,6 @@ DEFAULTS = {
     "agent_sfc_ignore": ["LServer_PKConfig.xml", "tls_branding_config.xml"],
     "agent_service": "off",
     "name_line": "auto",
-    "ui_style": "classic",
     "ip_ranges": [],
     "rdp_links": True,
     "multiboot_offer": True,   # the "Same PC as another device?" box on devices' pages (1.143)
@@ -11323,7 +11322,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         snap["same_pc"] = monitor.same_pc_view() if user["can_edit"] else []   # devices that look like one PC (#29)
         # This person's dashboard choices (new or classic, light or dark, the tab it opens on), and the new Overview's
         # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
-        snap["ui"] = UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic"))
+        snap["ui"] = UI_PREFS.get(user["id"])
         try:
             up = await asyncio.to_thread(monitor.uptime_all)
             snap["overview"] = {"reds": monitor.reds_24h(), "week": up.get("7d") or [], "uptime": up}
@@ -11373,7 +11372,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             await asyncio.to_thread(UI_PREFS.set, user["id"], body)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
-        return web.json_response(UI_PREFS.get(user["id"], str(monitor.opts.get("ui_style") or "classic")))
+        return web.json_response(UI_PREFS.get(user["id"]))
 
     async def settings_get(req):
         """The add-on's settings for Manage > Settings."""

@@ -126,7 +126,6 @@ options:
     - LServer_PKConfig.xml
     - tls_branding_config.xml
   name_line: auto
-  ui_style: classic
   ip_ranges: []
   rdp_links: true
   multiboot_offer: true
@@ -284,7 +283,6 @@ schema:
   agent_sfc_ignore:
     - str
   name_line: list(auto|model|os|address|user|none)
-  ui_style: list(classic|new)
   ip_ranges:
     - str
   rdp_links: bool

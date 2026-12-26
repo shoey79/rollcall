@@ -819,9 +819,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
 .ckwhy{font-size:12.5px;margin-top:4px;color:var(--amber)}.ckrow.done .ckwhy{color:var(--green)}.ckrow.skip .ckwhy{color:var(--muted)}
 .cknew{font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);margin-left:6px}
 .ckact{display:flex;gap:6px;align-items:center;flex:none}.ckwn{margin:0 22px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:13.5px}
-/* ---- The new look (1.124): the same dashboard in a second style, chosen per person (Settings, Display) ---- */
-body:not(.ui-new) .nl-only{display:none!important}
-body.ui-new .cl-only{display:none!important}
+/* ---- The dashboard's look (1.124 "new look"; the only one since 1.144, owner 26 Dec: classic retired). body has ui-new always ---- */
 #side{display:none}
 body.ui-new{--side-w:236px;--side-bg:#141b26;--side-text:#c9d2df;--side-muted:#7d8aa0;--side-on:#24324a;--side-line:#263244;--card-r:14px}
 :root[data-theme=dark] body.ui-new{--side-bg:#0b0f14;--side-on:#1c2738;--side-line:#1d2633}
@@ -860,13 +858,9 @@ body.ui-new #side:hover,body.ui-new #side:focus-within{scrollbar-color:#3a4860 t
 .sd-foot select{background:var(--side-on);color:var(--side-text);border:1px solid var(--side-line);border-radius:6px;padding:4px 6px;font:inherit;font-size:12px}
 .sd-foot .ver{display:flex;justify-content:space-between;align-items:center}
 .sd-foot .ver button{background:none;border:0;color:#8fb1ff;font:inherit;font-size:12px;cursor:pointer;padding:0}
-.uiseg{display:inline-flex;background:color-mix(in srgb,var(--muted) 16%,var(--card));border-radius:10px;padding:3px;gap:2px}
-.uiseg button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:5px 12px;border-radius:7px;cursor:pointer}
-.uiseg button[aria-pressed=true]{background:var(--card);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.14)}
 #sideBtn{display:none}
 /* The page's own header in the new look: what's shown, and its rule */
 body.ui-new header{align-items:center;margin-bottom:14px}
-body.ui-new header h1.cl-only{display:none}
 #pageTitle{margin:0;font-size:26px;font-weight:700;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
 #pageDesc{font-size:13px;color:var(--muted);margin-top:2px}
 body.ui-new #meta{margin-top:2px}
@@ -881,7 +875,6 @@ body.ui-new .toolbar input[type=search]{border-radius:10px;padding:9px 12px;max-
 .qf button.warn:not(.on){border-color:color-mix(in srgb,var(--amber) 45%,var(--line))}
 body.ui-new .wrap{border-radius:var(--card-r)}
 body.ui-new .tile,body.ui-new .panel{border-radius:var(--card-r)}
-body.ui-new #home > .tiles{display:none}
 body.ui-new #home{display:flex;flex-direction:column;gap:16px}
 body.ui-new #home[hidden]{display:none}
 /* The new Overview */
@@ -1066,24 +1059,21 @@ body.home-on #qf{display:none!important}
 </style>
 </head>
 <!-- Starts view-only: admin controls only appear once the add-on confirms this user can make changes. -->
-<body class="view-only home-on">
+<body class="view-only home-on ui-new">
 <aside id="side" aria-label="Menu"></aside>
 <main>
   <header>
     <div>
-      <h2 id="pageTitle" class="nl-only"><button type="button" id="sideBtn" aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><span id="pageTitleTxt">Overview</span></h2>
-      <div id="pageDesc" class="nl-only"></div>
-      <h1 class="cl-only"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1b2230"/><circle cx="17" cy="19" r="6" fill="#2fb36d"/><circle cx="17" cy="33" r="6" fill="#e0a21b"/><circle cx="17" cy="47" r="6" fill="#e0524c"/><rect x="28" y="16.5" width="25" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="30.5" width="18" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="44.5" width="11" height="5" rx="2.5" fill="#dfe4ec"/></svg>Rollcall</h1>
+      <h2 id="pageTitle"><button type="button" id="sideBtn" aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><span id="pageTitleTxt">Overview</span></h2>
+      <div id="pageDesc"></div>
       <div class="sub" id="meta">Loading…</div>
     </div>
     <div class="summary" id="summary"></div>
-    <div class="uiseg nl-only" role="group" aria-label="Dashboard style" title="Each person chooses their own; Classic is the dashboard as it always was"><button type="button" data-uistyle="new">New</button><button type="button" data-uistyle="classic">Classic</button></div>
   </header>
   <div class="toolbar">
     <input type="search" id="filter" placeholder="Search by name, IP or service">
     <select id="sortMobile" aria-label="Sort by"></select>
     <span class="tbgap"></span>
-    <button type="button" class="cl-only" data-uistyle="new" title="A menu down the side, an Overview with charts and a page for each device. Just for you, and you can switch back at any time.">Try the new look</button>
     <span class="viewonly" title="Only Home Assistant admins can add, edit, pause or reset">View only</span>
     <button id="pauseTab" class="edit-only" hidden title="Pause alerts for every device shown in this tab"></button>
     <button id="resumeTab" class="edit-only" hidden title="Resume monitoring for every paused device in this tab"></button>
@@ -1125,7 +1115,7 @@ body.home-on #qf{display:none!important}
   <div class="tlsprompt" id="tlsLost" hidden><span id="tlsLostText"></span>
     <span><button type="button" class="mini primary" id="tlsLostOn">Turn plain HTTP back on</button></span></div>
   <section id="home" aria-label="Overview"><div class="tiles"><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div><div class="tile skel"><span class="lbl">&nbsp;</span><b>&nbsp;</b><small>&nbsp;</small></div></div><div class="panel"><h2>Alerts</h2><div class="allok">Loading…</div></div></section>
-  <div class="qf nl-only" id="qf" role="group" aria-label="Show in this tab"></div>
+  <div class="qf" id="qf" role="group" aria-label="Show in this tab"></div>
   <div class="wrap">
     <table>
       <thead><tr id="head"></tr></thead>
@@ -1138,7 +1128,7 @@ body.home-on #qf{display:none!important}
 
 <dialog id="detDlg" class="wide" tabindex="-1">
   <form method="dialog" novalidate>
-    <div class="dlg-head"><button type="button" class="dv-back nl-only" id="detBack" title="Back to the list (Esc)">← Back</button><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div><div class="dosbar" id="detOs" role="tablist" aria-label="The PC's operating systems" hidden></div></div>
+    <div class="dlg-head"><button type="button" class="dv-back" id="detBack" title="Back to the list (Esc)">← Back</button><h2 id="detTitle">Details</h2><div class="sub" id="detSub"></div><div class="dosbar" id="detOs" role="tablist" aria-label="The PC's operating systems" hidden></div></div>
     <nav class="dtabs" id="detTabs" role="tablist" hidden></nav>
     <div class="dlg-body" id="detBody"></div>
     <div class="dlg-foot"><div class="actions" id="detActions"></div><div><button type="button" id="detRefresh">Refresh</button><button class="primary">Close</button></div></div>
@@ -2462,22 +2452,7 @@ function renderHome() {
     el.innerHTML = `<div class="panel"><div class="allok">No devices have been added yet.<br><br><button class="primary edit-only" data-homeadd>+ Add device</button></div></div>`;
     return;
   }
-  const n = st => hosts.filter(st).length;
-  const down = n(h => h.status === "red" && !h.unreachable), unreach = n(h => h.unreachable && !h.maint_until), deg = new Set(list.filter(a => a.h.status !== "red" && !a.h.unreachable).map(a => a.h.key)).size;
-  const quiet = n(h => h.status === "maintenance" || h.off_schedule);
-  const up = n(h => h.status === "green" && !h.off_schedule);
-  const withAgent = hosts.filter(h => h.agent), agentBad = withAgent.filter(h => h.services.some(s => s.agent && s.key === "agent_agent" && s.status !== "green")).length;
-  const tile = (cls, dot, label, value, sub, go) =>
-    `<button type="button" class="tile ${cls}" data-hometab="${go}"><span class="lbl">${dot ? `<span class="dot ${dot}"></span>` : ""}${label}</span><b>${value}</b><small>${sub}</small></button>`;
-  let html = `<div class="tiles">
-    ${tile("", "", "Devices", hosts.length, `${withAgent.length} with an agent`, "all")}
-    ${tile("", "green", "Up", up, up === hosts.length ? "everything" : `${Math.round(up / hosts.length * 100)}% of devices`, "q:up")}
-    ${tile(deg ? "warm" : "", "degraded", "Need attention", deg, deg ? `device${deg === 1 ? "" : "s"} with alerts` : "none", "q:attention")}
-    ${tile(down ? "hot" : "", "red", "Down", down, (down ? "not responding" : "none") + (unreach ? ` · ${unreach} more unreachable behind ${down === 1 ? "it" : "them"}` : ""), "q:down")}
-    ${quiet ? tile("", "maintenance", "Paused or off", quiet, "not being alerted", "q:quiet") : ""}
-    ${dbTile(tile)}
-    ${withAgent.length ? tile(agentBad ? "warm" : "", agentBad ? "amber" : "green", "Agents", withAgent.length - agentBad + "/" + withAgent.length, agentBad ? `${agentBad} not reporting properly` : "all reporting", agentBad ? "q:agentbad" : "q:agents") : ""}
-  </div>`;
+  let html = "";   // (the classic look's tiles went with it in 1.144; the Overview's own cards are in ovNewHtml)
   const groups = alertGroups(list);
   const row = (a, i, sub) => {
       const jump = a.check && a.check.agent && a.h.agent;
@@ -2506,7 +2481,7 @@ function renderHome() {
         + (open ? `<div class="alertsub">${ix.map(i => row(list[i], i, h.key)).join("")}</div>` : "") + `</div>`;
     }).join("") : `<div class="allok"><b>✓ All clear</b>All ${hosts.length} devices and their checks are OK.</div>`) + ackedList() + `</div>`;
   // New look: Alerts straight under Needs attention, above Keep an eye on (owner, 24 Dec)
-  html = newLook() ? ovNewHtml(hosts, now, alertsPanel) + html : html + alertsPanel;
+  html = ovNewHtml(hosts, now, alertsPanel) + html;
   const gs = GLANCE_SORT[glanceSort] ? glanceSort : "status";
   const groupOpts = Object.fromEntries(Object.entries(GLANCE_GROUP).filter(([k]) => k !== "tab" || views.length));
   const gb = groupOpts[glanceGroup] ? glanceGroup : "group";
@@ -4616,7 +4591,7 @@ async function openDetails(key, jump) {
   detKey = key;
   renderDetActions();
   // New look on a desktop: a page beside Rollcall's own menu, which stays usable (owner's review, 9 Dec); on a phone,
-  // and in classic, the whole screen as before
+  // the whole screen
   openDetDlg();
   try {
     const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/details", {cache: "no-store"});
@@ -5832,7 +5807,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   const bad = {};
   for (const x of d.checks || []) if (x.status !== "green" && JUMP[x.key]) bad[JUMP[x.key][0]] = (bad[JUMP[x.key][0]] || 0) + 1;
   if (T.sectop) { T.security = T.sectop + (T.security || ""); delete T.sectop; }
-  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + bootBox(hh) + (newLook() ? devSummaryHtml(d) : "") + (T.overview || ""); }  // what needs acknowledging first
+  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + bootBox(hh) + devSummaryHtml(d) + (T.overview || ""); }  // what needs acknowledging first
   { const hh = data && data.hosts.find(x => x.key === detKey); if (hh && T.network) T.network = latencySect(hh) + T.network; }   // (owner, 25 Dec)
   // nothing there from a router; a Mac (shell agent too) has its applications (owner, 25 Dec: the tab wasn't there)
   const isMac = r.platform === "macos" || /^macOS/.test(r.os || "");
@@ -8987,14 +8962,6 @@ function ioSect() {
     <div class="ov-bars" role="img" aria-label="Rollcall's disk reads, highest each half hour, last 24 hours" style="margin-top:8px">${bins.map(v => `<span class="${v >= 52428800 ? "r" : ""}" style="height:${4 + Math.round(v / max * 46)}px" title="${fmtRate(v)}"></span>`).join("")}</div>
     <p class="hint">The most it read from the disk in each half hour of the last day (red: over 50 MB/s, which is also written to Rollcall's log with what it was doing). Only what the disk actually had to fetch counts: a file Linux already holds in memory, such as one read again soon after, costs the disk nothing. This is Rollcall alone; Home Assistant and its other add-ons share the same disk.</p>`);
 }
-function dbTile(tile) {
-  const h = data.db_health;
-  if (!h) return "";
-  const cls = h.level === "crit" ? "hot" : h.level === "warn" ? "warm" : "", dot = h.level === "crit" ? "red" : h.level === "warn" ? "amber" : h.ok === null ? "" : "green";
-  const disk = h.disk && h.disk.total ? ` · ${Math.round(h.disk.free_pct)}% of disk free` : "";
-  const io = h.io && h.io.read != null ? ` · reading ${fmtRate(h.io.read)}` : "";   // its own disk reads (owner, 12 Dec)
-  return tile(cls, dot, "Rollcall", fmtBytes(h.db_bytes), esc(h.text) + disk + io, "db");
-}
 let dbInfo = null;
 async function openDatabase() {
   document.getElementById("mainMenu").hidden = true;
@@ -11022,24 +10989,20 @@ document.getElementById("sortMobile").addEventListener("change", e => {
   const [key, dir] = e.target.value.split(":");
   setSort(key, +dir);
 });
-// ---- The new look (1.124): the same dashboard in a second style, chosen by each person and kept for them by
-// Rollcall (uiprefs.py), with "classic" for anyone who hasn't chosen unless an admin changes Settings, Display.
-// Everything underneath is shared: tabs, dialogs, checks and data. Only how it's laid out differs.
-const UIP = {style: "classic", theme: "auto", start: "", default_style: "classic"};
+// ---- Each person's dashboard choices, kept for them by Rollcall (uiprefs.py): light or dark, the tab it opens on,
+// columns. (The classic style was retired in 1.144, owner 26 Dec: "the new becomes the norm".)
+const UIP = {theme: "auto", start: ""};
 try { Object.assign(UIP, JSON.parse(localStorage.getItem("pm_ui") || "{}")); } catch (e) {}
 let uiStarted = false, uiSaving = 0, qfil = "all", qfTab = null;
-const newLook = () => UIP.style === "new";
 function applyUiLook() {
   const root = document.documentElement;
   if (UIP.theme === "light" || UIP.theme === "dark") root.dataset.theme = UIP.theme; else delete root.dataset.theme;
-  document.body.classList.toggle("ui-new", newLook());
-  document.querySelectorAll("[data-uistyle]").forEach(b => b.setAttribute("aria-pressed", b.dataset.uistyle === UIP.style));
   const th = document.getElementById("sdTheme"); if (th) th.value = UIP.theme;
 }
 applyUiLook();  // straight away, from this browser's last copy, so the other style doesn't flash up first
 function uiFromServer(u) {
   if (!u || uiSaving) return;
-  Object.assign(UIP, {style: u.style, theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, uptime_range: u.uptime_range || "7d", ov_hide: Array.isArray(u.ov_hide) ? u.ov_hide : [], default_style: u.default_style,
+  Object.assign(UIP, {theme: u.theme, start: u.start || "", fold_tabs: !!u.fold_tabs, eol_open: !!u.eol_open, uptime_range: u.uptime_range || "7d", ov_hide: Array.isArray(u.ov_hide) ? u.ov_hide : [],
     columns: Array.isArray(u.columns) ? u.columns : null, tab_columns: u.tab_columns || {}});
   try { localStorage.setItem("pm_ui", JSON.stringify(UIP)); } catch (e) {}
   applyUiLook();
@@ -11112,10 +11075,6 @@ async function setUi(changes, quiet) {
   } catch (e) { /* kept in this browser; saved for the person next time it reaches Rollcall */ }
   finally { uiSaving--; }
 }
-document.addEventListener("click", e => {
-  const b = e.target.closest("[data-uistyle]");
-  if (b && b.dataset.uistyle !== UIP.style) setUi({style: b.dataset.uistyle});
-});
 
 // What the Overview counts across every device, from the checks already running; each opens its own list
 const svcBad = s => (s.status === "red" || s.status === "amber") && !s.acked;
@@ -11442,7 +11401,7 @@ async function ovJump(b) {
 // The menu down the side: the Overview and the tabs. Manage stays a button that opens its list (owner's review, 9 Dec)
 function renderSide() {
   const el = document.getElementById("side");
-  if (!el || !data || !newLook()) return;
+  if (!el || !data) return;
   const hosts = listedHosts(), cur = currentTab(), list = alerts();
   const one = t => {
     const l = hosts.filter(h => tabMatch(h, t)), red = l.filter(h => h.status === "red" && !h.unreachable).length, bad = l.filter(h => PROBLEM.has(h.status)).length;
@@ -11466,9 +11425,9 @@ function renderSide() {
   el.scrollTop = top;
   document.getElementById("sdTheme").value = UIP.theme;
 }
-function devBeside() { return newLook() && !matchMedia("(max-width:760px)").matches; }
+function devBeside() { return !matchMedia("(max-width:760px)").matches; }
 // Every kind of device page opens here (agent, plain, SNMP, iLO, VMware, Home Assistant, logs and the rest): in the
-// new look on a desktop, beside Rollcall's menu, which stays usable; on a phone, and in classic, the whole screen
+// desktop beside Rollcall's menu, which stays usable; on a phone, the whole screen
 // One PC, several operating systems (#29 stage 2, owner 25 Dec): a tab for each of the PC's operating systems along the
 // top of each one's page, the running one with a green dot; choosing one opens its page on the same tab
 function osShort(os, name) {
@@ -11496,7 +11455,7 @@ function openDetDlg() {
   osBar();
   if (detDlg.open) return;
   if (devBeside()) detDlg.show(); else detDlg.showModal();
-  if (newLook()) detDlg.focus();   // a page, not a form: no button lit up on opening
+  detDlg.focus();   // a page, not a form: no button lit up on opening
 }
 document.addEventListener("keydown", e => {   // Esc closes a device page beside the menu (shown, not modal), unless a dialog is on top
   if (e.key === "Escape" && detDlg.open && !detDlg.matches(":modal") && !document.querySelector("dialog:modal")) { e.preventDefault(); detDlg.close(); }
@@ -11526,7 +11485,6 @@ document.addEventListener("click", e => { if (document.body.classList.contains("
 
 // The page's heading in the new look: what's shown, and for your own tab, its rule
 function renderPageTitle() {
-  if (!newLook()) return;
   const cur = currentTab(), custom = !cur.builtin && cur.id !== "all" && !cur.quick && !cur.home;
   document.getElementById("pageTitleTxt").textContent = cur.home ? "Overview" : cur.id === "all" ? "All devices" : cur.name;
   const d = document.getElementById("pageDesc");
@@ -11546,7 +11504,6 @@ const QF = [
   ["paused", "Paused or off", h => h.status === "maintenance" || !!h.off_schedule, ""],
 ];
 function qfApply(hosts) {
-  if (!newLook()) return hosts;
   if (qfTab !== tabId) { qfTab = tabId; qfil = "all"; }
   const el = document.getElementById("qf"), f = QF.find(x => x[0] === qfil) || QF[0];
   el.innerHTML = `<span class="lbl">Show</span>` + QF.map(([id, name, m, cls]) => {
@@ -11591,7 +11548,7 @@ function devSummaryHtml(d) {
 // The Resources check's line (limits, Change) goes under the CPU and memory tiles in the new look, where it applies
 function placeResLine() {
   const slot = document.querySelector("#detBody .dv-resslot"), line = document.querySelector("#detBody .dpane[data-pane=overview] .resline");
-  if (slot && line && newLook()) slot.appendChild(line);
+  if (slot && line) slot.appendChild(line);
 }
 // The tiles' small graphs: the last 2 hours from the agent service when it's connected, else the last 24 hours
 async function fillSparks(d) {
@@ -11693,7 +11650,6 @@ function fmtDur(s) {
 // a vulnerable program folded as "All good"), so a tab with a problem keeps every box open
 const sectOpen = new Set();
 function foldSections() {
-  if (!newLook()) return;
   const troubled = new Set([...document.querySelectorAll("#detTabs .dtab")].filter(b => b.querySelector(".bad")).map(b => b.dataset.dtab));
   document.querySelectorAll("#detBody .dpane:not([data-pane=overview]) .sect").forEach(s => {
     if (troubled.has(s.closest(".dpane").dataset.pane)) return;
@@ -11706,7 +11662,7 @@ function foldSections() {
 document.getElementById("detBack").addEventListener("click", () => detDlg.close());
 document.getElementById("detBody").addEventListener("click", e => {
   const h3 = e.target.closest(".sect.fold > h3, .sect.unfold > h3");
-  if (!h3 || !newLook()) return;
+  if (!h3) return;
   const s = h3.parentElement, key = (s.closest(".dpane").dataset.pane || "") + "|" + h3.textContent.replace(/All good ▸$/, "");
   if (s.classList.contains("fold")) { s.classList.replace("fold", "unfold"); sectOpen.add(key); } else { s.classList.replace("unfold", "fold"); sectOpen.delete(key); }
 });

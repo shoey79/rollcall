@@ -26,7 +26,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 ## Contents
 
 1. [Quick start](#quick-start)
-2. [Using the dashboard](#using-the-dashboard): new or classic, Overview, tabs, Details, adding devices, discovering devices, icons
+2. [Using the dashboard](#using-the-dashboard): the layout, Overview, tabs, Details, adding devices, discovering devices, icons
 3. [Checks](#checks): how status works, presets, custom checks, certificates, SIP, other addresses, Home Assistant sensors
 4. [Watching devices](#watching-devices): SNMP (Cisco and Juniper too), syslog, HPE iLO, VMware, OPNsense, Jellyfin, Plex, Sonarr, Radarr, SABnzbd and Ombi, Starlink, linked Home Assistant devices (Pi-hole, myenergi), upstream devices
 5. [Windows agent](#windows-agent)
@@ -55,18 +55,13 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 
 ## Using the dashboard
 
-### New or classic
+### The layout
 
-The dashboard comes in two styles, and each person chooses their own:
+The dashboard has a menu down the side (the logo and Overview stay at the top while your tabs scroll) with your tabs (the **Your tabs** heading folds them away), **Manage** as a button at the top, an Overview with charts, a **Show** row to narrow down a tab, and a page for each device beside the menu. (Until 1.144 there was also a **Classic** style; it has been retired.)
 
-- **Classic** is the dashboard as it has always been: status chips, a row of tabs and the **Manage** menu.
-- **New** has a menu down the side (the logo and Overview stay at the top while your tabs scroll) with your tabs (the **Your tabs** heading folds them away), **Manage** as a button at the top as in classic, an Overview with charts, a **Show** row to narrow down a tab, and a page for each device beside the menu.
+A **Look** choice at the bottom of the menu sets the device's own light or dark, or always light, or always dark. Rollcall keeps each person's choices, so they follow them to any computer or phone.
 
-Choose **Try the new look** (classic) or **New / Classic** at the top (new). The new look also has a **Look** choice at the bottom of its menu: the device's own light or dark, or always light, or always dark. Rollcall keeps each person's choices, so they follow them to any computer or phone. People who haven't chosen start on the **Dashboard style for new users** setting (Settings, Display; classic unless an admin changes it).
-
-Both styles show the same devices, tabs, checks and dialogs: switching changes only how they're laid out.
-
-**The new Overview** adds, above the alerts:
+**The Overview** has, above the alerts:
 
 - **Devices now**: a ring of how many are up with nothing to do (**Up, all clear**), up with something to do (**Up, needs attention**), down, or paused or off. Click a line to list them.
 - **Red alerts, last 24 hours**, by hour, and how many have cleared.
@@ -101,20 +96,19 @@ Both styles show the same devices, tabs, checks and dialogs: switching changes o
 
 ![The Overview's Keep an eye on cards: disks, backups and certificates as rings, and failed sign-ins](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/overview-cards.png)
 
-**A device's page** (new look), any kind of device, opens beside Rollcall's menu (full screen on a phone). **Back**, **Close**, Esc or anything in the menu leaves it. It has **Check now**, **Pause** and **Edit** at the top, and puts its tabs down the left with a count of what's wrong in each. It starts with **Needs attention** (**Open …** goes to the tab with the problem), then CPU, memory, disks and uptime. CPU and memory each have a small graph of recent use (the last 24 hours, or the last 2 hours live while the agent service is connected), with a dotted line where the Resources check turns amber; click one for the full graph. The Resources check's limits, and **Change**, sit under them. On tabs with nothing wrong, boxes fold down to one line (**All good**; click to open); a tab with a problem keeps every box open.
+**A device's page**, any kind of device, opens beside Rollcall's menu (full screen on a phone). **Back**, **Close**, Esc or anything in the menu leaves it. It has **Check now**, **Pause** and **Edit** at the top, and puts its tabs down the left with a count of what's wrong in each. It starts with **Needs attention** (**Open …** goes to the tab with the problem), then CPU, memory, disks and uptime. CPU and memory each have a small graph of recent use (the last 24 hours, or the last 2 hours live while the agent service is connected), with a dotted line where the Resources check turns amber; click one for the full graph. The Resources check's limits, and **Change**, sit under them. On tabs with nothing wrong, boxes fold down to one line (**All good**; click to open); a tab with a problem keeps every box open.
 
-**Hover text** (both styles): pointing at anything with more to say, or reaching it with the keyboard, shows Rollcall's own box, one line each, rather than the browser's.
+**Hover text**: pointing at anything with more to say, or reaching it with the keyboard, shows Rollcall's own box, one line each, rather than the browser's.
 
 A tab's Edit also has **Open Rollcall on this tab**, just for you. Rollcall otherwise opens on the Overview.
 
 ### The Overview
 
-![The new look's Overview: devices now, red alerts, uptime, what needs attention, your tabs and the alerts](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/dashboard.png)
-*Screenshots in this guide show the new look, with made-up devices.*
+![The Overview: devices now, red alerts, uptime, what needs attention, your tabs and the alerts](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/dashboard.png)
+*Screenshots in this guide show made-up devices.*
 
 Rollcall opens on the **Overview**:
 
-- **Tiles** (classic look; the new look's Overview is described under [New or classic](#new-or-classic)) show how many devices are up, need attention, are down or are paused, and whether the agents are reporting. Click one to open a list of just those devices, as a temporary tab with **×** to go back to All. The **Rollcall** tile is Rollcall itself: its database's size and health, and the free space on Home Assistant's disk. Click it for [the database](#the-database).
 - **Alerts** lists everything that isn't green, worst and newest first. That includes devices not responding, failing checks, and agent problems such as stopped services, low disks, failed backups or security events. It's one row per device. A device with one alert shows it; one with several shows its name and how many, for example **SRV01 4**, and opens to list them all alike. A device that's down already shows just **Not responding**. When a device still answers but its agent has stopped reporting, its heading says so and the agent's **No report** alert is listed first, since what its other checks say is from the last report (marked as such) and a check failing meanwhile is most likely the same trouble. Notifications aren't affected. Click an alert to open the device's Details on the right tab. **💡** shows what a well-known error usually means and what to try (see [Hints for errors](#hints-for-errors)).
 - **At a glance** shows every device as a tile. Click one for its Details. The tiles can be sorted, and grouped with **group by**:
   - **Group** (the default): one section per group. A device's group is the one typed in its Edit form, or else its icon's type (Servers and PCs, Network, Lighting, Smart home, Heating and climate, Security and access, and so on). Your own groups come first.
@@ -153,7 +147,7 @@ The ✎ on the open tab edits it, deletes it or moves it left or right. **A–Z*
 
 ### Details
 
-![A Windows server's page in the new look: its notes, what needs attention, CPU, memory, disks and its checks](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/details.png)
+![A Windows server's page: its notes, what needs attention, CPU, memory, disks and its checks](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/details.png)
 
 **Details** on a row, or the device's name, opens everything Rollcall knows about that device, in tabs:
 
@@ -173,7 +167,7 @@ The ✎ on the open tab edits it, deletes it or moves it left or right. **A–Z*
 
 **Notes.** The top of every device's Overview has a **Notes** box for your own free text: where it lives, who to call, the button you hold for ten seconds when it hangs. Admins and editors choose **Add notes** or **Edit**; anyone who can open Rollcall can read them, with who last changed them and when. Plain text, up to 4,000 characters. They're saved with the device, so they're in exports and backups, editing the device leaves them alone, and the search box finds devices by what's in their notes.
 
-**Check now**, **Pause** / **Resume** and **Edit** are along the bottom (at the top in the new look). Edit opens on top of Details, and Details refreshes when you save or cancel. It closes if you delete the device.
+**Check now**, **Pause** / **Resume** and **Edit** are at the top. Edit opens on top of Details, and Details refreshes when you save or cancel. It closes if you delete the device.
 
 ### Adding and editing devices
 
@@ -2393,7 +2387,6 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `secret_ignore_folders` | `[]` | Folders whose password-scan findings never count, on every device; `*` for any part of a folder's name, `*\` at the start for any depth |
 | `ip_ranges` | `[]` | Names for parts of your network, shown next to each device's address and in Details, e.g. `Servers=10.0.1.0/24`, `IoT=192.168.20.10-200`, `Workstations=10.0.2.*`. Several ranges can share a name (`Servers=10.0.1.0/24, 10.0.3.0/24`); where they overlap, the smallest wins. The search box matches them too |
 | `name_line` | auto | What the list shows under each name, unless a device has its own choice: `auto`, `model`, `os`, `address` or `none` (see **Line under the name** in the Edit form) |
-| `ui_style` | classic | The dashboard style for people who haven't chosen their own: `classic` or `new` (see [New or classic](#new-or-classic)) |
 | `agent_patch_days` | 60 | Amber if no update installed for this long (0 turns it off) |
 | `agent_sfc` | off | Which Windows devices run the weekly read-only system file check: `off`, `servers`, `workstations` or `all` (see [System file check](#system-file-check)) |
 | `agent_sfc_day` | sunday | The day it runs, in Rollcall's time |

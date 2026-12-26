@@ -1,5 +1,5 @@
 """The new look (1.124): each person's own dashboard choices, the Overview's red alerts and week of uptime, tabs that
-stay off the Overview, and the dashboard itself in both styles. Made-up names only (SRV01, PC01, 127.0.0.x)."""
+stay off the Overview, and the dashboard itself (the only style since 1.144: classic retired, owner 26 Dec). Made-up names only (SRV01, PC01, 127.0.0.x)."""
 import json
 import re
 import shutil
@@ -24,20 +24,19 @@ HTML = (APP / "web" / "index.html").read_text()
 # -- each person's choices ---------------------------------------------------------------------------------------
 def test_choices_are_checked_and_kept_per_person(tmp_path):
     p = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")
-    assert p.get("u1", "classic") == {"style": "classic", "theme": "auto", "start": "", "fold_tabs": False, "eol_open": False, "uptime_range": "7d", "columns": None, "tab_columns": {}, "chosen": False, "default_style": "classic"}
-    assert p.get("u1", "new")["style"] == "new"                       # nobody chose: the Settings default
-    p.set("u1", {"style": "new", "theme": "dark"})
+    assert p.get("u1") == {"style": "new", "theme": "auto", "start": "", "fold_tabs": False, "eol_open": False, "uptime_range": "7d", "columns": None, "tab_columns": {}}
+    p.set("u1", {"style": "classic", "theme": "dark"})                 # an old page still sending its style: ignored
     p.set("u1", {"start": "ab12cd34", "fold_tabs": True})
-    assert p.get("u1", "classic") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "eol_open": False, "uptime_range": "7d", "columns": None, "tab_columns": {}, "chosen": True, "default_style": "classic"}
-    assert p.get("u2", "classic")["style"] == "classic"                # someone else is untouched
+    assert p.get("u1") == {"style": "new", "theme": "dark", "start": "ab12cd34", "fold_tabs": True, "eol_open": False, "uptime_range": "7d", "columns": None, "tab_columns": {}}
+    assert p.get("u2")["theme"] == "auto"                              # someone else is untouched
     again = uiprefs.UiPrefs(tmp_path / "ui_prefs.json")                 # kept across restarts
-    assert again.get("u1", "classic")["theme"] == "dark"
+    assert again.get("u1")["theme"] == "dark"
     for bad in ({"style": "fancy"}, {"theme": "sepia"}, {"start": "../x"}, {"start": "A" * 40}, {"admin": True}, ["style"], {"fold_tabs": "yes"}, {"eol_open": 1}, {"uptime_range": "1y"}):
         with pytest.raises(ValueError):
             p.set("u1", bad)
-    assert p.get("u1", "classic")["style"] == "new"                    # a refused change changes nothing
+    assert p.get("u1")["theme"] == "dark"                              # a refused change changes nothing
     (tmp_path / "broken.json").write_text("{not json")
-    assert uiprefs.UiPrefs(tmp_path / "broken.json").get("u1", "classic")["style"] == "classic"
+    assert uiprefs.UiPrefs(tmp_path / "broken.json").get("u1")["style"] == "new"
 
 
 def test_a_tab_can_stay_off_the_overview():
@@ -127,7 +126,7 @@ def test_choices_through_the_add_on(tmp_path):
     addon = Addon(tmp_path / "addon").start()
     try:
         st = json.loads(call(addon.ui + "/api/status", headers=UI)[1])
-        assert st["ui"]["style"] == "classic" and st["ui"]["chosen"] is False      # classic until chosen
+        assert st["ui"]["style"] == "new" and "default_style" not in st["ui"]       # one look for everyone (1.144)
         assert set(st["overview"]) == {"reds", "week", "uptime", "cards"} and len(st["overview"]["week"]) == 7
         # the cards under Needs attention (1.138): nothing to show with no agents
         assert st["overview"]["cards"] == {"disks": {"total": 0, "counts": {}, "licences": 0}, "backups": None,
@@ -142,13 +141,10 @@ def test_choices_through_the_add_on(tmp_path):
         assert code == 200 and json.loads(body)["style"] == "new", body
         assert call(addon.ui + "/api/ui", {"style": "pink"}, UI)[0] == 400
         assert json.loads(call(addon.ui + "/api/status", headers=UI)[1])["ui"]["theme"] == "light"
-        assert json.loads(call(addon.ui + "/api/status", headers=other)[1])["ui"]["style"] == "classic"
-        # An admin makes the new look the default: people who haven't chosen get it, the others keep theirs
-        assert call(addon.ui + "/api/settings", {"values": {"ui_style": "new"}}, UI)[0] == 200
         assert json.loads(call(addon.ui + "/api/status", headers=other)[1])["ui"]["style"] == "new"
-        call(addon.ui + "/api/ui", {"style": "classic"}, other)
-        assert json.loads(call(addon.ui + "/api/status", headers=other)[1])["ui"]["style"] == "classic"
-        assert json.loads((tmp_path / "addon" / "ui_prefs.json").read_text())["users"]["u-someone"] == {"style": "classic"}
+        call(addon.ui + "/api/ui", {"style": "classic"}, other)                    # an old page: accepted, and still new
+        assert json.loads(call(addon.ui + "/api/status", headers=other)[1])["ui"]["style"] == "new"
+        assert "ui_style" not in json.loads(call(addon.ui + "/api/settings", headers=UI)[1]).get("values", {})
     finally:
         addon.stop()
 
@@ -167,15 +163,17 @@ def test_the_dashboard_script_parses():
         f.unlink(missing_ok=True)
 
 
-def test_classic_is_left_as_it_was():
-    # The new look only adds: the classic page's own parts are all still there, and the new ones hide in classic
-    for part in ('id="tabs"', 'id="summary"', 'id="menuBtn"', 'id="mainMenu"', 'id="home"', '<h1 class="cl-only">'):
+def test_classic_is_gone():
+    """Owner, 26 Dec: "time to get rid of the classic view... the new becomes the norm"."""
+    assert '<body class="view-only home-on ui-new">' in HTML
+    for gone in ("cl-only", "nl-only", "data-uistyle", "newLook", "Try the new look", "default_style", 'class="tiles"', "dbTile"):
+        assert gone not in HTML, gone
+    for part in ('id="summary"', 'id="menuBtn"', 'id="mainMenu"', 'id="home"', 'id="qf"', 'id="pageTitle"', 'id="side"'):
         assert part in HTML
-    assert "body:not(.ui-new) .nl-only{display:none!important}" in HTML
-    for nid in ("qf", "pageTitle", "pageDesc"):
-        assert re.search(rf'<[^>]+id="{nid}"[^>]*class="[^"]*nl-only|<[^>]+class="[^"]*nl-only[^"]*"[^>]*id="{nid}"', HTML), nid
-    # Forced light or dark only where someone chose it: classic follows the device as before
+    # Forced light or dark only where someone chose it: otherwise the device's own
     assert ":root:not([data-theme=light])" in HTML and ":root[data-theme=dark]" in HTML
+    cfg = (APP.parent / "config.yaml").read_text()
+    assert "ui_style" not in cfg and "ui_style" not in (APP.parent / "translations" / "en.yaml").read_text()
 
 
 def _browser():
@@ -189,7 +187,7 @@ def _browser():
     return exe
 
 
-def test_both_styles_in_a_browser(tmp_path):
+def test_the_dashboard_in_a_browser(tmp_path):
     exe = _browser()
     from playwright.sync_api import sync_playwright
     from test_update_signing_e2e import UI, Addon, call
@@ -206,10 +204,7 @@ def test_both_styles_in_a_browser(tmp_path):
             errors = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(addon.ui + "/")
-            pg.wait_for_selector("#tabs .tab")
-            assert pg.is_visible("#tabs") and not pg.is_visible("#side") and not pg.is_visible("#qf")    # classic
-            pg.click("button.cl-only[data-uistyle=new]")
-            pg.wait_for_selector("#side .sd-i")
+            pg.wait_for_selector("#side .sd-i")                                    # the side menu straight away
             assert pg.is_visible("#side") and not pg.is_visible("#tabs") and pg.is_visible(".ov-top")
             assert pg.inner_text("#pageTitleTxt") == "Overview"
             tabs = pg.inner_text(".ov-tabs")
@@ -221,7 +216,7 @@ def test_both_styles_in_a_browser(tmp_path):
             pg.click('#side [data-sdtab="all"]')
             assert pg.inner_text("#pageTitleTxt") == "All devices" and pg.is_visible("#qf")
             assert not pg.query_selector('#side [data-proxy="settingsBtn"]')         # Manage isn't listed in the menu...
-            pg.click("#menuBtn")                                                  # ...it's one button, as in classic
+            pg.click("#menuBtn")                                                  # ...it's one button at the top
             pg.click("#settingsBtn")
             pg.wait_for_selector("#stDlg[open]")
             pg.keyboard.press("Escape")
@@ -249,10 +244,9 @@ def test_both_styles_in_a_browser(tmp_path):
             pg.reload()
             pg.wait_for_selector("#side .sd-i")
             assert pg.evaluate("document.body.classList.contains('ui-new')")
-            pg.click('.uiseg [data-uistyle=classic]')                              # and back again
-            assert pg.is_visible("#tabs") and not pg.is_visible("#side")
+            assert not pg.query_selector("[data-uistyle]")                         # nothing to switch to
             pg.set_viewport_size({"width": 390, "height": 800})                    # a phone: the menu folds away
-            pg.click("button.cl-only[data-uistyle=new]")
+            pg.wait_for_timeout(300)
             assert not pg.evaluate("document.getElementById('side').getBoundingClientRect().right > 0")
             pg.click("#sideBtn")
             pg.wait_for_timeout(300)
