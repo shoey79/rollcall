@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fix: Microsoft's runtimes "can't update"** (owner, 26 Dec). These failed with "has no 64-bit (or 32-bit) installer, the kind installed here".
+  - The VC++ 2013 x64 runtime lists itself among Windows' 32-bit programs. A package made for one kind, like `Microsoft.VCRedist.2013.x64`, is now taken as that kind.
+  - VSTOR's only installer is marked 32-bit but installs the 64-bit runtime. A 64-bit copy may now be updated by the maker's only installer when that installer is 32-bit.
+  - A lone 64-bit installer still never updates a 32-bit copy, since that would leave two copies (the VLC case).
+
 - **Remove an added sensor where you added it** (owner, 26 Dec). In a device's Edit, a Home Assistant sensor or reading you've added now says **Added** with a **Remove** button beside it, instead of only having the ✕ further down in the list of checks.
 
 - **Search anything** (owner, 26 Dec). The search box now looks through everything Rollcall knows about each device, not just names, addresses and checks.

@@ -34,7 +34,7 @@ def manifest_url(package_id: str, version: str) -> str:
     return f"{RAW}/{package_id[0].lower()}/{'/'.join(parts)}/{version}/{package_id}.installer.yaml"
 
 
-def choose(text: str, arch: str = "x64") -> dict:
+def choose(text: str, arch: str = "x64", package_id: str = "") -> dict:
     """The installer to run, from the manifest's text: {url, sha256, itype, args, proc}, or ValueError why not."""
     if yaml is None:
         raise ValueError("Rollcall can't read winget manifests here")
@@ -46,9 +46,20 @@ def choose(text: str, arch: str = "x64") -> dict:
     top_scope = str(m.get("Scope") or "").lower()
 
     arch = arch if arch in ("x64", "x86") else "x64"
+    # A package made for one kind (Microsoft.VCRedist.2013.x64) is that kind, wherever its copy is listed in Windows
+    # (owner, 26 Dec: Microsoft's own x64 runtimes list themselves among the 32-bit programs)
+    pid = str(package_id or m.get("PackageIdentifier") or "").lower()
+    if pid.endswith((".x64", "-x64", ".amd64")):
+        arch = "x64"
+    elif pid.endswith((".x86", "-x86")):
+        arch = "x86"
     # The installed copy's own architecture, or neutral (1.142, owner 24 Dec: VLC's 64-bit installer went in beside the
-    # 32-bit copy it was meant to update, leaving two). Never the other one: that adds a second copy.
-    fits = (arch, "neutral")
+    # 32-bit copy it was meant to update, leaving two). Never the other one: that adds a second copy. One exception
+    # (owner, 26 Dec: VSTOR): a 64-bit copy, and the maker's only installer is 32-bit. A 32-bit installer can't make a
+    # 64-bit program unless it's a bootstrapper that installs both (as VSTOR's is), so it's the one that put it there.
+    # A lone 64-bit installer is never run for a 32-bit copy: that's the VLC case.
+    kinds = {str(i.get("Architecture") or "").lower() for i in m["Installers"] if isinstance(i, dict)} - {"neutral", ""}
+    fits = (arch, "neutral") + (("x86",) if arch == "x64" and kinds == {"x86"} else ())
 
     def score(i):
         a = str(i.get("Architecture") or "").lower()
@@ -106,7 +117,7 @@ async def resolve(session, package_id: str, version: str, arch: str = "x64") -> 
         if r.status != 200:
             raise ValueError(f"No winget manifest for {package_id} {version} ({r.status})")
         text = await r.text()
-    return {"app": package_id, "version": version, "arch": arch if arch in ("x64", "x86") else "x64", **choose(text, arch)}
+    return {"app": package_id, "version": version, "arch": arch if arch in ("x64", "x86") else "x64", **choose(text, arch, package_id)}
 
 
 # Installing an app from Rollcall (1.143, owner 25 Dec: "safe applications... browsers, players (VLC etc), compression

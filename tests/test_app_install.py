@@ -101,3 +101,20 @@ def test_apps_found_on_devices_to_tick(tmp_path, monkeypatch):
     page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
     assert "function appPickField(v, id, dis)" in page and 'f.key === "app_update_allow" && wrap.querySelector(".st-apppick") ? appPickValue(wrap)' in page
     assert '"winget_found": await asyncio.to_thread(monitor.winget_found)' in (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+
+
+def test_one_kind_packages_and_split_packages():
+    """Owner, 26 Dec: "Can't update Microsoft.VSTOR: It has no 64-bit installer" and "Can't update
+    Microsoft.VCRedist.2013.x64: It has no 32-bit installer": Microsoft lists its own x64 runtimes among the 32-bit
+    programs, and VSTOR's one installer (marked 32-bit) installs the 64-bit runtime."""
+    import appupdate as A
+    sha = "A" * 64
+
+    def man(pid, *archs):
+        return f"PackageIdentifier: {pid}\nInstallerType: exe\nScope: machine\nInstallerSwitches:\n  Silent: /q /norestart\nInstallers:\n" + "".join(
+            f"- Architecture: {a}\n  InstallerUrl: https://dl.example/{a}.exe\n  InstallerSha256: {sha}\n" for a in archs)
+    assert A.choose(man("Microsoft.VSTOR", "x86"), "x64")["url"].endswith("/x86.exe")                 # the only one there is
+    assert A.choose(man("Microsoft.VCRedist.2013.x64", "x64"), "x86")["url"].endswith("/x64.exe")     # the package's kind
+    assert A.choose(man("VideoLAN.VLC", "x64", "x86"), "x86")["url"].endswith("/x86.exe")             # both: the copy's own
+    with pytest.raises(ValueError, match="second copy"):
+        A.choose(man("VideoLAN.VLC", "x64", "arm64"), "x86")                                         # never the other kind

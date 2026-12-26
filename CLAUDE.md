@@ -147,3 +147,5 @@ agents (staged rollout as usual). So:
   "🔎 where: text" in the Name cell, row sig includes the hit. tests/test_search_all.py.
   Edit: haRemoveBtn beside added HA sensors/readings (haSearch and rdLoad), data-harm removes #customList rows with
   ha:/reading:<id> (exact id).
+  appupdate.choose(text, arch, package_id): package id ending .x64/.x86 sets the kind; a 64-bit copy may use a lone x86
+  installer (VSTOR's bootstrapper); a lone x64 installer never for a 32-bit copy (VLC).
