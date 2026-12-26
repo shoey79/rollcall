@@ -83,3 +83,6 @@ agents (staged rollout as usual). So:
   (stage .rollcall-new-*, .maintenance, swap via .rollcall-old-* sibling, rollback if it loaded before and not after,
   keep a copy in DataPath\wp-backup a day, wp-rescan flag). Page: wpBtn/Update all, wpUpdateAsk, appAsk sendMany.
   tests/test_wp_update.py (also in the Windows CI job).
+  Software changes check (owner, 26 Dec: AppLocker-blocked uninstall only on the Software list): Monitor.software_change_check
+  (SOFTWARE_ONLY actions failed in SOFT_FAIL_DAYS 7, newest per target, cleared by a later done; ids for the ack), key
+  "softchanges", JUMP software.

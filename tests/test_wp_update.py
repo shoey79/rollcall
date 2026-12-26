@@ -180,3 +180,23 @@ def test_get_more_from_rollcall_up_to_date():
     assert d["service"]["why"] == "On for 2 · 2 could have it too (1 Linux, 1 macOS)"
     assert d["selfservice"]["done"] is False and d["appupdates"]["new"] and d["samepc"]["group"] == "Devices" and d["compromise"]["done"]
     assert 'for (const g of ["Alerts", "Agents", "Devices", "Connections"])' in PAGE
+
+
+def test_failed_installs_and_uninstalls_alert_amber(tmp_path):
+    """(owner, 26 Dec: an uninstall blocked by AppLocker showed only on the Software list) amber on the dashboard,
+    acknowledgeable; another failure alerts again; a later success for the same app clears it."""
+    import main
+    acts = A.Actions(tmp_path / "a.json")
+    m = types.SimpleNamespace(actions=acts, SOFT_FAIL_DAYS=main.Monitor.SOFT_FAIL_DAYS)
+    h = types.SimpleNamespace(key="pc01")
+    assert main.Monitor.software_change_check(m, h) is None
+    a = acts.add("pc01", "app_uninstall", "now", 0, 24, "admin", app={"app": "VLC media player", "version": "3.0.18", "code": "VLC media player", "arch": "x86"})
+    a.update(state="failed", detail="This program is blocked by group policy.", updated=__import__("time").time())
+    c = main.Monitor.software_change_check(m, h)
+    assert c["key"] == "softchanges" and c["level"] == main.agentlib.WARN and c["ids"] == [a["id"]]
+    assert c["detail"] == "Uninstall of VLC media player (32-bit) failed: This program is blocked by group policy."
+    b = acts.add("pc01", "app_uninstall", "now", 0, 24, "admin", app={"app": "VLC media player", "version": "3.0.18", "code": "VLC media player", "arch": "x86"})
+    b.update(state="done", updated=__import__("time").time())
+    assert main.Monitor.software_change_check(m, h) is None              # tried again and it worked: cleared
+    assert 'elif check == "softchanges":' in SRC and "scc = self.software_change_check(h)" in SRC
+    assert 'softchanges: ["software"]' in PAGE

@@ -7366,6 +7366,35 @@ class Monitor:
         d = self.a1.get("data") or {}
         return a1lib.restart_label(e, d.get("schedules") or [], d.get("runs") or [], t) if e else None
 
+    SOFT_FAIL_DAYS = 7
+
+    def software_change_check(self, h: Host) -> dict | None:
+        """Amber while an install, uninstall or WordPress update from Rollcall failed in the last week (owner, 26 Dec:
+        "Uninstall failed ... blocked by group policy" showed only on the Software list). Acknowledging it covers those
+        failures; another one alerts again. One that later worked for the same app clears."""
+        if not getattr(self, "actions", None):
+            return None
+        now, fails, later_ok = time.time(), [], set()
+        tgt = lambda a: (a["action"], a.get("app") or "", a.get("code") or "", a.get("arch") or "",   # noqa: E731
+                         str(a.get("dir") or "").lower(), a.get("kind") or "", a.get("slug") or "")
+        for a in self.actions.for_device(h.key):   # newest first
+            if a["action"] not in actlib.SOFTWARE_ONLY:
+                continue
+            t = tgt(a)
+            if a["state"] == "done":
+                later_ok.add(t)
+            elif a["state"] == "failed" and t not in later_ok and now - float(a.get("updated") or a.get("at") or 0) < self.SOFT_FAIL_DAYS * 86400:
+                later_ok.add(t)   # one failure per app: the newest
+                what = {"app_uninstall": "Uninstall", "app_install": "Install", "wp_update": "WordPress update"}[a["action"]]
+                name = (a.get("name") if a["action"] == "wp_update" else a.get("app")) or ""
+                if a["action"] == "app_install":
+                    name = (appupdate.catalog_entry(name) or (0, name))[1]
+                fails.append((a["id"], f"{what} of {name}{' (32-bit)' if a.get('arch') == 'x86' else ''} failed: {a.get('detail') or 'no reason given'}"))
+        if not fails:
+            return None
+        return {"key": "softchanges", "label": "Software changes", "level": agentlib.WARN, "ids": sorted(i for i, _ in fails),
+                "detail": "; ".join(t for _, t in fails)[:600]}
+
     def action1_check(self, h: Host) -> dict | None:
         """The "Updates (Action1)" agent check, for a device Action1 manages."""
         e = self.a1_matches().get(h.key)
@@ -9294,6 +9323,8 @@ class Monitor:
                 acks[check]["ids"] = sorted({f["cve"] for f in (self.vuln_findings(h) or []) + self.extra_findings(h)})
             elif check == "wordpress":  # a new update or closed plugin alerts again, though it's still just amber
                 acks[check]["ids"] = list((self.wordpress_check(h) or {}).get("ids") or [])
+            elif check == "softchanges":  # another failed install, uninstall or WordPress update alerts again (1.144)
+                acks[check]["ids"] = list((self.software_change_check(h) or {}).get("ids") or [])
             elif check == "action1":  # another critical update alerts again
                 acks[check]["ids"] = list((self.action1_check(h) or {}).get("ids") or [])
             elif check == "tls":  # something else weak turned on alerts again
@@ -9972,6 +10003,9 @@ class Monitor:
         ac = self.action1_check(h)
         if ac:
             checks.append(ac)
+        scc = self.software_change_check(h)   # installs, uninstalls and WordPress updates that failed (1.144)
+        if scc:
+            checks.append(scc)
         new_list = []
         for c in checks:
             key = f"agent_{c['key']}"

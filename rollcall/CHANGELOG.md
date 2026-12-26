@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A failed install, uninstall or WordPress update alerts** (owner, 26 Dec: an uninstall blocked by AppLocker showed only on the Software list). A **Software changes** check goes amber on the dashboard with each failure and why, for up to a week. Acknowledge it to clear those; another failure alerts again, and one that later works for the same app clears by itself.
+
 - **Update WordPress plugins, themes and WordPress itself from Rollcall** (owner, 26 Dec; Windows agent 2.1.13): an **Update** button by each one with a newer version in a site's WordPress section, and **Update all** for a site's plugins and themes (admins, with Actions on).
     - Rollcall downloads the release from wordpress.org and checks every file against wordpress.org's own checksums for that version (plugins and WordPress; wordpress.org publishes none for themes, so a theme is taken as served over HTTPS), then signs the zip's SHA-256 into the request.
     - The agent checks its download against that SHA-256, unpacks it beside the old folder (so the files get the site's own permissions), puts the site into maintenance mode for the swap, then loads its home page: if it now errors, the old version goes back.
