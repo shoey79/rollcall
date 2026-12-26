@@ -5321,7 +5321,9 @@ class Monitor:
                 rows = [{"key": x["host"], "name": x["what"] if detail else "A sender",
                          "small": f"to {x['to']} {'person' if x['to'] == 1 else 'people'} · {'Virus' if 'virus' in x['type'].lower() else 'Spam'}"
                          + (f" · “{x['subjects'][0]}”" + (f" and {len(x['subjects']) - 1} more" if len(x["subjects"]) > 1 else "") if x.get("subjects") else ""),
-                         "right": str(x["count"]), "tone": "red" if "virus" in x["type"].lower() else ""} for x in m["top"]] if detail else []
+                         "right": str(x["count"]), "tone": "red" if "virus" in x["type"].lower() else "",
+                         # opens the firewall's Email log, searched for this sender (owner, 26 Dec), not its Overview
+                         "logs": "mail", "q": x["what"] or ""} for x in m["top"]] if detail else []
                 out["email"] = {"kind": "stats", "big": [[f"{m['total'] - virus:,}", "spam", ""], [str(virus), "viruses", "red" if virus else ""]],
                                 "bars": ovlib.hours(m["times"], now), "rows": rows}
             else:
@@ -5330,7 +5332,8 @@ class Monitor:
             a = self.fw.last_day("attack", now, fws) if fws else None
             if a is not None and (a["total"] or any(self.fw.has(k).get("attack") for k in fws)):
                 rows = [{"key": x["host"], "name": x["what"] + (f" ({x['country']})" if x.get("country") else ""),
-                         "small": f"{x['type']}: {x['msg']}"[:120] + (f" · to {x['dst']}" if x.get("dst") else ""), "right": str(x["count"])}
+                         "small": f"{x['type']}: {x['msg']}"[:120] + (f" · to {x['dst']}" if x.get("dst") else ""), "right": str(x["count"]),
+                         "logs": "attack", "q": x["what"] if x["what"] != "?" else ""}
                         for x in a["top"]] if detail else []
                 out["firewall"] = {"kind": "stats", "big": [[f"{a['types'].get('IPS', 0):,}", "IPS", ""], [f"{a['types'].get('WAF', 0):,}", "web attacks", ""]],
                                    "bars": ovlib.hours(a["times"], now), "rows": rows}

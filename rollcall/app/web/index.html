@@ -11198,7 +11198,7 @@ function ovGenRow(x) {
   const tag = x.tag ? `<span class="ov-tag"${tone ? ` style="color:${tone}"` : ""}>${esc(x.tag)}</span>` : "";
   const meter = x.meter != null ? `<span class="ov-meter"><i style="width:${Math.max(2, Math.min(100, x.meter))}%;background:${tone || "var(--accent)"}"></i></span>` : "";
   const inner = `<span class="nm">${esc(x.name)}${tag} <small>${esc(x.small || "")}</small></span><span class="rt">${meter}${esc(x.right || "")}</span>`;
-  return x.key ? `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}"${j ? ` data-ovpane="${esc(j[0])}"${j[1] ? ` data-ovsect="${esc(j[1])}"` : ""}` : ""}>${inner}</button>`
+  return x.key ? `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}"${x.logs ? ` data-ovlogs="${esc(x.logs)}" data-ovq="${esc(x.q || "")}"` : ""}${j ? ` data-ovpane="${esc(j[0])}"${j[1] ? ` data-ovsect="${esc(j[1])}"` : ""}` : ""}>${inner}</button>`
     : `<div class="ov-row">${inner}</div>`;
 }
 function ovBars(b) {
@@ -11346,6 +11346,13 @@ document.getElementById("ovDlg").addEventListener("click", e => {
 });
 // A row in those cards opens its device's page at the right tab and section (and a disk's graph)
 async function ovJump(b) {
+  // A firewall's email or attack: straight to that log, searched for the sender or address (owner, 26 Dec)
+  if (b.dataset.ovlogs) {
+    const key = b.dataset.ovjump;
+    await openLogs(key);
+    logView = b.dataset.ovlogs; logQ = b.dataset.ovq || "";
+    return openLogs(key);
+  }
   await openDevice(b.dataset.ovjump);
   const pane = b.dataset.ovpane, sect = b.dataset.ovsect;
   if (!pane) return;

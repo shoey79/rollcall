@@ -70,4 +70,5 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Not yet tested (owner, 26 Dec: "work on it but don't test yet"): Overview email/firewall rows carry "logs"
+  (mail/attack) and "q" (sender/address); ovGenRow data-ovlogs/data-ovq; ovJump opens openLogs with logView/logQ.

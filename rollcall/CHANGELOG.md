@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Spam and email threats on the Overview open the firewall's Email log** (owner, 26 Dec), searched for that sender, rather than the firewall's Overview. Attacks on the Overview's firewall card open its Attacks log the same way, searched for the address.
+
 ## 1.143.0 - 2026-12-25
 
 - **Install an app from Rollcall** (owner, 25 Dec; Windows agent 2.1.12): **Install an app…** on a Windows device's **Software** list (admins, with Actions on) opens Rollcall's list of well-known apps, in groups: browsers (Chrome, Firefox), media (VLC, Audacity, HandBrake, OBS Studio), compression (7-Zip, PeaZip), passwords (KeePassXC, KeePass, Bitwarden), documents and PDF, email and meetings, graphics, remote support, utilities, development tools and runtimes.
