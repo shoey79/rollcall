@@ -115,7 +115,7 @@ def items(m) -> list[dict]:
                 "compromise check also compares connections and files against ThreatFox's and MalwareBazaar's lists "
                 "of known-bad addresses and files.",
                 "In use" if o.get("threatfox_api_key") else "No abuse.ch key", o.get("threatfox_api_key"), jump="threatfox_api_key")
-    ws = [h for h in hosts if h.agent_id and (h.agent_report or {}).get("workstation") is True
+    ws = [h for h in hosts if getattr(h, "agent_id", None) and (getattr(h, "agent_report", None) or {}).get("workstation") is True
           and _os((m.agents.agents if m.agents else {}).get(h.agent_id) or {}) == "windows"]
     if ws:
         ss = getattr(m, "ss", None)

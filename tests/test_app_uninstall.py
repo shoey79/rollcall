@@ -111,4 +111,6 @@ def test_agent_checks_before_removing():
     assert "for ($i = 0; $i -lt 90 -and (Test-Path -LiteralPath $path); $i++)" in fn   # done when the entry has gone
     assert "'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'" in AGENT   # 32-bit from its own key
     assert "[\\\\/*?\\r\\n]" in AGENT
-    assert "$AgentVersion = '2.1.12'" in AGENT
+    import re
+    v = tuple(int(x) for x in re.search(r"\$AgentVersion = '([\d.]+)'", AGENT).group(1).split("."))
+    assert v >= (2, 1, 12)   # uninstall arrived in 2.1.12
