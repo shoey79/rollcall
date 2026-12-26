@@ -21,6 +21,8 @@ Every device gets one of these states:
 | 🔵 Paused | Maintenance mode: still checked, but no alerts |
 | ⚪ Off / Off schedule | Outside its monitoring times, or a device that's usually off |
 
+**Missing checks together (shared blips).** When devices keep missing a check at the same moment (three times in a week) and answer again at the retry, Rollcall links them: usually they share a Wi-Fi access point or router that stopped answering for a moment. After that, a linked device's first miss isn't shown amber. At the retry, if others in its group missed at the same moment, it's a shared blip: no alert, not counted against uptime, and a grey mark on the bar. Still not answering at the retry, it goes amber and red as usual. The Overview's **Missing checks together** panel lists the groups.
+
 You get a dashboard in the Home Assistant sidebar, a sensor for every device and check, and phone notifications.
 
 ## Contents
@@ -486,6 +488,7 @@ A firewall, router or multi-homed server can have more than one address worth wa
 
 - The main address still decides whether the device is up or down. The other addresses are checked while it answers, each with its own chip. One that stops replying turns the device **Degraded** (amber at the first miss, red if it's still missing at the next check).
 - **Up if any address answers** (under Other addresses) turns that round, for a laptop or phone that's on the network over Wi-Fi one moment and on a VPN range the next. When the main address doesn't answer, Rollcall pings the others in turn: if one replies, the device is up, its line says which (*via VPN (10.0.9.5)*), and its port and web checks go to that address. Other addresses that aren't answering are shown greyed, not red. It's down only when none of them answer. (For devices checked from Rollcall itself; a device checked through an agent or a relay is decided by that.)
+- **Ignore single missed checks**: for a device that sometimes misses one check (Wi-Fi devices that doze, for example). One miss is re-checked straight away and isn't shown amber or counted against its uptime. If it's still not answering at the retry, it goes amber, then red, and the first miss counts after all.
 - Syslog from any of the device's addresses is matched to it.
 - They're stored as checks, so you can also type them as custom checks: `WAN=ping:203.0.113.5` and `WAN 443=tcp:203.0.113.5:443`. IPv6 addresses go in brackets: `ping:[2001:db8::1]`.
 
