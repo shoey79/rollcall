@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Per day lists show today first** (owner, 26 Dec), with earlier days below. This covers the firewall's Email, Attacks and Messages logs and a device's event log summary.
+
 - **A device's Actions list updates itself** (owner, 26 Dec). While something is on its way (sent, waiting or running), it's read again every 10 seconds until everything has finished. If you're partway through choosing an action, only the History list changes, so nothing you've picked is lost. A **Refresh** button at the bottom reads it again straight away, and the time it was last read shows beside it.
 
 - **Fix (test build 1): "wordpress.org sent something that isn't a zip"** (owner, 26 Dec). Rollcall read only the first part of the download before checking it. It now reads the whole file. Starlink's answers had the same fault and are read whole too.

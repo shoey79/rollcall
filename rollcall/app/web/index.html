@@ -5963,7 +5963,7 @@ function elogHtml(x) {
   const tabs = `<div class="segbtns" role="group" aria-label="Log" style="flex-wrap:wrap">${x.logs.map(l => `<button type="button" class="mini${v.log === l.log ? " on" : ""}" data-elogpick="${esc(l.log)}" aria-pressed="${v.log === l.log}" title="${esc(l.log)}">${esc(l.short)} <small>${l.count.toLocaleString()}</small></button>`).join("")}</div>`;
   const max = Math.max(1, ...v.per_day.map(d => d[1]));
   const day = d => new Date(d + "T12:00:00").toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"});
-  const perDay = v.per_day.length ? `<div><b style="font-size:12.5px">Per day</b><div class="fwdays">${v.per_day.map(([d, n]) => `<div class="diskrow" title="${esc(day(d))}: ${n}"><b style="font-weight:500;font-size:12px">${esc(day(d))}</b><div class="bar"><i style="width:${Math.max(1, 100 * n / max)}%"></i></div><span>${n.toLocaleString()}</span></div>`).join("")}</div></div>` : "";
+  const perDay = v.per_day.length ? `<div><b style="font-size:12.5px">Per day</b><div class="fwdays">${v.per_day.slice().reverse().map(([d, n]) => `<div class="diskrow" title="${esc(day(d))}: ${n}"><b style="font-weight:500;font-size:12px">${esc(day(d))}</b><div class="bar"><i style="width:${Math.max(1, 100 * n / max)}%"></i></div><span>${n.toLocaleString()}</span></div>`).join("")}</div></div>` : "";
   const top = v.top.length ? `<div><b style="font-size:12.5px">Commonest</b><ol class="fwtop">${v.top.map(([k, n]) => `<li><span>${esc(k)}</span> <small class="muted">${n.toLocaleString()}</small></li>`).join("")}</ol></div>` : "";
   const summary = v.total ? `<div class="fwsum">${perDay}${top}</div>` : "";
   const al = (v.applocker || []).length ? `<h4 style="margin:4px 0 6px;font-size:13px">What AppLocker stopped, or would have in audit mode</h4>` + tbl(["Program", "Publisher", "User", "", "Times", "Last"], v.applocker.map(g =>
@@ -8128,7 +8128,7 @@ function fwTables(x, fw) {
   if (!fw) return `<p class="empty-note">Couldn't load them.</p>`;
   const max = Math.max(1, ...fw.per_day.map(d => d[1]));
   const day = d => new Date(d + "T12:00:00").toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"});
-  const perDay = fw.per_day.length ? `<div class="fwdays">${fw.per_day.map(([d, n]) => `<div class="diskrow" title="${esc(day(d))}: ${n}"><b style="font-weight:500;font-size:12px">${esc(day(d))}</b><div class="bar"><i style="width:${Math.max(1, 100 * n / max)}%"></i></div><span>${n.toLocaleString()}</span></div>`).join("")}</div>` : "";
+  const perDay = fw.per_day.length ? `<div class="fwdays">${fw.per_day.slice().reverse().map(([d, n]) => `<div class="diskrow" title="${esc(day(d))}: ${n}"><b style="font-weight:500;font-size:12px">${esc(day(d))}</b><div class="bar"><i style="width:${Math.max(1, 100 * n / max)}%"></i></div><span>${n.toLocaleString()}</span></div>`).join("")}</div>` : "";
   const top = (title, list) => list.length ? `<div><b style="font-size:12.5px">${title}</b><ol class="fwtop">${list.map(([k, n]) => `<li><span>${esc(k)}</span> <small class="muted">${n.toLocaleString()}</small></li>`).join("")}</ol></div>` : "";
   const summary = fw.total ? `<div class="fwsum">${perDay ? `<div><b style="font-size:12.5px">Per day</b>${perDay}</div>` : ""}${top(mail ? "Top senders" : "Top sources", fw.top)}${top(mail ? "Top reasons" : "Top signatures", fw.top2)}</div>` : "";
   const from = (ip, c) => `${esc(ip || "")}${c ? ` <small class="muted">${esc(c)}</small>` : ""}`;

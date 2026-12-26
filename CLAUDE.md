@@ -90,3 +90,4 @@ agents (staged rollout as usual). So:
   arrived), zip checked for "PK".
   Not yet tested (owner: hold testing until he says): Actions dialog actRefresh button + actWhen, actPoll every 10 s while
   sent/waiting/running and open (quiet: only #actHist redrawn when actPick set), actHistHtml split out.
+  Per day lists newest first (fw.per_day and elog v.per_day .slice().reverse() in the page; API stays oldest first).
