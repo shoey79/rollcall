@@ -44,7 +44,17 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-(none)
+Owner, 26 Dec ("I quite like them all"), from Claude's list; suggested order 1, 3, 2, then the rest:
+1. UniFi controller integration: its API (UniFi OS Server) for which AP each Wi-Fi client is on, AP restarts and channel
+   changes (explain shared blips: "all on Lounge AP, restarted 15:43"), AP/switch faults, unknown clients.
+2. GPO change alerts: event 5136 and related on DCs ("Default Domain Policy changed by admin"), on the DC's page,
+   optionally alerting; later a feed for his GPO manager.
+3. Phone notifications with an Acknowledge button, and escalation: red not acknowledged in N minutes -> a second person.
+4. Scheduled actions: recurring actions on a tab/group at a time (browsers, WordPress, winget apps, restart in window).
+5. Monthly report: uptime, patching, backups, certificates, vulnerabilities, changes; emailed PDF on the 1st.
+6. Privileged group changes: Domain/Enterprise Admins and servers' local Administrators membership added -> alert.
+7. Outbound webhooks (Teams, ntfy, Slack, generic) as another alert channel, for when Home Assistant itself is down.
+8. Read-only status page for staff (Email, RD servers, site links), with Self Service's access model.
 
 ## Built, waiting for release
 
