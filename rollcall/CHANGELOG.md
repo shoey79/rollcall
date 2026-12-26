@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.144.0 - 2026-12-26
 
 - **Is a phone's security patch the newest for it?** (owner, 26 Dec). For a phone linked through the Home Assistant Companion app, Rollcall now compares its security patch level with the newest available.
-  - For a Samsung, the newest comes from Samsung's release notes for that model, found from the model in Home Assistant. Updates reach each network at different times, so a **region code** box in Edit (for example EVR or BTU) picks the right notes. Left empty, the unbranded UK and European ones are tried.
+  - For a Samsung, the newest comes from Samsung's release notes for that model, found from the model in Home Assistant. Updates reach each network at different times, so a **region code** box in Edit (for example BTU or EUX) picks the right notes. Left empty, the unbranded UK and European ones are tried.
   - Any other Android phone is compared with Google's monthly Android security bulletin.
   - The phone's page gets an **Update available** tile with the build, its release date and a link to the release notes. It's amber once a Samsung release is more than a week old and not installed, or once the phone is more than a month behind the bulletin.
   - Read about twice a day per model. Only the model and region are sent, in the page address. If a page can't be read, the phone's page says it couldn't check.
