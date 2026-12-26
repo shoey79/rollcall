@@ -1098,7 +1098,7 @@ def validate_entry(raw: dict) -> dict:
         entry["ha_device_name"] = str(raw.get("ha_device_name") or "").strip()[:100] if dev else ""
         csc = str(raw.get("fw_region") or "").strip().upper()   # a Samsung's region code, for its newest patch (1.144)
         if csc and not fwlib.CSC_RE.match(csc):
-            raise ValueError("The region code is three letters or numbers, e.g. EVR or BTU")
+            raise ValueError("The region code is three letters or numbers, e.g. BTU or EUX")
         entry["fw_region"] = csc
         # More Home Assistant devices for the same thing (1.93.0), e.g. a myenergi hub and Harvi beside the Zappi
         more, seen = [], {dev}

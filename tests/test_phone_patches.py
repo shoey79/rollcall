@@ -15,18 +15,18 @@ import firmware  # noqa: E402
 import phone  # noqa: E402
 
 NOTES = """<html><body><div class="lang">English</div>
-<div class="row"><h3>Build Number : S928BXXS9ZZL1/S928BOXM9ZZL1/S928BXXS9ZZL1</h3>
+<div class="row"><h3>Build Number : S921BXXS9ZZL1/S921BOXM9ZZL1/S921BXXS9ZZL1</h3>
 <p>Android version : C(Android 17)</p><p>Release Date : 2026-12-21</p><p>Security patch level : 2026-12-05</p>
 <ul><li>Security</li></ul></div>
-<div class="row"><h3>Build Number : S928BXXS9ZZK1/S928BOXM9ZZK1/S928BXXS9ZZK1</h3>
+<div class="row"><h3>Build Number : S921BXXS9ZZK1/S921BOXM9ZZK1/S921BXXS9ZZK1</h3>
 <p>Android version : C(Android 17)</p><p>Release Date : 2026-11-23</p><p>Security patch level : 2026-11-05</p></div>
 </body></html>"""
-DOC = """<html><a href="../../SM-S928B/012345678901/kor.html">한국어</a><a href="../../SM-S928B/012345678901/eng.html">English</a></html>"""
+DOC = """<html><a href="../../SM-S921B/012345678901/kor.html">한국어</a><a href="../../SM-S921B/012345678901/eng.html">English</a></html>"""
 
 
 def test_reading_the_release_notes():
     r = firmware.samsung_releases(NOTES)
-    assert r[0] == {"build": "S928BXXS9ZZL1", "patch": "2026-12-05", "date": "2026-12-21", "android": "17"}
+    assert r[0] == {"build": "S921BXXS9ZZL1", "patch": "2026-12-05", "date": "2026-12-21", "android": "17"}
     assert r[1]["patch"] == "2026-11-05" and firmware.samsung_releases("<p>nothing here</p>") == []
     page = "… 2026-10-01 2026-10-05 … 2026-12-01 2026-12-05 … 2026-11-05 … 2027-01-05 (planned)"
     assert firmware.newest_bulletin(page, date(2026, 12, 26)) == "2026-12-05"          # never a future month
@@ -39,7 +39,7 @@ def test_samsung_by_model_and_region(monkeypatch):
 
     async def doc(req):
         asked.append(req.match_info["csc"])
-        if req.match_info["csc"] in ("EVR", "EUX"):
+        if req.match_info["csc"] in ("XEU", "EUX"):
             return web.Response(text=DOC, content_type="text/html")
         return web.Response(status=404)
 
@@ -57,21 +57,21 @@ def test_samsung_by_model_and_region(monkeypatch):
         import aiohttp
         try:
             async with aiohttp.ClientSession() as s:
-                a = await firmware.samsung(s, "SM-S928B", "EVR")
-                b = await firmware.samsung(s, "sm-s928b")                  # no region: the usual ones in turn
+                a = await firmware.samsung(s, "SM-S921B", "XEU")
+                b = await firmware.samsung(s, "sm-s921b")                  # no region: the usual ones in turn
                 with pytest.raises(firmware.FirmwareError, match="in region XXX"):
-                    await firmware.samsung(s, "SM-S928B", "XXX")
+                    await firmware.samsung(s, "SM-S921B", "XXX")
                 with pytest.raises(firmware.FirmwareError, match="isn't a Samsung model"):
                     await firmware.samsung(s, "Pixel 9")
                 look = firmware.Lookups()
-                c = await look.newest(s, "samsung", "SM-S928B", "EVR")
+                c = await look.newest(s, "samsung", "SM-S921B", "XEU")
                 n = len(asked)
-                await look.newest(s, "samsung", "SM-S928B", "EVR")       # read twice a day, not every check
+                await look.newest(s, "samsung", "SM-S921B", "XEU")       # read twice a day, not every check
                 return a, b, c, n, len(asked)
         finally:
             await runner.cleanup()
     a, b, c, n, n2 = asyncio.run(go())
-    assert a["patch"] == "2026-12-05" and a["build"] == "S928BXXS9ZZL1" and a["csc"] == "EVR" and a["source"] == "Samsung"
+    assert a["patch"] == "2026-12-05" and a["build"] == "S921BXXS9ZZL1" and a["csc"] == "XEU" and a["source"] == "Samsung"
     assert b["csc"] == "EUX" and asked[1:3] == ["BTU", "EUX"]
     assert c[0]["patch"] == "2026-12-05" and n == n2
 
@@ -79,7 +79,7 @@ def test_samsung_by_model_and_region(monkeypatch):
 def test_the_phone_page():
     def d(patch):
         return {"tiles": [{"label": "Security patch", "value": patch}], "items": []}
-    sam = {"patch": "2026-12-05", "build": "S928BXXS9ZZL1", "date": "2026-12-01", "source": "Samsung", "url": "https://doc.samsungmobile.com/SM-S928B/EVR/doc.html"}
+    sam = {"patch": "2026-12-05", "build": "S921BXXS9ZZL1", "date": "2026-12-01", "source": "Samsung", "url": "https://doc.samsungmobile.com/SM-S921B/XEU/doc.html"}
     x = d("2026-10-05")
     phone.updates(x, sam, today=date(2026, 12, 26))
     assert x["tiles"][1]["label"] == "Update available" and x["tiles"][1]["level"] == "warn" and x["tiles"][1]["url"].startswith("https://")

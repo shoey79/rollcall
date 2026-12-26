@@ -3,7 +3,7 @@ the sensors report nothing... can Rollcall put 2&2 together to identify missing 
 
 The Companion app sends the phone's security patch level and Home Assistant knows its maker and model. Two places say
 what the newest is:
-  - Samsung: a page for each model and region (its CSC, e.g. EVR for EE in the UK, BTU for unbranded UK phones)
+  - Samsung: a page for each model and region (its CSC, e.g. BTU for unbranded UK phones, EUX for Europe)
     listing every release with its build number, release date and security patch level:
     https://doc.samsungmobile.com/<model>/<CSC>/doc.html, which links to the release notes (…/<id>/eng.html).
   - Any Android phone: Google's monthly Android Security Bulletins (the newest patch level any phone can have).
@@ -56,7 +56,7 @@ def samsung_releases(page: str) -> list[dict]:
     """The releases on a Samsung release-notes page, newest first: {build, date, patch, android}."""
     t = _text(page)
     out = []
-    # Each release: "Build Number : S928BXXS6EZL1 … Android version : C(Android 17) … Release Date : 2026-12-21 …
+    # Each release: "Build Number : S921BXXS6EZL1 … Android version : C(Android 17) … Release Date : 2026-12-21 …
     # Security patch level : 2026-12-05"
     for m in re.finditer(r"Build\s*Number\s*[:：]\s*([A-Z0-9/ ]{6,80}?)\s*(?:\n|Android)", t, re.I):
         chunk = t[m.end():m.end() + 600]
@@ -90,7 +90,7 @@ async def samsung(session, model: str, csc: str = "") -> dict:
         if not rel:
             raise FirmwareError(f"Samsung's release notes for {model} couldn't be read (the page may have changed)")
         return {**rel[0], "csc": c, "url": f"{SAMSUNG}/{model}/{c}/doc.html", "source": "Samsung"}
-    raise FirmwareError(last + ("" if csc else " (enter its region code under Edit: it's in the address of the phone's own update notes, e.g. EVR)"))
+    raise FirmwareError(last + ("" if csc else " (enter its region code under Edit: it's in the address of the phone's own update notes, e.g. BTU)"))
 
 
 def newest_bulletin(page: str, today: date | None = None) -> str:
