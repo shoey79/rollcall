@@ -1,7 +1,8 @@
 # The add-on tests run on every push and pull request that changes code. The Windows agent and
 # installer jobs (GitHub's Windows Server machines, with the real Windows PowerShell 5.1 the agent
 # runs on) are slower, so a push runs them only when it changes the agent, the installer or their
-# tests. Pull requests, manual runs (Actions tab, "Run workflow") and the weekly run do everything.
+# tests. Pull requests, manual runs (Actions tab, "Run workflow") and the weekly run do everything, except that the
+# real-Mac job (slow to get a machine) runs only when the Mac agent or its tests changed, or when asked (mac: yes).
 name: Tests
 
 on:
@@ -11,6 +12,12 @@ on:
       - "docs/**"
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: "The real-Mac job: auto (only if the Mac agent changed since pending) or yes"
+        type: choice
+        options: [auto, "yes"]
+        default: auto
   schedule:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC: everything, e.g. in case GitHub's Windows image changed
 
@@ -23,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       agent: ${{ steps.f.outputs.agent }}
+      mac: ${{ steps.m.outputs.mac }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -44,6 +52,27 @@ jobs:
             echo "agent=true" >> "$GITHUB_OUTPUT"   # main.py's code that builds the agent script changed
           else
             echo "agent=false" >> "$GITHUB_OUTPUT"
+          fi
+      # The real Mac (owner, 26 Dec: "not running the Mac tests unless you believe there is an impact to the agent...as
+      # they seem slow"): only when the Mac agent or its tests changed. A push compares with the commit before; a run
+      # started by hand compares with pending (what the owner runs), or asks for it with mac=yes.
+      - id: m
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          ASK: ${{ github.event.inputs.mac }}
+        run: |
+          if [ "$ASK" = "yes" ] || [ "$EVENT" = "schedule" ] || [ "$EVENT" = "pull_request" ]; then echo "mac=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          base="$BEFORE"
+          if [ "$EVENT" != "push" ]; then git fetch -q origin pending 2>/dev/null && base=$(git rev-parse origin/pending) || base=""; fi
+          if [ -z "$base" ] || ! changed=$(git diff --name-only "$base" "$AFTER" 2>/dev/null); then
+            echo "mac=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if echo "$changed" | grep -qE '^(rollcall/app/agent/rollcall-agent-macos\.sh|rollcall/app/agent/rollcall-agent\.sh|tests/test_macos_agent\.py|tests/test_unix_compromise\.py)$'; then
+            echo "mac=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mac=false" >> "$GITHUB_OUTPUT"; echo "Mac agent unchanged: the real-Mac job is skipped"
           fi
 
   linux:
@@ -87,7 +116,7 @@ jobs:
   macos:
     name: macOS agent (real Mac)
     needs: changes
-    if: needs.changes.outputs.agent == 'true'
+    if: needs.changes.outputs.agent == 'true' && needs.changes.outputs.mac == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:

@@ -59,6 +59,8 @@ main stays the released version.
 **The owner runs `pending` himself** (since 11 Dec): his Home Assistant installs the add-on from
 `https://github.com/shoey79/rollcall#pending`, so every push to pending reaches his Rollcall and, through it, his
 agents (staged rollout as usual). So:
+- **CI's real-Mac job** (owner, 26 Dec: slow) runs only when the Mac agent or its tests changed since pending (or a push
+  touches them), and for pull requests and the weekly run. `gh workflow run tests.yml --ref <branch> -f mac=yes` forces it.
 - **Never force-push or rewrite `pending`.** Home Assistant's copy of the repository may stop updating. Everything
   reaches main through pending, so main only ever fast-forwards to it: no rebase needed.
 - **Only push code to pending once the full local suite and GitHub CI (`gh workflow run tests.yml --ref pending`, on
