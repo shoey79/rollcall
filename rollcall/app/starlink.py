@@ -560,9 +560,12 @@ class Account:
                                        allow_redirects=False, timeout=aiohttp.ClientTimeout(total=timeout)) as r:
                 touched = self._keep(r)
                 self.trace.append(f"{method} {urlparse(url).path[-40:]} -> {r.status}" + (f" sets {', '.join(touched)}" if touched else ""))
-                body = await r.content.read(MAX_BYTES + 1)
-                if len(body) > MAX_BYTES:
-                    raise StarlinkError("starlink.com's answer was too big")
+                buf = bytearray()   # the whole answer: content.read(n) gives only what's come so far (1.144)
+                async for chunk in r.content.iter_chunked(1 << 16):
+                    buf += chunk
+                    if len(buf) > MAX_BYTES:
+                        raise StarlinkError("starlink.com's answer was too big")
+                body = bytes(buf)
                 if r.status in (301, 302, 303, 307, 308) and extra and extra.get("_follow"):
                     return r.status, (r.headers.get("Location") or "").encode()
                 return r.status, body

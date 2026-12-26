@@ -200,3 +200,46 @@ def test_failed_installs_and_uninstalls_alert_amber(tmp_path):
     assert main.Monitor.software_change_check(m, h) is None              # tried again and it worked: cleared
     assert 'elif check == "softchanges":' in SRC and "scc = self.software_change_check(h)" in SRC
     assert 'softchanges: ["software"]' in PAGE
+
+
+def test_resolve_reads_the_whole_download_in_chunks():
+    """(owner, 26 Dec: "wordpress.org sent something that isn't a zip") the zip comes in pieces; all of them are read."""
+    import asyncio
+    files = {"akismet/akismet.php": b"<?php // 5.3" + b"x" * 300000}
+    data = mkzip(files)
+    sums = json.dumps({"files": {"akismet.php": {"sha256": hashlib.sha256(files["akismet/akismet.php"]).hexdigest()}}})
+
+    class Content:
+        def __init__(self, body):
+            self.body = body
+
+        async def iter_chunked(self, n):
+            for i in range(0, len(self.body), 1000):   # far smaller pieces than the file
+                yield self.body[i:i + 1000]
+
+    class Resp:
+        def __init__(self, body, text=None):
+            self.status, self.headers, self.content, self._t = 200, {}, Content(body), text
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def text(self):
+            return self._t
+
+    class Session:
+        def get(self, url, timeout=None):
+            return Resp(b"", sums) if "checksums" in url else Resp(data)
+    W._cache.clear()
+    out = asyncio.run(W.resolve(Session(), "plugin", "akismet", "5.3"))
+    assert out["sha256"] == hashlib.sha256(data).hexdigest().upper() and out["checked"] == 1
+
+    class Html(Session):
+        def get(self, url, timeout=None):
+            return Resp(b"", sums) if "checksums" in url else Resp(b"<html>Not found</html>")
+    W._cache.clear()
+    with pytest.raises(ValueError, match="isn't a zip .22 bytes"):
+        asyncio.run(W.resolve(Html(), "plugin", "akismet", "5.3"))

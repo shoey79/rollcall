@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix (test build 1): "wordpress.org sent something that isn't a zip"** (owner, 26 Dec). Rollcall read only the first part of the download before checking it. It now reads the whole file. Starlink's answers had the same fault and are read whole too.
+
 - **WinRAR on the default list of apps updated from Rollcall** (owner, 26 Dec): its winget installer is for the whole computer and silent (`-s1`), so it's offered the **Update** button like VLC and 7-Zip, unless your own list says otherwise.
 
 - **A failed install, uninstall or WordPress update alerts** (owner, 26 Dec: an uninstall blocked by AppLocker showed only on the Software list). A **Software changes** check goes amber on the dashboard with each failure and why, for up to a week. Acknowledge it to clear those; another failure alerts again, and one that later works for the same app clears by itself.

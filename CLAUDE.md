@@ -86,3 +86,5 @@ agents (staged rollout as usual). So:
   Software changes check (owner, 26 Dec: AppLocker-blocked uninstall only on the Software list): Monitor.software_change_check
   (SOFTWARE_ONLY actions failed in SOFT_FAIL_DAYS 7, newest per target, cleared by a later done; ids for the ack), key
   "softchanges", JUMP software.
+  1.144.0-test.2: wpupdate.resolve and starlink read the whole answer (iter_chunked; content.read(n) only gives what's
+  arrived), zip checked for "PK".

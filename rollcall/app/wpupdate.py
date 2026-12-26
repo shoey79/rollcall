@@ -127,9 +127,15 @@ async def resolve(session, kind: str, slug: str, version: str) -> dict:
             raise ValueError(f"wordpress.org answered {r.status} for {url.rsplit('/', 1)[-1]}")
         if int(r.headers.get("Content-Length") or 0) > MAX_ZIP:
             raise ValueError("The zip is too big")
-        data = await r.content.read(MAX_ZIP + 1)
-    if len(data) > MAX_ZIP:
-        raise ValueError("The zip is too big")
+        # the whole file (owner, 26 Dec: "sent something that isn't a zip": content.read(n) gives only what's come so far)
+        buf = bytearray()
+        async for chunk in r.content.iter_chunked(1 << 16):
+            buf += chunk
+            if len(buf) > MAX_ZIP:
+                raise ValueError("The zip is too big")
+        data = bytes(buf)
+    if not data.startswith(b"PK"):
+        raise ValueError(f"wordpress.org sent something that isn't a zip ({len(data):,} bytes, starting {data[:20]!r})")
     sums = None
     su = sums_url(kind, slug, version)
     if su:
