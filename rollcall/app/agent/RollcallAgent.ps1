@@ -1363,8 +1363,8 @@ function Get-WordPressSites($State) {
     # virtual directory's folder, and the folders up to two levels below it). Looked for hourly; in between the
     # last result is reused.
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $rescan = Join-Path $DataPath 'wp-rescan'   # (2.1.13) a WordPress update just ran: look again now
-    if (Test-Path -LiteralPath $rescan) { Remove-Item -LiteralPath $rescan -Force -ErrorAction SilentlyContinue; $State.wp_at = 0 }
+    $rescan = $(if ($DataPath) { Join-Path $DataPath 'wp-rescan' } else { '' })   # (2.1.13) a WordPress update just ran: look again now
+    if ($rescan -and (Test-Path -LiteralPath $rescan)) { Remove-Item -LiteralPath $rescan -Force -ErrorAction SilentlyContinue; $State.wp_at = 0 }
     if ($State.wp_cache -and $State.wp_at -and ($now - [int64]$State.wp_at) -lt 3600 -and ($now - [int64]$State.wp_at) -ge 0) {
         try { return @(([string]$State.wp_cache | ConvertFrom-Json) | Where-Object { $_ }) } catch { }
     }

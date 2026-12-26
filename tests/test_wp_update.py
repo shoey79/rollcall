@@ -123,7 +123,7 @@ def test_agent_update_steps():
     assert "if ($f.Name -eq 'wp-config.php') { continue }" in fn            # never wp-config.php
     assert "$after -and $after -ne 'unknown' -and -not $before" in fn       # back only if it loaded before
     assert "Join-Path $DataPath \"wp-backup\\" in fn and "Remove-TreeSafe $oldSide" in fn   # old files out of the web's reach
-    assert "$rescan = Join-Path $DataPath 'wp-rescan'" in AGENT
+    assert "Join-Path $DataPath 'wp-rescan'" in AGENT
 
 
 PS = shutil.which("pwsh")
