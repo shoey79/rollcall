@@ -11,7 +11,15 @@ import time
 
 # id -> the version it arrived in: shown as New when it's in the release an admin has just updated to
 NEW_IN = {"service": "1.119", "relays": "1.118", "digest": "1.120", "autoupdate": "1.133", "actions": "1.130", "messages": "1.127",
-          "badlists": "1.131"}
+          "badlists": "1.131", "selfservice": "1.141", "appupdates": "1.144", "samepc": "1.144", "compromise": "1.144"}
+
+
+def _os(a: dict) -> str:
+    """windows / linux / macos / openwrt / freebsd: the macOS agent is a shell agent that says os_family linux."""
+    if a.get("agent_kind") == "sh":
+        return "macos" if str(a.get("os") or "").startswith("macOS") or a.get("platform") == "macos" else \
+            "openwrt" if a.get("usign") is not None and not a.get("sigcheck") else "freebsd"
+    return "linux" if a.get("os_family") == "linux" else "windows"
 
 
 def items(m) -> list[dict]:
@@ -20,6 +28,7 @@ def items(m) -> list[dict]:
     agents = list(((m.agents.agents if m.agents else None) or {}).values())
     win = [a for a in agents if a.get("os_family") in (None, "windows") and a.get("agent_kind") != "sh"]
     lin = [a for a in agents if a.get("os_family") == "linux" and a.get("agent_kind") != "sh"]
+    mac = [a for a in agents if _os(a) == "macos"]   # (1.143) the Mac agent has the agent service too
     hosts = [h for h in m.hosts.values() if not h.removed]
 
     def add(id_, group, title, what, why, done, jump=None, open_=None):
@@ -44,12 +53,12 @@ def items(m) -> list[dict]:
     add("voice", "Alerts", "Voice announcements", "Short spoken alerts on your speakers, for the devices that matter most.",
         f"In use: {len(voice)} speaker{'s' if len(voice) != 1 else ''}" if voice else "No speakers chosen", voice, jump="voice_targets")
     # Agents
-    add("agents", "Agents", "Agents on your servers", "Disk space, services, event logs, security, backups and updates "
-        "from inside each Windows or Linux server, not just whether it answers ping.",
+    add("agents", "Agents", "Agents on your computers", "Disk space, services, event logs, security, backups, installed "
+        "software and updates from inside each Windows, Linux or macOS computer, not just whether it answers ping.",
         f"In use: {len(agents)} agent{'s' if len(agents) != 1 else ''}" if agents else "No agents yet", agents, open_="agents")
-    if win or lin:
-        live = [a for a in win + lin if (m.service_config(a) or {}).get("on")]
-        missing = [a for a in win + lin if a not in live]
+    if win or lin or mac:
+        live = [a for a in win + lin + mac if (m.service_config(a) or {}).get("on")]
+        missing = [a for a in win + lin + mac if a not in live]
         lmiss = [a for a in missing if a.get("os_family") == "linux"]
         why = (f"On for all {len(live)}" if not missing else
                f"On for {len(live)} · {len(missing)} could have it too" + (f" ({len(lmiss)} Linux)" if lmiss else "") if live else
@@ -74,9 +83,9 @@ def items(m) -> list[dict]:
     # Agents that update themselves (owner, 13 Dec): per kind of agent in use, which have it on. Router agents count
     # once they can check an update (usign), firewall agents once they have Rollcall's key (1.0.2)
     au = (m.agent_settings.get("auto_update") or {}) if getattr(m, "agent_settings", None) else {}
-    kinds = [(k, n) for k, n, have in (("windows", "Windows", win), ("linux", "Linux", lin),
-                                        ("openwrt", "OpenWrt", [a for a in agents if a.get("agent_kind") == "sh" and a.get("usign")]),
-                                        ("freebsd", "pfSense / FreeBSD", [a for a in agents if a.get("agent_kind") == "sh" and a.get("sigcheck")]))
+    kinds = [(k, n) for k, n, have in (("windows", "Windows", win), ("linux", "Linux", lin), ("macos", "macOS", mac),
+                                        ("openwrt", "OpenWrt", [a for a in agents if _os(a) == "openwrt" and a.get("usign")]),
+                                        ("freebsd", "pfSense / FreeBSD", [a for a in agents if _os(a) == "freebsd" and a.get("sigcheck")]))
              if have]
     if kinds:
         off = [n for k, n in kinds if not au.get(k)]
@@ -85,10 +94,17 @@ def items(m) -> list[dict]:
             "checked by the agent; never a downgrade.",
             "On for every kind of agent here" if not off else ("Off for " + ", ".join(off)), not off, open_="agents")
     if agents:
-        add("actions", "Agents", "Updates and restarts from Rollcall", "Install updates, or restart when one's waiting, on "
-            "one device or many at once, from Rollcall, with a warning to signed-in users first. Off until an admin "
-            "turns it on, since it changes things on the devices.",
+        add("actions", "Agents", "Updates, restarts and apps from Rollcall", "Install updates, restart when one's waiting, "
+            "and install or uninstall apps on a Windows computer, from Rollcall, with a warning to signed-in users first. "
+            "Off until an admin turns it on, since it changes things on the devices.",
             "In use" if o.get("agent_actions") else "Off", o.get("agent_actions"), jump="agent_actions")
+        if win and o.get("agent_actions"):
+            add("appupdates", "Agents", "App updates from Rollcall", "Update apps like Chrome, Firefox, VLC and 7-Zip to "
+                "their newest version from Rollcall: the publisher's own installer, checked against winget's catalogue, run "
+                "silently.", "In use" if o.get("app_updates") else "Off", o.get("app_updates"), jump="app_updates")
+        add("compromise", "Agents", "Compromise check", "Each Windows, Linux and macOS agent learns its computer's normal "
+            "services, scheduled jobs, start-up entries, SSH keys and protections, and tells you when something new turns up.",
+            "In use" if o.get("compromise_check", True) else "Off", o.get("compromise_check", True), jump="compromise_check")
         add("messages", "Agents", "Messages to signed-in users", "Send a short message to the people signed in to a "
             "computer, e.g. before a restart. Off until an admin turns it on.",
             "In use" if o.get("messages") else "Off", o.get("messages"), jump="messages")
@@ -97,6 +113,24 @@ def items(m) -> list[dict]:
                 "compromise check also compares connections and files against ThreatFox's and MalwareBazaar's lists "
                 "of known-bad addresses and files.",
                 "In use" if o.get("threatfox_api_key") else "No abuse.ch key", o.get("threatfox_api_key"), jump="threatfox_api_key")
+    ws = [h for h in hosts if h.agent_id and (h.agent_report or {}).get("workstation") is True
+          and _os((m.agents.agents if m.agents else {}).get(h.agent_id) or {}) == "windows"]
+    if ws:
+        ss = getattr(m, "ss", None)
+        on = bool(ss and ss.cfg.get("on"))
+        add("selfservice", "Agents", "Self Service", "A Rollcall icon by the clock on the Windows workstations you choose: "
+            "users see what they can fix on their own computer (updates, disk space, passwords left in files), with one "
+            "button each. Never on servers.", "In use" if on else "Off", on, open_="selfservice")
+    # One PC, several operating systems (1.143, GitHub #29): shown once Rollcall sees devices that look like one PC
+    boot = getattr(m, "boot", None)
+    if boot is not None:
+        combined = bool(getattr(boot, "links", None))
+        sug = (m.same_pc() if hasattr(m, "same_pc") else []) if o.get("multiboot_offer", True) else []
+        if combined or sug:
+            add("samepc", "Devices", "One PC, several operating systems", "For a PC that starts Windows, Linux or macOS: "
+                "combine their entries, so whichever is running is monitored and the others never alert for being off.",
+                "In use" if combined else f"{len(sug)} pair{'s' if len(sug) != 1 else ''} of devices look like one PC "
+                "(the same serial number or network card)", combined, open_="samepc")
     if win:
         add("sfc", "Agents", "System file check", "A weekly read-only check that Windows' own files are intact, taking "
             "turns so devices don't all load their disks at once.",

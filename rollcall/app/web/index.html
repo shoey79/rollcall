@@ -8793,6 +8793,8 @@ ckDlg.addEventListener("click", async e => {
     ckDlg.close();
     if (it.open === "agents") openAgents();
     else if (it.open === "relay") openSettings("agent_service");
+    else if (it.open === "selfservice") document.getElementById("ssBtn").click();
+    else if (it.open === "samepc") { tabId = "home"; render(); setTimeout(() => { const p = [...document.querySelectorAll(".panel h2")].find(h => /^Same PC\?/.test(h.textContent)); if (p) p.scrollIntoView({behavior: "smooth", block: "start"}); }, 50); }
     else if (it.jump) openSettings(it.jump);
   }
 });

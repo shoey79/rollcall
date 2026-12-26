@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Get more from Rollcall brought up to date** (owner, 26 Dec):
+    - New rows: Self Service (where there are Windows workstations), app updates from Rollcall, the compromise check, and One PC, several operating systems (once Rollcall sees devices that look like one PC).
+    - Macs count: in Agents on your computers, the agent service, and Agents that update themselves (macOS on its own; before, a Mac was counted as pfSense / FreeBSD).
+    - Updates and restarts from Rollcall now mentions installing and uninstalling apps.
+
 - **Spam and email threats on the Overview open the firewall's Email log** (owner, 26 Dec), searched for that sender, rather than the firewall's Overview. Attacks on the Overview's firewall card open its Attacks log the same way, searched for the address.
 
 ## 1.143.0 - 2026-12-25

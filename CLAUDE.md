@@ -72,3 +72,6 @@ agents (staged rollout as usual). So:
 
 - Not yet tested (owner, 26 Dec: "work on it but don't test yet"): Overview email/firewall rows carry "logs"
   (mail/attack) and "q" (sender/address); ovGenRow data-ovlogs/data-ovq; ovJump opens openLogs with logView/logQ.
+  Get more from Rollcall (checklist.py): _os() (macos/openwrt/freebsd for shell agents), mac in service/autoupdate,
+  rows selfservice (open "selfservice" -> ssBtn), appupdates, compromise, samepc (open "samepc" -> Home's Same PC? panel);
+  NEW_IN for them.
