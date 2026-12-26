@@ -51,15 +51,18 @@ ACTIONS = {
     # 1.143 (owner, 25 Dec): an app from Rollcall's own list (appupdate.CATALOG), its installer named and signed as for
     # an update
     "app_install": ("Install an app", ("now",)),
+    # 1.144 (owner, 26 Dec): a WordPress plugin, theme or WordPress itself, from wordpress.org, checked by Rollcall first
+    "wp_update": ("Update WordPress", ("now",)),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
-UNINSTALL_FIELDS = ("app", "version", "code", "arch")   # which entry: its name, version and Uninstall key (64- or 32-bit)
+UNINSTALL_FIELDS = ("app", "version", "code", "arch")
+WP_FIELDS = ("dir", "kind", "slug", "name", "from", "to", "url", "sha256")   # which site and item, and the checked zip   # which entry: its name, version and Uninstall key (64- or 32-bit)
 FIX_ACTIONS = ("fix_on", "fix_undo")
 NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the firmware they stay
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
-                         "app_uninstall": "2.1.12", "app_install": "2.1.12"}
+                         "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13"}
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -72,7 +75,7 @@ MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in
 MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
-                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install"),
+                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
@@ -85,8 +88,8 @@ def has_windows_laps(report: dict | None) -> bool:
     # Windows LAPS proper, backing up somewhere: not legacy emulation, and not "none" (nobody could read the new one)
     return isinstance(laps, dict) and laps.get("product") == "Windows LAPS" and str(laps.get("backup") or "").lower() != "none"
 ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
-                 "app_uninstall", "app_install")
-SOFTWARE_ONLY = ("app_uninstall", "app_install")   # only from a device's Software list (it names one program there), never on many devices
+                 "app_uninstall", "app_install", "wp_update")
+SOFTWARE_ONLY = ("app_uninstall", "app_install", "wp_update")   # only from a device's Software list (it names one program there), never on many devices
 SELF_ONLY = ("sc_install",)   # only offered through Self Service (it names one update the computer's own Software Center offers)
 RDWEB_ONLY = ("rdweb_test", "rdweb_publish")   # only offered on a server whose agent reports the RD web client
 
@@ -125,6 +128,8 @@ def signed_text(a: dict, device: str) -> bytes:
         t += f"sc={a.get('sc') or ''}\n"
     if a["action"] == "app_uninstall":   # which program (1.143): the agent checks the name and version still match
         t += "".join(f"{k}={a.get(k) or ''}\n" for k in UNINSTALL_FIELDS)
+    if a["action"] == "wp_update":   # which site and item, from and to which version, and the zip's SHA-256 (1.144)
+        t += "".join(f"{k}={a.get(k) or ''}\n" for k in WP_FIELDS)
     return t.encode("utf-8")
 
 
@@ -274,6 +279,7 @@ class Actions:
         live = [a for a in self.items if a["key"] == key and a["state"] not in FINAL]
         if any(a["action"] == action and (action not in ("app_update", "app_install") or a.get("app") == (app or {}).get("app"))
                and (action != "app_uninstall" or (a.get("code"), a.get("arch")) == ((app or {}).get("code"), (app or {}).get("arch")))
+               and (action != "wp_update" or (str(a.get("dir")).lower(), a.get("kind"), a.get("slug")) == (str((app or {}).get("dir")).lower(), (app or {}).get("kind"), (app or {}).get("slug")))
                and (action not in FIX_ACTIONS or a.get("fix") == fix) for a in live):
             raise ValueError("That's already on its way to this device")
         if len(live) >= PER_DEVICE:
@@ -288,6 +294,10 @@ class Actions:
             if not app or not app.get("app") or not app.get("code"):
                 raise ValueError("Which program?")
             a.update({k: str(app.get(k) or "")[:150] for k in UNINSTALL_FIELDS})
+        if action == "wp_update":
+            if not app or not all(app.get(k) for k in ("dir", "kind", "to", "url", "sha256")):
+                raise ValueError("Which site and item?")
+            a.update({k: str(app.get(k) or "")[:300] for k in WP_FIELDS})
         if action in FIX_ACTIONS:
             import patchfix
             if fix not in patchfix.BY_KEY:

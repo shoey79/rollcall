@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.12'
+$AgentVersion = '2.1.13'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1363,6 +1363,8 @@ function Get-WordPressSites($State) {
     # virtual directory's folder, and the folders up to two levels below it). Looked for hourly; in between the
     # last result is reused.
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $rescan = Join-Path $DataPath 'wp-rescan'   # (2.1.13) a WordPress update just ran: look again now
+    if (Test-Path -LiteralPath $rescan) { Remove-Item -LiteralPath $rescan -Force -ErrorAction SilentlyContinue; $State.wp_at = 0 }
     if ($State.wp_cache -and $State.wp_at -and ($now - [int64]$State.wp_at) -lt 3600 -and ($now - [int64]$State.wp_at) -ge 0) {
         try { return @(([string]$State.wp_cache | ConvertFrom-Json) | Where-Object { $_ }) } catch { }
     }
@@ -5266,6 +5268,7 @@ $ActionList = @{
     laps_rotate     = @('now')
     app_uninstall   = @('idle', 'warn', 'now')
     app_install     = @('now')
+    wp_update       = @('now')
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5289,6 +5292,7 @@ function Get-ActionText($A, [string]$Device) {
     if ([string]$A.action -eq 'dc_health') { $t += "tests=$(@($A.tests | ForEach-Object { [string]$_ }) -join ',')`n" }
     if ([string]$A.action -eq 'sc_install') { $t += "sc=$([string]$A.sc)`n" }
     if ([string]$A.action -eq 'app_uninstall') { $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`ncode=$([string]$A.code)`narch=$([string]$A.arch)`n" }
+    if ([string]$A.action -eq 'wp_update') { foreach ($f in 'dir', 'kind', 'slug', 'name', 'from', 'to', 'url', 'sha256') { $t += "$f=$([string]$A.$f)`n" } }
     return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
@@ -5379,6 +5383,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
             if ([string]$a.action -eq 'fix_on' -or [string]$a.action -eq 'fix_undo') { $item.fix = [string]$a.fix }
             if ([string]$a.action -eq 'dc_health') { $item.tests = @($a.tests | ForEach-Object { [string]$_ }) }
             if ([string]$a.action -eq 'app_uninstall') { foreach ($f in 'app', 'version', 'code', 'arch') { $item[$f] = [string]$a.$f } }
+            if ([string]$a.action -eq 'wp_update') { foreach ($f in 'dir', 'kind', 'slug', 'name', 'from', 'to', 'url', 'sha256') { $item[$f] = [string]$a.$f } }
             [void]$list.Add($item)
             $null = Get-SeenActions @{ $id = [long]$a.expires }
             Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
@@ -5824,6 +5829,171 @@ function Invoke-ActAppUninstall($A) {
     return @{ state = 'failed'; detail = "$name is still listed after its uninstaller finished (code $code)" }
 }
 
+# Updating a WordPress plugin, theme or WordPress itself (2.1.13; owner 26 Dec). Rollcall checked the release against
+# wordpress.org's checksums and signed the zip's SHA-256; the agent checks the download against it, unpacks it beside
+# the old folder (so the new files get the site's own permissions), puts the site into maintenance mode for the swap,
+# then loads the site's home page here: if it now errors, the old files go back. wp-config.php and the database are
+# never opened (WordPress asks the next admin to update its database if a new version needs it). The old files are
+# kept in the agent's own folder for a day, never left in the site's folders where the web could reach them.
+function Get-WpItemVersion([string]$Dir, [string]$Kind, [string]$Slug) {
+    if ($Kind -eq 'core') {
+        $t = Read-FileHead (Join-Path $Dir 'wp-includes\version.php') 16384
+        if ($t -match "\`$wp_version\s*=\s*'([^']+)'") { return $Matches[1] }
+        return ''
+    }
+    if ($Kind -eq 'theme') { return Get-WpHeader (Read-FileHead (Join-Path $Dir "wp-content\themes\$Slug\style.css")) 'Version' }
+    foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Dir "wp-content\plugins\$Slug") -Filter '*.php' -File -ErrorAction SilentlyContinue | Select-Object -First 40)) {
+        $h = Read-FileHead $f.FullName
+        if (Get-WpHeader $h 'Plugin Name') { return Get-WpHeader $h 'Version' }
+    }
+    return ''
+}
+
+function Get-WpKnownSites {
+    # The WordPress sites the agent last found, read from its saved state (the actions run in their own process)
+    try {
+        $raw = Get-Content -LiteralPath $StatePath -Raw -ErrorAction Stop | ConvertFrom-Json
+        return @(([string]$raw.wp_cache | ConvertFrom-Json) | Where-Object { $_ })
+    } catch { return @() }
+}
+
+function Get-WpSiteUrl([string]$Dir) {
+    # The site's address on this server, from IIS: its first http binding (else https), asked on 127.0.0.1 with the
+    # binding's host name
+    $site = $null; $path = '/'
+    foreach ($w in @(Get-WpKnownSites)) {
+        if ([string]$w.dir -eq $Dir) { $site = [string]$w.site; $path = [string]$w.path }
+    }
+    if (-not $site) { return $null }
+    $xml = Invoke-AppCmd @('list', 'site', $site, '/xml')
+    if (-not $xml) { return $null }
+    $b = [string](([xml]$xml).appcmd.SITE | Select-Object -First 1).bindings
+    $all = @($b -split ',' | ForEach-Object { if ($_ -match '^(https?)/([^:]*):(\d+):(.*)$') { [pscustomobject]@{ proto = $Matches[1]; port = $Matches[3]; host = $Matches[4] } } })
+    $pick = @($all | Where-Object { $_.proto -eq 'http' }) + @($all | Where-Object { $_.proto -eq 'https' }) | Select-Object -First 1
+    if (-not $pick) { return $null }
+    return @{ url = "$($pick.proto)://127.0.0.1:$($pick.port)$($path.TrimEnd('/'))/"; host = $(if ($pick.host) { $pick.host } else { 'localhost' }) }
+}
+
+function Test-WpSite($Site) {
+    # '' when the home page loads (any answer below 500, without WordPress's "critical error" page), else why not
+    if (-not $Site) { return 'unknown' }
+    $old = [Net.ServicePointManager]::ServerCertificateValidationCallback
+    try {
+        [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }   # this server's own site, by its address
+        $rq = [Net.HttpWebRequest]::Create($Site.url)
+        $rq.Host = $Site.host; $rq.Timeout = 30000; $rq.AllowAutoRedirect = $false; $rq.UserAgent = 'Rollcall agent (WordPress update check)'
+        try { $rs = $rq.GetResponse() } catch [Net.WebException] { $rs = $_.Exception.Response; if (-not $rs) { return "it didn't answer ($($_.Exception.Message))" } }
+        $code = [int]$rs.StatusCode
+        $body = ''
+        try { $sr = New-Object IO.StreamReader($rs.GetResponseStream()); $body = $sr.ReadToEnd(); $sr.Dispose() } catch { }
+        $rs.Close()
+        if ($code -ge 500) { return "it answered HTTP $code" }
+        if ($body -match 'There has been a critical error on this website|<b>Fatal error</b>|PHP Fatal error') { return "it shows WordPress's critical error page" }
+        return ''
+    } catch { return "it couldn't be loaded ($($_.Exception.Message))" } finally { [Net.ServicePointManager]::ServerCertificateValidationCallback = $old }
+}
+
+function Invoke-ActWpUpdate($A) {
+    $dir = [string]$A.dir; $kind = [string]$A.kind; $slug = [string]$A.slug
+    $what = $(if ($kind -eq 'core') { 'WordPress' } else { Limit-Text ([string]$A.name) 60 })
+    if (@('plugin', 'theme', 'core') -notcontains $kind) { return @{ state = 'failed'; detail = 'Not a plugin, theme or WordPress' } }
+    if ($kind -ne 'core' -and $slug -notmatch '^[a-z0-9][a-z0-9_.-]{0,99}$') { return @{ state = 'failed'; detail = 'Not a wordpress.org name' } }
+    if ([string]$A.url -notmatch '^https://(downloads\.)?wordpress\.org/[^\s"]+\.zip$') { return @{ state = 'failed'; detail = 'Not a wordpress.org download' } }
+    if ([string]$A.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return @{ state = 'failed'; detail = 'No SHA-256 to check it against' } }
+    if (-not $dir -or -not (Test-Path -LiteralPath (Join-Path $dir 'wp-includes\version.php'))) { return @{ state = 'failed'; detail = "That WordPress site isn't there any more" } }
+    $known = $false
+    foreach ($w in @(Get-WpKnownSites)) { if ([string]$w.dir -eq $dir) { $known = $true } }
+    if (-not $known) { return @{ state = 'failed'; detail = "That folder isn't one of the WordPress sites this agent found" } }
+    $parent = $(if ($kind -eq 'plugin') { Join-Path $dir 'wp-content\plugins' } elseif ($kind -eq 'theme') { Join-Path $dir 'wp-content\themes' } else { $dir })
+    if ($kind -ne 'core' -and -not (Test-Path -LiteralPath (Join-Path $parent $slug) -PathType Container)) { return @{ state = 'failed'; detail = "$what isn't in its own folder there (a single-file plugin): update it in WordPress" } }
+    $now = Get-WpItemVersion $dir $kind $slug
+    if ($now -eq [string]$A.to) { return @{ state = 'done'; detail = "$what is already $now" } }
+    if ($now -ne [string]$A.from) { return @{ state = 'failed'; detail = "$what is now $now, not $([string]$A.from): nothing was changed. Refresh and try again" } }
+    $site = Get-WpSiteUrl $dir
+    $before = Test-WpSite $site
+    $tmp = New-AgentTempDir
+    $zip = Join-Path $tmp 'update.zip'
+    $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+    $stage = Join-Path $parent ".rollcall-new-$(if ($kind -eq 'core') { 'core' } else { $slug })"
+    $oldSide = Join-Path $parent ".rollcall-old-$(if ($kind -eq 'core') { 'core' } else { $slug })-$stamp"
+    $maint = Join-Path $dir '.maintenance'
+    $hadMaint = Test-Path -LiteralPath $maint
+    $moved = New-Object System.Collections.ArrayList   # (new place, old place) pairs, to undo
+    try {
+        Set-ActionProgress $A "Downloading $what $([string]$A.to)"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        (New-Object Net.WebClient).DownloadFile([string]$A.url, $zip)
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne ([string]$A.sha256).ToUpper()) { return @{ state = 'failed'; detail = "The download didn't match the SHA-256 Rollcall checked, so nothing was changed" } }
+        try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop } catch { }
+        Remove-TreeSafe $stage
+        $null = New-Item -ItemType Directory -Path $stage
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
+        $top = Join-Path $stage $(if ($kind -eq 'core') { 'wordpress' } else { $slug })
+        if (-not (Test-Path -LiteralPath $top -PathType Container)) { return @{ state = 'failed'; detail = 'The zip isn''t laid out as expected, so nothing was changed' } }
+        $null = New-Item -ItemType Directory -Path $oldSide
+        if (-not $hadMaint) { [IO.File]::WriteAllText($maint, '<?php $upgrading = ' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + '; ?>') }
+        Set-ActionProgress $A "Updating $what from $([string]$A.from) to $([string]$A.to)"
+        if ($kind -ne 'core') {
+            Move-Item -LiteralPath (Join-Path $parent $slug) -Destination (Join-Path $oldSide $slug) -ErrorAction Stop
+            [void]$moved.Add(@((Join-Path $parent $slug), (Join-Path $oldSide $slug)))
+            Move-Item -LiteralPath $top -Destination (Join-Path $parent $slug) -ErrorAction Stop
+        } else {
+            # wp-admin and wp-includes swapped whole; the files at the top replaced one by one. Never wp-config.php or wp-content.
+            foreach ($d in 'wp-admin', 'wp-includes') {
+                Move-Item -LiteralPath (Join-Path $dir $d) -Destination (Join-Path $oldSide $d) -ErrorAction Stop
+                [void]$moved.Add(@((Join-Path $dir $d), (Join-Path $oldSide $d)))
+                Move-Item -LiteralPath (Join-Path $top $d) -Destination (Join-Path $dir $d) -ErrorAction Stop
+            }
+            foreach ($f in @(Get-ChildItem -LiteralPath $top -File)) {
+                if ($f.Name -eq 'wp-config.php') { continue }
+                $dest = Join-Path $dir $f.Name
+                if (Test-Path -LiteralPath $dest) {
+                    Copy-Item -LiteralPath $dest -Destination (Join-Path $oldSide $f.Name) -ErrorAction Stop
+                    [void]$moved.Add(@($dest, (Join-Path $oldSide $f.Name), 'file'))
+                }
+                [IO.File]::Copy($f.FullName, $dest, $true)
+            }
+        }
+        if (-not $hadMaint) { Remove-Item -LiteralPath $maint -Force -ErrorAction SilentlyContinue }
+        $after = Test-WpSite $site
+        if ($after -and $after -ne 'unknown' -and -not $before) {
+            # It loaded before and doesn't now: put the old files back
+            if (-not $hadMaint) { [IO.File]::WriteAllText($maint, '<?php $upgrading = ' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + '; ?>') }
+            for ($i = $moved.Count - 1; $i -ge 0; $i--) {
+                $m = $moved[$i]
+                if ($m.Count -gt 2) { [IO.File]::Copy($m[1], $m[0], $true) }
+                else { Remove-TreeSafe $m[0]; Move-Item -LiteralPath $m[1] -Destination $m[0] -ErrorAction Stop }
+            }
+            if (-not $hadMaint) { Remove-Item -LiteralPath $maint -Force -ErrorAction SilentlyContinue }
+            $again = Test-WpSite $site
+            return @{ state = 'failed'; detail = "After the update $after, so $what $([string]$A.from) was put back$(if ($again) { " (but the site still doesn't load: $again)" } else { '' })" }
+        }
+        # Keep the old files for a day in the agent's own folder (out of the web's reach), then they go
+        $keep = Join-Path $DataPath "wp-backup\$stamp-$(if ($kind -eq 'core') { 'wordpress' } else { $slug })"
+        $kept = $true
+        try { $null = New-Item -ItemType Directory -Path $keep -Force; Copy-Item -Path (Join-Path $oldSide '*') -Destination $keep -Recurse -Force -ErrorAction Stop } catch { $kept = $false }
+        try { [IO.File]::WriteAllText((Join-Path $DataPath 'wp-rescan'), 'x') } catch { }   # look again at the next report, so Rollcall sees the new version
+        $note = $(if ($after -eq 'unknown') { "; its home page couldn't be found to check (no IIS binding)" } elseif ($after) { "; the site didn't load before the update either ($after)" } else { '; its home page loads' })
+        $db = $(if ($kind -eq 'core') { '. If WordPress needs a database update, it asks the next admin who signs in' } else { '' })
+        return @{ state = 'done'; detail = "Updated $what from $([string]$A.from) to $([string]$A.to)$note$db$(if (-not $kept) { '. The old files couldn''t be kept' } else { '' })" }
+    } catch {
+        # Something failed part way: undo what was moved
+        $why = $_.Exception.Message
+        for ($i = $moved.Count - 1; $i -ge 0; $i--) {
+            $m = $moved[$i]
+            try { if ($m.Count -gt 2) { [IO.File]::Copy($m[1], $m[0], $true) } else { if (Test-Path -LiteralPath $m[0]) { Remove-TreeSafe $m[0] }; Move-Item -LiteralPath $m[1] -Destination $m[0] -ErrorAction Stop } } catch { }
+        }
+        return @{ state = 'failed'; detail = "The update failed part way, and what had changed was put back: $(Limit-Text $why 160)" }
+    } finally {
+        if (-not $hadMaint) { Remove-Item -LiteralPath $maint -Force -ErrorAction SilentlyContinue }
+        Remove-TreeSafe $stage
+        Remove-TreeSafe $oldSide
+        Remove-TreeSafe $tmp
+        $bk = Join-Path $DataPath 'wp-backup'
+        foreach ($o in @(Get-ChildItem -LiteralPath $bk -Directory -ErrorAction SilentlyContinue | Where-Object { $_.CreationTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-1) })) { Remove-TreeSafe $o.FullName }
+    }
+}
+
 # Turning on a fix that needs a setting as well as its update (1.0.101, owner 17 Dec). Rollcall sends only the fix's
 # name; what each one writes is this fixed list, here in the agent. null removes a value left over that turned the fix
 # off, so Windows goes back to its enforced default. The values there before are kept in fix-undo.json for Undo.
@@ -6151,6 +6321,7 @@ function Invoke-RollcallActions {
                         'laps_rotate' { Invoke-ActLapsRotate $next }
                         'app_uninstall' { Invoke-ActAppUninstall $next }
                         'app_install' { Invoke-ActAppUpdate $next }   # the same: one signed installer, checked and run silently
+                        'wp_update' { Invoke-ActWpUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }

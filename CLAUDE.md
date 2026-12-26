@@ -75,3 +75,10 @@ agents (staged rollout as usual). So:
   Get more from Rollcall (checklist.py): _os() (macos/openwrt/freebsd for shell agents), mac in service/autoupdate,
   rows selfservice (open "selfservice" -> ssBtn), appupdates, compromise, samepc (open "samepc" -> Home's Same PC? panel);
   NEW_IN for them.
+  WordPress updates (owner, 26 Dec: "go with recommended way"; Windows agent 2.1.13): wpupdate.py (zip_url: plugin/theme
+  downloads.wordpress.org, core release/wordpress-V-no-content.zip; verify against plugin-checksums sha256 / core
+  checksums md5, themes none; resolve caches a day; target() from the agent's list), action wp_update (now; WP_FIELDS
+  dir/kind/slug/name/from/to/url/sha256 signed; dedupe by dir+kind+slug); agent Get-WpKnownSites (state.json, actions run
+  in their own process), Get-WpItemVersion, Get-WpSiteUrl (IIS binding, 127.0.0.1 + Host), Test-WpSite, Invoke-ActWpUpdate
+  (stage .rollcall-new-*, .maintenance, swap via .rollcall-old-* sibling, rollback if it loaded before and not after,
+  keep a copy in DataPath\wp-backup a day, wp-rescan flag). Page: wpBtn/Update all, wpUpdateAsk, appAsk sendMany.

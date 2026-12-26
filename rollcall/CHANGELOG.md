@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Update WordPress plugins, themes and WordPress itself from Rollcall** (owner, 26 Dec; Windows agent 2.1.13): an **Update** button by each one with a newer version in a site's WordPress section, and **Update all** for a site's plugins and themes (admins, with Actions on).
+    - Rollcall downloads the release from wordpress.org and checks every file against wordpress.org's own checksums for that version (plugins and WordPress; wordpress.org publishes none for themes, so a theme is taken as served over HTTPS), then signs the zip's SHA-256 into the request.
+    - The agent checks its download against that SHA-256, unpacks it beside the old folder (so the files get the site's own permissions), puts the site into maintenance mode for the swap, then loads its home page: if it now errors, the old version goes back.
+    - wp-config.php and the database are never opened. If a new WordPress needs a database update, WordPress asks the next admin who signs in. The old files are kept for a day in the agent's own folder, never left where the web could reach them.
+    - Must-use plugins, single-file plugins and plugins not on wordpress.org are left to WordPress.
+
 - **Get more from Rollcall brought up to date** (owner, 26 Dec):
     - New rows: Self Service (where there are Windows workstations), app updates from Rollcall, the compromise check, and One PC, several operating systems (once Rollcall sees devices that look like one PC).
     - Macs count: in Agents on your computers, the agent service, and Agents that update themselves (macOS on its own; before, a Mac was counted as pfSense / FreeBSD).

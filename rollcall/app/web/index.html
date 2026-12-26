@@ -4055,6 +4055,31 @@ document.addEventListener("click", async e => {
   b.textContent = r.ok ? "Sent" : "Update"; b.disabled = r.ok;
   if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
 });
+// Update a WordPress plugin, theme or WordPress itself (1.144, owner 26 Dec), one or all of a site's
+function wpUpdateAsk(items, label) {
+  const key = detKey, one = items.length === 1 ? items[0] : null;
+  const core = items.some(x => x.kind === "core");
+  appAsk({title: one ? `Update ${one.name}?` : `Update ${items.length} plugins and themes?`, sub: `${hostName(key)} · ${label}`, go: one ? "Update" : `Update all ${items.length}`,
+    body: `${one ? `<p style="margin-top:0"><b>${esc(one.name)}</b> from ${esc(one.from)} to <b>${esc(one.to)}</b>.</p>` : `<ul style="margin-top:0">${items.map(x => `<li>${esc(x.name)}: ${esc(x.from)} to <b>${esc(x.to)}</b></li>`).join("")}</ul>`}
+      <p>Rollcall downloads it from wordpress.org and checks every file against wordpress.org's own checksums${items.some(x => x.kind === "theme") ? " (themes have none: they're checked as served over HTTPS)" : ""}. The agent then swaps the files with the site in maintenance mode for a few seconds, and loads its home page: if it errors, the old version goes back.</p>
+      <p class="hint">The database and wp-config.php aren't touched.${core ? " If the new WordPress needs a database update, WordPress asks the next admin who signs in." : ""} The old files are kept for a day on the server.</p>`,
+    send: () => null,
+    sendMany: items.map(x => ({key, action: "wp_update", dir: x.dir, kind: x.kind, slug: x.slug, mode: "now", hours: 24})),
+    done: () => { if (detKey === key) openDetails(key); }});
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-wpupd]");
+  if (b && detKey) {
+    return wpUpdateAsk([{kind: b.dataset.wpupd, dir: b.dataset.dir, slug: b.dataset.slug, name: b.dataset.name, from: b.dataset.from, to: b.dataset.to}], b.dataset.dir);
+  }
+  const a = e.target.closest("[data-wpall]");
+  if (a && detKey) {
+    const sect = a.closest(".sect");
+    const items = [...sect.querySelectorAll("[data-wpupd]")].filter(x => x.dataset.wpupd !== "core")
+      .map(x => ({kind: x.dataset.wpupd, dir: x.dataset.dir, slug: x.dataset.slug, name: x.dataset.name, from: x.dataset.from, to: x.dataset.to}));
+    if (items.length) wpUpdateAsk(items, items[0].dir);
+  }
+});
 // Uninstall or install a program (1.143, owner 25 Dec): asked in Rollcall's own dialog, not the browser's prompts.
 // Uninstall: straight away (closing it if open), once nobody has it open, or after telling whoever is signed in.
 // How far an install or uninstall asked of this device has got (1.143), as a chip; "" to offer the button again
@@ -4079,7 +4104,7 @@ function appAskDlg() {
   }
   return dlg;
 }
-function appAsk({title, sub, body, go, danger, send, done}) {
+function appAsk({title, sub, body, go, danger, send, done, sendMany}) {
   const dlg = appAskDlg(), btn = dlg.querySelector("#appAskGo"), err = dlg.querySelector("#appAskErr");
   dlg.querySelector("#appAskTitle").textContent = title;
   dlg.querySelector("#appAskSub").textContent = sub;
@@ -4088,10 +4113,16 @@ function appAsk({title, sub, body, go, danger, send, done}) {
   btn.classList.toggle("danger", !!danger);
   btn.onclick = async () => {
     btn.disabled = true; btn.textContent = "Sending…";
-    const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(send(dlg))});
-    const j = await r.json().catch(() => ({}));
-    if (r.ok) { dlg.close(); if (done) done(); return; }
-    err.textContent = j.error || `That didn't work (${r.status})`; err.hidden = false; btn.disabled = false; btn.textContent = go;
+    const reqs = sendMany || [send(dlg)], fails = [];
+    for (const q of reqs) {   // one at a time: Rollcall checks each release with wordpress.org first
+      if (reqs.length > 1) btn.textContent = `Sending ${reqs.indexOf(q) + 1} of ${reqs.length}…`;
+      const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(q)});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) fails.push(j.error || `That didn't work (${r.status})`);
+    }
+    if (!fails.length) { dlg.close(); if (done) done(); return; }
+    err.textContent = (reqs.length > 1 ? `${reqs.length - fails.length} of ${reqs.length} sent. ` : "") + fails.join(" · "); err.hidden = false; btn.disabled = false; btn.textContent = go;
+    if (done && fails.length < reqs.length) done();
   };
   dlg.showModal();
 }
@@ -5539,18 +5570,29 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     flush("wordpress");
     // WordPress sites the agent found (IIS's, Apache's or nginx's sites, read from their files): versions, updates, known vulnerabilities
     const wp = d.wordpress, up = wp.updates || {sites: []}, vmap = wp.vulns || {}, dat = wp.data || {};
+    // Update from Rollcall (1.144, owner 26 Dec): admins, Actions on, a Windows agent (the files swapped, never the database)
+    const wpHost = data && data.hosts.find(x => x.key === detKey);
+    const wpCan = !wp.linux && actAllowed(wpHost) && wpHost.agent.os_family === "windows";
+    const wpBtn = (w, kind, slug, name, from, to) => {
+      if (!wpCan) return "";
+      const asked = appActState(d.app_actions, "wp_update", x => String(x.dir).toLowerCase() === String(w.dir).toLowerCase() && x.kind === kind && (x.slug || "") === (slug || ""));
+      if (asked && !/appact failed/.test(asked)) return " " + asked;
+      return `${asked ? " " + asked : ""} <button type="button" class="mini" data-wpupd="${esc(kind)}" data-dir="${esc(w.dir)}" data-slug="${esc(slug || "")}" data-name="${esc(name)}" data-from="${esc(from)}" data-to="${esc(to)}">Update</button>`;
+    };
     const vbadge = key => { const v = vmap[key]; return v ? ` <span class="vuln${v.some(x => x.exploited) ? " expl" : ""}" title="${esc(v.map(x => x.cve + (x.score ? " " + x.score.toFixed(1) : "") + (x.title ? ": " + x.title : "")).join("\n"))}">${v.length} known vulnerabilit${v.length === 1 ? "y" : "ies"}</span>` : ""; };
     wp.sites.forEach((w, i) => {
       const u = up.sites[i] || {items: {}}, label = (w.site || "?") + (w.path && w.path !== "/" ? w.path : "");
       const row = (kind, x) => {
         const e = u.items[kind + ":" + x.slug.toLowerCase()] || {};
-        const st = [e.latest ? `<span class="newer">Update: ${esc(e.latest)}</span>` : "",
+        const st = [e.latest ? `<span class="newer">Update: ${esc(e.latest)}</span>${x.mu || e.missing ? "" : wpBtn(w, kind, x.slug, x.name, x.version, e.latest)}` : "",
           e.closed ? `<b class="old" title="${esc(e.reason || "")}">Closed on wordpress.org${typeof e.closed === "string" ? " " + esc(e.closed) : ""}${e.reason ? " (" + esc(e.reason) + ")" : ""}</b>` : "",
           e.missing ? `<small class="muted">Not on wordpress.org: updates not checked</small>` : "",
           x.mu ? `<small class="muted">Must-use plugin</small>` : "", x.parent ? `<small class="muted">Child of ${esc(x.parent)}</small>` : ""].filter(Boolean).join("<br>");
         return `<tr><td><b>${esc(x.name)}</b><br><small class="muted">${esc(x.slug)}</small></td><td>${esc(x.version || "?")}${vbadge(`${x.name} (${kind}) on ${label}`)}</td><td>${st || (dat.core_at && !wp.offline ? `<span class="okc">✓ Up to date</span>` : "")}</td></tr>`;
       };
-      html += sect(`WordPress: ${esc(label)}`, `<div class="kv"><div><span>WordPress</span>${esc(w.version)}${u.core ? ` <span class="newer">Update: ${esc(u.core)}</span>` : dat.core_latest ? ` <span class="okc">✓ latest</span>` : ""}${vbadge(`WordPress on ${label}`)}</div>
+      const nUpd = [...w.plugins.map(x => ["plugin", x]), ...w.themes.map(x => ["theme", x])].filter(([k, x]) => { const e = u.items[k + ":" + x.slug.toLowerCase()] || {}; return e.latest && !x.mu && !e.missing; }).length;
+      html += sect(`WordPress: ${esc(label)}`, `<div class="kv"><div><span>WordPress</span>${esc(w.version)}${u.core ? ` <span class="newer">Update: ${esc(u.core)}</span>${wpBtn(w, "core", "", "WordPress", w.version, u.core)}` : dat.core_latest ? ` <span class="okc">✓ latest</span>` : ""}${vbadge(`WordPress on ${label}`)}</div>
+          ${wpCan && nUpd > 1 ? `<div><span>Plugins and themes</span>${nUpd} updates waiting <button type="button" class="mini" data-wpall="${i}">Update all ${nUpd}</button></div>` : ""}
           <div><span>Folder</span><code>${esc(w.dir || "")}</code></div></div>`
         + (w.plugins.length ? tbl([`Plugins (${w.plugins.length})`, "Version", ""], w.plugins.map(x => row("plugin", x))) : `<p class="empty-note">No plugins.</p>`)
         + (w.themes.length ? tbl([`Themes (${w.themes.length})`, "Version", ""], w.themes.map(x => row("theme", x))) : ""));

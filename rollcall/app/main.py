@@ -57,6 +57,7 @@ import apiv1
 import appupdate
 import multiboot
 import selfservice as sslib
+import wpupdate
 import webproxy
 import patchfix
 import wgremote
@@ -2954,14 +2955,15 @@ class Monitor:
         for a in self.actions.for_device(h.key) if getattr(self, "actions", None) else []:   # newest first
             if a["action"] not in actlib.SOFTWARE_ONLY:
                 continue
-            k = (a["action"], a.get("app"), a.get("code") or "", a.get("arch") or "")
+            k = (a["action"], a.get("app"), a.get("code") or "", a.get("arch") or "", str(a.get("dir") or "").lower(), a.get("kind") or "", a.get("slug") or "")
             if k in seen:
                 continue
             seen.add(k)
             if a["state"] in actlib.FINAL and now - float(a.get("updated") or a.get("at") or 0) > 86400:
                 continue
             out.append({"action": a["action"], "app": a.get("app") or "", "code": a.get("code") or "", "arch": a.get("arch") or "",
-                        "state": a["state"], "detail": a.get("detail") or "", "at": a.get("at")})
+                        "state": a["state"], "detail": a.get("detail") or "", "at": a.get("at"),
+                        **({k: a.get(k) or "" for k in ("dir", "kind", "slug", "to")} if a["action"] == "wp_update" else {})})
         return out
 
     def same_pc(self) -> list:
@@ -5821,6 +5823,7 @@ class Monitor:
                             "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev)),
                             **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] in ("app_update", "app_install") else {}),
                             **({k: a.get(k) or "" for k in actlib.UNINSTALL_FIELDS} if a["action"] == "app_uninstall" else {}),
+                            **({k: a.get(k) or "" for k in actlib.WP_FIELDS} if a["action"] == "wp_update" else {}),
                             **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {}),
                             **({"tests": list(a.get("tests") or [])} if a["action"] == "dc_health" else {})})
             except Exception as err:  # noqa: BLE001
@@ -10832,7 +10835,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     def _action_row(a: dict) -> dict:
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
                 "label": actlib.ACTIONS[a["action"]][0] + (f": {patchfix.BY_KEY[a['fix']]['title']}" if a.get("fix") in patchfix.BY_KEY else "")
-                + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] in ("app_uninstall", "app_install") else ""),
+                + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] in ("app_uninstall", "app_install") else "")
+                + (f": {a.get('name')} {a.get('from')} to {a.get('to')}" if a["action"] == "wp_update" else ""),
                 **({"fix": a["fix"]} if a.get("fix") else {})}
 
     def _action_why_not(h, a, action: str = "") -> str:
@@ -11099,6 +11103,17 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     app = await appupdate.resolve_install(session, entry[0], latest)
             except (ValueError, OSError, asyncio.TimeoutError) as err:
                 return web.json_response({"error": f"Can't install {entry[1]}: {err}"}, status=400)
+        if body.get("action") == "wp_update":
+            # A WordPress plugin, theme or WordPress itself (1.144, owner 26 Dec): from the agent's own list, the release
+            # downloaded and checked against wordpress.org's checksums here before it's signed
+            try:
+                wp = monitor.wordpress(h.agent_id).get("sites") or []
+                t = wpupdate.target(wp, wplib.updates(wp, monitor.wpdata), str(body.get("dir") or ""), str(body.get("kind") or ""),
+                                    str(body.get("slug") or ""))
+                async with ClientSession() as session:
+                    app = {**t, **await wpupdate.resolve(session, t["kind"], t["slug"], t["to"])}
+            except (ValueError, OSError, asyncio.TimeoutError) as err:
+                return web.json_response({"error": f"Can't update it: {err}"}, status=400)
         if body.get("action") == "app_uninstall":
             # One program from its Software list (1.143, owner 25 Dec): only what the agent listed, by its Uninstall key
             try:
