@@ -70,7 +70,7 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Not yet tested (owner, 26 Dec: "work on it but don't test yet"): Overview email/firewall rows carry "logs"
+- 1.144.0-test.1 (owner, 26 Dec): Overview email/firewall rows carry "logs"
   (mail/attack) and "q" (sender/address); ovGenRow data-ovlogs/data-ovq; ovJump opens openLogs with logView/logQ.
   Get more from Rollcall (checklist.py): _os() (macos/openwrt/freebsd for shell agents), mac in service/autoupdate,
   rows selfservice (open "selfservice" -> ssBtn), appupdates, compromise, samepc (open "samepc" -> Home's Same PC? panel);
@@ -82,3 +82,4 @@ agents (staged rollout as usual). So:
   in their own process), Get-WpItemVersion, Get-WpSiteUrl (IIS binding, 127.0.0.1 + Host), Test-WpSite, Invoke-ActWpUpdate
   (stage .rollcall-new-*, .maintenance, swap via .rollcall-old-* sibling, rollback if it loaded before and not after,
   keep a copy in DataPath\wp-backup a day, wp-rescan flag). Page: wpBtn/Update all, wpUpdateAsk, appAsk sendMany.
+  tests/test_wp_update.py (also in the Windows CI job).
