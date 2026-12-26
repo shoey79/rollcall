@@ -1361,6 +1361,14 @@ The check goes amber for 24 hours after a change, until it's acknowledged; **Ale
 
 It needs **Audit Directory Service Changes** (Success), which is off by default: in the Default Domain Controllers Policy, Computer Configuration, Policies, Windows Settings, Security Settings, Advanced Audit Policy Configuration, DS Access. The check says when it's off.
 
+### Privileged access
+
+**Privileged access** (1.144) alerts when someone is added to a privileged group: Domain Admins, Enterprise Admins, Schema Admins, Administrators (a computer's own, or the domain's built-in one on a domain controller), Account, Backup or Server Operators, DnsAdmins, Group Policy Creator Owners, Key Admins. On Linux, sudo and root.
+
+- **At once**, from the security log's group-membership events (4728, 4732 and 4756) as the agent reports them, and also from the group's own list of members, which each report carries (so it's seen even with auditing off).
+- **Red** on servers and domain controllers, **amber** on workstations, for 24 hours until acknowledged on the Security tab. **Additions to privileged groups** (`agent_priv_alert`, Settings) can make it amber everywhere, or off (listed without alerting). Domain security's additions follow the same setting.
+- **Left out:** changes Windows makes itself (by SYSTEM: Restricted Groups, LAPS), security events you've filtered, and accounts in the device's Ignore list as `admin:ACCOUNT` (a service account that's meant to be there).
+
 ### Administrators group
 
 The Security tab (admins only, agent 1.0.17 or later) lists every direct member of the device's built-in Administrators group, with its type (user or group), where it's from (Local, Domain, Azure AD, Built-in) and its SID.

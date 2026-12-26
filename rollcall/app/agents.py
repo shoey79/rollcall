@@ -1445,7 +1445,7 @@ def _days_since(iso: str | None, now: float) -> float | None:
 
 
 DAY = 86400
-IGNORE_KINDS = ("fix", "service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls", "macsec")
+IGNORE_KINDS = ("admin", "fix", "service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "dfsr", "time", "wan", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls", "macsec")
 
 
 def disk_key(name) -> str:
@@ -2053,18 +2053,65 @@ def dfsr_state(v: dict, now: float, ign: "Ignore | None" = None) -> tuple[str, s
 PRIVILEGED_GROUPS = ("Domain Admins", "Enterprise Admins", "Schema Admins", "Administrators")
 
 
+# Privileged access (1.144, owner 26 Dec): groups whose members run the domain or the computer
+PRIV_GROUPS = ("domain admins", "enterprise admins", "schema admins", "administrators", "account operators", "backup operators",
+               "server operators", "dnsadmins", "group policy creator owners", "key admins", "enterprise key admins")
+PRIV_EVENT_IDS = (4728, 4732, 4756)   # added to a global, local (or domain local) and universal security group
+
+
+def priv_group(group: str) -> bool:
+    return str(group or "").split("\\")[-1].strip().lower() in PRIV_GROUPS
+
+
+def privileged_state(admin_changes: list, priv_events: list, now: float, ack_at: float = 0, level: str = "red",
+                     workstation: bool = False, ign: "Ignore | None" = None, linux: bool = False) -> tuple[str, str, list]:
+    """Additions to a privileged group in the last 24 hours, not acknowledged since: from the Administrators group as each
+    report lists it, and (at once, without waiting for the next look) from the security log's group-membership events.
+    Red on a server unless Settings say amber; amber on a workstation; off lists them without alerting."""
+    items = []
+    for c in admin_changes or []:
+        if c.get("change") == "added":
+            items.append({"time": c.get("time") or 0, "account": c.get("account") or "", "group": "sudo / root" if linux else "Administrators",
+                          "by": "", "how": "group"})
+    for e in priv_events or []:
+        items.append({"time": e.get("_rx") or 0, "account": e.get("account") or "", "group": e.get("group") or "", "by": e.get("by") or "",
+                      "how": "event", "at": e.get("time") or ""})
+    out, seen = [], []
+    for i in sorted(items, key=lambda i: (i["time"], i["how"] != "event")):   # one line for the event and the group's own list
+        if now - i["time"] >= DAY or i["time"] <= ack_at:
+            continue
+        acct = i["account"].lower().split("\\")[-1]
+        if ign and (ign.has("admin", i["account"]) or ign.has("admin", acct)):
+            continue
+        g = i["group"].lower().split("\\")[-1]
+        if any(s[0] == acct and (s[1] == g or "administrators" in (s[1], g)) and abs(s[2] - i["time"]) < 7200 for s in seen):
+            continue
+        seen.append((acct, g, i["time"]))
+        out.append(i)
+    if not out:
+        return OK, "No additions to privileged groups in 24 hours", []
+    first = out[-1]
+    txt = f"{first['account'] or 'An account'} added to {first['group']}" + (f" by {first['by']}" if first.get("by") else "")
+    txt += f"; {len(out) - 1} more in 24 hours" if len(out) > 1 else ""
+    if level == "off":
+        return OK, txt + " (alerting is off)", out
+    return (CRIT if level == "red" and not workstation else WARN), txt, out
+
+
 def domain_key(group: str, name: str) -> str:
     return f"{group.lower()}|{name.lower()}"
 
 
 def domain_state(dm: dict, changes: list, now: float, krbtgt_days: int = 180, ign: "Ignore | None" = None,
-                 ack_at: float = 0, sso_days: int = 30) -> tuple[str, str]:
+                 ack_at: float = 0, sso_days: int = 30, priv_level: str = "amber") -> tuple[str, str]:
     """Domain-wide security, from the PDC emulator: recent additions to privileged groups (24 h, unless
     acknowledged since), an old KRBTGT password, an old Entra Seamless SSO key (AZUREADSSOACC, only where
     that account exists), and enabled accounts that don't need a password. Other lists are for review."""
     bad = []
     added = [c for c in changes or [] if c.get("change") == "added" and now - (c.get("time") or 0) < DAY
              and (c.get("time") or 0) > ack_at]
+    if priv_level == "off":
+        added = []
     for c in added[::-1]:
         bad.append(f"{c['account']} added to {c['group']}")
     k = _ts(dm.get("krbtgt_pwd_set")) if dm.get("krbtgt_pwd_set") else None
@@ -2077,7 +2124,8 @@ def domain_state(dm: dict, changes: list, now: float, krbtgt_days: int = 180, ig
     if nopw:
         bad.append(f"{len(nopw)} enabled account(s) don't require a password ({', '.join(a['name'] for a in nopw[:3])})")
     if bad:
-        return WARN, bad[0] + (f"; {len(bad) - 1} more" if len(bad) > 1 else "")
+        lvl = CRIT if added and priv_level == "red" and any(priv_group(c.get("group")) for c in added) else WARN
+        return lvl, bad[0] + (f"; {len(bad) - 1} more" if len(bad) > 1 else "")
     priv = {a["name"].lower() for g in dm.get("groups") or [] if g["name"] in PRIVILEGED_GROUPS for a in g["members"] if a["kind"] == "user"}
     parts = [f"{len(priv)} privileged user account(s)"]
     if k:
@@ -3026,7 +3074,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     dm = rc.get("domain")
     if dm and not ign.has("domain", "domain"):
         res = domain_state(dm, settings.get("domain_changes") or [], now, int(opts.get("agent_krbtgt_days", 180)), ign,
-                           settings.get("domain_ack") or 0, int(opts.get("agent_sso_key_days", 30)))
+                           settings.get("domain_ack") or 0, int(opts.get("agent_sso_key_days", 30)), str(opts.get("agent_priv_alert") or "red"))
         checks.append(_check("domain", "Domain security", res[0], res[1]))
 
     ex = rc.get("exchange")
@@ -3034,6 +3082,12 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         res = exchange_state(ex, now, int(opts.get("agent_exchange_queue_warn", 250)), str(report.get("hostname") or ""))
         if res:
             checks.append(_check("exchange", "Exchange", res[0], res[1], confirm=res[0] == CRIT))
+
+    if (report.get("security") or {}).get("admins") is not None and not ign.has("privileged", "privileged"):
+        lvl, txt, items = privileged_state(settings.get("admin_changes") or [], settings.get("priv_events") or [], now,
+                                           settings.get("priv_ack") or 0, str(opts.get("agent_priv_alert") or "red"),
+                                           bool(report.get("workstation")), ign, linux)
+        checks.append(_check("privileged", "Privileged access", lvl, txt, confirm=False))
 
     gch = rc.get("gpo_changes")
     if gch and not ign.has("gpochanges", "gpochanges"):

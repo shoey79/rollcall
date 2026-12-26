@@ -1,0 +1,68 @@
+"""Privileged access (1.144, owner 26 Dec: "Can you also do #6"): someone added to Domain Admins, a computer's
+Administrators group or another privileged group alerts at once (red on servers, amber on workstations), from the
+security log's events and from the group's own list. Made-up names only (CONTOSO, SRV01, PC01, svc_backup)."""
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+APP = ROOT / "rollcall" / "app"
+sys.path.insert(0, str(APP))
+sys.path.insert(0, str(ROOT / "tests"))
+import agents as agentlib  # noqa: E402
+import main  # noqa: E402
+
+PAGE = (APP / "web" / "index.html").read_text(encoding="utf-8")
+
+
+def test_the_judgement():
+    now = time.time()
+    adm = [{"time": now - 600, "change": "added", "account": "CONTOSO\\jsmith"}, {"time": now - 300, "change": "removed", "account": "CONTOSO\\old"}]
+    ev = [{"time": "2026-12-26T14:00:00Z", "account": "CONTOSO\\jsmith", "group": "Builtin\\Administrators", "by": "CONTOSO\\admin", "_rx": now - 590},
+          {"time": "2026-12-26T14:05:00Z", "account": "CONTOSO\\eve", "group": "CONTOSO\\Domain Admins", "by": "CONTOSO\\admin", "_rx": now - 60}]
+    lvl, txt, items = agentlib.privileged_state(adm, ev, now)
+    assert lvl == agentlib.CRIT and txt == "CONTOSO\\eve added to CONTOSO\\Domain Admins by CONTOSO\\admin; 1 more in 24 hours"
+    assert len(items) == 2                                                     # jsmith once: the event and the group's list
+    assert agentlib.privileged_state(adm, ev, now, workstation=True)[0] == agentlib.WARN
+    assert agentlib.privileged_state(adm, ev, now, level="amber")[0] == agentlib.WARN
+    assert agentlib.privileged_state(adm, ev, now, level="off")[0] == agentlib.OK
+    assert agentlib.privileged_state(adm, ev, now, ack_at=now - 10)[0] == agentlib.OK      # acknowledged
+    assert agentlib.privileged_state(adm, ev, now + 86400)[0] == agentlib.OK               # a day on
+    ign = agentlib.Ignore(["admin:CONTOSO\\eve", "admin:jsmith"])
+    assert agentlib.privileged_state(adm, ev, now, ign=ign)[0] == agentlib.OK
+    assert agentlib.priv_group("CONTOSO\\Enterprise Admins") and not agentlib.priv_group("Builtin\\Remote Desktop Users")
+
+
+def test_security_events_alert_at_once(tmp_path, monkeypatch):
+    from test_ip_change_and_acks import monitor
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "srv01", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
+    h, now = m.hosts["srv01"], time.time()
+    rep = {"security": {"items": [
+        {"time": "2026-12-26T14:05:00Z", "id": 4728, "account": "CONTOSO\\eve", "group": "CONTOSO\\Domain Admins", "by": "CONTOSO\\admin"},
+        {"time": "2026-12-26T14:06:00Z", "id": 4732, "account": "CONTOSO\\bob", "group": "Builtin\\Remote Desktop Users", "by": "CONTOSO\\admin"},
+        {"time": "2026-12-26T14:07:00Z", "id": 4732, "account": "SRV01\\LAPSAdmin", "group": "Builtin\\Administrators", "by": "SYSTEM (CONTOSO\\SRV01$)"},
+        {"time": "2026-12-26T14:08:00Z", "id": 4732, "account": "CONTOSO\\svc_backup", "group": "Builtin\\Administrators", "by": "CONTOSO\\admin"}]}}
+    m.agent_settings["hosts"]["srv01"] = {"sec_filters": [{"events": [4732], "account": "*\\svc_backup", "group": "*", "note": "expected"}]}
+    m._track_priv_events(h, rep, now)
+    m._track_priv_events(h, rep, now + 5)                                       # the same report again: once
+    got = m.agent_settings["hosts"]["srv01"]["priv_events"]
+    assert [e["account"] for e in got] == ["CONTOSO\\eve"]                      # not RDP users, not Windows itself, not filtered
+    s = m._host_settings(h)
+    assert s["priv_events"] == got and "priv_ack" in s and "admin_changes" in s
+    assert "privileged" in main.TIME_ACK_KINDS
+
+
+def test_domain_security_follows_the_setting():
+    now = time.time()
+    dm = {"groups": []}
+    ch = [{"time": now - 60, "change": "added", "group": "Domain Admins", "account": "eve"}]
+    assert agentlib.domain_state(dm, ch, now, priv_level="red")[0] == agentlib.CRIT
+    assert agentlib.domain_state(dm, ch, now, priv_level="amber")[0] == agentlib.WARN
+    assert agentlib.domain_state(dm, ch, now, priv_level="off")[0] == agentlib.OK
+
+
+def test_settings_and_page():
+    cfg = (ROOT / "rollcall" / "config.yaml").read_text()
+    assert "agent_priv_alert: red" in cfg and "agent_priv_alert: list(red|amber|off)" in cfg
+    assert 'privileged: ["security", "Privileged access"]' in PAGE and 'sect("Privileged access"' in PAGE
+    assert '"privileged"];' in PAGE and 'const kinds = ["admin",' in PAGE

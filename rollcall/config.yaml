@@ -97,6 +97,7 @@ options:
   agent_laps_overdue_days: 3
   agent_krbtgt_days: 180
   agent_gpo_alert: true
+  agent_priv_alert: red
   agent_sso_key_days: 30
   agent_machine_key_days: 180
   agent_bitlocker_require: workstations
@@ -255,6 +256,7 @@ schema:
   agent_laps_overdue_days: int(1,60)
   agent_krbtgt_days: int(1,3650)
   agent_gpo_alert: bool
+  agent_priv_alert: list(red|amber|off)
   agent_sso_key_days: int(1,3650)
   agent_machine_key_days: int(0,3650)
   agent_bitlocker_require: list(off|workstations|all)

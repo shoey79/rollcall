@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Privileged access** (owner, 26 Dec). Someone added to Domain Admins, Enterprise Admins, Schema Admins, a computer's Administrators group (sudo or root on Linux) or another privileged group now alerts at once.
+  - Seen from the security log's events (4728, 4732, 4756) as soon as the agent reports them, and also from the group's own member list.
+  - Red on servers and domain controllers, amber on workstations, for 24 hours until acknowledged. **Additions to privileged groups** in Settings can make it amber everywhere, or turn it off; Domain security's additions follow the same setting.
+  - Changes Windows makes itself (Restricted Groups, LAPS), filtered security events and accounts ignored as `admin:ACCOUNT` don't count.
+
 - **UniFi Network** (owner, 26 Dec). Tick **UniFi (API)** on your UniFi controller and enter an API key, a local read-only account, or both.
   - The controller's check goes red when an access point, switch or gateway is offline.
   - A **UniFi** tab lists its devices, what happened in the last day (restarts, outages, channel changes) and the clients Rollcall doesn't monitor, each with **Add**.

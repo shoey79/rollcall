@@ -44,12 +44,9 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 built, see below: UniFi, GPO changes, Acknowledge and
-escalation). Still to do:
+Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 and 6 built, see below). Still to do:
 4. Scheduled actions: recurring actions on a tab/group at a time (browsers, WordPress, winget apps, restart in window).
 5. Monthly report: uptime, patching, backups, certificates, vulnerabilities, changes; emailed PDF on the 1st.
-6. Privileged group changes: mostly there already (domain_state: additions to privileged groups amber 24 h; agents'
-   Administrators group changes, 4728/4732/4756 alert IDs). Check what's missing before building.
 7. Outbound webhooks (Teams, ntfy, Slack, generic) as another alert channel, for when Home Assistant itself is down.
 8. Read-only status page for staff (Email, RD servers, site links), with Self Service's access model.
 
@@ -130,3 +127,10 @@ agents (staged rollout as usual). So:
   normalize + gpo_changes_state (WARN 24 h unless acked or agent_gpo_alert off); main._track_gpo keeps 30 days in
   agent_settings hosts[key].gpo_changes (_rx), _host_settings gpo_changes/gpo_ack, TIME_ACK "gpochanges"; page: Domain
   tab section "Group Policy changes", JUMP gpochanges. tests/test_unifi_escalate_gpo.py (pwsh test of Get-GpoChanges).
+  #6 Privileged access (owner, 26 Dec: "Can you also do #6"): agents.privileged_state (admin_changes "added" + priv_events,
+  24 h after priv_ack, one line per account when the event and the group list agree, ignore admin:ACCOUNT; CRIT on
+  servers if agent_priv_alert red, WARN on workstations or amber, OK off), check "privileged"; PRIV_GROUPS, priv_group,
+  PRIV_EVENT_IDS 4728/4732/4756; main._track_priv_events (security items for privileged groups, sec filters applied, by
+  SYSTEM skipped) -> hs.priv_events 30 days; domain_state priv_level follows the setting (CRIT for privileged groups when
+  red). Setting agent_priv_alert red|amber|off; TIME_ACK "privileged"; page: Security tab "Privileged access" with
+  ackBar, JUMP privileged, Ignore kind "admin". tests/test_privileged.py.

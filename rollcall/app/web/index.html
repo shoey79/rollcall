@@ -2441,7 +2441,7 @@ async function ackHide(items, undo) {
 }
 document.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("ackd")) ackedOpen = e.target.open; }, true);
 // What Acknowledge does for an alert on the Overview (null: nothing to acknowledge, e.g. not responding)
-const TIME_ACK = ["events", "security", "secrets", "integrity", "domain", "gpochanges"];
+const TIME_ACK = ["events", "security", "secrets", "integrity", "domain", "gpochanges", "privileged"];
 const NO_ACK = ["defender"];  // e.g. a threat: cleared on the device itself, then the next report shows it
 function ackFor(a) {
   const c = a.check;
@@ -4676,7 +4676,7 @@ function renderDetails(d) {
   const diskKey = v => { const t = String(v || "").trim();
     return t.startsWith("/") ? (t.replace(/\/+$/, "") || "/") : t.replace(/[\\\/]+$/, "").replace(/:$/, "").toUpperCase() + ":"; };
   const norm = (kind, v) => kind === "disk" ? diskKey(v) : String(v).trim().toLowerCase();
-  const parse = e => { const i = e.indexOf(":"); const kinds = ["service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls"];
+  const parse = e => { const i = e.indexOf(":"); const kinds = ["admin", "service", "event", "apppool", "site", "disk", "dhcp", "printer", "vm", "storage", "hardware", "update", "backup", "laps", "bitlocker", "cert", "task", "sqldb", "sqljob", "gpo", "sysvol", "exchange", "domain", "aduser", "secret", "machinekey", "browser", "tls"];
     const k = i > 0 ? e.slice(0, i).toLowerCase() : "service"; return kinds.includes(k) ? [k, e.slice(i + 1)] : ["service", e]; };
   // A password-scan folder ignore ("D:\\Logs\\*") covers every file in that folder and below it
   const isFolderIgn = v => !v.includes("|") && /[\\/]\*$/.test(v) && v.length > 2;
@@ -4725,8 +4725,13 @@ function renderDetails(d) {
   // Group Policy changes in the last 24 h not yet acknowledged (1.144)
   const gpoNew = () => { const at = ((st.ack || {}).gpochanges || {}).at || 0, now = Date.now() / 1000;
     return (st.gpo_changes || []).filter(x => now - new Date(x.time) / 1000 < 86400 && (x._rx || 0) > at).length; };
+  // Additions to privileged groups in the last 24 h not yet acknowledged (1.144): the group's list and the security log
+  const privItems = () => { const at = ((st.ack || {}).privileged || {}).at || 0, now = Date.now() / 1000;
+    return [...(st.admin_changes || []).filter(x => x.change === "added").map(x => ({t: x.time, account: x.account, group: linux ? "sudo / root" : "Administrators", by: ""})),
+            ...(st.priv_events || []).map(x => ({t: x._rx, account: x.account, group: x.group, by: x.by}))].filter(x => now - x.t < 86400 && x.t > at); };
+  const privNew = () => privItems().length;
   const ackBar = (kind, noun) => {
-    const n = kind === "domain" ? domainNew() : kind === "gpochanges" ? gpoNew() : newAlerts(kind), a = (st.ack || {})[kind];
+    const n = kind === "domain" ? domainNew() : kind === "gpochanges" ? gpoNew() : kind === "privileged" ? privNew() : newAlerts(kind), a = (st.ack || {})[kind];
     if (n) return `<div class="ackbar"><span><b>${n}</b> ${noun}${kind === "security" ? "" : " in the last 24 h"} ${n === 1 ? "hasn't" : "haven't"} been acknowledged.${kind === "security" ? " They stay until someone does." : ""}</span>
       <button type="button" class="mini primary edit-only" data-ack="${kind}">Acknowledge</button></div>`;
     if (a && a.at && Date.now() / 1000 - a.at < 86400) return `<div class="ackbar ok"><span>Acknowledged${a.by ? " by " + esc(a.by) : ""} at ${when(new Date(a.at * 1000).toISOString())}. Anything new turns it amber again.</span>
@@ -5552,6 +5557,16 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       `<p class="empty-note">No notable security events in the last 24 hours.</p>`);
     flush("security");
     html += secFiltersSection(st);
+    {
+      const chk = (d.checks || []).find(x => x.key === "privileged");
+      if (chk) {
+        const ev = (st.priv_events || []).slice(-10).reverse();
+        html += sect("Privileged access", `<p class="${chk.status !== "green" ? "old" : ""}" style="margin:0 0 8px">${chk.status === "green" ? "✓ " : ""}${esc(chk.detail || "")}</p>`
+          + ackBar("privileged", "addition(s) to a privileged group")
+          + (ev.length ? tbl(["Seen", "Added", "To", "By"], ev.map(x => `<tr class="${Date.now() / 1000 - x._rx < 86400 ? "hl" : ""}"><td>${esc(when(x.time))}</td><td>${esc(x.account)}</td><td>${esc(x.group)}</td><td>${esc(x.by || "")}</td></tr>`)) : "")
+          + `<p class="hint">Someone added to Domain Admins, Enterprise Admins, Schema Admins, Administrators or another privileged group: from the security log as it happens (events 4728, 4732 and 4756), and from the group's own list below. ${(data && data.priv_alert) === "off" ? "Alerting is off" : (data && data.priv_alert) === "amber" ? "Amber" : "Red on servers, amber on workstations"} for 24 hours until acknowledged (Settings, <b>Additions to privileged groups</b>). Changes Windows makes itself (Restricted Groups, LAPS) and filtered events don't count; to leave an account out (a service account that's meant to be there), add <code>admin:ACCOUNT</code> to its Ignore list.</p>`);
+      }
+    }
     html += adminsSection(r, st, linux);
   } else {
     html += sect("Security events", `<p class="empty-note">Only Home Assistant admins can see security events.</p>`);
@@ -8313,7 +8328,7 @@ const TAB_LABEL = {vulns: "Vulnerabilities", wordpress: "WordPress"};  // tab na
 const JUMP = {agent: ["agent", "Agent run"], version: ["agent", "Agent run"], mecm: ["overview", "Updates (MECM)"], tls: ["security", "Old TLS and weak ciphers"], agentsvc: ["agent", "Agent service"], resources: ["overview", "System"], nics: ["network", "Network adapters"], disk: ["storage", "Disks"], storage: ["storage", "Storage health"], hardware: ["storage", "Hardware"],
   services: ["services"], iis: ["services", "IIS"], updates: ["overview", "System"], ad: ["roles", "Active Directory"], dhcp: ["roles", "DHCP"],
   hyperv: ["roles", "Hyper-V"], printers: ["roles", "Shared printers"], immich: ["roles", "Immich"], defender: ["security", "Microsoft Defender"],
-  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], gpochanges: ["domain", "Group Policy changes"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], macsec: ["security", "Mac security"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], rdweb: ["software", "RD web client"], cyberpanel: ["software", "CyberPanel"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], compromise: ["security", "Compromise check"], domain: ["domain", "Domain security"], vulns: ["vulns"], fixes: ["vulns", "Installed but not turned on"], wordpress: ["wordpress"], softchanges: ["software"]};
+  security: ["security"], integrity: ["security"], secrets: ["security", "Passwords left in files"], events: ["events"], backups: ["backups"], laps: ["domain", "LAPS"], gpochanges: ["domain", "Group Policy changes"], privileged: ["security", "Privileged access"], sfc: ["security", "System files"], firewall: ["roles", "Gateways"], temps: ["roles"], proxmox: ["roles", "Proxmox VE"], pbs: ["roles", "Proxmox Backup Server"], bitlocker: ["security", "BitLocker"], macsec: ["security", "Mac security"], machinekeys: ["security", "ASP.NET machine keys"], browsers: ["software", "Browser updates"], rdweb: ["software", "RD web client"], cyberpanel: ["software", "CyberPanel"], certs: ["security", "Certificates"], tasks: ["services", "Scheduled tasks"], sql: ["roles", "SQL Server"], gpo: ["domain", "Group Policy"], sysvol: ["roles", "SYSVOL replication"], dfsr: ["roles", "DFS Replication"], time: ["domain", "Time"], wan: ["roles", "Internet (WAN)"], exchange: ["roles", "Exchange"], exchange_updates: ["roles", "Exchange"], compromise: ["security", "Compromise check"], domain: ["domain", "Domain security"], vulns: ["vulns"], fixes: ["vulns", "Installed but not turned on"], wordpress: ["wordpress"], softchanges: ["software"]};
 let detTab = "overview";
 function showDetTab(tab, sectionTitle) {
   const body = document.getElementById("detBody");

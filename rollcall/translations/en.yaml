@@ -206,6 +206,9 @@ configuration:
   agent_laps_overdue_days:
     name: LAPS overdue (days)
     description: The LAPS check goes red once a password rotation is this many days overdue.
+  agent_priv_alert:
+    name: Additions to privileged groups
+    description: "Someone added to Domain Admins, Enterprise Admins, Schema Admins, a computer's Administrators group (sudo or root on Linux) or another privileged group: \"red\" alerts on servers (amber on workstations), \"amber\" only goes amber, \"off\" lists them without alerting. Until acknowledged, for 24 hours."
   agent_gpo_alert:
     name: Alert on Group Policy changes
     description: "A domain controller's Group Policy changes check goes amber for 24 hours when a GPO is created, edited, deleted or linked, until it's acknowledged. Off: the changes are still listed, without the amber. Needs Audit Directory Service Changes (Success) on the domain controllers."

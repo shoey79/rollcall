@@ -334,6 +334,7 @@ DEFAULTS = {
     "agent_laps_overdue_days": 3,
     "agent_krbtgt_days": 180,
     "agent_gpo_alert": True,   # Group Policy changes on a DC go amber for 24 h (1.144)
+    "agent_priv_alert": "red",  # someone added to a privileged group: red on servers, amber on workstations (1.144)
     "agent_sso_key_days": 30,
     "agent_machine_key_days": 180,
     "agent_bitlocker_require": "workstations",
@@ -2112,7 +2113,7 @@ class HomeAssistant:
 # Monitor
 # --------------------------------------------------------------------------
 SECURITY_CHECKS = ("security", "defender", "secrets", "integrity", "domain", "vulns", "machinekeys")  # emailed under "Security"
-TIME_ACK_KINDS = ("events", "security", "secrets", "integrity", "domain", "gpochanges")
+TIME_ACK_KINDS = ("events", "security", "secrets", "integrity", "domain", "gpochanges", "privileged")
 SECURITY_KINDS = ("security", "failed_logons")  # kept until acknowledged, not just 24 hours
 NO_ACK = ("defender",)  # cleared on the device itself (a threat removed), then the next report shows it
 TIME_ACK_TEXT = {"events": "alert-worthy events up to then", "security": "security alerts up to then",
@@ -3522,7 +3523,7 @@ class Monitor:
                 task.cancel()
                 self._winget_task = asyncio.create_task(self.winget_loop())
         thresholds = {"cert_warn_days", "cert_crit_days", "agent_disk_warn", "agent_disk_crit", "agent_memory_warn", "agent_memory_crit", "agent_cpu_warn", "agent_cpu_reports", "agent_patch_days",
-                      "agent_laps_overdue_days", "agent_krbtgt_days", "agent_gpo_alert", "agent_sso_key_days", "agent_machine_key_days", "agent_bitlocker_require", "agent_sql_backup_hours",
+                      "agent_laps_overdue_days", "agent_krbtgt_days", "agent_gpo_alert", "agent_priv_alert", "agent_sso_key_days", "agent_machine_key_days", "agent_bitlocker_require", "agent_sql_backup_hours",
                       "agent_exchange_queue_warn", "agent_time_warn_seconds", "agent_time_crit_seconds", "agent_failed_logons", "agent_event_watch", "agent_event_logs", "agent_security_alert_ids",
                       "agent_watch_services", "agent_ignore", "ups_runtime_warn_minutes", "ups_runtime_crit_minutes",
                       "ups_load_warn", "printer_supply_warn", "agent_secret_scan"}
@@ -9406,6 +9407,28 @@ class Monitor:
             hs["domain_changes"] = changes[-50:]
             self._save_agent_settings()
 
+    def _track_priv_events(self, h: Host, report: dict, now: float) -> None:
+        """Additions to a privileged group from the security log (4728, 4732, 4756), as they're reported: so the
+        Privileged access check alerts at once, not at the next look at the group (1.144). Security filters apply (e.g.
+        LAPS adding its own account), and so do changes Windows makes itself (by SYSTEM: Restricted Groups, LAPS)."""
+        items = [dict(i) for i in (report.get("security") or {}).get("items") or []
+                 if int(i.get("id") or 0) in agentlib.PRIV_EVENT_IDS and agentlib.priv_group(i.get("group"))]
+        if not items:
+            return
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        flt = list(self.agent_settings.get("global_sec_filters") or []) + list(hs.get("sec_filters") or [])
+        agentlib.apply_sec_filters(items, flt, set(agentlib.PRIV_EVENT_IDS))
+        have = hs.get("priv_events") or []
+        keys = {(e.get("time"), e.get("account"), e.get("group")) for e in have}
+        new = [{"time": i.get("time"), "account": i.get("account") or "", "group": i.get("group") or "", "by": i.get("by") or "", "_rx": now}
+               for i in items if i.get("alert") and not str(i.get("by") or "").startswith("SYSTEM")
+               and (i.get("time"), i.get("account"), i.get("group")) not in keys]
+        if new:
+            for e in new:
+                log.info("%s: %s added to %s%s", h.name, e["account"], e["group"], f" by {e['by']}" if e["by"] else "")
+            hs["priv_events"] = [e for e in have if now - (e.get("_rx") or 0) < 30 * 86400][-100:] + new
+            self._save_agent_settings()
+
     GPO_KEEP_DAYS = 30
 
     def _track_gpo(self, h: Host, report: dict, now: float) -> None:
@@ -9748,6 +9771,8 @@ class Monitor:
                 "integrity_ack": self._ack_time(h, "integrity"),
                 "domain_ack": self._ack_time(h, "domain"),
                 "gpo_changes": list(hs.get("gpo_changes") or []), "gpo_ack": self._ack_time(h, "gpochanges"),
+                "admin_changes": list(hs.get("admins_changes") or []), "priv_events": list(hs.get("priv_events") or []),
+                "priv_ack": self._ack_time(h, "privileged"),
                 "sfc": {**self.sfc_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                         "mode": ((self.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("mode") or "default",
                         "ignore": list(((self.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("ignore") or []),
@@ -10254,6 +10279,7 @@ class Monitor:
         if not restoring and not reeval:
             self._track_domain(h, report, received)
             self._track_gpo(h, report, received)
+            self._track_priv_events(h, report, received)
         if not reeval:
             self._nic_rates(h, report, received)
         if not reeval and not restoring:
@@ -10777,6 +10803,8 @@ class Monitor:
                     {**g, "members": [{**a, "_since": (dseen.get(agentlib.domain_key(g["name"], a["name"])) or {}).get("since")} for a in g["members"]]}
                     for g in dm.get("groups") or []]}}
             settings["domain_changes"] = hs.get("domain_changes") or []
+        if include_security:
+            settings["priv_events"] = hs.get("priv_events") or []   # privileged group additions from the security log (1.144)
         if include_security and (r.get("checks") or {}).get("gpo_changes") is not None:
             settings["gpo_changes"] = hs.get("gpo_changes") or []   # Group Policy changes, 30 days (1.144)
         elif not include_security and (r.get("checks") or {}).get("domain"):
@@ -11025,6 +11053,7 @@ class Monitor:
         self.syslog_sweep()
         return {"now": time.time(), "interval": self.interval,
                 "relays": self.relays(),
+                "priv_alert": str(self.opts.get("agent_priv_alert") or "red"),
                 "agent_stale_minutes": int(self.opts.get("agent_stale_minutes", 15)), "laps_overdue_days": int(self.opts.get("agent_laps_overdue_days", 3)), "krbtgt_days": int(self.opts.get("agent_krbtgt_days", 180)), "sso_key_days": int(self.opts.get("agent_sso_key_days", 30)), "machine_key_days": int(self.opts.get("agent_machine_key_days", 180)), "bitlocker_require": str(self.opts.get("agent_bitlocker_require", "workstations")), "cert_warn_days": int(self.opts.get("cert_warn_days", 30)), "cert_crit_days": int(self.opts.get("cert_crit_days", 7)), "sql_backup_hours": int(self.opts.get("agent_sql_backup_hours", 36)), "exchange_queue_warn": int(self.opts.get("agent_exchange_queue_warn", 250)), "time_warn": int(self.opts.get("agent_time_warn_seconds", 60)), "time_crit": int(self.opts.get("agent_time_crit_seconds", 240)), "mem_warn": int(self.opts.get("agent_memory_warn", 90)), "mem_crit": int(self.opts.get("agent_memory_crit", 95)), "cpu_warn": int(self.opts.get("agent_cpu_warn", 90)), "name_line": str(self.opts.get("name_line", "auto")),
                 "syslog_port": self.syslog_port, "syslog_unknown": [{k: v for k, v in u.items() if k != "held"} for u in sorted(self.syslog_unknown.values(), key=lambda u: -u["last"])[:20]],
                 "retry_interval": self.retry_interval,
