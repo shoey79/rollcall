@@ -102,3 +102,5 @@ agents (staged rollout as usual). So:
   no services; fails shifted by one (amber at 2, red at 3); ignore_one stores MAINT_OK (set_ok back to 0 if still down);
   shared_blip() at recovery marks this and partners' misses MAINT_OK (Store.set_ok, pending or saved). blip_view
   (details "blips"), blips_overview (snap "blips"), page blipsHtml/blipBox, Edit fIgnoreOne. tests/test_shared_blips.py.
+  Found by screenshots: renderSide's logo came from the classic h1 (now LOGO_SVG); fIgnoreOne sits above fNoAlerts;
+  blipBox also on plain devices' pages (renderOverview).

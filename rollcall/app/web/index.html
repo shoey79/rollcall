@@ -1475,7 +1475,6 @@ body.home-on #qf{display:none!important}
         <label style="margin-top:10px">Web page through its agent <button type="button" class="tip" aria-label="More about this">i<span class="tiptext">For a device you can only reach on its own network, such as a customer's printer. Its agent fetches the page and Rollcall shows it in a new tab. Enter the ports allowed, e.g. 443 or 80,443. Blank is off. Administrators only. Simple device pages work; some large script-heavy ones may not.</span></button>
           <input id="fWebPorts" placeholder="Off" inputmode="numeric" style="max-width:12em"></label>
         <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fNoRdp"> <span><b>No Remote Desktop button</b>: hide it for this device, even when Remote Desktop is on</span></label>
-        <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fIgnoreOne"> <span><b>Ignore single missed checks</b>: for a device that sometimes misses one check (Wi-Fi devices that doze, for example). One miss is re-checked straight away and isn't shown amber or counted against its uptime; still not answering at the retry, it goes amber, then red</span></label>
         <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fAnyAddr"> <span><b>Up if any address answers</b>: for a laptop or phone that's on the network one moment and on the VPN the next. It's up while any of its addresses replies, its checks go to the one that does, and it's red only when none do. Addresses not answering are shown greyed, not red</span></label>
       </details>
       <div class="fields" style="margin:12px 0 0">
@@ -1641,6 +1640,7 @@ body.home-on #qf{display:none!important}
           <p class="hint" style="margin:4px 0 0">Port and web checks still need the device to be reachable from Home Assistant, unless it's checked from a relay (<b>Checked from</b>, on the Device tab).</p>
         </div>
         <label class="schedopt" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><input type="checkbox" id="fWeakTls"> <span><b>Accept old TLS and weak ciphers here</b>: for kit that can't be fixed (an old iDRAC, say). Its certificate checks and its agent's Weak TLS check still say what it accepts, but never go amber for it</span></label>
+        <label class="schedopt"><input type="checkbox" id="fIgnoreOne"> <span><b>Ignore single missed checks</b>: for a device that sometimes misses one check (Wi-Fi devices that doze, for example). One miss is re-checked straight away and isn't shown amber or counted against its uptime; still not answering at the retry, it goes amber, then red</span></label>
         <label class="schedopt"><input type="checkbox" id="fNoAlerts"> <span><b>Never alert for this device</b>: no phone or Home Assistant notifications for it at all; the dashboard still shows its status and checks</span></label>
         <label class="schedopt"><input type="checkbox" id="fVoice"> <span><b>Announce on speakers</b>: when it goes down or a check goes red, say so on the speakers in Settings, <b>Voice announcements</b> (in the hours set there). For the things worth hearing about in the house.</span></label>
         <label class="schedopt"><input type="checkbox" id="fCritical"> <span><b>Critical</b>: when it goes down or a check goes red, the phone notification is a critical alert that sounds even when the phone is on silent (Home Assistant app only; "back up" messages stay normal)</span></label>
@@ -6482,7 +6482,7 @@ function blipBox(h) {
   const b = h.blips;
   if (!b) return "";
   return sect("Missing checks together", `<p style="margin:0">${b.with.length ? `Misses checks at the same moment as <b>${esc(b.with.join(", "))}</b>.` : ""}
-    ${b.week ? ` ${b.week} shared blip${b.week === 1 ? "" : "s"} in the last week${b.note ? ` (newest ${esc(b.note)})` : ""}: not shown amber or counted against uptime.` : ""}</p>
+    ${b.week ? ` ${b.week} shared blip${b.week === 1 ? "" : "s"} in the last week${b.last ? ` (newest ${esc(new Date(b.last * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"}))})` : ""}: not shown amber or counted against uptime.` : ""}</p>
     <p class="hint">Something they share (usually the Wi-Fi access point or router) stops answering for a moment. Rollcall re-checks before showing it amber; still not answering at the retry, it goes amber and red as usual.</p>`);
 }
 function samePcHtml() {
@@ -7336,7 +7336,7 @@ function renderOverview(h, sn, lg, ha, kb) {
       <b>Merge</b> moves the agent, its checks, settings and graphs onto this entry and removes ${esc(h.same_as.name)}. This entry keeps its name, address, history and Home Assistant sensors.</p>
     <div class="actions"><button type="button" class="mini primary edit-only" data-merge="${esc(h.same_as.key)}" data-mergename="${esc(h.same_as.name)}">Merge into this entry</button>
       <button type="button" class="mini" data-mergeopen="${esc(h.same_as.key)}">Open ${esc(h.same_as.name)}</button></div></div>` : "");
-  html += `<div class="tiles" style="margin-bottom:14px">${tiles.join("")}</div>` + notesBox(h);
+  html += `<div class="tiles" style="margin-bottom:14px">${tiles.join("")}</div>` + notesBox(h) + blipBox((data && data.hosts.find(x => x.key === h.key)) || h);
   html += sect(att.length ? `Needs attention (${att.length})` : "Needs attention", att.length
     ? `<div class="checklist">${att.map(a => `<div${a.jump ? ` data-ovjump="${a.jump}" role="button" tabindex="0" style="cursor:pointer"` : ""}><span class="dot ${a.lvl}" style="margin-top:4px"></span><span><b>${esc(a.what)}</b><small>${esc(a.detail.slice(0, 200))}${a.ts ? " · " + ago(a.ts, now) : ""}${a.jump ? ` · <a>${a.jump === "snmp" ? "SNMP" : a.jump === "ha" ? "Home Assistant" : "Logs"} ›</a>` : ""}</small>${a.ack === "restart" && data && data.can_edit === true ? `<button type="button" class="mini" data-snmpack="1" style="margin-top:4px" title="Planned or expected: stop flagging this restart">Acknowledge</button>` : ""}</span></div>`).join("")}</div>`
     : `<p class="empty-note">✓ Nothing needs attention.</p>`);
@@ -11421,6 +11421,7 @@ async function ovJump(b) {
 }
 
 // The menu down the side: the Overview and the tabs. Manage stays a button that opens its list (owner's review, 9 Dec)
+const LOGO_SVG = `<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1b2230"/><circle cx="17" cy="19" r="6" fill="#2fb36d"/><circle cx="17" cy="33" r="6" fill="#e0a21b"/><circle cx="17" cy="47" r="6" fill="#e0524c"/><rect x="28" y="16.5" width="25" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="30.5" width="18" height="5" rx="2.5" fill="#dfe4ec"/><rect x="28" y="44.5" width="11" height="5" rx="2.5" fill="#dfe4ec"/></svg>`;   // (was copied from the classic header, retired in 1.144)
 function renderSide() {
   const el = document.getElementById("side");
   if (!el || !data) return;
@@ -11434,7 +11435,7 @@ function renderSide() {
   };
   const tabs = allTabs(), built = tabs.filter(t => !t.home && (t.id === "all" || t.builtin)), yours = tabs.filter(t => !t.builtin && t.id !== "all");
   const red = list.some(a => a.sev <= 1);
-  let html = `<div class="sd-top"><div class="sd-logo">${document.querySelector("h1 .logo").outerHTML}Rollcall</div>
+  let html = `<div class="sd-top"><div class="sd-logo">${LOGO_SVG}Rollcall</div>
     <button type="button" class="sd-i${cur.home ? " on" : ""}" data-sdtab="home"><span class="lbl">Overview</span>${list.length ? `<span class="bad${red ? " red" : ""}">${list.length}</span>` : ""}</button></div>
     <div class="sd-h">Devices</div>${built.map(one).join("")}
     ${yours.length ? `<button type="button" class="sd-h sd-fold" data-sdfold="1" aria-expanded="${!UIP.fold_tabs}">Your tabs <span aria-hidden="true">${UIP.fold_tabs ? "▸" : "▾"}</span>${UIP.fold_tabs ? `<span class="n">${yours.length}</span>` : ""}</button>${UIP.fold_tabs ? (yours.some(t => t.id === cur.id) ? one(cur) : "") : yours.map(one).join("")}` : ""}
