@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Search anything** (owner, 26 Dec). The search box now looks through everything Rollcall knows about each device, not just names, addresses and checks.
+  - That covers make, model and serial number, operating system, who's signed in, hardware (CPU, memory, disks, graphics, BIOS), network cards (maker, name, MAC address, addresses), installed programs, the device's Wi-Fi from UniFi, its checks and its notes.
+  - Each word you type must be found somewhere on the device, so "dell optiplex" or "intel i219" works.
+  - Each device it finds says where the match was, for example "🔎 Network card: Intel(R) Ethernet Connection I219-LM".
+
 - **Choose app updates with tick boxes** (owner, 26 Dec). In Settings, **Apps that may be updated** now lists every program on your devices that the winget catalogue knows. Each shows how many devices have it and how many of those are behind, with the out-of-date ones first, and a search box. Tick one and its **Update** button appears on the devices' Software lists. IDs can still be added by hand for apps no device has yet.
 
 - **Visual C++ runtimes** (owner, 26 Dec). Both the x64 and x86 runtimes are now on the standard list of apps Rollcall updates, and **Install an app** has both. Rollcall now recognises Microsoft's new "v14" names, so the dialog says **Update** rather than **Install** for a runtime that's already there.

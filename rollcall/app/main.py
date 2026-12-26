@@ -105,6 +105,7 @@ import plex as pxlib
 import starlink as sllib
 import unifi as unlib
 import escalate as esclib
+import search as searchlib
 import firetv as ftlib
 import dbhealth as dblib
 import hints as hintlib
@@ -8237,6 +8238,28 @@ class Monitor:
             out["min_module"] = fd["min_module"]
         return out
 
+    def search_all(self, q: str) -> dict:
+        """Every device with each word of q somewhere in what Rollcall knows about it: {key: [where it was found]}."""
+        q = " ".join(str(q or "").split())[:100]
+        if len(q) < 2:
+            return {}
+        cache = self.__dict__.setdefault("_search_cache", {})
+        out = {}
+        for h in list(self.hosts.values()):
+            if h.removed:
+                continue
+            agent = (self.agents.agents.get(h.agent_id) if self.agents and h.agent_id else None) or None
+            sw, hw = self.software(h.agent_id), self.hardware(h.agent_id)
+            ck = (h.name, h.host, h.ip, h.notes, len(h.services), id(h.agent_report), hw.get("hash"), sw.get("hash"), sw.get("updated"))
+            got = cache.get(h.key)
+            if not got or got[0] != ck:
+                got = (ck, searchlib.fields(h, agent, h.agent_report, hw, sw, self.wifi_of(h)))
+                cache[h.key] = got
+            m = searchlib.match(got[1], q)
+            if m:
+                out[h.key] = m
+        return out
+
     def winget_found(self) -> list:
         """Every program on the Windows agents' software lists that the winget catalogue knows (one clear match), with
         how many devices have it and how many of those are behind: for Settings' tick boxes (owner, 26 Dec: "enable
@@ -12554,6 +12577,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"error": "That filter isn't there any more"}, status=404)
         return web.json_response({"ok": True, "filter": done})
 
+    async def search_view(req):
+        """GET /api/search?q=: devices matching on anything Rollcall knows about them (1.144), and where."""
+        q = req.query.get("q", "")
+        return web.json_response({"q": q, "hits": await asyncio.to_thread(monitor.search_all, q)})
+
     async def alert_ack(req):
         """Acknowledge a device's open red alerts (as the phone notification's button does): no escalation (1.144)."""
         h = monitor.hosts.get(req.match_info["key"])
@@ -14707,6 +14735,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/offline/import", admin_only(offline_import))
     app.router.add_post("/api/hosts/{key}/agent/ack", editor_only(agent_ack))
     app.router.add_post("/api/hosts/{key}/alert-ack", editor_only(alert_ack))
+    app.router.add_get("/api/search", search_view)
     app.router.add_get("/api/agents", editor_only(agents_list))
     app.router.add_post("/api/agents/approve-all", editor_only(agents_approve_all))
     app.router.add_post("/api/agents/approve/{pid}", editor_only(agents_approve))

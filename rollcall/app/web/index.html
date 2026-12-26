@@ -714,6 +714,8 @@ tr.flashrow td{animation:flash 1.6s ease-out}
 #rows td[data-label="Name"]{white-space:normal;min-width:190px;max-width:340px}
 #rows td[data-label="Name"] .model,#rows td[data-label="Name"] .sched,#rows td[data-label="Name"] .host{overflow-wrap:anywhere}
 #rows td[data-label="Name"] .name{overflow-wrap:anywhere}
+#rows td[data-label="Name"] .found{font-size:12px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+#rows td[data-label="Name"] .found b{color:var(--text);font-weight:600}
 @media (min-width:761px){#rows td[data-label="Name"] .svcs{max-width:none}}  /* chips use the whole column, so two fit side by side */
 @media (min-width:761px) and (max-width:1200px){
   #rows td[data-label=""]{white-space:normal}
@@ -1071,7 +1073,7 @@ body.home-on #qf{display:none!important}
     <div class="summary" id="summary"></div>
   </header>
   <div class="toolbar">
-    <input type="search" id="filter" placeholder="Search by name, IP or service">
+    <input type="search" id="filter" placeholder="Search anything: name, address, make, model, network card, program…">
     <select id="sortMobile" aria-label="Sort by"></select>
     <span class="tbgap"></span>
     <span class="viewonly" title="Only Home Assistant admins can add, edit, pause or reset">View only</span>
@@ -1872,8 +1874,30 @@ function svcChips(h) {
 }
 function upClass(p) { return p == null ? "muted" : p >= 99.9 ? "up-g" : p >= 95 ? "up-a" : "up-r"; }
 
+// Search (1.144, owner 26 Dec: "search for anything...the brand of a pc... Or NIC brand"): what the dashboard has here,
+// and Rollcall's search of everything it knows (hardware, network cards, programs...), each word anywhere on the device
+let deepSearch = {q: "", hits: {}, asked: ""};
 function textMatch(h, q) {
-  return !q || [h.name, h.host, h.ip || "", h.ip_range || "", ...h.services.map(s => s.label), ...((h.agent && h.agent.roles) || []), h.notes || ""].join(" ").toLowerCase().includes(q);
+  if (!q) return true;
+  const a = h.agent || {};
+  const hay = [h.name, h.host, h.ip || "", h.ip_range || "", ...h.services.map(s => s.label), ...(a.roles || []), h.notes || "",
+    a.hw_vendor || "", a.hw_model || "", a.serial || "", a.os || "", ...(a.users || [])].join(" ").toLowerCase();
+  if (q.split(/\s+/).every(w => hay.includes(w))) return true;
+  return deepSearch.q === q && !!deepSearch.hits[h.key];
+}
+function searchWhy(h) {
+  const q = document.getElementById("filter").value.trim().toLowerCase(), m = q && deepSearch.q === q && deepSearch.hits[h.key];
+  return m ? `<div class="found" title="Where the search found it">🔎 ${m.map(x => `${esc(x.where)}: <b>${esc(x.text)}</b>`).join(" · ")}</div>` : "";
+}
+async function askSearch() {
+  const q = document.getElementById("filter").value.trim().toLowerCase();
+  if (q.length < 2 || q === deepSearch.asked) return;
+  deepSearch.asked = q;
+  try {
+    const r = await fetch("api/search?q=" + encodeURIComponent(q), {cache: "no-store"});
+    const j = await r.json();
+    if (r.ok && document.getElementById("filter").value.trim().toLowerCase() === q) { deepSearch = {q, hits: j.hits || {}, asked: q}; rowCache.clear(); render(); }
+  } catch (e) { /* the dashboard's own matches stand */ }
 }
 // Searching from the Overview opens a temporary Search tab over every device; clearing it goes back.
 let searchFrom = "home";
@@ -1923,7 +1947,7 @@ function render() {
   // Each row's HTML is kept with what it was built from: a search (same data) reuses every row, and a refresh
   // rebuilds only the rows whose device changed. The table is only replaced if something in it did.
   const row = h => {
-    const sig = JSON.stringify(h) + "|" + now + "|" + (data.name_line || "") + "|" + colKeysFor(tabId).join(",");
+    const sig = JSON.stringify(h) + "|" + now + "|" + (deepSearch.q === q ? JSON.stringify(deepSearch.hits[h.key] || "") : "") + "|" + (data.name_line || "") + "|" + colKeysFor(tabId).join(",");
     const c = rowCache.get(h.key);
     if (c && c.sig === sig) return c.html;
     const out = rowHtml(h, now);
@@ -1976,7 +2000,7 @@ function rowHtml(h, now) {
     const r = bootRunner(h);   // one PC, several OSes (#29): the row shows whichever is running
     return `<tr class="${r.unreachable && !r.maint_until ? "unreach" : r.status}">
       <td class="first"><div><span class="status" title="${esc(dotTip(r))}"><span class="dot ${dotClass(r)}"></span>${statusLabel(r)}</span>${maintNote(r)}${schedNote(r)}${upstreamNote(r)}${degradedNote(r)}</div></td>
-      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${bootLine(h)}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
+      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${bootLine(h)}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${searchWhy(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
       ${colKeysFor(tabId).map(k => {
         const cell = {
           ip: () => `<td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>`,
@@ -11172,7 +11196,11 @@ document.getElementById("addFirst").addEventListener("click", () => openDialog(n
 
 // Searching waits for a pause in typing (about a keystroke's worth), so a fast typist doesn't redraw every letter
 let filterTimer = 0;
-document.getElementById("filter").addEventListener("input", () => { clearTimeout(filterTimer); filterTimer = setTimeout(render, 120); });
+let searchTimer = null;
+document.getElementById("filter").addEventListener("input", () => {
+  clearTimeout(filterTimer); filterTimer = setTimeout(render, 120);
+  clearTimeout(searchTimer); searchTimer = setTimeout(askSearch, 350);   // and everything Rollcall knows, after a pause
+});
 document.getElementById("head").addEventListener("click", e => {
   const th = e.target.closest("th[data-sort]");
   if (th) setSort(th.dataset.sort);

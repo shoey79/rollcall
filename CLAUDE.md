@@ -139,3 +139,7 @@ agents (staged rollout as usual). So:
   meta winget_found + app_update_default; page appPickField/appPickValue (empty list shows the defaults ticked).
   appupdate: VCRedist x64 and x86 in CATALOG (installed_as now "|" alternatives with * : old "2015-...(x64)" and new
   "v14 Redistributable (x64)" names) and DEFAULT_ALLOW.
+  Search anything (owner, 26 Dec): search.py fields(h, agent, report, hw, sw, wifi) -> (where, text); match (every word
+  somewhere, up to 3 "where"); Monitor.search_all (cached per host by report/hw/sw hashes), GET /api/search?q=; page
+  textMatch also agent hw_vendor/hw_model/serial/os/users, deepSearch from askSearch (350 ms after typing), searchWhy line
+  "🔎 where: text" in the Name cell, row sig includes the hit. tests/test_search_all.py.
