@@ -10728,7 +10728,7 @@ async function haSearch() {
     const used = new Set([...form.querySelectorAll(".custom input")].map(i => (i.value.match(/ha:([a-z_]+\.[a-z0-9_]+)/i) || [])[1]));
     box.innerHTML = d.entities.length ? d.entities.map(e => `<div class="harow"><span>${esc(e.name)}<small>${esc(e.entity_id)}</small></span>
         <span class="val">${esc(e.state)}${e.unit ? (e.unit === "%" ? "" : " ") + esc(e.unit) : ""}</span>
-        ${used.has(e.entity_id) ? `<span class="ignored">Added</span>` : `<button type="button" class="mini" data-ha="${esc(haDefault(e))}">Add</button>`}</div>`).join("") +
+        ${used.has(e.entity_id) ? haRemoveBtn(e.entity_id) : `<button type="button" class="mini" data-ha="${esc(haDefault(e))}">Add</button>`}</div>`).join("") +
         (d.total > d.entities.length ? `<p class="hint">${d.total - d.entities.length} more: add another word to narrow it down.</p>` : "")
       : `<p class="hint">No sensors match "${esc(q)}". Try fewer words, or the name the device has in Home Assistant.</p>`;
   } catch (e) { if (seq === haSeq) box.innerHTML = `<p class="hint">Couldn't search Home Assistant.</p>`; }
@@ -10738,7 +10738,20 @@ document.getElementById("haSearch").addEventListener("keydown", e => { if (e.key
 document.getElementById("haResults").addEventListener("click", e => {
   const b = e.target.closest("[data-ha]"); if (!b) return;
   addCustomRow(b.dataset.ha);
-  b.outerHTML = `<span class="ignored">Added</span>`;
+  b.outerHTML = haRemoveBtn((b.dataset.ha.match(/ha:([a-z_]+\.[a-z0-9_]+)/i) || [])[1] || "");
+});
+// Remove, beside an added sensor or reading (owner, 26 Dec: "Added a sensor but how to remove?"): takes its check out
+// of the list below (as its ✕ there does); saved with the device
+function haRemoveBtn(id) {
+  return `<span class="hadded"><span class="ignored">Added</span> <button type="button" class="mini danger" data-harm="${esc(id)}" title="Take this check off the device (saved when you save)">Remove</button></span>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-harm]"); if (!b) return;
+  const id = b.dataset.harm.toLowerCase(), esc2 = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rx = new RegExp(`(?:ha|reading):${esc2}(?![a-z0-9_])`, "i");
+  [...form.querySelectorAll("#customList .custom")].forEach(r => { if (rx.test(r.querySelector("input").value)) r.remove(); });
+  const wrap = b.closest(".hadded");
+  wrap.outerHTML = `<span class="muted" style="font-size:12px">Removed: save to keep</span>`;
 });
 
 // Readings as chips (readings.py): what this device's integrations read now, each addable as a check
@@ -10757,10 +10770,10 @@ async function rdLoad() {
     const rows = (d.readings || []).map(r => { const id = r.source + "." + r.id, cond = RD_DEFAULT[id] || "";
       return `<div class="harow"><span>${esc(r.source_name)}: ${esc(r.label)}<small>${esc(r.hint || "")}${cond ? `${r.hint ? " · " : ""}suggested limit ${esc(cond)}` : ""}</small></span>
         <span class="val">${val(r.value, r.unit)}</span>
-        ${used.has(id) ? `<span class="ignored">Added</span>` : `<button type="button" class="mini" data-rd="${esc(r.label.replace(/[=:]/g, " ") + "=reading:" + id + cond)}">Add</button>`}</div>`; });
+        ${used.has(id) ? haRemoveBtn(id) : `<button type="button" class="mini" data-rd="${esc(r.label.replace(/[=:]/g, " ") + "=reading:" + id + cond)}">Add</button>`}</div>`; });
     const ha = (d.ha || []).map(e => `<div class="harow"><span>${esc(e.device)}: ${esc(e.name)}<small>${esc(e.entity_id)}</small></span>
         <span class="val">${val(e.state, e.unit)}</span>
-        ${used.has(e.entity_id) ? `<span class="ignored">Added</span>` : `<button type="button" class="mini" data-rd="${esc(haDefault(e))}">Add</button>`}</div>`);
+        ${used.has(e.entity_id) ? haRemoveBtn(e.entity_id) : `<button type="button" class="mini" data-rd="${esc(haDefault(e))}">Add</button>`}</div>`);
     box.innerHTML = rows.concat(ha).join("") || `<p class="hint">Nothing to add yet: readings appear once this device's Starlink, Jellyfin, Plex, iLO, UPS or linked Home Assistant device has been read.</p>`;
   } catch (e) { box.innerHTML = `<p class="hint">Couldn't read this device's readings.</p>`; }
 }
@@ -10771,7 +10784,7 @@ document.getElementById("fRdOn").addEventListener("change", e => {
 document.getElementById("rdResults").addEventListener("click", e => {
   const b = e.target.closest("[data-rd]"); if (!b) return;
   addCustomRow(b.dataset.rd);
-  b.outerHTML = `<span class="ignored">Added</span>`;
+  b.outerHTML = haRemoveBtn((b.dataset.rd.match(/reading:([a-z]+\.[a-z0-9_]+)/i) || b.dataset.rd.match(/ha:([a-z_]+\.[a-z0-9_]+)/i) || [])[1] || "");
 });
 
 // Monitoring schedule editor

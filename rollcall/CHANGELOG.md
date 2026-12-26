@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Remove an added sensor where you added it** (owner, 26 Dec). In a device's Edit, a Home Assistant sensor or reading you've added now says **Added** with a **Remove** button beside it, instead of only having the ✕ further down in the list of checks.
+
 - **Search anything** (owner, 26 Dec). The search box now looks through everything Rollcall knows about each device, not just names, addresses and checks.
   - That covers make, model and serial number, operating system, who's signed in, hardware (CPU, memory, disks, graphics, BIOS), network cards (maker, name, MAC address, addresses), installed programs, the device's Wi-Fi from UniFi, its checks and its notes.
   - Each word you type must be found somewhere on the device, so "dell optiplex" or "intel i219" works.

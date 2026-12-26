@@ -51,3 +51,9 @@ def test_monitor_search_all(tmp_path, monkeypatch):
 def test_page():
     assert "function askSearch()" in PAGE and "${searchWhy(h)}" in PAGE and 'fetch("api/search?q="' in PAGE
     assert "return deepSearch.q === q && !!deepSearch.hits[h.key];" in PAGE
+
+
+def test_added_sensors_have_remove():
+    """Owner, 26 Dec: "Added a sensor but how to remove? Need a remove button on the sensor"."""
+    assert "function haRemoveBtn(id)" in PAGE and PAGE.count("haRemoveBtn(") >= 6
+    assert '[...form.querySelectorAll("#customList .custom")].forEach(r => { if (rx.test(r.querySelector("input").value)) r.remove(); });' in PAGE

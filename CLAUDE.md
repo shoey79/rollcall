@@ -143,3 +143,5 @@ agents (staged rollout as usual). So:
   somewhere, up to 3 "where"); Monitor.search_all (cached per host by report/hw/sw hashes), GET /api/search?q=; page
   textMatch also agent hw_vendor/hw_model/serial/os/users, deepSearch from askSearch (350 ms after typing), searchWhy line
   "🔎 where: text" in the Name cell, row sig includes the hit. tests/test_search_all.py.
+  Edit: haRemoveBtn beside added HA sensors/readings (haSearch and rdLoad), data-harm removes #customList rows with
+  ha:/reading:<id> (exact id).
