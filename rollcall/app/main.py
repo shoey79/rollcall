@@ -57,6 +57,7 @@ import apiv1
 import appupdate
 import multiboot
 import selfservice as sslib
+import blips as bliplib
 import wpupdate
 import webproxy
 import patchfix
@@ -212,6 +213,7 @@ DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_he
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
 SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
+BLIPS_PATH = Path(os.environ.get("PM_BLIPS", str(DB_PATH.parent / "blips.json")))  # shared blips (1.144, blips.py)
 DCH_DIR = Path(os.environ.get("PM_DCH", str(DB_PATH.parent / "dchealth")))  # each DC's last health checks (1.138)
 FIRETV_KEY = ftlib.Key(Path(os.environ.get("PM_FIRETV_KEY", str(DB_PATH.parent / "firetv" / "adbkey"))))  # Rollcall's ADB key
 AGENT_TLS = agenttls.AgentTLS(Path(os.environ.get("PM_AGENT_TLS", str(DB_PATH.parent / "agent_tls"))))
@@ -991,6 +993,8 @@ def validate_entry(raw: dict) -> dict:
         entry["weak_tls_ok"] = True   # old TLS and weak ciphers accepted on this device (1.122)
     if raw.get("any_addr"):
         entry["any_addr"] = True      # up while any of its addresses answers (#23, 1.131)
+    if raw.get("ignore_one"):
+        entry["ignore_one"] = True    # a single missed check isn't shown or counted (1.144, owner 26 Dec)
     if raw.get("no_rdp"):
         entry["no_rdp"] = True        # no Remote Desktop button for it (1.135)
     wp = webproxy.ports(raw.get("web_ports"))
@@ -1286,6 +1290,21 @@ class Store:
         self.pending.append((key, ts, int(ok), latency))
         if len(self.pending) >= self.MAX_PENDING:
             self.flush()
+
+    def set_ok(self, key: str, ts: float, ok: int) -> None:
+        """Change one result already added (a miss found to be a shared blip, 1.144): the one still waiting, or the
+        saved one. Monitoring loop only."""
+        for i, r in enumerate(self.pending):
+            if r[0] == key and abs(r[1] - ts) < 0.001:
+                self.pending[i] = (r[0], r[1], int(ok), r[3])
+                return
+        if threading.get_ident() != self._owner:
+            return
+        try:
+            with self.db:
+                self.db.execute("UPDATE checks SET ok = ? WHERE host = ? AND ts BETWEEN ? AND ?", (int(ok), key, ts - 0.001, ts + 0.001))
+        except sqlite3.Error as e:
+            log.warning("Couldn't change a check result for %s: %s", key, e)
 
     def conn(self) -> sqlite3.Connection:
         """The connection for the calling thread: the main one on the monitoring loop's thread; in a worker thread, one
@@ -2123,6 +2142,9 @@ class Host:
     no_alerts: bool = False            # show its status, never notify
     weak_tls_ok: bool = False          # old TLS and weak ciphers here are known and accepted: shown, never amber (1.122)
     any_addr: bool = False             # up while any of its addresses answers, e.g. LAN or VPN (#23, 1.131)
+    ignore_one: bool = False           # a single missed check isn't shown amber or counted (1.144)
+    miss_held: bool = False            # its first miss wasn't shown amber (ignore_one, or in a shared-blip group)
+    blip_note: str = ""                # its newest shared blip, for its page
     no_rdp: bool = False               # no Remote Desktop button for it (1.135)
     web_ports: str = ""                # its web page opened through its relay, these ports; blank: off (1.135)
     via_addr: str = ""                 # with any_addr: the other address it answered on when the main one didn't
@@ -2362,6 +2384,7 @@ class Monitor:
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
         self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
+        self.blips = bliplib.Blips(BLIPS_PATH)       # devices that keep missing a check together (1.144)
         self.ss_apps: dict = {}                      # app updates resolved for Self Service offers: "pkg|version" -> spec
         self.started = time.time()  # agents get a full stale period after a restart
         self.agent_settings = {"global_ignore": [], "hosts": {}}
@@ -2461,6 +2484,7 @@ class Monitor:
                 **({"no_alerts": True} if h.no_alerts else {}),
                 **({"weak_tls_ok": True} if h.weak_tls_ok else {}),
                 **({"any_addr": True} if h.any_addr else {}),
+                **({"ignore_one": True} if h.ignore_one else {}),
                 **({"no_rdp": True} if h.no_rdp else {}),
                 **({"web_ports": h.web_ports} if h.web_ports else {}),
                 **({"critical": True} if h.critical else {}),
@@ -2518,6 +2542,7 @@ class Monitor:
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.any_addr = bool(entry.get("any_addr"))
+        h.ignore_one = bool(entry.get("ignore_one"))
         h.no_rdp = bool(entry.get("no_rdp"))
         h.web_ports = webproxy.ports(entry.get("web_ports"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
@@ -2609,6 +2634,7 @@ class Monitor:
         h.expect_off, h.no_alerts = bool(entry.get("expect_off")), bool(entry.get("no_alerts"))
         h.weak_tls_ok = bool(entry.get("weak_tls_ok"))
         h.any_addr = bool(entry.get("any_addr"))
+        h.ignore_one = bool(entry.get("ignore_one"))
         h.no_rdp = bool(entry.get("no_rdp"))
         h.web_ports = webproxy.ports(entry.get("web_ports"))
         h.startup_grace = _grace_minutes(entry.get("grace"))
@@ -2991,12 +3017,63 @@ class Monitor:
         return [{"a": one(p["a"]), "b": one(p["b"]), "why": p["why"]} for p in self.same_pc()
                 if p["a"] in self.hosts and p["b"] in self.hosts][:20]
 
+    # -- Shared blips (1.144, owner 26 Dec): blips.py has the rules ------------------------------------------------------
+    def blip_window(self) -> float:
+        """How close two misses must be to count as the same moment: a check interval, and a little."""
+        return float(min(max(self.interval, 30) + 30, 900))
+
+    def shared_blip(self, h: Host, at: float, now: float) -> None:
+        """It missed one check at `at` and answers again now: noted, and if others in its group missed at the same
+        moment, a shared blip for each of them (neither up nor down in their uptime)."""
+        self.blips.note_miss(h.key, at, now)
+        w = self.blip_window()
+        others = self.blips.shared_with(h.key, at, w, now)
+        if not others:
+            return
+        names = []
+        for k, t in [(h.key, at)] + others:
+            x = self.hosts.get(k)
+            if not x:
+                continue
+            names.append(x.name)
+            if self.blips.mark_blip(k, t):
+                self.store.set_ok(k, t, MAINT_OK)
+        for k, _t in [(h.key, at)] + others:
+            x = self.hosts.get(k)
+            if x:
+                rest = [n for n in names if n != x.name]
+                x.blip_note = f"{time.strftime('%H:%M', time.localtime(at))} with {', '.join(rest)}"
+        log.info("Shared blip: %s missed a check together and answered at the retry", ", ".join(names))
+
+    def blip_view(self, h: Host) -> dict | None:
+        """For its page: who it misses checks with, and how often that's been a shared blip this week."""
+        g = self.blips.group(h.key, self.blip_window())
+        n, last = self.blips.count(h.key)
+        if not g and not n:
+            return None
+        return {"with": sorted((self.hosts[k].name for k in g if k in self.hosts), key=str.lower), "week": n, "last": last,
+                "note": h.blip_note}
+
+    def blips_overview(self) -> list:
+        """For the Overview: each group, and its shared blips this week."""
+        out = []
+        for g in self.blips.groups(self.blip_window()):
+            keys = [k for k in g if k in self.hosts]
+            if len(keys) < 2:
+                continue
+            counts = [self.blips.count(k) for k in keys]
+            out.append({"keys": sorted(keys, key=lambda k: self.hosts[k].name.lower()),
+                        "names": sorted((self.hosts[k].name for k in keys), key=str.lower),
+                        "week": max(c[0] for c in counts), "last": max((c[1] or 0) for c in counts) or None})
+        return sorted(out, key=lambda x: -(x["last"] or 0))[:10]
+
     async def delete_host(self, h: Host) -> None:
         h.removed = True
         self.boot.forget(h.key)   # its PC carries on with the others (#29)
         if self.agent_settings["hosts"].pop(h.key, None) is not None:
             self._save_agent_settings()
         self.fwbad.forget(h.key)
+        self.blips.forget(h.key)
         self.hosts.pop(h.key, None)
         for c in self.hosts.values():  # devices that were behind it: no upstream device any more
             if c.parent == h.key:
@@ -3482,6 +3559,7 @@ class Monitor:
             if self.agents:
                 await self.check_stale_agents(now)
             self.store.flush()   # results from checks that finished this second, in one transaction
+            self.blips.save()
         return last_publish, last_prune
 
     async def ha_seen(self, h: Host) -> float | None:
@@ -3502,6 +3580,7 @@ class Monitor:
         return best
 
     async def check(self, h: Host) -> None:
+        prev_fails, prev_since = h.failures, h.fail_since   # before this check: for shared blips (1.144)
         try:
             if h.check_by == "ha":
                 # Never pinged (1.137, owner 18 Dec: a phone's address fails once it leaves the network, and Android
@@ -3654,6 +3733,7 @@ class Monitor:
                 h.sched_started = None
             in_grace = bool(on and since and now < since + grace and h.status in (MAINT, UNKNOWN) and not h.maint_until)
 
+            held = False   # its first miss, not shown amber (1.144)
             if h.maint_until:
                 # Paused: keep pinging, but don't alert. End the pause once it has
                 # gone away and come back, or when the window runs out.
@@ -3688,7 +3768,14 @@ class Monitor:
                 if was_off or (h.status == MAINT and since):
                     h.failures = 0 if ok else 2  # past its start-up allowance: alert straight away
                     reason = "down" if ok else "sched_timeout"
-                new = GREEN if ok else AMBER if h.failures == 1 else RED
+                if not ok and h.failures == 1:
+                    # Its first miss isn't shown amber (1.144) when it's set to ignore one, or it keeps missing checks
+                    # together with others (a shared blip is likely): it's re-checked, and amber only if still missing
+                    h.miss_held = h.status in (GREEN, DEGRADED) and h.check_by in ("auto", "ping") and bool(
+                        h.ignore_one or self.blips.group(h.key, self.blip_window()))
+                fails = h.failures - (1 if h.miss_held and not ok else 0)
+                held = not ok and fails == 0
+                new = GREEN if ok else h.status if held else AMBER if fails == 1 else RED
                 if h.check_by == "ha" and new == RED:
                     new = AMBER   # a phone gone quiet is never "down" (1.137)
             h.live_hold = None
@@ -3714,11 +3801,19 @@ class Monitor:
 
             if h.relay and h.relay_down:
                 new = UNKNOWN   # its relay isn't connected: not checked just now; no alert, and not counted as down
-            self.store.add(h.key, now, MAINT_OK if new in (MAINT, UNKNOWN) else ok, latency)
+            # A miss not shown (ignore one): neither up nor down; in a shared-blip group it counts as down unless the
+            # retry finds it shared (then changed to neither, see shared_blip)
+            self.store.add(h.key, now, MAINT_OK if new in (MAINT, UNKNOWN) or (held and h.ignore_one) else ok, latency)
+            if not ok and not held and h.miss_held and h.failures == 2 and h.ignore_one and prev_since:
+                self.store.set_ok(h.key, prev_since, 0)   # still missing at the retry: the first miss counts after all
+            if ok and prev_fails == 1 and prev_since and new not in (MAINT, UNKNOWN):
+                self.shared_blip(h, prev_since, now)
+            if ok or not held:
+                h.miss_held = held
 
             # Services are only checked while the box itself is answering pings.
             # If it's down or paused, their state is cleared so they start fresh.
-            if new == GREEN:
+            if new == GREEN and not held:
                 if h.services:
                     await self.check_services(h, now)
                 if any(s.status == RED for s in h.services + h.agent_checks):
@@ -3735,7 +3830,7 @@ class Monitor:
                 h.alert_held = None
             h.status = new
             prev_end, starting = h.startup_end, startup_until(h, now)
-            retry = (new == AMBER or (new == MAINT and not h.off_schedule)
+            retry = (new == AMBER or held or (new == MAINT and not h.off_schedule)
                      or any(s.status == AMBER for s in h.services)
                      or (starting and any(s.status == MAINT for s in h.services)))
             h.next_due = now + (min(self.retry_interval, self.interval) if retry else self.interval)
@@ -10595,7 +10690,7 @@ class Monitor:
                 "schedule": h.schedule, "schedule_text": describe_schedule(h.schedule) if h.schedule else
                 ("Checked whenever it's on" if h.expect_off else None),
                 "expect_off": h.expect_off, "startup_grace": h.startup_grace, "no_alerts": h.no_alerts, "weak_tls_ok": h.weak_tls_ok, "critical": h.critical, "voice": h.voice,
-                "any_addr": h.any_addr, "via_addr": h.via_addr, "rdp": self.rdp_target(h), "no_rdp": h.no_rdp, "web_ports": h.web_ports,
+                "any_addr": h.any_addr, "via_addr": h.via_addr, "ignore_one": h.ignore_one, "blips": self.blip_view(h), "rdp": self.rdp_target(h), "no_rdp": h.no_rdp, "web_ports": h.web_ports,
                 "boot": self.boot_view(h),
                 "off_schedule": h.off_schedule, "reachable": h.reachable, "schedule_next": schedule_state(h.schedule, time.time())[2],
                 "wakeable": bool(self.wake_macs(h)) and not self.is_vm(h),   # a MAC Rollcall can wake it with (Tools, 1.131)
@@ -11320,6 +11415,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         # The same compromise finding on several devices within a day (1.131): security detail, editors and admins only
         snap["together"] = monitor.compromise_together() if user["can_edit"] else []
         snap["same_pc"] = monitor.same_pc_view() if user["can_edit"] else []   # devices that look like one PC (#29)
+        snap["blips"] = monitor.blips_overview()   # devices that keep missing a check together (1.144)
         # This person's dashboard choices (new or classic, light or dark, the tab it opens on), and the new Overview's
         # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
         snap["ui"] = UI_PREFS.get(user["id"])

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Devices that miss a check together** (owner, 26 Dec). Several devices missing the same check, and all answering again at the retry, usually means something they share stopped answering for a moment, such as a Wi-Fi access point or router. Rollcall now learns which devices do this: three times together in a week links them.
+  - When a linked device misses a check, it isn't shown amber. Rollcall re-checks it straight away.
+  - If the others in its group missed at the same moment and it's answering again, that's a **shared blip**. It doesn't alert or count against uptime, and shows as a grey mark on the uptime bar.
+  - If it's still not answering at the retry, it goes amber, then red, as usual. A miss on its own still counts as down.
+  - A **Missing checks together** panel on the Overview lists each group and how often it happened this week, and each device's page says who it misses checks with.
+
+- **Ignore single missed checks**, a new tick in a device's Edit (owner, 26 Dec). One missed check is re-checked straight away and isn't shown amber or counted against uptime. If the device is still not answering at the retry, it goes amber, then red, and the first miss counts after all.
+
 - **The classic dashboard has been retired** (owner, 26 Dec: "the new becomes the norm"). Everyone now gets the side menu, the Overview with charts and a page for each device, including people who had chosen Classic. The **New / Classic** switch, **Try the new look**, and the **Dashboard style for new users** setting (`ui_style`) are gone. Each person's other choices (light or dark, the tab Rollcall opens on, columns) are kept.
 
 - **Per day lists show today first** (owner, 26 Dec), with earlier days below. This covers the firewall's Email, Attacks and Messages logs and a device's event log summary.

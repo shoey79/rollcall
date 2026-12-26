@@ -1475,6 +1475,7 @@ body.home-on #qf{display:none!important}
         <label style="margin-top:10px">Web page through its agent <button type="button" class="tip" aria-label="More about this">i<span class="tiptext">For a device you can only reach on its own network, such as a customer's printer. Its agent fetches the page and Rollcall shows it in a new tab. Enter the ports allowed, e.g. 443 or 80,443. Blank is off. Administrators only. Simple device pages work; some large script-heavy ones may not.</span></button>
           <input id="fWebPorts" placeholder="Off" inputmode="numeric" style="max-width:12em"></label>
         <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fNoRdp"> <span><b>No Remote Desktop button</b>: hide it for this device, even when Remote Desktop is on</span></label>
+        <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fIgnoreOne"> <span><b>Ignore single missed checks</b>: for a device that sometimes misses one check (Wi-Fi devices that doze, for example). One miss is re-checked straight away and isn't shown amber or counted against its uptime; still not answering at the retry, it goes amber, then red</span></label>
         <label class="schedopt" style="margin-top:10px"><input type="checkbox" id="fAnyAddr"> <span><b>Up if any address answers</b>: for a laptop or phone that's on the network one moment and on the VPN the next. It's up while any of its addresses replies, its checks go to the one that does, and it's red only when none do. Addresses not answering are shown greyed, not red</span></label>
       </details>
       <div class="fields" style="margin:12px 0 0">
@@ -2499,6 +2500,7 @@ function renderHome() {
   const sel = (id, label, opts, cur) => `<label class="gsort">${label} <select id="${id}" aria-label="${label} at a glance">${Object.entries(opts).map(([k, [n]]) => `<option value="${k}"${k === cur ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
   html += togetherHtml(now);   // security first: before the device grid
   html += samePcHtml();
+  html += blipsHtml(now);
   html += `<div class="panel"><h2>At a glance<small>${hosts.length} device${hosts.length === 1 ? "" : "s"} · ${sel("glanceGroup", "group by", groupOpts, gb)} ${sel("glanceSort", "sort by", GLANCE_SORT, gs)}</small></h2>`;
   if (gb === "none") html += `<div class="glance">${sorted.map(glTile).join("")}</div>`;
   else {
@@ -5807,7 +5809,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
   const bad = {};
   for (const x of d.checks || []) if (x.status !== "green" && JUMP[x.key]) bad[JUMP[x.key][0]] = (bad[JUMP[x.key][0]] || 0) + 1;
   if (T.sectop) { T.security = T.sectop + (T.security || ""); delete T.sectop; }
-  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + bootBox(hh) + devSummaryHtml(d) + (T.overview || ""); }  // what needs acknowledging first
+  { const hh = data && data.hosts.find(x => x.key === detKey); if (hh) T.overview = ipBox(hh) + notesBox(hh) + bootBox(hh) + blipBox(hh) + devSummaryHtml(d) + (T.overview || ""); }  // what needs acknowledging first
   { const hh = data && data.hosts.find(x => x.key === detKey); if (hh && T.network) T.network = latencySect(hh) + T.network; }   // (owner, 25 Dec)
   // nothing there from a router; a Mac (shell agent too) has its applications (owner, 25 Dec: the tab wasn't there)
   const isMac = r.platform === "macos" || /^macOS/.test(r.os || "");
@@ -6464,6 +6466,25 @@ document.addEventListener("click", e => {
   const p = e.target.closest && e.target.closest("[data-bootpair],[data-bootnot]");
   if (p) bootPair(p.dataset.bootpair || p.dataset.bootnot, p.dataset.with, !!p.dataset.bootnot);
 });
+// Shared blips (1.144, owner 26 Dec: "3 Smart IR receivers going offline, all at the same time"): devices that keep
+// missing a check at the same moment and answer at the retry; something they share hiccupped, not each of them
+function blipsHtml(now) {
+  const g = (data && data.blips) || [];
+  if (!g.length) return "";
+  return `<div class="panel"><h2>Missing checks together<small>shared blips: not shown amber or counted against uptime</small></h2>` + g.map(x =>
+    `<div class="alert" style="cursor:default;align-items:flex-start"><span class="dot unknown"></span>
+      <span class="what">${x.keys.map((k, i) => `<button type="button" class="namelink" style="display:inline" data-device="${esc(k)}">${esc(x.names[i] || k)}</button>`).join(", ")}<br>
+        <small>${x.week ? `${x.week} shared blip${x.week === 1 ? "" : "s"} in the last week` : "Linked by earlier misses; no shared blip this week"}</small></span>
+      <span class="when">${x.last ? ago(x.last, now).replace(" ago", "") : ""}</span></div>`).join("") +
+    `<p class="hint" style="margin:6px 14px 10px">They keep missing a check at the same moment and answering again at the retry: usually the Wi-Fi access point or router they share, not each of them. When it happens, Rollcall re-checks before showing them amber, and the moment is a grey mark on their uptime. If one is still not answering at the retry, it goes amber and red as usual.</p></div>`;
+}
+function blipBox(h) {
+  const b = h.blips;
+  if (!b) return "";
+  return sect("Missing checks together", `<p style="margin:0">${b.with.length ? `Misses checks at the same moment as <b>${esc(b.with.join(", "))}</b>.` : ""}
+    ${b.week ? ` ${b.week} shared blip${b.week === 1 ? "" : "s"} in the last week${b.note ? ` (newest ${esc(b.note)})` : ""}: not shown amber or counted against uptime.` : ""}</p>
+    <p class="hint">Something they share (usually the Wi-Fi access point or router) stops answering for a moment. Rollcall re-checks before showing it amber; still not answering at the retry, it goes amber and red as usual.</p>`);
+}
 function samePcHtml() {
   const g = (data && data.same_pc) || [];
   if (!g.length) return "";
@@ -10765,6 +10786,7 @@ async function openDialog(h) {
   document.getElementById("fNoAlerts").checked = !!(h && h.no_alerts);
   document.getElementById("fWeakTls").checked = !!(h && h.weak_tls_ok);
   document.getElementById("fAnyAddr").checked = !!(h && h.any_addr);
+  document.getElementById("fIgnoreOne").checked = !!(h && h.ignore_one);
   document.getElementById("fNoRdp").checked = !!(h && h.no_rdp);
   document.getElementById("fWebPorts").value = (h && h.web_ports) || "";
   document.getElementById("fWebPorts").disabled = !(data && data.can_admin);
@@ -10857,7 +10879,7 @@ form.addEventListener("submit", async e => {
     relay: document.getElementById("fRelay").value,
     expect_off: document.querySelector('input[name="schedMode"][value="ondemand"]').checked,
     grace: +document.getElementById("schedGrace").value || 0,
-    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, no_rdp: document.getElementById("fNoRdp").checked, web_ports: document.getElementById("fWebPorts").value, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
+    no_alerts: document.getElementById("fNoAlerts").checked, weak_tls_ok: document.getElementById("fWeakTls").checked, any_addr: document.getElementById("fAnyAddr").checked, ignore_one: document.getElementById("fIgnoreOne").checked, no_rdp: document.getElementById("fNoRdp").checked, web_ports: document.getElementById("fWebPorts").value, critical: document.getElementById("fCritical").checked && !document.getElementById("fNoAlerts").checked,
     voice: document.getElementById("fVoice").checked && !document.getElementById("fNoAlerts").checked};
   body.ha_device = linkedDevs.length ? linkedDevs[0].id : ""; body.ha_device_name = linkedDevs.length ? linkedDevs[0].name : "";
   body.ha_more = linkedDevs.slice(1).map(x => ({id: x.id, name: x.name}));

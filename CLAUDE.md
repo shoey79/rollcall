@@ -96,3 +96,9 @@ agents (staged rollout as usual). So:
   checked then not kept); ui_style gone from config.yaml, en.yaml, settingslib, main.DEFAULTS, DOCS ("The layout") and
   README. test_new_look updated (test_classic_is_gone, test_the_dashboard_in_a_browser). Other browser tests that
   expected classic (#tabs .tab, tiles) may need updating when the suite runs.
+  Shared blips + Ignore single missed checks (owner, 26 Dec, Smart IR receivers): blips.py (note_miss of single misses,
+  links = LINK_MIN 3 co-misses within blip_window (interval+30, max 900) in a week, groups, mark_blip; blips.json);
+  Monitor.check: prev_fails/prev_since; first miss held (h.miss_held) when ignore_one or in a group: status kept, retry,
+  no services; fails shifted by one (amber at 2, red at 3); ignore_one stores MAINT_OK (set_ok back to 0 if still down);
+  shared_blip() at recovery marks this and partners' misses MAINT_OK (Store.set_ok, pending or saved). blip_view
+  (details "blips"), blips_overview (snap "blips"), page blipsHtml/blipBox, Edit fIgnoreOne. tests/test_shared_blips.py.
