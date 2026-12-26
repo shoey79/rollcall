@@ -37,10 +37,7 @@ docs, changelogs, commit messages or test data:
 Small changes the owner has asked for, to include with the next bigger release (not on their own).
 Remove each line once it's released.
 
-- Media apps read through the agent go amber "waiting for the agent to read it (at its next report)" after every
-  Rollcall restart/update, clearing in a few minutes (owner, 25 Dec, screenshot: Sonarr, Radarr, Lidarr, SABnzbd, Ombi).
-  Likely Host.ma_agent (the agents' last answers) is memory only: keep it across restarts, or treat "no answer yet since
-  start" as unknown (grey, no alert) for MEDIA_STALE after start rather than amber.
+(none)
 
 ## Requested features (not started)
 
@@ -76,4 +73,8 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Not yet tested (owner, 26 Dec: "do start building it, pre test"): media apps after a restart (the 25 Dec queued item).
+  Host.ma_agent saved to media_agent.json (MEDIA_AGENT_PATH; save_media_agent every 30 s when changed, and on shutdown
+  in close_live), loaded into _ma_saved and taken on the first media_agent_state; no answer within MEDIA_START_GRACE
+  (15 min) of self.started, or only one from before the start older than MEDIA_STALE: level "info" (grey). Next version
+  1.145.0. tests/test_media_via_agent.py::test_after_a_restart.

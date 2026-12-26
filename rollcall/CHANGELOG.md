@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Media apps no longer go amber after Rollcall restarts or updates** (owner, 25 Dec). Sonarr, Radarr, Lidarr, SABnzbd, Ombi and the other apps read through a device's agent used to show amber "waiting for the agent to read it" for several minutes after every restart, until the agents reported again.
+  - The agents' latest answers are now kept across a restart, so the apps carry on straight away.
+  - If an app has no answer yet just after Rollcall starts, it's grey "waiting for the agent's first report", with no alert, for up to 15 minutes.
+  - Only the answers are kept (the apps' own replies), never their API keys.
+
 ## 1.144.0 - 2026-12-26
 
 - **Is a phone's security patch the newest for it?** (owner, 26 Dec). For a phone linked through the Home Assistant Companion app, Rollcall now compares its security patch level with the newest available.

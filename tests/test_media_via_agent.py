@@ -117,6 +117,7 @@ def test_nothing_listening_and_bad_jobs(tmp_path, monkeypatch):
 def setup_monitor(tmp_path, monkeypatch):
     import main
     from test_ip_change_and_acks import monitor
+    monkeypatch.setattr(main, "MEDIA_AGENT_PATH", tmp_path / "media_agent.json")
     monkeypatch.setattr(main.SIGNER, "sign", lambda b: "sig:" + b.decode())
     m, _ = monitor(tmp_path, monkeypatch, [{"id": "pc01", "name": "PC01", "host": "10.0.1.30", "checks": ["SABnzbd=media:sabnzbd"],
                                            "sabnzbd_key": KEY, "sabnzbd_url": "http://localhost:9090", "sabnzbd_via": "agent"}])
@@ -148,6 +149,7 @@ def asyncio_run(c):
 
 def test_answers_from_the_report_become_the_check(tmp_path, monkeypatch):
     main, m, h, agent = setup_monitor(tmp_path, monkeypatch)
+    m.started -= 3600                                                               # long after Rollcall started
     assert asyncio_run(m.media_check(h, "sabnzbd")) == (False, None, "waiting for the agent to read it (at its next report)", "warn")
     ans = {"version": {"code": 200, "body": json.dumps({"version": "4.5.1"})},
            "queue": {"code": 200, "body": json.dumps({"queue": {"status": "Paused", "paused": True, "noofslots_total": 1}})}}
@@ -218,3 +220,28 @@ def test_linux_agent_follows_redirects_only_on_this_computer():
             M.parse_answers("sonarr", {"status": {"code": 302, "body": "", "location": "http://192.168.1.50/login"}})
     finally:
         srv.shutdown()
+
+
+def test_after_a_restart(tmp_path, monkeypatch):
+    """Owner, 25 Dec: the media apps read through the agent went amber "waiting for the agent" after every Rollcall
+    update, until the agents reported again. Now their answers are kept across a restart, and with none yet just after
+    a start, it's grey "waiting" (no alert) rather than amber."""
+    main, m, h, agent = setup_monitor(tmp_path, monkeypatch)
+    ok, ms, detail, level = asyncio_run(m.media_check(h, "sabnzbd"))
+    assert level == "info" and "first report since Rollcall started" in detail       # just started: grey, not amber
+    ans = {"version": {"code": 200, "body": json.dumps({"version": "4.5.1"})},
+           "queue": {"code": 200, "body": json.dumps({"queue": {"status": "Downloading", "paused": False, "noofslots_total": 1}})}}
+    m.media_in(agent, [{"app": "sabnzbd", "at": time.time(), "ms": 4.0, "answers": ans}], time.time())
+    m.save_media_agent(time.time(), force=True)
+    assert (tmp_path / "media_agent.json").exists() and KEY not in (tmp_path / "media_agent.json").read_text()   # answers, never the key
+    # Rollcall restarts (an update): the same device, its answers from before
+    main2, m2, h2, agent2 = setup_monitor(tmp_path, monkeypatch)
+    assert m2._ma_saved.get("pc01", {}).get("sabnzbd")
+    r = asyncio_run(m2.media_check(h2, "sabnzbd"))
+    assert r[0] is True and "SABnzbd 4.5.1" in r[2] and h2.ma_agent["sabnzbd"]
+    # stopped for longer than the answers last: grey until the agent reports, then amber/red as usual once started
+    h2.ma_agent["sabnzbd"]["got"] = m2.started - 40 * 60
+    assert asyncio_run(m2.media_check(h2, "sabnzbd"))[3] == "info"
+    m2.started -= 3600
+    assert asyncio_run(m2.media_check(h2, "sabnzbd"))[2].startswith("the agent hasn't read it for")
+

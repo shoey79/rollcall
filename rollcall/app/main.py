@@ -219,6 +219,7 @@ MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "message
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
 SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
 ESCALATE_PATH = Path(os.environ.get("PM_ESCALATE", str(DB_PATH.parent / "escalate.json")))  # open alerts, acknowledged or not (1.144)
+MEDIA_AGENT_PATH = Path(os.environ.get("PM_MEDIA_AGENT", str(DB_PATH.parent / "media_agent.json")))  # agents' media answers (1.145)
 BLIPS_PATH = Path(os.environ.get("PM_BLIPS", str(DB_PATH.parent / "blips.json")))  # shared blips (1.144, blips.py)
 DCH_DIR = Path(os.environ.get("PM_DCH", str(DB_PATH.parent / "dchealth")))  # each DC's last health checks (1.138)
 FIRETV_KEY = ftlib.Key(Path(os.environ.get("PM_FIRETV_KEY", str(DB_PATH.parent / "firetv" / "adbkey"))))  # Rollcall's ADB key
@@ -2439,6 +2440,10 @@ class Monitor:
         self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
         self.blips = bliplib.Blips(BLIPS_PATH)       # devices that keep missing a check together (1.144)
         self.patches = fwlib.Lookups()               # the newest patch for each phone model (1.144)
+        # The agents' latest answers for the media apps they read, kept across restarts (owner, 25 Dec: Sonarr, Radarr
+        # and the rest went amber "waiting for the agent" after every Rollcall update, until the agents reported again)
+        self._ma_saved = self._load_media_agent()
+        self._ma_dirty, self._ma_saved_at = False, 0.0
         self.alerts_open = esclib.Alerts(ESCALATE_PATH)   # red alerts sent: acknowledged, escalated (1.144)
         self._esc_at = 0.0
         self.ss_apps: dict = {}                      # app updates resolved for Self Service offers: "pkg|version" -> spec
@@ -3646,6 +3651,7 @@ class Monitor:
                 await self.check_stale_agents(now)
             self.store.flush()   # results from checks that finished this second, in one transaction
             self.blips.save()
+            self.save_media_agent(now)
             if now - self._esc_at >= 30:
                 self._esc_at = now
                 await self.escalate_due(now)
@@ -4634,6 +4640,31 @@ class Monitor:
 
     MEDIA_AGENT_MIN = {"windows": "2.1.9", "linux": "2.0.5"}
     MEDIA_STALE = 20 * 60   # the agent's answers older than this: it isn't reading the app any more
+    MEDIA_START_GRACE = 15 * 60   # after Rollcall starts: no answer yet is "waiting" (grey), not a problem (amber)
+
+    @staticmethod
+    def _load_media_agent() -> dict:
+        try:
+            d = json.loads(MEDIA_AGENT_PATH.read_text())
+            return {str(k): {str(a): g for a, g in v.items() if isinstance(g, dict)} for k, v in d.items() if isinstance(v, dict)}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, AttributeError) as e:
+            log.warning("Couldn't read the agents' media answers (%s); waiting for the next reports", e)
+            return {}
+
+    def save_media_agent(self, now: float, force: bool = False) -> None:
+        """At most every 30 seconds, when something changed (the monitoring loop calls it)."""
+        if not self._ma_dirty or (not force and now - self._ma_saved_at < 30):
+            return
+        self._ma_dirty, self._ma_saved_at = False, now
+        out = {k: h.ma_agent for k, h in self.hosts.items() if h.ma_agent and not h.removed}
+        tmp = MEDIA_AGENT_PATH.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(out))
+            os.replace(tmp, MEDIA_AGENT_PATH)
+        except (OSError, TypeError, ValueError) as e:
+            log.warning("Couldn't save the agents' media answers: %s", e)
 
     def media_agent_state(self, h: Host, app: str) -> tuple:
         """An app read by the device's agent on localhost: its answers came with the agent's last report."""
@@ -4647,11 +4678,19 @@ class Monitor:
             return False, None, (f"needs {osk.title()} agent {need} or later to read it" if need else
                                  "only the Windows and Linux agents can read it"), "warn"
         got = h.ma_agent.get(app)
+        if not got and app in (self._ma_saved.get(h.key) or {}):
+            got = h.ma_agent[app] = self._ma_saved[h.key].pop(app)   # from before the restart
+        now = time.time()
+        starting = now - self.started < self.MEDIA_START_GRACE
         if not got:
             why = h.__dict__.get("_ma_why", {}).get(app)
+            if starting and not why:   # just started: the agent hasn't had its turn yet (grey, no alert)
+                return False, None, "waiting for the agent's first report since Rollcall started", "info"
             return False, None, why or "waiting for the agent to read it (at its next report)", "warn"
-        age = time.time() - got.get("got", 0)
+        age = now - got.get("got", 0)
         if age > self.MEDIA_STALE:
+            if starting and got.get("got", 0) < self.started:   # from before a longer stop: wait for a fresh one
+                return False, None, f"waiting for the agent's first report since Rollcall started (its last answer is {int(age // 60)} minutes old)", "info"
             return False, None, f"the agent hasn't read it for {int(age // 60)} minutes"
         try:
             d = malib.parse_answers(app, got["answers"], got.get("ms"))
@@ -4706,6 +4745,7 @@ class Monitor:
                 got["answers"]["update"] = old["update"]
             got["got"] = now
             h.ma_agent[got["app"]] = got
+            self._ma_dirty = True
 
     async def plex_check(self, h: Host) -> tuple:
         """Plex: what's playing and the server's state (plex.py), read with its token at each check."""
@@ -15767,6 +15807,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     async def close_live(_app):  # the services reconnect once Rollcall is back
         for ws in list(monitor.live_ws.values()):
             await ws.close(code=1001, message=b"Rollcall is stopping")
+        monitor.save_media_agent(time.time(), force=True)   # so an update picks up where it left off (1.145)
+        monitor.blips.save()
     app.on_shutdown.append(close_live)
     apiv1.add_routes(app, monitor)   # the read-only API (#25, 1.135)
     return app
