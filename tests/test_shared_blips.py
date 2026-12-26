@@ -109,16 +109,24 @@ def test_a_shared_blip_isnt_amber_or_counted(tmp_path, monkeypatch):
     for h in irs + [pc]:
         asyncio.run(m.check(h))
 
+    clock = {"t": time.time()}                                     # blips an hour apart, checks a second apart
+    monkeypatch.setattr(main.time, "time", lambda: clock["t"])
+
+    def check(h):
+        clock["t"] += 1
+        asyncio.run(m.check(h))
+
     def blip(devs):
+        clock["t"] += 3600
         for h in devs:
             up[h.host] = False
         for h in devs:
-            asyncio.run(m.check(h))
+            check(h)
         seen = [h.status for h in devs]
         for h in devs:
             up[h.host] = True
         for h in devs:
-            asyncio.run(m.check(h))
+            check(h)
         return seen
     # three times together before it's a pattern: amber each time, as before
     for _ in range(3):
@@ -136,16 +144,17 @@ def test_a_shared_blip_isnt_amber_or_counted(tmp_path, monkeypatch):
     assert blip([irs[0]]) == [main.GREEN]
     assert _rows(m, "ir01")[-2] == 0
     # still not answering at the retry: amber, then red
+    clock["t"] += 3600
     up[irs[1].host] = False
-    asyncio.run(m.check(irs[1]))
+    check(irs[1])
     assert irs[1].status == main.GREEN
-    asyncio.run(m.check(irs[1]))
+    check(irs[1])
     assert irs[1].status == main.AMBER
-    asyncio.run(m.check(irs[1]))
+    check(irs[1])
     assert irs[1].status == main.RED
     # a device outside the group is as before
     up[pc.host] = False
-    asyncio.run(m.check(pc))
+    check(pc)
     assert pc.status == main.AMBER
 
 

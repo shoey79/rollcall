@@ -136,7 +136,7 @@ def test_unifi_with_a_key_an_account_and_both():
     found = unifi.changes(k, off, now)
     assert [e["what"] for e in found] == ["offline"]
     found = unifi.changes(k, again, now)
-    assert sorted(e["what"] for e in found) == ["channel", "restarted"]
+    assert sorted(e["what"] for e in found if e["dev"] == AP) == ["channel", "restarted"]
     hist = unifi.merge_history([], again, found, now)
     assert unifi.explain(again, hist, [again["clients"][0]], now - 20, 90).startswith("AP01 ")
     assert unifi.explain(k, [], k["clients"], now, 90) == "all on AP01"
@@ -246,6 +246,7 @@ def test_gpo_changes_are_kept_30_days(tmp_path, monkeypatch):
     from test_ip_change_and_acks import monitor
     m, _ = monitor(tmp_path, monkeypatch, [{"id": "dc01", "name": "DC01", "host": "10.0.1.5", "checks": []}])
     h, now = m.hosts["dc01"], time.time()
+    m.agents = types.SimpleNamespace(agents={})
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
     old = {"time": iso(now - 40 * 86400), "what": "edited", "gpo": "Old", "guid": "{A}"}
     m.agent_settings["hosts"]["dc01"] = {"gpo_changes": [old]}

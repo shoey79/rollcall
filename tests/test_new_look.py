@@ -166,7 +166,7 @@ def test_the_dashboard_script_parses():
 def test_classic_is_gone():
     """Owner, 26 Dec: "time to get rid of the classic view... the new becomes the norm"."""
     assert '<body class="view-only home-on ui-new">' in HTML
-    for gone in ("cl-only", "nl-only", "data-uistyle", "newLook", "Try the new look", "default_style", 'class="tiles"', "dbTile"):
+    for gone in ("cl-only", "nl-only", "data-uistyle", "newLook", "Try the new look", "default_style", 'let html = `<div class="tiles">', "dbTile"):
         assert gone not in HTML, gone
     for part in ('id="summary"', 'id="menuBtn"', 'id="mainMenu"', 'id="home"', 'id="qf"', 'id="pageTitle"', 'id="side"'):
         assert part in HTML

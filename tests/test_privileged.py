@@ -37,6 +37,8 @@ def test_security_events_alert_at_once(tmp_path, monkeypatch):
     from test_ip_change_and_acks import monitor
     m, _ = monitor(tmp_path, monkeypatch, [{"id": "srv01", "name": "SRV01", "host": "10.0.1.10", "checks": []}])
     h, now = m.hosts["srv01"], time.time()
+    import types
+    m.agents = types.SimpleNamespace(agents={})
     rep = {"security": {"items": [
         {"time": "2026-12-26T14:05:00Z", "id": 4728, "account": "CONTOSO\\eve", "group": "CONTOSO\\Domain Admins", "by": "CONTOSO\\admin"},
         {"time": "2026-12-26T14:06:00Z", "id": 4732, "account": "CONTOSO\\bob", "group": "Builtin\\Remote Desktop Users", "by": "CONTOSO\\admin"},

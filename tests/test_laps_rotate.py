@@ -51,4 +51,4 @@ def test_alerts_above_keep_an_eye_on():
     fn = PAGE[PAGE.index("function ovNewHtml("):]
     fn = fn[:fn.index("\n}\n")]
     assert fn.index("${alertsPanel") < fn.index("ovCardsHtml(") < fn.index("<h2>Your tabs</h2>")
-    assert "ovNewHtml(hosts, now, alertsPanel) + html : html + alertsPanel" in PAGE
+    assert "html = ovNewHtml(hosts, now, alertsPanel) + html;" in PAGE   # the only look since 1.144

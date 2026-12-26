@@ -30,7 +30,7 @@ def test_search_stays_fast_with_150_devices(tmp_path):
             pg = b.new_page(viewport={"width": 1400, "height": 900}, extra_http_headers=UI)
             pg.goto(addon.ui + "/")
             pg.wait_for_function(f"typeof data !== 'undefined' && data && data.hosts.length >= {N}", timeout=30000)
-            pg.click("[data-tab='all']")
+            pg.click('#side [data-sdtab="all"]')   # the side menu (the classic tab row went in 1.144)
             r = pg.evaluate("""async () => {
               const f = document.getElementById('filter'), rows = () => document.querySelectorAll('#rows tr').length;
               const time = fn => { const a = performance.now(); fn(); return performance.now() - a; };

@@ -1333,14 +1333,14 @@ class Store:
         """Change one result already added (a miss found to be a shared blip, 1.144): the one still waiting, or the
         saved one. Monitoring loop only."""
         for i, r in enumerate(self.pending):
-            if r[0] == key and abs(r[1] - ts) < 0.001:
+            if r[0] == key and abs(r[1] - ts) < 1e-6:   # that one result: the next can be well under a millisecond on
                 self.pending[i] = (r[0], r[1], int(ok), r[3])
                 return
         if threading.get_ident() != self._owner:
             return
         try:
             with self.db:
-                self.db.execute("UPDATE checks SET ok = ? WHERE host = ? AND ts BETWEEN ? AND ?", (int(ok), key, ts - 0.001, ts + 0.001))
+                self.db.execute("UPDATE checks SET ok = ? WHERE host = ? AND ts BETWEEN ? AND ?", (int(ok), key, ts - 1e-6, ts + 1e-6))
         except sqlite3.Error as e:
             log.warning("Couldn't change a check result for %s: %s", key, e)
 
@@ -2679,6 +2679,7 @@ class Monitor:
         old_vm_base = h.vm_url or vmlib.default_url(h.host)
         old_op_base = h.op_url or opnlib.default_url(h.host)
         old_px_base = h.px_url or pxlib.default_url(h.host)
+        old_un_base = self.unifi_base(h)
         if entry["host"] != h.host:
             h.host, h.ip, h.failures = entry["host"], None, 0
         h.name = entry["name"]
@@ -2761,9 +2762,8 @@ class Monitor:
                 log.info("%s: Plex address changed, so its token was cleared", h.name)
             h.px_url, h.px_data = new_url, None
         if "unifi_url" in entry:
-            old_un = h.un_url or self.unifi_default(h.host if entry["host"] == h.host else entry["host"])
-            new_un = entry["unifi_url"] or self.unifi_default(entry["host"])
-            if not unlib.same_server(old_un, new_un):   # a key or password only goes where it was given: enter it again
+            new_un = entry["unifi_url"] or unlib.default_url(h.host, int(urlparse(old_un_base).port or 443))
+            if not unlib.same_server(old_un_base, new_un):   # a key or password only goes where it was given: enter it again
                 if h.un_key or h.un_pass:
                     log.info("%s: UniFi address changed, so its key and password were cleared", h.name)
                 h.un_key, h.un_pass = "", ""
@@ -3113,7 +3113,7 @@ class Monitor:
         for k, _t in [(h.key, at)] + others:
             x = self.hosts.get(k)
             if x:
-                rest = [n for n in names if n != x.name]
+                rest = sorted((n for n in names if n != x.name), key=str.lower)
                 x.blip_note = f"{time.strftime('%H:%M', time.localtime(at))} with {', '.join(rest)}" + (f": {why}" if why else "")
         log.info("Shared blip: %s missed a check together and answered at the retry", ", ".join(names))
 
