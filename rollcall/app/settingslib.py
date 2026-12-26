@@ -77,6 +77,8 @@ _SPEC: dict[str, tuple] = {
     "notify_services": ("phone", "strs", None),
     "persistent_notification": ("phone", "bool", None),
     "notify_recovery": ("phone", "bool", None),
+    "escalate_minutes": ("phone", "int", (0, 1440)),
+    "escalate_services": ("phone", "strs", None),
     "notification_url": ("phone", "str", 500),
     "voice_targets": ("voice", "strs", None),
     "voice_tts": ("voice", "str", 200),
@@ -135,6 +137,7 @@ _SPEC: dict[str, tuple] = {
     "agent_patch_days": ("roles", "int", (0, 3650)),
     "agent_laps_overdue_days": ("protect", "int", (1, 60)),
     "agent_krbtgt_days": ("protect", "int", (1, 3650)),
+    "agent_gpo_alert": ("protect", "bool", None),
     "agent_sso_key_days": ("protect", "int", (1, 3650)),
     "agent_machine_key_days": ("protect", "int", (0, 3650)),
     "agent_bitlocker_require": ("protect", "choice", ("off", "workstations", "all")),
@@ -212,6 +215,8 @@ LABELS: dict[str, tuple[str, str]] = {
     "history_days": ("Keep history for (days)", "How long check results and syslog messages are kept, from 1 to 90 days."),
     "metrics_days": ("Keep graphs for (days)", "How long disk, network, CPU and memory history from agents is kept for graphs, from 7 to 1825 days (5 years). After two days it's kept as hourly figures, and after a month as daily ones."),
     "notify_services": ("Phone or other notifications", "Home Assistant notify services to alert, without the \"notify.\" part, e.g. mobile_app_my_phone."),
+    "escalate_minutes": ("Escalate after (minutes)", "A red alert nobody has acknowledged (with the Acknowledge button on the phone notification, or on the dashboard) goes to the people in Escalate to after this many minutes. 0: never. The Home Assistant app's notifications get the Acknowledge button either way."),
+    "escalate_services": ("Escalate to", "Home Assistant notify services for the second person (e.g. mobile_app_second_phone), sent a red alert nobody has acknowledged."),
     "persistent_notification": ("Home Assistant bell notification", "Show a notification in Home Assistant's sidebar while something is down."),
     "notify_recovery": ("Notify when things come back", "Also send a notification when something that was down is working again."),
     "email_send": ("Send email with", "\"smtp\": any mail server, such as an internal relay (e.g. an Exchange receive connector that allows Home Assistant's address) or one that needs a user name and password. \"microsoft365\": Microsoft 365 through Microsoft Graph, with an app registration. \"off\": no email."),
@@ -269,6 +274,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "agent_cpu_reports": ("CPU warning after (reports in a row)", "How many reports in a row the CPU must be that busy. Agents report every 5 minutes, and each reading is a moment, so one spike doesn't count."),
     "agent_failed_logons": ("Failed logons that count as an attack", "This many failed logons in one agent report turns the Security check red. With the agent service on, this many in 5 minutes also starts the agent's run straight away."),
     "agent_laps_overdue_days": ("LAPS overdue (days)", "The LAPS check goes red once a password rotation is this many days overdue."),
+    "agent_gpo_alert": ("Alert on Group Policy changes", "A domain controller's Group Policy changes check goes amber for 24 hours when a GPO is created, edited, deleted or linked, until it's acknowledged. Off: the changes are still listed, without the amber. Needs Audit Directory Service Changes (Success) on the domain controllers."),
     "agent_krbtgt_days": ("KRBTGT password age (days)", "Domain security goes amber once the KRBTGT password is older than this. Checked on the domain controller holding the PDC emulator role."),
     "agent_sso_key_days": ("Seamless SSO key age (days)", "Domain security goes amber once the Entra Seamless SSO key (the AZUREADSSOACC computer account) hasn't been rolled over for this long. Microsoft recommends at least every 30 days. Only where Seamless SSO is set up."),
     "agent_machine_key_days": ("ASP.NET machine key age (days)", "On IIS servers, a site with a fixed ASP.NET machine key goes amber once the file holding it hasn't changed for this long. 0 turns the age check off; a fixed key is still reported."),
@@ -460,7 +466,7 @@ def clean(changes: dict) -> tuple[dict, dict]:
                         if not isinstance(item, str):
                             raise ValueError("Entries must be text")
                         item = item.strip()
-                        if key == "notify_services" and item.lower().startswith("notify."):
+                        if key in ("notify_services", "escalate_services") and item.lower().startswith("notify."):
                             item = item[7:]
                         if not item:
                             continue

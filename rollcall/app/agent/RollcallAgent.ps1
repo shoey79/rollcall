@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.13'
+$AgentVersion = '2.1.14'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -984,6 +984,69 @@ $SecurityIds = @{
     4729 = 'Removed from global security group'; 4733 = 'Removed from local security group'; 4757 = 'Removed from universal security group'
     1102 = 'Security log cleared'; 4719 = 'Audit policy changed'; 4724 = 'Password reset by another account'
     4767 = 'Account unlocked'; 4722 = 'User account enabled'; 4725 = 'User account disabled'
+}
+
+# Group Policy changes (2.1.14, owner 26 Dec), on a domain controller: from the Security log's directory service
+# events. 5136 modified (a GPO's versionNumber goes up when it's edited; gPLink on a domain, site or OU is a link), 5137
+# created, 5141 deleted. Needs "Audit Directory Service Changes" (Success) on the domain controllers.
+function Get-GpoChanges($State, [DateTime]$Since) {
+    $out = [ordered]@{ audit = $null; items = @() }
+    $nowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($null -eq $State.gpo_audit_at -or ($nowUnix - [int64]$State.gpo_audit_at) -ge 86400) {
+        try {
+            # Directory Service Changes, by its GUID (the name is translated on other languages' Windows)
+            $csv = @(& auditpol.exe /get '/subcategory:{0CCE923C-69AE-11D9-BED3-505054503030}' /r 2>$null)
+            $row = @($csv | Where-Object { $_ -match '0CCE923C' }) | Select-Object -First 1
+            if ($row) { $State.gpo_audit = [bool]($row -match ',[^,]*Success[^,]*,|Success') } else { $State.gpo_audit = $null }
+        } catch { $State.gpo_audit = $null }
+        $State.gpo_audit_at = $nowUnix
+    }
+    $out.audit = $State.gpo_audit
+    $all = @(Get-NewEvents 'Security' $Since @(5136, 5137, 5141) $null 'Gpo-scan' $State)
+    $names = @{}
+    $gpoName = {
+        param([string]$dn)
+        if (-not $dn) { return '' }
+        if (-not $names.ContainsKey($dn)) {
+            $n = ''
+            try { $o = [adsi]"LDAP://$dn"; $n = [string]$o.displayName } catch { }
+            $names[$dn] = $n
+        }
+        return $names[$dn]
+    }
+    $seen = @{}
+    $items = New-Object System.Collections.ArrayList
+    foreach ($e in ($all | Sort-Object TimeCreated -Descending | Select-Object -First 400)) {
+        $f = Get-EventFields $e
+        $cls = [string]$f['ObjectClass']; $attr = [string]$f['AttributeLDAPDisplayName']; $dn = [string]$f['ObjectDN']
+        $by = (@($f['SubjectDomainName'], $f['SubjectUserName']) | Where-Object { $_ -and $_ -ne '-' }) -join '\'
+        $what = ''; $gpo = ''; $guid = ''; $target = ''
+        if ($cls -eq 'groupPolicyContainer') {
+            if ($dn -match '^CN=(\{[0-9A-Fa-f-]{36}\})') { $guid = $matches[1].ToUpper() }
+            if ($e.Id -eq 5137) { $what = 'created' }
+            elseif ($e.Id -eq 5141) { $what = 'deleted' }
+            elseif ($attr -eq 'versionNumber' -and [string]$f['OperationType'] -match '14674') { $what = 'edited' }
+            elseif ($attr -eq 'displayName' -and [string]$f['OperationType'] -match '14674') { $what = 'renamed' }
+            elseif ($attr -eq 'flags' -and [string]$f['OperationType'] -match '14674') { $what = 'status changed' }
+            else { continue }
+            $gpo = if ($what -eq 'renamed') { [string]$f['AttributeValue'] } else { & $gpoName $dn }
+        } elseif ($attr -eq 'gPLink' -and $e.Id -eq 5136) {
+            if ([string]$f['OperationType'] -notmatch '14674') { continue }   # the new value (the old one goes as a delete)
+            $what = 'links changed'; $target = $dn
+            $gpo = (@([regex]::Matches([string]$f['AttributeValue'], 'cn=(\{[0-9A-Fa-f-]{36}\})', 'IgnoreCase') | ForEach-Object {
+                $g = $_.Groups[1].Value; $n = & $gpoName ($dn -replace '^.*?(DC=.*)$', "CN=$g,CN=Policies,CN=System,`$1"); if ($n) { $n } else { $g } })) -join ', '
+        } else { continue }
+        # One change is often several events (each attribute, each part of an edit): one line per GPO, kind and minute
+        $key = "$what|$guid|$target|$($e.TimeCreated.ToString('yyyyMMddHHmm'))"
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        [void]$items.Add([ordered]@{ time = ConvertTo-UtcString $e.TimeCreated; id = [int]$e.Id; what = $what; gpo = (Limit-Text $gpo 300)
+            guid = $guid; target = (Limit-Text $target 300); by = $by })
+        if ($items.Count -ge 60) { break }
+    }
+    foreach ($e in $all) { try { $e.Dispose() } catch { } }
+    $out.items = @($items)
+    return $out
 }
 
 function Get-SecurityReport($State, [DateTime]$Since) {
@@ -4750,6 +4813,9 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     $report.security = Measure-Step 'security log' { Get-SecurityReport $State $since }
     try { $report.security.admins = @(Measure-Step 'administrators' { Get-LocalAdmins }) } catch { Add-CollectorError 'administrators' $_ }
     $report.checks = Get-RoleChecks $discovery.roles $since $State
+    if ($discovery.roles -contains 'Domain controller') {
+        try { $report.checks.gpo_changes = Measure-Step 'gpo changes' { Get-GpoChanges $State $since } } catch { Add-CollectorError 'gpo changes' $_ }
+    }
     try {
         $hws = Measure-Step 'hardware' { Get-HardwareSpecs $State }
         $report.hw_hash = Get-TextHash (ConvertTo-Json -InputObject $hws -Depth 5 -Compress)

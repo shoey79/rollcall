@@ -38,6 +38,8 @@ options:
   notify_services: []
   persistent_notification: true
   notify_recovery: true
+  escalate_minutes: 0
+  escalate_services: []
   voice_targets: []
   voice_tts: ""
   voice_from: "07:00"
@@ -94,6 +96,7 @@ options:
   agent_failed_logons: 20
   agent_laps_overdue_days: 3
   agent_krbtgt_days: 180
+  agent_gpo_alert: true
   agent_sso_key_days: 30
   agent_machine_key_days: 180
   agent_bitlocker_require: workstations
@@ -189,6 +192,9 @@ schema:
     - str
   persistent_notification: bool
   notify_recovery: bool
+  escalate_minutes: int(0,1440)
+  escalate_services:
+    - str?
   voice_targets:
     - str?
   voice_tts: str?
@@ -248,6 +254,7 @@ schema:
   agent_failed_logons: int(1,100000)
   agent_laps_overdue_days: int(1,60)
   agent_krbtgt_days: int(1,3650)
+  agent_gpo_alert: bool
   agent_sso_key_days: int(1,3650)
   agent_machine_key_days: int(0,3650)
   agent_bitlocker_require: list(off|workstations|all)

@@ -103,6 +103,8 @@ import sfcqueue
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
+import unifi as unlib
+import escalate as esclib
 import firetv as ftlib
 import dbhealth as dblib
 import hints as hintlib
@@ -213,6 +215,7 @@ DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_he
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
 SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
+ESCALATE_PATH = Path(os.environ.get("PM_ESCALATE", str(DB_PATH.parent / "escalate.json")))  # open alerts, acknowledged or not (1.144)
 BLIPS_PATH = Path(os.environ.get("PM_BLIPS", str(DB_PATH.parent / "blips.json")))  # shared blips (1.144, blips.py)
 DCH_DIR = Path(os.environ.get("PM_DCH", str(DB_PATH.parent / "dchealth")))  # each DC's last health checks (1.138)
 FIRETV_KEY = ftlib.Key(Path(os.environ.get("PM_FIRETV_KEY", str(DB_PATH.parent / "firetv" / "adbkey"))))  # Rollcall's ADB key
@@ -275,6 +278,8 @@ DEFAULTS = {
     "history_days": 7,
     "metrics_days": 365,
     "notify_services": [],
+    "escalate_minutes": 0,   # a red alert not acknowledged this long goes to escalate_services (1.144)
+    "escalate_services": [],
     "persistent_notification": True,
     "notify_recovery": True,
     "voice_targets": [],
@@ -328,6 +333,7 @@ DEFAULTS = {
     "agent_failed_logons": 20,
     "agent_laps_overdue_days": 3,
     "agent_krbtgt_days": 180,
+    "agent_gpo_alert": True,   # Group Policy changes on a DC go amber for 24 h (1.144)
     "agent_sso_key_days": 30,
     "agent_machine_key_days": 180,
     "agent_bitlocker_require": "workstations",
@@ -463,6 +469,7 @@ PRESET_TABLE: list[tuple[str, str, str, list[tuple[str, str]]]] = [
     ("unifi", "UniFi controller (8443)", _NET, [("UniFi", "https:8443/"), ("Inform", "tcp:8080")]),
     ("unifi-os", "UniFi OS console", _NET, [("UniFi", "https:443/")]),
     ("unifi-os-server", "UniFi OS Server", _NET, [("UniFi", "https:11443/"), ("Inform", "tcp:8080")]),
+    ("unifi-api", "UniFi (API)", _NET, [("UniFi devices", "unifi:device")]),
     ("idrac", "iDRAC / BMC", _NET, [("iDRAC", "https:443/")]),
     ("hpilo", "HPE iLO health", _NET, [("iLO", "ilo:device")]),
     ("pihole", "Pi-hole", _NET, [("DNS", "tcp:53"), ("Pi-hole", "http:80/admin/")]),
@@ -540,6 +547,7 @@ PRESET_NOTES = {
     "smtp": "SMTP relay or mail server", "imap": "IMAP over TLS", "pop3": "POP3 over TLS",
     "telnet": "Telnet (switches, old kit)", "unifi": "UniFi Network, old self-hosted controller",
     "unifi-os": "UniFi OS console, e.g. Cloud Key or UDM", "unifi-os-server": "UniFi OS Server, self-hosted",
+    "unifi-api": "UniFi Network, read with an API key or a local account: access points and switches offline or restarting, which access point each Wi-Fi device is on, and clients Rollcall doesn't monitor",
     "idrac": "Dell iDRAC or another server management controller", "squid": "Squid or another web proxy",
     "hpilo": "HPE iLO 3 or iLO 4: drives, fans, temperatures and power supplies (needs an iLO login)",
     "vsphere-api": "ESXi host or vCenter, read only: hardware sensors, hosts, maintenance mode, datastores, VMs, alarms, "
@@ -622,6 +630,8 @@ def preset_summary(name: str) -> str:
             return "status, with its API key"
         if spec == "starlink:device":
             return "status, outages and alerts"
+        if spec == "unifi:device":
+            return "devices, clients and events, read only"
         if spec == "firetv:device":
             return "over network ADB, read only"
         if kind == "tcp":
@@ -774,6 +784,8 @@ def parse_check(entry: str, label: str | None = None) -> list[dict]:
         return [{"label": label or "Plex", "kind": "plex", "port": None, "url": None, "desc": "plex api"}]
     if low == "starlink:device":
         return [{"label": label or "Starlink", "kind": "starlink", "port": None, "url": None, "desc": "starlink"}]
+    if low == "unifi:device":   # UniFi Network's API (unifi.py, 1.144)
+        return [{"label": label or "UniFi devices", "kind": "unifi", "port": None, "url": None, "desc": "unifi"}]
     if m := re.match(r"^firetv:(device|\d{1,5})$", low):  # Fire TV over network ADB, port 5555 unless given
         port = ftlib.DEFAULT_PORT if m.group(1) == "device" else int(m.group(1))
         if not 0 < port < 65536:
@@ -1174,6 +1186,31 @@ def validate_entry(raw: dict) -> dict:
             if not pxlib.TOKEN_RE.match(key):
                 raise ValueError("That doesn't look like a Plex token (letters, numbers, - and _, usually 20)")
             entry["plex_token"] = key
+    if "unifi_url" in raw:   # UniFi Network (unifi.py, 1.144): an API key, a local account, or both
+        url = str(raw.get("unifi_url") or "").strip()
+        entry["unifi_url"] = unlib.clean_url(url) if url else ""
+        site = str(raw.get("unifi_site") or "default").strip() or "default"
+        if not unlib.SITE_RE.match(site):
+            raise ValueError("The UniFi site is its short name, e.g. default")
+        entry["unifi_site"] = site
+        key = str(raw.get("unifi_key") or "").strip()
+        if key:
+            if not unlib.KEY_RE.match(key):
+                raise ValueError("That doesn't look like a UniFi API key (letters, numbers, - and _)")
+            entry["unifi_key"] = key
+        user = str(raw.get("unifi_user") or "").strip()
+        if len(user) > 128 or (user and not user.isprintable()):
+            raise ValueError("The UniFi user name is too long")
+        entry["unifi_user"] = user
+        pw = raw.get("unifi_pass")
+        if pw not in (None, ""):
+            if len(str(pw)) > 256:
+                raise ValueError("The UniFi password is too long")
+            entry["unifi_pass"] = str(pw)
+        if raw.get("unifi_clear_key"):
+            entry["unifi_clear_key"] = True
+        if raw.get("unifi_clear_login"):
+            entry["unifi_clear_login"] = True
     if "starlink_source" in raw:
         src = str(raw.get("starlink_source") or "local")
         if src not in ("local", "account"):
@@ -2075,7 +2112,7 @@ class HomeAssistant:
 # Monitor
 # --------------------------------------------------------------------------
 SECURITY_CHECKS = ("security", "defender", "secrets", "integrity", "domain", "vulns", "machinekeys")  # emailed under "Security"
-TIME_ACK_KINDS = ("events", "security", "secrets", "integrity", "domain")
+TIME_ACK_KINDS = ("events", "security", "secrets", "integrity", "domain", "gpochanges")
 SECURITY_KINDS = ("security", "failed_logons")  # kept until acknowledged, not just 24 hours
 NO_ACK = ("defender",)  # cleared on the device itself (a threat removed), then the next report shows it
 TIME_ACK_TEXT = {"events": "alert-worthy events up to then", "security": "security alerts up to then",
@@ -2224,6 +2261,13 @@ class Host:
     ft_data: dict | None = None        # Fire TV: its latest reading (firetv.py)
     ft_mem: dict = field(default_factory=dict)  # what the next check compares with (recent CPU, disabled apps...)
     px_base: str = ""                  # the address that last answered (https when Plex drops plain HTTP)
+    un_url: str = ""                   # UniFi Network (unifi.py): "" = https://<host> (:11443 for UniFi OS Server)
+    un_site: str = "default"
+    un_key: str = ""                   # API key: only ever sent to un_url, never shown again
+    un_user: str = ""                  # and/or a local account (View Only is enough)
+    un_pass: str = ""
+    un_data: dict | None = None        # its latest reading
+    un_hist: list = field(default_factory=list)   # what happened in the last day (not saved)
     sl_source: str = "local"           # Starlink: read the dish itself ("local") or through the account ("account")
     sl_addr: str = ""                  # the dish's local API ("" = 192.168.100.1:9200)
     sl_cookie: str = ""                # starlink.com session cookie: only ever sent to starlink.com, never shown again
@@ -2385,6 +2429,8 @@ class Monitor:
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
         self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
         self.blips = bliplib.Blips(BLIPS_PATH)       # devices that keep missing a check together (1.144)
+        self.alerts_open = esclib.Alerts(ESCALATE_PATH)   # red alerts sent: acknowledged, escalated (1.144)
+        self._esc_at = 0.0
         self.ss_apps: dict = {}                      # app updates resolved for Self Service offers: "pkg|version" -> spec
         self.started = time.time()  # agents get a full stale period after a restart
         self.agent_settings = {"global_ignore": [], "hosts": {}}
@@ -2526,6 +2572,10 @@ class Monitor:
                 **({"immich_key_managed": True} if h.im_key_managed else {}),
                 **({"plex_url": h.px_url} if h.px_url else {}),
                 **({"plex_token": h.px_key} if h.px_key else {}),
+                **({"unifi_url": h.un_url} if h.un_url else {}),
+                **({"unifi_site": h.un_site} if h.un_site != "default" else {}),
+                **({"unifi_key": h.un_key} if h.un_key else {}),
+                **({"unifi_user": h.un_user, "unifi_pass": h.un_pass} if h.un_user else {}),
                 **({"starlink_source": h.sl_source} if h.sl_source != "local" else {}),
                 **({"starlink_addr": h.sl_addr} if h.sl_addr else {}),
                 **({"starlink_cookie": h.sl_cookie} if h.sl_cookie else {}),
@@ -2590,6 +2640,8 @@ class Monitor:
         h.im_key_managed = entry.get("immich_key_managed") is True
         h.px_url = str(entry.get("plex_url") or "")[:300]
         h.px_key = str(entry.get("plex_token") or "")[:128]
+        h.un_url, h.un_site = str(entry.get("unifi_url") or "")[:300], str(entry.get("unifi_site") or "default")[:64]
+        h.un_key, h.un_user, h.un_pass = str(entry.get("unifi_key") or "")[:128], str(entry.get("unifi_user") or "")[:128], str(entry.get("unifi_pass") or "")[:256]
         h.sl_source = "account" if entry.get("starlink_source") == "account" else "local"
         h.sl_addr = str(entry.get("starlink_addr") or "")[:300]
         h.sl_cookie = str(entry.get("starlink_cookie") or "")[:16000]
@@ -2707,6 +2759,24 @@ class Monitor:
                 h.px_key = ""  # a token only goes to the server it was given for: enter it again for a new one
                 log.info("%s: Plex address changed, so its token was cleared", h.name)
             h.px_url, h.px_data = new_url, None
+        if "unifi_url" in entry:
+            old_un = h.un_url or self.unifi_default(h.host if entry["host"] == h.host else entry["host"])
+            new_un = entry["unifi_url"] or self.unifi_default(entry["host"])
+            if not unlib.same_server(old_un, new_un):   # a key or password only goes where it was given: enter it again
+                if h.un_key or h.un_pass:
+                    log.info("%s: UniFi address changed, so its key and password were cleared", h.name)
+                h.un_key, h.un_pass = "", ""
+            h.un_url, h.un_site = entry["unifi_url"], entry.get("unifi_site") or "default"
+            if entry.get("unifi_key"):
+                h.un_key = entry["unifi_key"]
+            if entry.get("unifi_clear_key"):
+                h.un_key = ""
+            h.un_user = entry.get("unifi_user", h.un_user)
+            if entry.get("unifi_pass"):
+                h.un_pass = entry["unifi_pass"]
+            if entry.get("unifi_clear_login") or not h.un_user:
+                h.un_user, h.un_pass = "", ""
+            h.un_data = None
         if "starlink_source" in entry:
             new = (entry["starlink_source"], entry.get("starlink_addr", ""), entry.get("starlink_dish", ""))
             if new != (h.sl_source, h.sl_addr, h.sl_dish):
@@ -3038,11 +3108,12 @@ class Monitor:
             names.append(x.name)
             if self.blips.mark_blip(k, t):
                 self.store.set_ok(k, t, MAINT_OK)
+        why = self.blip_reason([h.key] + [k for k, _t in others], at)   # the UniFi controller's account of it
         for k, _t in [(h.key, at)] + others:
             x = self.hosts.get(k)
             if x:
                 rest = [n for n in names if n != x.name]
-                x.blip_note = f"{time.strftime('%H:%M', time.localtime(at))} with {', '.join(rest)}"
+                x.blip_note = f"{time.strftime('%H:%M', time.localtime(at))} with {', '.join(rest)}" + (f": {why}" if why else "")
         log.info("Shared blip: %s missed a check together and answered at the retry", ", ".join(names))
 
     def blip_view(self, h: Host) -> dict | None:
@@ -3052,7 +3123,7 @@ class Monitor:
         if not g and not n:
             return None
         return {"with": sorted((self.hosts[k].name for k in g if k in self.hosts), key=str.lower), "week": n, "last": last,
-                "note": h.blip_note}
+                "note": h.blip_note, "why": self.blip_reason([h.key] + sorted(g), last) if last else ""}
 
     def blips_overview(self) -> list:
         """For the Overview: each group, and its shared blips this week."""
@@ -3064,7 +3135,8 @@ class Monitor:
             counts = [self.blips.count(k) for k in keys]
             out.append({"keys": sorted(keys, key=lambda k: self.hosts[k].name.lower()),
                         "names": sorted((self.hosts[k].name for k in keys), key=str.lower),
-                        "week": max(c[0] for c in counts), "last": max((c[1] or 0) for c in counts) or None})
+                        "week": max(c[0] for c in counts), "last": max((c[1] or 0) for c in counts) or None,
+                        "why": self.blip_reason(keys, max((c[1] or 0) for c in counts)) if any(c[1] for c in counts) else ""})
         return sorted(out, key=lambda x: -(x["last"] or 0))[:10]
 
     async def delete_host(self, h: Host) -> None:
@@ -3450,7 +3522,7 @@ class Monitor:
                 task.cancel()
                 self._winget_task = asyncio.create_task(self.winget_loop())
         thresholds = {"cert_warn_days", "cert_crit_days", "agent_disk_warn", "agent_disk_crit", "agent_memory_warn", "agent_memory_crit", "agent_cpu_warn", "agent_cpu_reports", "agent_patch_days",
-                      "agent_laps_overdue_days", "agent_krbtgt_days", "agent_sso_key_days", "agent_machine_key_days", "agent_bitlocker_require", "agent_sql_backup_hours",
+                      "agent_laps_overdue_days", "agent_krbtgt_days", "agent_gpo_alert", "agent_sso_key_days", "agent_machine_key_days", "agent_bitlocker_require", "agent_sql_backup_hours",
                       "agent_exchange_queue_warn", "agent_time_warn_seconds", "agent_time_crit_seconds", "agent_failed_logons", "agent_event_watch", "agent_event_logs", "agent_security_alert_ids",
                       "agent_watch_services", "agent_ignore", "ups_runtime_warn_minutes", "ups_runtime_crit_minutes",
                       "ups_load_warn", "printer_supply_warn", "agent_secret_scan"}
@@ -3560,6 +3632,9 @@ class Monitor:
                 await self.check_stale_agents(now)
             self.store.flush()   # results from checks that finished this second, in one transaction
             self.blips.save()
+            if now - self._esc_at >= 30:
+                self._esc_at = now
+                await self.escalate_due(now)
         return last_publish, last_prune
 
     async def ha_seen(self, h: Host) -> float | None:
@@ -3945,6 +4020,8 @@ class Monitor:
                 return await self.plex_check(h)
             if s.kind == "starlink":
                 return await self.starlink_check(h)
+            if s.kind == "unifi":
+                return await self.unifi_check(h)
             if s.kind == "firetv":
                 return await self.firetv_check(h, s)
             if h.relay and s.kind in ("tcp", "http", "https", "ping"):
@@ -4622,6 +4699,82 @@ class Monitor:
         h.px_base = d.pop("base", "") or ""
         h.px_data = d
         return pxlib.evaluate(d)
+
+    # -- UniFi Network (unifi.py, 1.144) ------------------------------------------------------------------------------
+    @staticmethod
+    def unifi_default(host: str) -> str:
+        return unlib.default_url(host)
+
+    def unifi_base(self, h: Host) -> str:
+        if h.un_url:
+            return h.un_url
+        port = 11443 if any(c.startswith(("https:11443", "unifi-os-server")) for c in h.checks) else 8443 if "unifi" in h.checks else 443
+        return unlib.default_url(h.host, port)
+
+    async def unifi_check(self, h: Host) -> tuple:
+        """Its access points, switches and clients, and what happened; red with a device offline."""
+        if not h.un_key and not (h.un_user and h.un_pass):
+            h.un_data = None
+            return False, None, "enter an API key or a local account under Edit", "warn"
+        try:
+            d = await unlib.read(self.unifi_base(h), h.un_site or "default", h.un_key, h.un_user, h.un_pass,
+                                 health_tls_context(), timeout=max(self.svc_timeout, 15))
+        except unlib.UnifiError as err:
+            h.un_data = None
+            return (False, None, str(err), "warn") if err.login else (False, None, str(err))
+        now = time.time()
+        found = unlib.changes(h.un_data, d, now)
+        h.un_hist = unlib.merge_history(h.un_hist, d, found, now)
+        d["read_at"] = int(now)
+        h.un_data = d
+        for e in found:
+            if e["what"] in ("restarted", "offline", "channel"):
+                log.info("UniFi (%s): %s", h.name, e["msg"])
+        return unlib.evaluate(d)
+
+    def unifi_sources(self) -> list[Host]:
+        return [x for x in self.hosts.values() if x.un_data]
+
+    def wifi_of(self, h: Host) -> dict | None:
+        """How a device is connected, from any UniFi controller Rollcall reads: by its addresses or its network cards."""
+        if h.un_data:
+            return None
+        ips = [h.ip, h.host] + [x for s in h.services if s.kind == "ping" for x in (s.target, s.resolved) if x]   # and its other addresses
+        macs = [a.get("mac") for a in (((h.agent_report or {}).get("checks") or {}).get("nics") or {}).get("adapters") or [] if isinstance(a, dict)]
+        for src in self.unifi_sources():
+            c = unlib.find_client(src.un_data, ips, macs)
+            if not c:
+                continue
+            up = unlib.device_by_mac(src.un_data, c.get("ap_mac") or c.get("sw_mac") or "") or {}
+            return {"via": src.name, "via_key": src.key, "wired": c.get("wired"), "on": up.get("name") or "",
+                    "on_type": unlib.TYPES.get(up.get("type") or "", ""), "essid": c.get("essid") or "", "channel": c.get("channel"),
+                    "signal": c.get("signal"), "since": c.get("since"), "mac": c.get("mac"), "name": c.get("name") or ""}
+        return None
+
+    def unifi_unknown(self, h: Host) -> list:
+        """The controller's clients that no Rollcall device matches (by address or network card)."""
+        known_ip, known_mac = set(), set()
+        for x in self.hosts.values():
+            known_ip |= {x.ip, x.host}
+            for a in ((((x.agent_report or {}).get("checks") or {}).get("nics") or {}).get("adapters") or []):
+                if isinstance(a, dict) and a.get("mac"):
+                    known_mac.add(unlib._mac(a["mac"]))
+        return [c for c in (h.un_data or {}).get("clients") or [] if c.get("ip") not in known_ip and c.get("mac") not in known_mac]
+
+    def blip_reason(self, keys: list, at: float) -> str:
+        """Why these devices missed a check together, if a UniFi controller can say."""
+        for src in self.unifi_sources():
+            clients = []
+            for k in keys:
+                x = self.hosts.get(k)
+                w = x and self.wifi_of(x)
+                if w and w.get("via_key") == src.key:
+                    clients.append(unlib.find_client(src.un_data, [], [w["mac"]]))
+            if clients:
+                why = unlib.explain(src.un_data, src.un_hist, clients, at, self.blip_window())
+                if why:
+                    return why
+        return ""
 
     async def starlink_check(self, h: Host) -> tuple:
         """A Starlink dish (starlink.py): from the dish's local API, or through the Starlink account."""
@@ -5613,6 +5766,10 @@ class Monitor:
                 self.note_red(level, tag)  # set never to alert since it went red: it's still over
             return
         self.note_red(level, tag)
+        if tag and level == "red":
+            self.alerts_open.raised(tag, title, message, critical)
+        elif tag and level == "ok":
+            self.alerts_open.closed(tag)
         self.email.alert(title, message, level, cat, tag)
         for svc in self.opts.get("notify_services") or []:
             svc = svc.strip().removeprefix("notify.")
@@ -5628,6 +5785,8 @@ class Monitor:
                     data["url"] = self.click_url          # iOS
                 if tag:
                     data["tag"] = tag  # newer alert for the same thing replaces older
+                    if level == "red":   # an Acknowledge button (1.144): stops it escalating, and shows who saw it
+                        data["actions"] = [{"action": esclib.action_for(tag), "title": "Acknowledge"}]
                 if critical:
                     # iPhone: a critical alert plays even when muted or on Do Not Disturb.
                     data["push"] = {"sound": {"name": "default", "critical": 1, "volume": 1.0}, "interruption-level": "critical"}
@@ -5636,6 +5795,101 @@ class Monitor:
                 payload["data"] = data
             await self.ha.service("notify", svc, payload)
         self.voice_alert(title, tag, level)
+
+    # -- Acknowledge and escalate (escalate.py, 1.144) ----------------------------------------------------------------
+    def tag_red(self, tag: str) -> bool:
+        """The alert behind a notification tag is still a problem: its device down, or (for a check's tag) its device
+        degraded or down. Paused, back up, or removed: not."""
+        rest = tag.removeprefix("ping_monitor_")   # <device>, or <device>__<check>[__<what>] (svc_key)
+        h = self.hosts.get(rest.split("__")[0])
+        if not h:
+            return False
+        if "__" not in rest:
+            return h.status == RED
+        if h.status in (MAINT, UNKNOWN) or h.maint_until:
+            return False
+        want = "__".join(rest.split("__")[:2])
+        s = next((x for x in h.services + h.agent_checks if svc_key(h, x) == want), None)
+        return s.status == RED if s else h.status in (RED, DEGRADED)
+
+    async def escalate_due(self, now: float) -> None:
+        for tag in [t for t in self.alerts_open.open if not self.tag_red(t)]:
+            self.alerts_open.closed(tag)
+        minutes, to = int(self.opts.get("escalate_minutes") or 0), [x.strip().removeprefix("notify.") for x in self.opts.get("escalate_services") or [] if x.strip()]
+        if not to:
+            return
+        for tag, a in self.alerts_open.due(minutes, now):
+            a["escalated"] = now
+            self.alerts_open.save()
+            log.info("Escalating (not acknowledged in %d min): %s", minutes, a["title"])
+            for svc in to:
+                payload = {"title": f"⏫ {a['title']}", "message": f"{a['message']}\n\nNobody has acknowledged this in {minutes} minutes."}
+                if svc.startswith("mobile_app_"):
+                    data = {"group": "Rollcall", "channel": "Rollcall", "tag": tag, "actions": [{"action": esclib.action_for(tag), "title": "Acknowledge"}]}
+                    if self.click_url:
+                        data["clickAction"] = self.click_url
+                        data["url"] = self.click_url
+                    if a.get("critical"):
+                        data["push"] = {"sound": {"name": "default", "critical": 1, "volume": 1.0}, "interruption-level": "critical"}
+                        data.update(ttl=0, priority="high", channel="alarm_stream")
+                    payload["data"] = data
+                await self.ha.service("notify", svc, payload)
+
+    async def ack_alerts(self, tags: list[str], by: str) -> int:
+        """Acknowledged (from the phone, or the dashboard): no escalation, and each phone's notification says who."""
+        done = 0
+        for tag in tags:
+            a = self.alerts_open.ack(tag, by)
+            if not a:
+                continue
+            done += 1
+            log.info("%s acknowledged: %s", by, a["title"])
+            when = time.strftime("%H:%M", time.localtime(a["acked_at"]))
+            for svc in {x.strip().removeprefix("notify.") for x in list(self.opts.get("notify_services") or []) + (list(self.opts.get("escalate_services") or []) if a.get("escalated") else []) if x.strip()}:
+                if svc.startswith("mobile_app_"):   # the same tag replaces the alert, without its button
+                    await self.ha.service("notify", svc, {"title": f"✔ {a['title']}", "message": f"Acknowledged by {by} at {when}.",
+                                                          "data": {"group": "Rollcall", "channel": "Rollcall", "tag": tag}})
+        return done
+
+    async def phone_actions_loop(self) -> None:
+        """The Home Assistant app's notification buttons: Acknowledge comes back as a mobile_app_notification_action event."""
+        if not self.ha.enabled:
+            return
+        wait = 5
+        while True:
+            try:
+                async with self.ha.session.ws_connect(HA_WS, timeout=10, heartbeat=30, max_msg_size=4 * 1024 * 1024) as ws:
+                    msg = await ws.receive_json(timeout=10)
+                    if msg.get("type") == "auth_required":
+                        await ws.send_json({"type": "auth", "access_token": SUPERVISOR_TOKEN})
+                        msg = await ws.receive_json(timeout=10)
+                    if msg.get("type") != "auth_ok":
+                        raise RuntimeError(msg.get("message") or msg.get("type"))
+                    await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "mobile_app_notification_action"})
+                    wait = 5
+                    async for m in ws:
+                        if m.type != WSMsgType.TEXT:
+                            continue
+                        ev = (json.loads(m.data) or {}).get("event") or {}
+                        tag = esclib.tag_from_action((ev.get("data") or {}).get("action"))
+                        if not tag:
+                            continue
+                        uid = (ev.get("context") or {}).get("user_id") or ""
+                        by = await self.ha_user_name(uid) or "someone on the Home Assistant app"
+                        await self.ack_alerts([tag], by)
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001
+                log.debug("Phone notification buttons: %s (trying again)", err)
+            await asyncio.sleep(wait)
+            wait = min(wait * 2, 300)
+
+    async def ha_user_name(self, uid: str) -> str:
+        if not uid:
+            return ""
+        users = await self.ha.list_users() or []
+        u = next((x for x in users if x.get("id") == uid), None)
+        return str((u or {}).get("name") or (u or {}).get("username") or "")
 
     # -- Voice announcements (voice.py) ------------------------------------
     def voice_alert(self, title: str, tag: str | None, level: str) -> None:
@@ -9152,6 +9406,25 @@ class Monitor:
             hs["domain_changes"] = changes[-50:]
             self._save_agent_settings()
 
+    GPO_KEEP_DAYS = 30
+
+    def _track_gpo(self, h: Host, report: dict, now: float) -> None:
+        """Group Policy changes a domain controller saw (1.144): each report has those since the last; kept 30 days."""
+        gc = (report.get("checks") or {}).get("gpo_changes")
+        if not gc:
+            return
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        have = hs.get("gpo_changes") or []
+        keys = {(c.get("time"), c.get("what"), c.get("guid"), c.get("target")) for c in have}
+        new = [{**c, "_rx": now} for c in gc.get("items") or [] if (c.get("time"), c.get("what"), c.get("guid"), c.get("target")) not in keys]
+        old = [c for c in have if now - (agentlib._ts(c.get("time")) or now) < self.GPO_KEEP_DAYS * 86400]
+        if new or len(old) != len(have) or hs.get("gpo_audit") != gc.get("audit"):
+            for c in new:
+                log.info("%s: Group Policy %s %s%s", h.name, c.get("gpo") or c.get("guid") or "?", c.get("what"), f" by {c['by']}" if c.get("by") else "")
+            hs["gpo_changes"] = sorted(old + new, key=lambda c: c.get("time") or "")[-200:]
+            hs["gpo_audit"] = gc.get("audit")
+            self._save_agent_settings()
+
     # ---- Network discovery ----
     @staticmethod
     def _load_discovery() -> dict:
@@ -9474,6 +9747,7 @@ class Monitor:
                 "secret_ack": self._ack_time(h, "secrets"),
                 "integrity_ack": self._ack_time(h, "integrity"),
                 "domain_ack": self._ack_time(h, "domain"),
+                "gpo_changes": list(hs.get("gpo_changes") or []), "gpo_ack": self._ack_time(h, "gpochanges"),
                 "sfc": {**self.sfc_config({**(self.agents.agents.get(h.agent_id) or {}), "host_key": h.key}),
                         "mode": ((self.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("mode") or "default",
                         "ignore": list(((self.agent_settings["hosts"].get(h.key) or {}).get("sfc") or {}).get("ignore") or []),
@@ -9979,6 +10253,7 @@ class Monitor:
                      reeval: bool = False, failures: dict | None = None) -> None:
         if not restoring and not reeval:
             self._track_domain(h, report, received)
+            self._track_gpo(h, report, received)
         if not reeval:
             self._nic_rates(h, report, received)
         if not reeval and not restoring:
@@ -10502,6 +10777,8 @@ class Monitor:
                     {**g, "members": [{**a, "_since": (dseen.get(agentlib.domain_key(g["name"], a["name"])) or {}).get("since")} for a in g["members"]]}
                     for g in dm.get("groups") or []]}}
             settings["domain_changes"] = hs.get("domain_changes") or []
+        if include_security and (r.get("checks") or {}).get("gpo_changes") is not None:
+            settings["gpo_changes"] = hs.get("gpo_changes") or []   # Group Policy changes, 30 days (1.144)
         elif not include_security and (r.get("checks") or {}).get("domain"):
             r["checks"] = {**r["checks"], "domain": {"hidden": True}}  # account names are for admins and editors
         if include_security and hs.get("admins_seen") is not None:
@@ -10714,6 +10991,10 @@ class Monitor:
                 "vmware_url": h.vm_url, "vmware_user": h.vm_user, "vmware_pass_set": bool(h.vm_pass),
                 "vmware": h.vm_data, "vmware_items": h.vm_items, "vmware_ignore": h.vm_ignore,
                 "plex_url": h.px_url, "plex_token_set": bool(h.px_key), "plex": h.px_data,
+                "unifi_url": h.un_url, "unifi_site": h.un_site, "unifi_key_set": bool(h.un_key), "unifi_user": h.un_user,
+                "unifi_pass_set": bool(h.un_pass), "unifi_base": self.unifi_base(h) if any(s.kind == "unifi" for s in h.services) else "",
+                "unifi": ({**h.un_data, "history": h.un_hist[-150:], "unknown": self.unifi_unknown(h)[:300]} if h.un_data else None),
+                "wifi": self.wifi_of(h),
                 "firetv": h.ft_data,
                 "starlink_source": h.sl_source, "starlink_addr": h.sl_addr, "starlink_cookie_set": bool(h.sl_cookie),
                 "starlink_dish": h.sl_dish, "starlink_dish_name": h.sl_dish_name, "starlink": h.sl_data,
@@ -11416,6 +11697,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         snap["together"] = monitor.compromise_together() if user["can_edit"] else []
         snap["same_pc"] = monitor.same_pc_view() if user["can_edit"] else []   # devices that look like one PC (#29)
         snap["blips"] = monitor.blips_overview()   # devices that keep missing a check together (1.144)
+        snap["alerts_open"] = monitor.alerts_open.view()   # red alerts sent: acknowledged, escalated (1.144)
         # This person's dashboard choices (new or classic, light or dark, the tab it opens on), and the new Overview's
         # charts: red alerts in the last 24 hours (times only) and every device's uptime day by day for a week
         snap["ui"] = UI_PREFS.get(user["id"])
@@ -12206,6 +12488,15 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if not done:
             return web.json_response({"error": "That filter isn't there any more"}, status=404)
         return web.json_response({"ok": True, "filter": done})
+
+    async def alert_ack(req):
+        """Acknowledge a device's open red alerts (as the phone notification's button does): no escalation (1.144)."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        user = await access.who(req)
+        n = await monitor.ack_alerts(monitor.alerts_open.for_device(h.key), user.get("display") or "someone")
+        return web.json_response({"ok": True, "acknowledged": n})
 
     async def agent_ack(req):
         h = monitor.hosts.get(req.match_info["key"])
@@ -14350,6 +14641,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/offline/export", admin_only(offline_export))
     app.router.add_post("/api/offline/import", admin_only(offline_import))
     app.router.add_post("/api/hosts/{key}/agent/ack", editor_only(agent_ack))
+    app.router.add_post("/api/hosts/{key}/alert-ack", editor_only(alert_ack))
     app.router.add_get("/api/agents", editor_only(agents_list))
     app.router.add_post("/api/agents/approve-all", editor_only(agents_approve_all))
     app.router.add_post("/api/agents/approve/{pid}", editor_only(agents_approve))
@@ -15719,6 +16011,7 @@ async def main() -> None:
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
         monitor._a1_task = asyncio.create_task(monitor.a1_loop())
         monitor._tp_task = asyncio.create_task(monitor.tp_loop())
+        monitor._phone_task = asyncio.create_task(monitor.phone_actions_loop())   # notification buttons (1.144)
         monitor.mark_up(watchdog)
         await monitor.run()
 

@@ -862,6 +862,22 @@ For a dish Home Assistant can't reach. Rollcall reads the same status through st
 - **It expires** if you sign in again in the same browser, or if starlink.com ends the session: the check turns amber with *Starlink sign-in expired: paste a new cookie under Edit*, without an alert. A private window, closed straight after copying, avoids the first. When it happens, the add-on's log says what starlink.com answered at each step (status codes and cookie names, never their values), which helps if it keeps happening.
 - **This is starlink.com's unofficial API**, used by its own website, so it may change without notice; if it stops working, Rollcall says so rather than guessing. Starlink Business accounts also have an official API with service accounts, which Rollcall doesn't use (yet).
 
+### UniFi Network
+
+Tick **UniFi (API)** on your UniFi controller (a console, UniFi OS Server, or an older self-hosted controller) and enter either or both of:
+
+- an **API key** (UniFi Network 9 or later: **Settings → Control Plane → Integrations**): read only, no password kept;
+- a **local account**, best a **View Only** admin made for Rollcall (a local one, not a UI.com sign-in): adds the controller's event log, and each Wi-Fi device's signal and channel.
+
+The **address** is `https://<its address>` unless you give one (UniFi OS Server is on 11443, an older controller on 8443). The **site** is its short name, `default` unless you have more than one. The key and password only ever go to that address; change the address and they're cleared.
+
+What Rollcall does with it:
+
+- **The controller's check** goes red when an access point, switch or gateway is offline, and says which.
+- **A UniFi tab** on the controller lists its devices (online, up for, clients, channels), what happened in the last day (restarts, going offline and coming back, channel changes; with only an API key these are worked out from one reading to the next), and **the clients Rollcall doesn't monitor**, each with **Add**.
+- **Each device's page** says how it's connected: Wi-Fi on which access point, the network name, channel and signal, or wired on which switch. Matched by address, and by the network cards agents report.
+- **Shared blips** say why when it can: "AP01 restarted" or "all on AP01" (see Missing checks together, near the top of this guide).
+
 ### Upstream devices
 
 A device can have an **Upstream device** (Edit, under Other addresses): what it's reached through, such as the router at a branch office, a switch, or a VPN firewall. While the upstream device is down, the devices behind it show as **Unreachable** (a striped dot) rather than Down, and don't alert on their own: you get **one** alert, for the upstream device, that lists what's behind it, e.g. *Branch router is DOWN … Devices behind it may also be affected (3): PC01, PC02, Switch.*
@@ -1336,6 +1352,14 @@ The domain-wide checks run on one domain controller only: the one holding the **
 - **For review, without alerting:** enabled accounts whose password never expires, and enabled users and devices with no logon for 90 days. *Last logon* is AD's replicated value (`lastLogonTimestamp`), which can be up to 14 days behind.
 
 To leave the check off, ignore it (`domain:domain`).
+
+### Group Policy changes
+
+On each domain controller with the agent (2.1.14 or later), **Group Policy changes** lists GPOs created, edited, deleted, renamed, enabled or disabled, and links added or removed on a domain, site or OU, with who did it and when, from its Security log (events 5136, 5137 and 5141). Changes are kept 30 days, and each change is one line however many events Windows logs for it.
+
+The check goes amber for 24 hours after a change, until it's acknowledged; **Alert on Group Policy changes** (`agent_gpo_alert`, Settings) off keeps the list without the amber. A change shows on the domain controller it was made on, so it's worth the agent on every DC.
+
+It needs **Audit Directory Service Changes** (Success), which is off by default: in the Default Domain Controllers Policy, Computer Configuration, Policies, Windows Settings, Security Settings, Advanced Audit Policy Configuration, DS Access. The check says when it's off.
 
 ### Administrators group
 
@@ -2041,6 +2065,8 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 - **A bell notification** in Home Assistant stays while something is down, if `persistent_notification` is on.
 - **Recovery** ("back up") notifications are sent if `notify_recovery` is on.
 - **Red notifies; amber doesn't.** Most problems go red only if they're still there at the next check, so a single blip doesn't alert.
+- **Acknowledge** (1.144): a red alert's notification in the Home Assistant app has an **Acknowledge** button, and the alert on the dashboard has one too. Acknowledging says you've seen it: each phone's notification is replaced by "Acknowledged by Lee at 16:40", the dashboard shows who, and it isn't escalated. It still shows until it clears.
+- **Escalation** (1.144): with **Escalate after** (`escalate_minutes`) and **Escalate to** (`escalate_services`) set in Settings, Phone and Home Assistant, a red alert nobody has acknowledged after that many minutes is sent once to the people in Escalate to, with its own Acknowledge button. An alert that clears (back up, paused, removed) is never escalated, whether or not a "back up" notification went out.
 
 ### Voice announcements
 

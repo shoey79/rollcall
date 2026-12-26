@@ -32,6 +32,12 @@ configuration:
   notify_recovery:
     name: Notify when things come back
     description: Also send a notification when something that was down is working again.
+  escalate_minutes:
+    name: Escalate after (minutes)
+    description: "A red alert nobody has acknowledged (from the phone notification's Acknowledge button, or on the dashboard) is sent to the people below after this long. 0: never."
+  escalate_services:
+    name: Escalate to
+    description: "Home Assistant notify services for the second person, without the \"notify.\" part, e.g. mobile_app_second_phone."
   voice_targets:
     name: "Speakers"
     description: "What to announce on: an Alexa (notify.alexa_media_kitchen, from the Alexa Media Player integration), a media player (media_player.lounge_speaker, spoken with the text-to-speech below) or a Home Assistant Voice device (assist_satellite.office). Only devices with \"Announce on speakers\" ticked are announced, and only when they go down or a check goes red."
@@ -200,6 +206,9 @@ configuration:
   agent_laps_overdue_days:
     name: LAPS overdue (days)
     description: The LAPS check goes red once a password rotation is this many days overdue.
+  agent_gpo_alert:
+    name: Alert on Group Policy changes
+    description: "A domain controller's Group Policy changes check goes amber for 24 hours when a GPO is created, edited, deleted or linked, until it's acknowledged. Off: the changes are still listed, without the amber. Needs Audit Directory Service Changes (Success) on the domain controllers."
   agent_krbtgt_days:
     name: KRBTGT password age (days)
     description: Domain security goes amber once the KRBTGT password is older than this. Checked on the domain controller holding the PDC emulator role.

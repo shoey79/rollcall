@@ -44,15 +44,12 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-Owner, 26 Dec ("I quite like them all"), from Claude's list; suggested order 1, 3, 2, then the rest:
-1. UniFi controller integration: its API (UniFi OS Server) for which AP each Wi-Fi client is on, AP restarts and channel
-   changes (explain shared blips: "all on Lounge AP, restarted 15:43"), AP/switch faults, unknown clients.
-2. GPO change alerts: event 5136 and related on DCs ("Default Domain Policy changed by admin"), on the DC's page,
-   optionally alerting; later a feed for his GPO manager.
-3. Phone notifications with an Acknowledge button, and escalation: red not acknowledged in N minutes -> a second person.
+Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 built, see below: UniFi, GPO changes, Acknowledge and
+escalation). Still to do:
 4. Scheduled actions: recurring actions on a tab/group at a time (browsers, WordPress, winget apps, restart in window).
 5. Monthly report: uptime, patching, backups, certificates, vulnerabilities, changes; emailed PDF on the 1st.
-6. Privileged group changes: Domain/Enterprise Admins and servers' local Administrators membership added -> alert.
+6. Privileged group changes: mostly there already (domain_state: additions to privileged groups amber 24 h; agents'
+   Administrators group changes, 4728/4732/4756 alert IDs). Check what's missing before building.
 7. Outbound webhooks (Teams, ntfy, Slack, generic) as another alert channel, for when Home Assistant itself is down.
 8. Read-only status page for staff (Email, RD servers, site links), with Self Service's access model.
 
@@ -114,3 +111,22 @@ agents (staged rollout as usual). So:
   (details "blips"), blips_overview (snap "blips"), page blipsHtml/blipBox, Edit fIgnoreOne. tests/test_shared_blips.py.
   Found by screenshots: renderSide's logo came from the classic h1 (now LOGO_SVG); fIgnoreOne sits above fNoAlerts;
   blipBox also on plain devices' pages (renderOverview).
+  Top three (owner, 26 Dec: "Build the top three now"; UniFi login "Both"):
+  UniFi: unifi.py (read: API key via /proxy/network/integration/v1 sites/devices/clients/statistics, and/or local account
+  /api/auth/login (or /api/login, stand-alone) + stat/device, stat/sta, stat/event; "both" adds events and client details;
+  changes() restarts/offline/back/channel between readings; merge_history a day; evaluate red with a device offline;
+  find_client, explain for blips). Preset unifi-api ("unifi:device", kind unifi); Host un_url/un_site/un_key/un_user/
+  un_pass/un_data/un_hist; key and password cleared when the address changes (jellyfin same_server); unifi_check,
+  wifi_of(h) ("wifi" in the view), unifi_unknown, blip_reason (blip_note, blips_overview/blip_view "why"). Page: unifiBox
+  in Edit, UniFi tab (openUnifi: devices, last 24 h, clients not monitored with Add), wifiBox on device pages.
+  Acknowledge/escalate: escalate.py Alerts (escalate.json: open red tags, acked, escalated); notify() records red/ok and
+  adds data.actions [{action "RC_ACK|<tag>", title Acknowledge}] for mobile_app; escalate_due every 30 s (closes tags no
+  longer red via tag_red; sends once to escalate_services after escalate_minutes); ack_alerts replaces phones'
+  notification (same tag) with "Acknowledged by"; phone_actions_loop subscribes to mobile_app_notification_action over
+  the HA websocket (user from context.user_id). POST /api/hosts/{key}/alert-ack; snap alerts_open; page openAlertsOf,
+  data-alertseen button and "acknowledged by"/"escalated" on alert rows. Settings escalate_minutes, escalate_services.
+  GPO changes (Windows agent 2.1.14): Get-GpoChanges on DCs (5136 versionNumber/displayName/flags add, gPLink add, 5137,
+  5141; one line per GPO+kind+minute; auditpol GUID 0CCE923C daily) -> checks.gpo_changes {audit, items}; agents.py
+  normalize + gpo_changes_state (WARN 24 h unless acked or agent_gpo_alert off); main._track_gpo keeps 30 days in
+  agent_settings hosts[key].gpo_changes (_rx), _host_settings gpo_changes/gpo_ack, TIME_ACK "gpochanges"; page: Domain
+  tab section "Group Policy changes", JUMP gpochanges. tests/test_unifi_escalate_gpo.py (pwsh test of Get-GpoChanges).

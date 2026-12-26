@@ -638,6 +638,14 @@ def normalize_report(r) -> dict:
                     "failures_24h": g.get("failures_24h") if isinstance(g.get("failures_24h"), int) else 0,
                     "failures": [{"id": f.get("id") if isinstance(f.get("id"), int) else 0, "time": str(f.get("time") or "")[:25],
                                   "message": str(f.get("message") or "")[:300]} for f in _as_list(g.get("failures")) if isinstance(f, dict)][:10]}
+    if "gpo_changes" in c:   # Group Policy changes on a domain controller (agent 2.1.14)
+        g = _as_dict(c["gpo_changes"])
+        c["gpo_changes"] = {"audit": g.get("audit") if isinstance(g.get("audit"), bool) else None,
+                            "items": [{"time": str(i.get("time") or "")[:25], "id": i.get("id") if isinstance(i.get("id"), int) else 0,
+                                       "what": str(i.get("what") or "")[:30], "gpo": str(i.get("gpo") or "")[:300],
+                                       "guid": str(i.get("guid") or "")[:40], "target": str(i.get("target") or "")[:300],
+                                       "by": str(i.get("by") or "")[:120]}
+                                      for i in _as_list(g.get("items")) if isinstance(i, dict) and i.get("what")][:60]}
     if "sysvol" in c:
         v = _as_dict(c["sysvol"])
         c["sysvol"] = {"state": v.get("state") if isinstance(v.get("state"), int) else None,
@@ -1796,6 +1804,29 @@ def gpo_state(g: dict, now: float) -> tuple[str, str] | None:
 
 
 SYSVOL_STATES = {0: "uninitialised", 1: "initialised", 2: "initial sync", 3: "auto recovery", 4: "normal", 5: "in error"}
+
+
+def gpo_changes_state(audit, changes: list, now: float, ack_at: float = 0, alert: bool = True) -> tuple[str, str]:
+    """Group Policy changes on a domain controller (1.144): amber for 24 hours after one (unless acknowledged since, or
+    alerting is off); else how many in 30 days. With auditing off, there's nothing to see: said so, not amber."""
+    def line(c):
+        name = c.get("gpo") or c.get("guid") or "a GPO"
+        if c.get("what") == "links changed":
+            where = re.sub(r",.*$", "", re.sub(r"^(OU|DC|CN)=", "", c.get("target") or "")) or "a container"
+            txt = f"Links on {where} changed" + (f" ({name})" if c.get("gpo") else "")
+        else:
+            txt = f"{name} {c.get('what')}"
+        return txt + (f" by {c['by']}" if c.get("by") else "")
+    recent = [c for c in changes or [] if now - (_ts(c.get("time")) or 0) < DAY and (c.get("_rx") or _ts(c.get("time")) or 0) > ack_at]
+    if recent and alert:
+        newest = max(recent, key=lambda c: c.get("time") or "")
+        return WARN, line(newest) + (f"; {len(recent) - 1} more in 24 hours" if len(recent) > 1 else "")
+    month = [c for c in changes or [] if now - (_ts(c.get("time")) or 0) < 30 * DAY]
+    if audit is False and not month:
+        return OK, "Not audited: turn on Audit Directory Service Changes (Success) for the domain controllers to see GPO changes"
+    if recent:
+        return OK, line(max(recent, key=lambda c: c.get("time") or "")) + " (alerting is off)"
+    return OK, f"{len(month)} change{'s' if len(month) != 1 else ''} in 30 days" if month else "No changes in 30 days"
 
 
 def sysvol_state(v: dict, now: float) -> tuple[str, str]:
@@ -3003,6 +3034,12 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         res = exchange_state(ex, now, int(opts.get("agent_exchange_queue_warn", 250)), str(report.get("hostname") or ""))
         if res:
             checks.append(_check("exchange", "Exchange", res[0], res[1], confirm=res[0] == CRIT))
+
+    gch = rc.get("gpo_changes")
+    if gch and not ign.has("gpochanges", "gpochanges"):
+        res = gpo_changes_state(gch.get("audit"), settings.get("gpo_changes") or [], now, settings.get("gpo_ack") or 0,
+                                opts.get("agent_gpo_alert", True) is not False)
+        checks.append(_check("gpochanges", "Group Policy changes", res[0], res[1]))
 
     gp = rc.get("gpo")
     if gp and not ign.has("gpo", "gpo"):

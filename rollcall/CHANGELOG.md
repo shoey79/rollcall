@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **UniFi Network** (owner, 26 Dec). Tick **UniFi (API)** on your UniFi controller and enter an API key, a local read-only account, or both.
+  - The controller's check goes red when an access point, switch or gateway is offline.
+  - A **UniFi** tab lists its devices, what happened in the last day (restarts, outages, channel changes) and the clients Rollcall doesn't monitor, each with **Add**.
+  - Each device's page says how it's connected: which access point, network name, channel and signal, or which switch.
+  - Shared blips say why when the controller knows, for example "AP01 restarted" or "all on AP01".
+
+- **Acknowledge from your phone, and escalation** (owner, 26 Dec).
+  - Red alerts in the Home Assistant app have an **Acknowledge** button, and so do alerts on the dashboard. Acknowledging replaces everyone's notification with who acknowledged it, and the dashboard shows the same.
+  - New settings: **Escalate after** (minutes) and **Escalate to**. A red alert nobody has acknowledged in that time is sent once to the second person. An alert that clears first is never escalated.
+
+- **Group Policy changes** on domain controllers (owner, 26 Dec; Windows agent 2.1.14).
+  - Lists GPOs created, edited, deleted, renamed or switched on or off, and links changed on a domain, site or OU, with who made the change and when. Changes are kept for 30 days.
+  - Amber for 24 hours after a change until it's acknowledged. **Alert on Group Policy changes** in Settings turns the amber off.
+  - Needs **Audit Directory Service Changes** (Success) on the domain controllers; the check says when it's off.
+
 - **Devices that miss a check together** (owner, 26 Dec). Several devices missing the same check, and all answering again at the retry, usually means something they share stopped answering for a moment, such as a Wi-Fi access point or router. Rollcall now learns which devices do this: three times together in a week links them.
   - When a linked device misses a check, it isn't shown amber. Rollcall re-checks it straight away.
   - If the others in its group missed at the same moment and it's answering again, that's a **shared blip**. It doesn't alert or count against uptime, and shows as a grey mark on the uptime bar.
