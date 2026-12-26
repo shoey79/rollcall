@@ -71,3 +71,33 @@ def test_server_and_page():
     assert 'app.router.add_get("/api/hosts/{key}/app-catalog", admin_only(host_app_catalog))' in src
     assert 'if a["action"] in ("app_update", "app_install") else {}' in src
     assert "data-appinstopen" in PAGE and 'action: "app_install", app: b.dataset.appinst' in PAGE
+
+
+def test_vc_runtimes_both_names_and_on_the_list():
+    """Owner, 26 Dec: the VC++ runtimes, under Microsoft's new "v14" names, can be updated."""
+    import appupdate as A
+    apps = [{"name": "Microsoft Visual C++ v14 Redistributable (x64) - 14.50.35719", "version": "14.50.35719.0"},
+            {"name": "Microsoft Visual C++ 2015-2022 Redistributable (x86) - 14.38.33135", "version": "14.38.33135.0"}]
+    assert A.installed_as(apps, A.CATALOG_IDS["microsoft.vcredist.2015+.x64"]) == "14.50.35719.0"
+    assert A.installed_as(apps, A.CATALOG_IDS["microsoft.vcredist.2015+.x86"]) == "14.38.33135.0"
+    assert A.installed_as(apps[:1], A.CATALOG_IDS["microsoft.vcredist.2015+.x86"]) == ""   # each kind only its own
+    assert {"Microsoft.VCRedist.2015+.x64", "Microsoft.VCRedist.2015+.x86"} <= set(A.DEFAULT_ALLOW)
+
+
+def test_apps_found_on_devices_to_tick(tmp_path, monkeypatch):
+    """Owner, 26 Dec: "enable updates for software found on devices if they exist in Winget, maybe tick box options"."""
+    import types
+    from test_ip_change_and_acks import monitor
+    m, _ = monitor(tmp_path, monkeypatch, [])
+    pk = {"vlc": ("VideoLAN.VLC", "VLC media player", "3.0.21", "", ""), "7z": ("7zip.7zip", "7-Zip", "24.08", "", "24.08")}
+    m.winget = types.SimpleNamespace(match=lambda a: pk.get(a.get("k")))
+    m.agents = types.SimpleNamespace(agents={"a1": {"os_family": "windows"}, "a2": {"os_family": "windows"}, "l1": {"os_family": "linux"}})
+    sw = {"a1": [{"k": "vlc", "version": "3.0.20"}, {"k": "7z", "version": "24.08"}, {"k": "vlc", "version": "3.0.20", "scope": "user"}],
+          "a2": [{"k": "vlc", "version": "3.0.21"}, {"k": "none"}], "l1": [{"k": "vlc", "version": "1"}]}
+    m.software = lambda aid: {"apps": sw.get(aid, []), "hash": aid}
+    got = m.winget_found()
+    assert got == [{"id": "VideoLAN.VLC", "name": "VLC media player", "devices": 2, "behind": 1, "latest": "3.0.21"},
+                   {"id": "7zip.7zip", "name": "7-Zip", "devices": 1, "behind": 0, "latest": "24.08"}]
+    page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    assert "function appPickField(v, id, dis)" in page and 'f.key === "app_update_allow" && wrap.querySelector(".st-apppick") ? appPickValue(wrap)' in page
+    assert '"winget_found": await asyncio.to_thread(monitor.winget_found)' in (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")

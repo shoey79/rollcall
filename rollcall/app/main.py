@@ -8237,6 +8237,40 @@ class Monitor:
             out["min_module"] = fd["min_module"]
         return out
 
+    def winget_found(self) -> list:
+        """Every program on the Windows agents' software lists that the winget catalogue knows (one clear match), with
+        how many devices have it and how many of those are behind: for Settings' tick boxes (owner, 26 Dec: "enable
+        updates for software found on devices if they exist in Winget, maybe tick box options")."""
+        if not self.winget or not self.agents:
+            return []
+        key = (id(self.winget), tuple(sorted((k, self.software(k).get("hash")) for k, a in self.agents.agents.items()
+                                             if a.get("os_family") != "linux")))
+        if getattr(self, "_wg_found", None) and self._wg_found[0] == key:
+            return self._wg_found[1]
+        found: dict[str, dict] = {}
+        for aid, ag in self.agents.agents.items():
+            if ag.get("os_family") == "linux":
+                continue
+            seen = set()
+            for a in self.software(aid).get("apps") or []:
+                if a.get("scope") == "user":
+                    continue   # installed for one person: not something the agent updates
+                try:
+                    pkg = self.winget.match(a)
+                except Exception:  # noqa: BLE001 - one odd name mustn't stop the rest
+                    pkg = None
+                if not pkg or pkg[0].casefold() in seen:
+                    continue
+                seen.add(pkg[0].casefold())
+                f = found.setdefault(pkg[0].casefold(), {"id": pkg[0], "name": pkg[1] or a.get("name") or pkg[0], "devices": 0, "behind": 0,
+                                                         "latest": pkg[2] or ""})
+                f["devices"] += 1
+                if pkg[2] and wingetidx.version_lt(str(a.get("version") or ""), pkg[4] or pkg[2]):
+                    f["behind"] += 1
+        out = sorted(found.values(), key=lambda f: (-f["behind"], -f["devices"], f["name"].casefold()))[:500]
+        self._wg_found = (key, out)
+        return out
+
     def software_newer(self, agent_id: str | None) -> dict:
         """{index into the agent's list: {"version", "id"?}} for programs with a newer version available:
         from the package manager on Linux, from the winget catalogue on Windows. Only highlighted, never alerted."""
@@ -11803,6 +11837,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "values": settingslib.values(monitor.opts),
             "can_admin": await access.is_admin(req),
             "notify_services": notify,
+            "winget_found": await asyncio.to_thread(monitor.winget_found),   # for the app update tick boxes (1.144)
+            "app_update_default": list(appupdate.DEFAULT_ALLOW),
             "os_releases": monitor.os_releases(),
             "ov_cards": await asyncio.to_thread(monitor.overview_choices),
             "services_seen": monitor.services_seen(),

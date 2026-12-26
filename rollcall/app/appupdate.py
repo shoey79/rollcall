@@ -21,7 +21,8 @@ SILENT = {"nullsoft": "/S", "inno": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /S
 TYPES = ("msi", "wix", "nullsoft", "inno", "exe", "burn")
 # Apps that may be updated this way unless Settings says otherwise: common ones without their own updater turned on
 DEFAULT_ALLOW = ["VideoLAN.VLC", "7zip.7zip", "Notepad++.Notepad++", "Mozilla.Firefox", "Zoom.Zoom",
-                 "Adobe.Acrobat.Reader.64-bit", "Oracle.JavaRuntimeEnvironment", "WinSCP.WinSCP", "PuTTY.PuTTY", "RARLab.WinRAR"]
+                 "Adobe.Acrobat.Reader.64-bit", "Oracle.JavaRuntimeEnvironment", "WinSCP.WinSCP", "PuTTY.PuTTY", "RARLab.WinRAR",
+                 "Microsoft.VCRedist.2015+.x64", "Microsoft.VCRedist.2015+.x86"]
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$")
 _VER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,60}$")
 
@@ -145,7 +146,9 @@ CATALOG = [
     ("Git.Git", "Git", "Development", "Git"),
     ("Python.Python.3.12", "Python 3.12", "Development", "Python 3.12"),
     ("Microsoft.DotNet.DesktopRuntime.8", ".NET 8 Desktop Runtime", "Runtimes", "Microsoft Windows Desktop Runtime - 8"),
-    ("Microsoft.VCRedist.2015+.x64", "Visual C++ Redistributable (x64)", "Runtimes", "Microsoft Visual C++ 2015-"),
+    # (owner, 26 Dec) Microsoft renamed them "v14" in 2025: either name, and each kind only its own
+    ("Microsoft.VCRedist.2015+.x64", "Visual C++ Redistributable (x64)", "Runtimes", "Microsoft Visual C++ 2015-*(x64)*|Microsoft Visual C++ v14 Redistributable (x64)"),
+    ("Microsoft.VCRedist.2015+.x86", "Visual C++ Redistributable (x86)", "Runtimes", "Microsoft Visual C++ 2015-*(x86)*|Microsoft Visual C++ v14 Redistributable (x86)"),
     ("Oracle.JavaRuntimeEnvironment", "Java 8 Runtime", "Runtimes", "Java 8"),
 ]
 CATALOG_IDS = {c[0].casefold(): c for c in CATALOG}
@@ -157,9 +160,9 @@ def catalog_entry(package_id: str):
 
 def installed_as(apps: list, entry) -> str:
     """The version installed of a catalogue app ("" if it isn't), from the device's software list."""
-    want = entry[3].casefold()
+    pats = [re.compile(re.escape(p.strip()).replace(r"\*", ".*"), re.I) for p in entry[3].split("|") if p.strip()]   # name starts so; * is anything
     for a in apps or []:
-        if str(a.get("name") or "").casefold().startswith(want) and a.get("scope") != "user":
+        if any(rx.match(str(a.get("name") or "")) for rx in pats) and a.get("scope") != "user":
             return str(a.get("version") or "?")
     return ""
 

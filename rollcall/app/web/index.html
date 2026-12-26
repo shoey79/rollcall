@@ -3260,6 +3260,8 @@ function stField(f) {
     input = elogField(v, id, dis);
   else if (f.key === "agent_watch_services" && (ST.meta.services_seen || []).length)
     input = svcPickField(v, id, dis);
+  else if (f.key === "app_update_allow" && (ST.meta.winget_found || []).length)
+    input = appPickField(v, id, dis);
   else if (LIST_TYPES.includes(f.type))
     input = `<textarea id="${id}" rows="${Math.min(8, Math.max(3, (v || []).length + 1))}" spellcheck="false" placeholder="One per line"${dis}>${esc(stText(f, v))}</textarea>`;
   else if (f.type === "password")
@@ -3274,7 +3276,7 @@ function stField(f) {
   }
   if (f.key === "voice_tts" && !v && (ST.meta.tts || []).length)
     sugg = `<div class="st-sugg">${ST.meta.tts.slice(0, 8).map(s => `<button type="button" data-setto="voice_tts" data-val="${esc(s)}" title="Use ${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
-  if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs" || input.includes("st-svclist") || input.includes("st-ovpick"))  // holds labels of its own
+  if ((OS_TICKS.includes(f.key) && input.includes("st-oslist")) || f.key === "agent_event_logs" || input.includes("st-svclist") || input.includes("st-apppick") || input.includes("st-ovpick"))  // holds labels of its own
     return input.includes("st-ovpick")   // the section's intro says it all
       ? `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}">${input}${err}</div>`
       : `<div class="${cls}" data-f="${f.key}" role="group" aria-label="${esc(f.label)}"><span>${esc(f.label)}</span>${help}${input}${err}</div>`;
@@ -3399,6 +3401,35 @@ function svcPickField(v, id, dis) {
     <small>${seen.length > 30 ? `The ${seen.length} services the agents have reported; the commonest are listed first, search for the rest. ` : ""}Others, one per line (a service's name, not its display name), for ones no agent reports yet:</small>
     <textarea id="${id}" rows="${Math.min(6, Math.max(2, others.length + 1))}" spellcheck="false" placeholder="e.g. Spooler"${dis}>${esc(others.join("\n"))}</textarea>`;
 }
+// Apps Rollcall may update (1.144, owner 26 Dec: "enable updates for software found on devices if they exist in Winget,
+// maybe tick box options"): what the agents' software lists have that the winget catalogue knows, to tick
+let appFilterText = "";
+function appPickField(v, id, dis) {
+  const cur = (v && v.length ? v : ST.meta.app_update_default || []), on = new Set(cur.map(x => String(x).trim().toLowerCase()));
+  const seen = ST.meta.winget_found || [], known = new Set(seen.map(x => x.id.toLowerCase()));
+  const others = cur.filter(x => !known.has(String(x).trim().toLowerCase())), q = appFilterText.toLowerCase();
+  const rows = seen.map((x, i) => {
+    const ticked = on.has(x.id.toLowerCase()), match = !q || x.id.toLowerCase().includes(q) || x.name.toLowerCase().includes(q);
+    return `<label${ticked || (q ? match : i < 40) ? "" : " hidden"} data-approw="${esc((x.id + " " + x.name).toLowerCase())}"${ticked ? " data-on" : ""}><input type="checkbox" id="${id}_${i}" data-appid="${esc(x.id)}"${ticked ? " checked" : ""}${dis}>
+      <span>${esc(x.name)}<small><code>${esc(x.id)}</code> · ${x.devices} device${x.devices === 1 ? "" : "s"}${x.behind ? ` · <b>${x.behind} behind</b> (newest ${esc(x.latest)})` : " · up to date"}</small></span></label>`;
+  }).join("");
+  return `<div class="el-tools"><input type="search" id="appFilter" placeholder="Find an app, e.g. Chrome or 7-Zip" value="${esc(appFilterText)}" autocomplete="off" spellcheck="false"></div>
+    <div class="st-oslist st-apppick">${rows}</div>
+    <small>The ${seen.length} programs on your devices that the winget catalogue knows, those behind first${seen.length > 40 ? " (search for the rest)" : ""}. Tick one and its <b>Update</b> button appears on the devices' Software lists. ${v && v.length ? "" : "Until you change this, the standard list is used: those ticked. "}Others, one winget ID per line, for apps no device has yet:</small>
+    <textarea id="${id}" rows="${Math.min(6, Math.max(2, others.length + 1))}" spellcheck="false" placeholder="e.g. VideoLAN.VLC"${dis}>${esc(others.join("\n"))}</textarea>`;
+}
+function appPickValue(wrap) {
+  const want = [...wrap.querySelectorAll("[data-appid]")].filter(c => c.checked).map(c => c.dataset.appid)
+    .concat(wrap.querySelector("textarea").value.split(/\n|,/).map(x => x.trim()).filter(Boolean));
+  const seen = new Set();
+  return want.filter(x => { const k = x.toLowerCase(); return !seen.has(k) && seen.add(k); });
+}
+document.getElementById("stBody").addEventListener("input", e => {
+  if (e.target.id !== "appFilter") return;
+  appFilterText = e.target.value.trim();
+  const q = appFilterText.toLowerCase();
+  [...document.querySelectorAll("#stBody [data-approw]")].forEach((r, i) => { r.hidden = !(r.hasAttribute("data-on") || r.querySelector("input").checked || (q ? r.dataset.approw.includes(q) : i < 40)); });
+});
 function svcPickValue(wrap) {
   const want = [...wrap.querySelectorAll("[data-svc]")].filter(c => c.checked).map(c => c.dataset.svc)
     .concat(wrap.querySelector("textarea").value.split(/\n|,/).map(x => x.trim()).filter(Boolean));
@@ -3500,6 +3531,7 @@ function stInput(e) {
   const v = f.key === "overview_cards" && wrap.querySelector(".st-ovpick") ? [...wrap.querySelectorAll("[data-ovcard]")].filter(c => c.checked).map(c => c.dataset.ovcard)
     : OS_TICKS.includes(f.key) && wrap.querySelector(".st-oslist") ? osSkipValue(wrap, f.key)
     : f.key === "agent_event_logs" ? elogValue(wrap, el) : f.key === "agent_watch_services" && wrap.querySelector(".st-svclist") ? svcPickValue(wrap)
+    : f.key === "app_update_allow" && wrap.querySelector(".st-apppick") ? appPickValue(wrap)
     : stParse(f, f.type === "bool" ? el.checked : el.value);
   ST.vals[f.key] = v;
   if ((f.key === "email_send" || f.key === "email_digest") && e.type === "change") { delete ST.errors[f.key]; stRender(); return; }

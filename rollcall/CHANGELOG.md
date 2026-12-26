@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Choose app updates with tick boxes** (owner, 26 Dec). In Settings, **Apps that may be updated** now lists every program on your devices that the winget catalogue knows. Each shows how many devices have it and how many of those are behind, with the out-of-date ones first, and a search box. Tick one and its **Update** button appears on the devices' Software lists. IDs can still be added by hand for apps no device has yet.
+
+- **Visual C++ runtimes** (owner, 26 Dec). Both the x64 and x86 runtimes are now on the standard list of apps Rollcall updates, and **Install an app** has both. Rollcall now recognises Microsoft's new "v14" names, so the dialog says **Update** rather than **Install** for a runtime that's already there.
+
 - **Privileged access** (owner, 26 Dec). Someone added to Domain Admins, Enterprise Admins, Schema Admins, a computer's Administrators group (sudo or root on Linux) or another privileged group now alerts at once.
   - Seen from the security log's events (4728, 4732, 4756) as soon as the agent reports them, and also from the group's own member list.
   - Red on servers and domain controllers, amber on workstations, for 24 hours until acknowledged. **Additions to privileged groups** in Settings can make it amber everywhere, or turn it off; Domain security's additions follow the same setting.

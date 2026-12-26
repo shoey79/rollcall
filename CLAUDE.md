@@ -134,3 +134,8 @@ agents (staged rollout as usual). So:
   SYSTEM skipped) -> hs.priv_events 30 days; domain_state priv_level follows the setting (CRIT for privileged groups when
   red). Setting agent_priv_alert red|amber|off; TIME_ACK "privileged"; page: Security tab "Privileged access" with
   ackBar, JUMP privileged, Ignore kind "admin". tests/test_privileged.py.
+  After test.3 (not yet tested): Settings app_update_allow tick boxes: Monitor.winget_found (Windows agents' apps with
+  one clear winget match, machine-wide only: id, name, devices, behind, latest; cached by software hashes) in settings
+  meta winget_found + app_update_default; page appPickField/appPickValue (empty list shows the defaults ticked).
+  appupdate: VCRedist x64 and x86 in CATALOG (installed_as now "|" alternatives with * : old "2015-...(x64)" and new
+  "v14 Redistributable (x64)" names) and DEFAULT_ALLOW.
