@@ -59,9 +59,11 @@ def items(m) -> list[dict]:
     if win or lin or mac:
         live = [a for a in win + lin + mac if (m.service_config(a) or {}).get("on")]
         missing = [a for a in win + lin + mac if a not in live]
-        lmiss = [a for a in missing if a.get("os_family") == "linux"]
+        lmiss = [a for a in missing if _os(a) == "linux"]
+        mmiss = [a for a in missing if _os(a) == "macos"]
+        which = ", ".join(x for x in (f"{len(lmiss)} Linux" if lmiss else "", f"{len(mmiss)} macOS" if mmiss else "") if x)
         why = (f"On for all {len(live)}" if not missing else
-               f"On for {len(live)} · {len(missing)} could have it too" + (f" ({len(lmiss)} Linux)" if lmiss else "") if live else
+               f"On for {len(live)} · {len(missing)} could have it too" + (f" ({which})" if which else "") if live else
                f"Off on all {len(missing)} agent{'s' if len(missing) != 1 else ''}")
         add("service", "Agents", "Agent service", "A live connection from each agent: alerts within a minute, Restarting "
             "instead of down, live CPU and memory, and Check now that runs the agent's checks at once.", why,

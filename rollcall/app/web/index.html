@@ -8765,7 +8765,7 @@ function renderChecklist() {
   const show = rows.filter(r => ckTab === "all" || (ckTab === "todo" ? !r.done && !r.skipped : r.skipped));
   const tick = `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" fill="none" stroke="#111418" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   let html = "";
-  for (const g of ["Alerts", "Agents", "Connections"]) {
+  for (const g of ["Alerts", "Agents", "Devices", "Connections"]) {
     const gr = show.filter(r => r.group === g);
     if (!gr.length) continue;
     html += `<div class="ckgrp">${g}</div>` + gr.map(r => `<div class="ckrow${r.done ? " done" : r.skipped ? " skip" : ""}">
