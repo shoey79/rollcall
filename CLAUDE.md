@@ -88,3 +88,5 @@ agents (staged rollout as usual). So:
   "softchanges", JUMP software.
   1.144.0-test.2: wpupdate.resolve and starlink read the whole answer (iter_chunked; content.read(n) only gives what's
   arrived), zip checked for "PK".
+  Not yet tested (owner: hold testing until he says): Actions dialog actRefresh button + actWhen, actPoll every 10 s while
+  sent/waiting/running and open (quiet: only #actHist redrawn when actPick set), actHistHtml split out.

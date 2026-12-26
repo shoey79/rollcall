@@ -1210,7 +1210,7 @@ body.home-on #qf{display:none!important}
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="actTitle">Actions</h2><div class="sub">Ask this device's agent to do one of a fixed list of things. Each is signed for this device only, and listed below with who asked.</div></div>
     <div class="dlg-body" id="actBody"><p class="empty-note">Loading…</p></div>
-    <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
+    <div class="dlg-foot"><div><button type="button" id="actRefresh" title="Read this device's actions again now">Refresh</button> <small class="muted" id="actWhen"></small></div><div><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="manyDlg" class="wide">
@@ -9418,7 +9418,7 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
 const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
-let actHost = null, actInfo = null, actPick = null, actLast = "";
+let actHost = null, actInfo = null, actPick = null, actLast = "", actTimer = null;
 function actAllowed(h) {
   return !!(h && data && data.can_admin && data.actions_on && h.agent && (h.agent.os_family === "windows" || h.agent.os_family === "linux"));
 }
@@ -9433,14 +9433,33 @@ async function actOpen(h, pick) {
   if (!dlg.open) dlg.showModal();
   await actLoad();
 }
-async function actLoad() {
+// quiet: the 10-second refresh (owner, 26 Dec: "can it auto refresh"); while an action is being chosen only History
+// is redrawn, so nothing being filled in is lost
+async function actLoad(quiet) {
+  const key = actHost.key;
   try {
-    const r = await fetch(`api/actions?key=${encodeURIComponent(actHost.key)}`, {cache: "no-store"});
-    actInfo = await r.json();
-    if (!r.ok) throw new Error(actInfo.error || r.status);
-  } catch (e) { document.getElementById("actBody").innerHTML = `<p class="empty-note">${esc(e.message || "Couldn't load actions.")}</p>`; return; }
-  actRender();
+    const r = await fetch(`api/actions?key=${encodeURIComponent(key)}`, {cache: "no-store"});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    if (!actHost || actHost.key !== key) return;
+    actInfo = j;
+  } catch (e) {
+    if (!quiet) document.getElementById("actBody").innerHTML = `<p class="empty-note">${esc(e.message || "Couldn't load actions.")}</p>`;
+    return actPoll();
+  }
+  const hist = document.getElementById("actHist");
+  if (quiet && actPick && hist) hist.outerHTML = actHistHtml(); else actRender();
+  document.getElementById("actWhen").textContent = `Updated ${new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"})}`;
+  actPoll();
 }
+// every 10 seconds while the dialog is open and something is on its way; stops when it's closed or all have finished
+function actPoll() {
+  clearTimeout(actTimer);
+  const going = actInfo && (actInfo.items || []).some(x => ["sent", "waiting", "running"].includes(x.state));
+  if (going && document.getElementById("actDlg").open) actTimer = setTimeout(() => { if (document.getElementById("actDlg").open) actLoad(true); }, 10000);
+}
+document.getElementById("actRefresh").addEventListener("click", () => { if (actHost) actLoad(true); });
+document.getElementById("actDlg").addEventListener("close", () => clearTimeout(actTimer));
 function actModes(action) {
   const h = actHost, who = h.agent && (h.agent.users || []).length ? h.agent.users.join(", ") : "", short = action === "chrome_update" ? "Chrome" : "Edge";
   const full = action === "chrome_update" ? "Google Chrome" : "Microsoft Edge";
@@ -9455,13 +9474,8 @@ function actModes(action) {
     : m => `IT will close ${full} ${m ? `in ${m} minutes` : "in a minute"} to finish an update. It will open again with your tabs.\n\nPlease finish anything you're typing in it before then.`;
   return {M, say};
 }
-function actRender() {
-  const box = document.getElementById("actBody"), a = actInfo, h = actHost;
-  if (!a.enabled) {
-    box.innerHTML = `<p class="empty-note">Actions are turned off. An admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>
-      <p class="hint">They're off by default: with them on, anyone who is a Rollcall admin can restart these devices or install updates on them.</p>`;
-    return;
-  }
+function actHistHtml() {
+  const a = actInfo, h = actHost;
   const hist = !a.items.length ? `<p class="empty-note">Nothing asked of ${esc(h.name)} yet.</p>` : tbl(["When", "Action", "By", "What happened", ""], a.items.map(x => {
     const [lab, cls] = ACT_STATE[x.state] || [x.state, "muted"];
     return `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td>
@@ -9469,7 +9483,17 @@ function actRender() {
       <td>${esc(x.by || "")}</td><td><span class="${cls}">${esc(lab)}</span>${x.detail ? `<br><small class="muted">${esc(x.detail)}</small>` : ""}</td>
       <td>${x.state === "sent" || x.state === "waiting" ? `<button type="button" class="mini danger" data-actcancel="${esc(x.id)}">Withdraw</button>` : ""}</td></tr>`;
   }));
-  if (!a.can) { box.innerHTML = `<p class="empty-note">${esc(a.why)}.</p>` + sect("History", hist); return; }
+  return `<div id="actHist">${sect("History", hist)}</div>`;
+}
+function actRender() {
+  const box = document.getElementById("actBody"), a = actInfo, h = actHost;
+  if (!a.enabled) {
+    box.innerHTML = `<p class="empty-note">Actions are turned off. An admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>
+      <p class="hint">They're off by default: with them on, anyone who is a Rollcall admin can restart these devices or install updates on them.</p>`;
+    return;
+  }
+  const hist = actHistHtml();
+  if (!a.can) { box.innerHTML = `<p class="empty-note">${esc(a.why)}.</p>` + hist; return; }
   const byName = Object.fromEntries(a.list.map(x => [x.action, x]));
   const busy = new Set(a.items.filter(x => ["sent", "waiting", "running"].includes(x.state)).map(x => x.action));
   if (!actPick || !byName[actPick]) actPick = null;
@@ -9493,7 +9517,7 @@ function actRender() {
       ${actLast ? `<p class="hint okc">${esc(actLast)}</p>` : ""}
       <div style="display:flex;justify-content:flex-end"><button type="button" class="primary" id="actSend">${esc(it.label)}</button></div>`;
   }
-  box.innerHTML = sect("What to do", `<div class="actpick">${pick}</div>` + form) + sect("History", hist);
+  box.innerHTML = sect("What to do", `<div class="actpick">${pick}</div>` + form) + hist;
 }
 document.getElementById("actBody").addEventListener("change", e => {
   if (e.target.id === "actWarn" && actPick) { const say = document.getElementById("actSay"); if (say) say.textContent = actModes(actPick).say(+e.target.value); }
