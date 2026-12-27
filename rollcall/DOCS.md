@@ -1390,6 +1390,7 @@ It needs **Audit Directory Service Changes** (Success), which is off by default:
 
 - **At once**, from the security log's group-membership events (4728, 4732 and 4756) as the agent reports them, and also from the group's own list of members, which each report carries (so it's seen even with auditing off).
 - **Red** on servers and domain controllers, **amber** on workstations, for 24 hours until acknowledged on the Security tab. **Additions to privileged groups** (`agent_priv_alert`, Settings) can make it amber everywhere, or off (listed without alerting). Domain security's additions follow the same setting.
+- **One alert, not three** (1.146): an addition Privileged access alerts on doesn't also turn the **Security** check amber (the event is listed there, marked *Alerted under Privileged access*), and Domain security on the PDC emulator doesn't alert on it again either. With **Additions to privileged groups** off, Security and Domain security alert on them as they did before.
 - **Left out:** changes Windows makes itself (by SYSTEM: Restricted Groups, LAPS), security events you've filtered, and accounts in the device's Ignore list as `admin:ACCOUNT` (a service account that's meant to be there).
 
 ![Privileged access on a domain controller: an account added to Backup Operators, waiting to be acknowledged](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/privileged.png)

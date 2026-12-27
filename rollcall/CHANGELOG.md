@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Adding someone to a privileged group alerts once.** An addition to Domain Admins or another privileged group raised the new Privileged access alert, and the Security check went amber for the same event, so it needed acknowledging twice; on the PDC emulator Domain security could alert on it a third time.
+  - Security now leaves these to Privileged access. The event is still listed on the Security tab, marked "Alerted under Privileged access", and additions to other groups turn Security amber as before.
+  - Domain security does the same for an addition a domain controller's Privileged access check has already alerted on.
+  - With **Additions to privileged groups** set to off, Security and Domain security alert on them as they used to.
+
 ## 1.145.0 - 2026-12-27
 
 - **Media apps no longer go amber after Rollcall restarts or updates**. Sonarr, Radarr, Lidarr, SABnzbd, Ombi and the other apps read through a device's agent used to show amber "waiting for the agent to read it" for several minutes after every restart, until the agents reported again.

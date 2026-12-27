@@ -9525,6 +9525,23 @@ class Monitor:
             hs["domain_changes"] = changes[-50:]
             self._save_agent_settings()
 
+    def _domain_changes_covered(self, changes: list) -> list:
+        """Domain security's additions, each marked "covered" when a domain controller's Privileged access check has
+        already alerted on the same one from its security log (1.146), so it alerts once, not on both devices."""
+        if str(self.opts.get("agent_priv_alert") or "red") == "off":
+            return changes
+        seen = {}
+        for hs in (self.agent_settings.get("hosts") or {}).values():
+            for e in hs.get("priv_events") or []:
+                k = agentlib.priv_key(e.get("account"), e.get("group"))
+                seen[k] = max(seen.get(k, 0), e.get("_rx") or 0)
+        out = []
+        for c in changes:
+            k = agentlib.priv_key(c.get("account"), c.get("group"))
+            hit = c.get("change") == "added" and k in seen and abs(seen[k] - (c.get("time") or 0)) < agentlib.DAY
+            out.append({**c, "covered": "Privileged access"} if hit else c)
+        return out
+
     def _track_priv_events(self, h: Host, report: dict, now: float) -> None:
         """Additions to a privileged group from the security log (4728, 4732, 4756), as they're reported: so the
         Privileged access check alerts at once, not at the next look at the group (1.144). Security filters apply (e.g.
@@ -9878,7 +9895,7 @@ class Monitor:
     def _host_settings(self, h: Host) -> dict:
         hs = self.agent_settings["hosts"].get(h.key) or {}
         return {"ignore": list(self.agent_settings.get("global_ignore") or []) + list(hs.get("ignore") or []),
-                "disks": dict(hs.get("disks") or {}), "domain_changes": list(hs.get("domain_changes") or []),
+                "disks": dict(hs.get("disks") or {}), "domain_changes": self._domain_changes_covered(list(hs.get("domain_changes") or [])),
                 "nic_watch": self.nic_watch_merged(h), "backup_forgot": dict(hs.get("backup_forgot") or {}),
                 "backup_ack": dict(hs.get("backup_ack") or {}), "backup_manual": dict(hs.get("backup_manual") or {}),
                 "sfc_ignore": list((hs.get("sfc") or {}).get("ignore") or []),
@@ -10466,7 +10483,8 @@ class Monitor:
                 e["alert"] = False
         # Security filters added or removed since an event arrived apply to it too.
         agentlib.apply_sec_filters(h.agent_history.get("security", []), settings["sec_filters"],
-                                   set(int(i) for i in self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS)))
+                                   set(int(i) for i in self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS)),
+                                   str(self.opts.get("agent_priv_alert") or "red"))
         for fl in h.agent_history.get("failed_logons", []):
             agentlib.apply_logon_filters(fl, settings["sec_filters"], int(self.opts.get("agent_failed_logons", 20)))
         if not restoring and not reeval:
@@ -10920,7 +10938,7 @@ class Monitor:
                 r["checks"] = {**r["checks"], "domain": {**dm, "groups": [
                     {**g, "members": [{**a, "_since": (dseen.get(agentlib.domain_key(g["name"], a["name"])) or {}).get("since")} for a in g["members"]]}
                     for g in dm.get("groups") or []]}}
-            settings["domain_changes"] = hs.get("domain_changes") or []
+            settings["domain_changes"] = self._domain_changes_covered(hs.get("domain_changes") or [])
         if include_security:
             settings["priv_events"] = hs.get("priv_events") or []   # privileged group additions from the security log (1.144)
         if include_security and (r.get("checks") or {}).get("gpo_changes") is not None:

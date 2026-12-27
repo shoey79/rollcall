@@ -4779,7 +4779,7 @@ function renderDetails(d) {
   const alertCls = (x, kind) => x.alert ? ((x.received || 0) > ackAt(kind) ? "hl" : "acked") : "";
   // Privileged group additions in the last 24 h not yet acknowledged
   const domainNew = () => { const at = ((st.ack || {}).domain || {}).at || 0, now = Date.now() / 1000;
-    return (st.domain_changes || []).filter(x => x.change === "added" && now - x.time < 86400 && x.time > at).length; };
+    return (st.domain_changes || []).filter(x => x.change === "added" && !x.covered && now - x.time < 86400 && x.time > at).length; };
   // Group Policy changes in the last 24 h not yet acknowledged (1.144)
   const gpoNew = () => { const at = ((st.ack || {}).gpochanges || {}).at || 0, now = Date.now() / 1000;
     return (st.gpo_changes || []).filter(x => now - new Date(x.time) / 1000 < 86400 && (x._rx || 0) > at).length; };
@@ -5387,7 +5387,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     inner += ackBar("domain", "addition(s) to a privileged group");
     const ch = (st.domain_changes || []).slice(-8).reverse();
     if (ch.length) inner += `<p class="empty-note" style="margin:8px 0 2px"><b>Recent changes</b></p>` + tbl(["When", "Change"], ch.map(x =>
-      `<tr class="${x.change === "added" && recent(x.time) ? "hl" : ""}"><td>${esc(ago(x.time, Date.now() / 1000))}</td><td>${esc(x.account)} ${x.change === "added" ? "added to" : "removed from"} ${esc(x.group)}</td></tr>`));
+      `<tr class="${x.change === "added" && !x.covered && recent(x.time) ? "hl" : ""}"><td>${esc(ago(x.time, Date.now() / 1000))}</td><td>${esc(x.account)} ${x.change === "added" ? "added to" : "removed from"} ${esc(x.group)}${x.covered ? ` <small class="muted">alerted under ${esc(x.covered)}</small>` : ""}</td></tr>`));
     const review = (title, list, note, ignKind) => list && list.length ? `<details style="margin-top:8px"><summary><b>${esc(title)}</b> (${list.length})${note ? ` <small class="muted">${esc(note)}</small>` : ""}</summary>` +
       tbl(["Account", "Last logon", "Password set", ""], list.map(a => `<tr class="${ignKind ? rowCls(true, ignKind, a.name) : ""}"><td>${esc(a.name)}</td><td>${esc(day(a.last_logon)) || `<small class="muted">never</small>`}</td><td>${esc(day(a.pwd_set))}</td><td>${ignKind ? ignBtn(ignKind, a.name, a.name) : ""}</td></tr>`)) + `</details>` : "";
     inner += review("Enabled accounts that don't require a password", dm.no_password, "alerts", "aduser");
@@ -5610,7 +5610,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     const sec = (hist.security || []).slice().reverse();
     detSec = {events: sec, host: String(r.hostname || "").toUpperCase(), linux};
     html += sect("Security events (last 24 h, and any not acknowledged)", tbl(["Time", "Event", "Account", "Group", "By", ""], sec.map((x, i) =>
-      `<tr class="${x.filtered ? "dim" : alertCls(x, "security")}" data-secrow="${i}"><td>${when(x.time)}</td><td>${esc(x.what)}${linux ? "" : ` <small class="muted">${x.id}</small>`}${x.filtered ? `<br><small class="muted">Filtered${x.filtered !== "filter" ? ": " + esc(x.filtered) : ""}</small>` : ""}</td><td>${esc(prettyAcct(x.account))}${x.source ? `<br><small class="muted">from ${esc(x.source)}</small>` : ""}</td><td>${esc(x.group || "")}</td><td>${esc(x.by || "")}</td>
+      `<tr class="${x.filtered ? "dim" : alertCls(x, "security")}" data-secrow="${i}"><td>${when(x.time)}</td><td>${esc(x.what)}${linux ? "" : ` <small class="muted">${x.id}</small>`}${x.filtered ? `<br><small class="muted">Filtered${x.filtered !== "filter" ? ": " + esc(x.filtered) : ""}</small>` : ""}${x.covered ? `<br><small class="muted">Alerted under ${esc(x.covered)}</small>` : ""}</td><td>${esc(prettyAcct(x.account))}${x.source ? `<br><small class="muted">from ${esc(x.source)}</small>` : ""}</td><td>${esc(x.group || "")}</td><td>${esc(x.by || "")}</td>
        <td>${x.filtered ? "" : `<button type="button" class="mini edit-only" data-secflt="${i}" title="Don't alert on expected events like this one">Filter…</button>`}</td></tr>`)) ||
       `<p class="empty-note">No notable security events in the last 24 hours.</p>`);
     flush("security");

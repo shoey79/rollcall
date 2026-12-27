@@ -75,4 +75,7 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Privileged additions alert once (owner, 27 Dec), 1.146.0-test.1: agentlib.priv_covered / apply_sec_filters(priv_level)
+  leaves 4728/4732/4756 to privileged groups (not by SYSTEM) to Privileged access, marked "covered"; Monitor.
+  _domain_changes_covered marks Domain security additions any host's priv_events already have (priv_key). Off: as
+  before. tests/test_privileged.py::test_alerts_once_not_on_security_too, test_domain_changes_marked_from_any_dc.

@@ -932,12 +932,25 @@ def sec_filter_matches(f: dict, item: dict) -> bool:
     return True
 
 
-def apply_sec_filters(items: list, filters: list, alert_ids: set) -> None:
+def priv_covered(item: dict, priv_level) -> bool:
+    """An addition to a privileged group that the Privileged access check alerts on (1.146), so the Security check
+    doesn't alert on it too: on unless Additions to privileged groups is off. Changes by SYSTEM aren't Privileged
+    access's, so they stay the Security check's."""
+    return (priv_level not in (None, "off") and int(item.get("id") or 0) in PRIV_EVENT_IDS and priv_group(item.get("group"))
+            and not str(item.get("by") or "").startswith("SYSTEM"))
+
+
+def apply_sec_filters(items: list, filters: list, alert_ids: set, priv_level=None) -> None:
     """Decide which security events alert: those whose ID is in alert_ids, unless a filter matches.
-    A filtered event stays in the list, marked with the filter that matched it."""
+    A filtered event stays in the list, marked with the filter that matched it. With priv_level (the Security
+    check's own list), additions Privileged access alerts on are shown, marked, and left to it."""
     for item in items:
         hit = next((f for f in filters or [] if sec_filter_matches(f, item)), None)
         item["alert"] = int(item.get("id") or 0) in alert_ids and not hit
+        if item["alert"] and priv_covered(item, priv_level):
+            item["alert"], item["covered"] = False, "Privileged access"
+        else:
+            item.pop("covered", None)
         if hit:
             item["filtered"] = hit.get("note") or "filter"
             item["filter_id"] = hit.get("id") or ""
@@ -2059,6 +2072,11 @@ PRIV_GROUPS = ("domain admins", "enterprise admins", "schema admins", "administr
 PRIV_EVENT_IDS = (4728, 4732, 4756)   # added to a global, local (or domain local) and universal security group
 
 
+def priv_key(account, group) -> tuple:
+    """The same addition, whichever way it's named: CONTOSO\\Group or Group, any case."""
+    return tuple(str(x or "").split("\\")[-1].strip().lower() for x in (account, group))
+
+
 def priv_group(group: str) -> bool:
     return str(group or "").split("\\")[-1].strip().lower() in PRIV_GROUPS
 
@@ -2109,7 +2127,7 @@ def domain_state(dm: dict, changes: list, now: float, krbtgt_days: int = 180, ig
     that account exists), and enabled accounts that don't need a password. Other lists are for review."""
     bad = []
     added = [c for c in changes or [] if c.get("change") == "added" and now - (c.get("time") or 0) < DAY
-             and (c.get("time") or 0) > ack_at]
+             and (c.get("time") or 0) > ack_at and not c.get("covered")]   # covered: Privileged access alerted on it (1.146)
     if priv_level == "off":
         added = []
     for c in added[::-1]:
@@ -3210,7 +3228,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     sec = report.get("security") or {}
     alert_ids = set(int(i) for i in opts.get("agent_security_alert_ids", DEFAULT_SECURITY_ALERT_IDS))
     notable["security"] = [dict(item) for item in sec.get("items") or []]
-    apply_sec_filters(notable["security"], settings.get("sec_filters") or [], alert_ids)
+    apply_sec_filters(notable["security"], settings.get("sec_filters") or [], alert_ids, str(opts.get("agent_priv_alert") or "red"))
     threshold = int(opts.get("agent_failed_logons", 20))
     fl = {**(sec.get("failed_logons") or {})}
     fl["top"] = [dict(t) for t in fl.get("top") or []]

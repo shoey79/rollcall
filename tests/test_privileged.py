@@ -68,3 +68,44 @@ def test_settings_and_page():
     assert "agent_priv_alert: red" in cfg and "agent_priv_alert: list(red|amber|off)" in cfg
     assert 'privileged: ["security", "Privileged access"]' in PAGE and 'sect("Privileged access"' in PAGE
     assert '"privileged"];' in PAGE and 'const kinds = ["admin",' in PAGE
+
+
+def test_alerts_once_not_on_security_too():
+    """1.146: an addition Privileged access alerts on no longer also turns Security amber, or Domain security on the
+    PDC emulator; with Additions to privileged groups off, Security alerts on it as before."""
+    ids = set(agentlib.DEFAULT_SECURITY_ALERT_IDS)
+    def items():
+        return [{"id": 4728, "account": "CONTOSO\\eve", "group": "CONTOSO\\Domain Admins", "by": "CONTOSO\\admin"},
+                {"id": 4728, "account": "CONTOSO\\bob", "group": "CONTOSO\\Finance", "by": "CONTOSO\\admin"},
+                {"id": 4732, "account": "SRV01\\LAPSAdmin", "group": "Builtin\\Administrators", "by": "SYSTEM (CONTOSO\\SRV01$)"},
+                {"id": 4740, "account": "CONTOSO\\jsmith"}]
+    it = items()
+    agentlib.apply_sec_filters(it, [], ids, "red")
+    assert [i["alert"] for i in it] == [False, True, True, True]          # only Domain Admins left to Privileged access
+    assert it[0]["covered"] == "Privileged access" and "covered" not in it[1]
+    for lvl in ("off", None):
+        it = items()
+        agentlib.apply_sec_filters(it, [], ids, lvl)
+        assert all(i["alert"] for i in it) and not any("covered" in i for i in it)
+    assert agentlib.evaluate({"security": {"items": items()}}, {"agent_priv_alert": "amber"}, now=time.time())["notable"]["security"][0]["alert"] is False
+
+    now = time.time()
+    dm = {"groups": []}
+    ch = [{"time": now - 60, "change": "added", "group": "Domain Admins", "account": "eve", "covered": "Privileged access"}]
+    assert agentlib.domain_state(dm, ch, now, priv_level="red")[0] == agentlib.OK
+    assert agentlib.domain_state(dm, [{**ch[0], "covered": None}], now, priv_level="red")[0] == agentlib.CRIT
+    assert 'alerted under ${esc(x.covered)}' in PAGE and "Alerted under ${esc(x.covered)}" in PAGE
+
+
+def test_domain_changes_marked_from_any_dc(tmp_path, monkeypatch):
+    from test_ip_change_and_acks import monitor
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "dc01", "name": "DC01", "host": "10.0.1.5", "checks": []}])
+    now = time.time()
+    m.agent_settings["hosts"]["dc02"] = {"priv_events": [{"account": "CONTOSO\\eve", "group": "CONTOSO\\Domain Admins", "_rx": now - 120}]}
+    ch = [{"time": now - 30, "change": "added", "group": "Domain Admins", "account": "eve"},
+          {"time": now - 30, "change": "added", "group": "Domain Admins", "account": "bob"},
+          {"time": now - 30, "change": "removed", "group": "Domain Admins", "account": "eve"}]
+    got = m._domain_changes_covered(ch)
+    assert [c.get("covered") for c in got] == ["Privileged access", None, None]
+    m.opts["agent_priv_alert"] = "off"
+    assert not any(c.get("covered") for c in m._domain_changes_covered(ch))
