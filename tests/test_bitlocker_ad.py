@@ -87,3 +87,19 @@ def test_a_drive_policy_refusal_names_the_policy():
     worst = "Backed up the recovery keys of C: to AD. Not D: (Group Policy doesn't allow it: tick 'Save BitLocker recovery " \
             "information to AD DS' in 'Choose how BitLocker-protected operating system drives can be recovered')"
     assert len(worst) < 300                                      # the agent keeps 300 characters of a result
+
+
+def test_a_virtual_machine_that_uses_bitlocker_is_checked():
+    # (1.146, owner: "some of my VMs do have BitLocker") a VM that uses BitLocker is checked like any device; one that
+    # doesn't still isn't expected to
+    vol = {"drive": "C:", "kind": "os", "status": "encrypted", "protection": "on", "method": "XTS-AES 128",
+           "protectors": ["TPM", "Recovery password"]}
+    assert agentlib.bitlocker_skip({"volumes": [vol]}, False, "all", "Hyper-V") == ""
+    assert agentlib.bitlocker_state({"volumes": [vol]}, False, "all", virtual="Hyper-V")[0] == agentlib.OK
+    off = {**vol, "protection": "off"}
+    assert agentlib.bitlocker_state({"volumes": [off]}, False, "all", virtual="Hyper-V")[0] == agentlib.WARN
+    plain = {**vol, "status": "decrypted"}
+    assert agentlib.bitlocker_skip({"volumes": [plain], "tpm": {"present": True}}, True, "all", "Hyper-V") == "virtual"
+    assert agentlib.bitlocker_state({"volumes": [plain], "tpm": {"present": True}}, True, "all", virtual="Hyper-V") is None
+    page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text()
+    assert "const why = used ? \"\" : r.virtual ? `BitLocker isn't in use on this virtual machine" in page

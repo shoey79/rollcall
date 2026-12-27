@@ -5491,8 +5491,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     const used = c.bitlocker.volumes.some(v => v.status !== "decrypted");
     const tpm = c.bitlocker.tpm || {};
     const req = (data && data.bitlocker_require) || "workstations";
-    const why = r.virtual ? `This is a virtual machine (${esc(r.virtual)}), so BitLocker isn't checked.`
-      : used ? "" : !(req === "all" || req === "workstations" && r.workstation) ? `BitLocker isn't in use here, and it's only expected on ${req === "off" ? "no devices" : "Windows 10/11"} (the <code>agent_bitlocker_require</code> option), so there's no check.`
+    const why = used ? "" : r.virtual ? `BitLocker isn't in use on this virtual machine (${esc(r.virtual)}), so there's no check.` : !(req === "all" || req === "workstations" && r.workstation) ? `BitLocker isn't in use here, and it's only expected on ${req === "off" ? "no devices" : "Windows 10/11"} (the <code>agent_bitlocker_require</code> option), so there's no check.`
       : tpm.present !== true ? `BitLocker isn't in use here. ${tpm.present === false ? "This device has no TPM" : "The agent didn't report a TPM"}, so it isn't expected, and there's no check.` : "";
     const head = chk ? `<p class="${chk.status === "amber" ? "old" : ""}" style="margin:0 0 8px">${chk.status === "green" ? "✓ " : ""}${esc(chk.detail || "")}</p>`
       : whole ? `<p class="hint" style="margin:0 0 8px">The BitLocker check is ignored ${whole.scope === "host" ? "on this server" : "on all servers"}.</p>`

@@ -223,7 +223,7 @@ configuration:
     description: On IIS servers, a site with a fixed ASP.NET machine key goes amber once the file holding it hasn't changed for this long. 0 turns the age check off; a fixed key is still reported.
   agent_bitlocker_require:
     name: Require BitLocker on
-    description: Which physical devices with a TPM must use BitLocker. "workstations" means Windows 10 and 11. Devices that already use BitLocker are always checked; virtual machines never are.
+    description: Which physical devices with a TPM must use BitLocker. "workstations" means Windows 10 and 11. Devices that already use BitLocker are always checked, virtual machines included; virtual machines that don't are never expected to.
   agent_sql_backup_hours:
     name: SQL Server backup age (hours)
     description: A database goes amber when it has had no full or differential backup for this long.

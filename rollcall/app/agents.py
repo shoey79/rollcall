@@ -1635,12 +1635,13 @@ BITLOCKER_REQUIRE = ("off", "workstations", "all")
 
 
 def bitlocker_skip(bl: dict, workstation: bool, require: str = "workstations", virtual: str = "") -> str:
-    """Why a device gets no BitLocker check ('' if it does, or might): virtual machines never do,
-    and one that doesn't use BitLocker is only expected to when require covers it and it has a TPM."""
-    if virtual:
-        return "virtual"
+    """Why a device gets no BitLocker check ('' if it does, or might): one that uses BitLocker always does, a
+    virtual machine as well (1.146); a virtual machine that doesn't never does; and a physical device that doesn't
+    is only expected to when require covers it and it has a TPM."""
     if any(v["status"] != "decrypted" for v in bl.get("volumes") or []):
         return ""
+    if virtual:
+        return "virtual"
     if not (require == "all" or (require == "workstations" and workstation)):
         return "not_required"
     if (bl.get("tpm") or {}).get("present") is not True:  # no TPM, or an agent too old to say
@@ -1652,7 +1653,7 @@ def bitlocker_state(bl: dict, workstation: bool, require: str = "workstations", 
                     pending_reboot: bool = False, virtual: str = "") -> tuple[str, str] | None:
     """(level, detail) for BitLocker on the fixed drives, or None when there's nothing to check.
 
-    Virtual machines aren't checked. A physical device that doesn't use BitLocker only gets the
+    Virtual machines that don't use BitLocker aren't checked. A physical device that doesn't use BitLocker only gets the
     check when encryption is expected of it (require = "workstations", the default, for Windows 10/11;
     "all" for servers too; or "off") and it has a TPM to use. One that does use BitLocker is always
     checked: every fixed drive encrypted with protection on, and a recovery password on the Windows

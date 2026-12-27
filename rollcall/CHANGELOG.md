@@ -8,6 +8,7 @@
 - **BitLocker key in AD**, a new check for domain-joined devices (Windows agent 2.1.18): amber when a BitLocker-protected drive's current recovery key isn't stored in Active Directory, only an older one is, or the drive has no recovery password.
   - Each device's agent reports its recovery passwords' IDs (never the passwords), and the PDC emulator's agent lists the recovery entries in AD once an hour (their names, never the passwords). Rollcall matches them.
   - **Back up BitLocker key to AD**, an action for one device or many: backs up each protected drive's recovery key to AD, or to Entra ID on an Entra-joined device, adding a recovery password first to a drive that has none.
+  - Virtual machines that use BitLocker now get the BitLocker check too. Ones that don't are still not expected to.
   - When Group Policy doesn't allow a drive's key in AD (Windows agent 2.1.19), the result names the policy to change for that kind of drive: fixed data drives have their own, separate from the operating system drive's.
   - The guide says which Group Policy setting backs keys up (the older Windows Vista one is ignored by Windows 10 and 11), and that drives encrypted before it applied need backing up once.
 
