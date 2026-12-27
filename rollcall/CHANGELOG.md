@@ -14,6 +14,8 @@
 
 - **The search in Settings' Apps that may be updated works with apps ticked.** Ticked apps always stayed in view, so with many ticked a search seemed to do nothing. It now shows only what matches, ticked or not (hidden ones stay ticked), and says when nothing on your devices matches, with where to add an app that isn't on them yet. The same for Services to watch.
 
+- **The search box says "Search anything…"**, short enough for a phone; pointing at it lists what it searches.
+
 - **An Overview card's window shows each line in full.** Long lines, such as why a device's vulnerabilities aren't alerted, were cut off with "…"; in the window they now wrap, and on the card itself pointing at one shows all of it.
 
 - **Adding someone to a privileged group alerts once.** An addition to Domain Admins or another privileged group raised the new Privileged access alert, and the Security check went amber for the same event, so it needed acknowledging twice; on the PDC emulator Domain security could alert on it a third time.
