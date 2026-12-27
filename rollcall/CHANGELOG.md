@@ -5,6 +5,8 @@
 - **Click a program on the Known vulnerabilities card** to see the devices that need it updated. Each line under the ring (Google Chrome, Windows, 7-Zip…) opens a window listing every device that has it, the known-exploited first, with the version installed, how many CVEs, the worst score and what fixes it. Click a device for its Vulnerabilities tab.
   - A device whose Vulnerabilities check is set not to alert (its operating system or programs excluded, or quietened) says so there, which explains a line on the card when the ring counts every device as fine.
 
+- **An Overview card's window shows each line in full.** Long lines, such as why a device's vulnerabilities aren't alerted, were cut off with "…"; in the window they now wrap, and on the card itself pointing at one shows all of it.
+
 - **Adding someone to a privileged group alerts once.** An addition to Domain Admins or another privileged group raised the new Privileged access alert, and the Security check went amber for the same event, so it needed acknowledging twice; on the PDC emulator Domain security could alert on it a third time.
   - Security now leaves these to Privileged access. The event is still listed on the Security tab, marked "Alerted under Privileged access", and additions to other groups turn Security amber as before.
   - Domain security does the same for an addition a domain controller's Privileged access check has already alerted on.

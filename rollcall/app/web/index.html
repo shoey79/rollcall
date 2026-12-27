@@ -914,6 +914,7 @@ body.ui-new #home[hidden]{display:none}
 .ov-row:first-child{border-top:0}
 .ov-row:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
 .ov-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ovDlg .ov-row .nm{white-space:normal;overflow-wrap:anywhere}  /* a card's window has the room: the whole line, wrapped (1.146) */
 .ov-row .nm small,.ov-row .sub{color:var(--muted);font-size:12px}
 .ov-row .rt{flex:none;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
 .ov-row .rt.am{color:var(--amber)}.ov-row .rt.rd{color:var(--red)}.ov-row .rt.gn{color:var(--green)}
@@ -11465,7 +11466,7 @@ function ovGenRow(x) {
   const tone = ovTone(x.tone), j = x.check && JUMP[x.check];
   const tag = x.tag ? `<span class="ov-tag"${tone ? ` style="color:${tone}"` : ""}>${esc(x.tag)}</span>` : "";
   const meter = x.meter != null ? `<span class="ov-meter"><i style="width:${Math.max(2, Math.min(100, x.meter))}%;background:${tone || "var(--accent)"}"></i></span>` : "";
-  const inner = `<span class="nm">${esc(x.name)}${tag} <small>${esc(x.small || "")}</small></span><span class="rt">${meter}${esc(x.right || "")}</span>`;
+  const inner = `<span class="nm"${x.small ? ` title="${esc(x.name + ": " + x.small)}"` : ""}>${esc(x.name)}${tag} <small>${esc(x.small || "")}</small></span><span class="rt">${meter}${esc(x.right || "")}</span>`;
   if (x.prog) return `<button type="button" class="ov-row" data-ovopen="vulns" data-ovprog="${esc(x.prog)}" title="The devices with ${esc(x.prog)}'s vulnerabilities">${inner}</button>`;
   return x.key ? `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}"${x.logs ? ` data-ovlogs="${esc(x.logs)}" data-ovq="${esc(x.q || "")}"` : ""}${j ? ` data-ovpane="${esc(j[0])}"${j[1] ? ` data-ovsect="${esc(j[1])}"` : ""}` : ""}>${inner}</button>`
     : `<div class="ov-row">${inner}</div>`;

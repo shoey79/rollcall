@@ -5565,7 +5565,7 @@ class Monitor:
                 if not sv or sv.status not in (GREEN, AMBER, RED):
                     continue
                 st = "exploited" if sv.status == RED else "high" if sv.status == AMBER else "none"
-                items.append({"key": h.key, "name": h.name, "small": (sv.detail or "")[:160], "state": st, "check": "vulns",
+                items.append({"key": h.key, "name": h.name, "small": (sv.detail or "")[:400], "state": st, "check": "vulns",
                               "tone": {"exploited": "red", "high": "amber", "none": "green"}[st]})
             ms = float(self.opts.get("vuln_min_score", 9))
             top = sorted(((k, v) for k, v in (slow.get("vulns") or {}).items()), key=lambda kv: (not kv[1]["exploited"], -len(kv[1]["devices"]), -kv[1]["worst"]))
