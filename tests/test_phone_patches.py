@@ -112,3 +112,31 @@ def test_firewall_store_untouched():
     """self.fw is the Sophos firewall's event store; the phone patch lookups are self.patches (a clash broke Settings)."""
     src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
     assert "self.patches = fwlib.Lookups()" in src and "self.fw = fwlib" not in src
+
+
+def test_the_phones_check_never_waits(monkeypatch):
+    """Found making the guide's screenshots: with Samsung's site out of reach (no internet, an air-gapped network), the
+    phone's own check waited on every try. Now it uses what's known and reads the rest in the background."""
+    import time as _t
+    calls = []
+
+    async def slow(session, maker, model, csc=""):
+        calls.append(model)
+        await asyncio.sleep(0.2)
+        look.cache[look.key(maker, model, csc)] = (_t.time(), {"patch": "2026-12-05", "source": "Samsung"}, "")
+        return look.cache[look.key(maker, model, csc)][1], ""
+    look = firmware.Lookups()
+    monkeypatch.setattr(look, "newest", slow)
+
+    async def go():
+        t0 = _t.monotonic()
+        first = look.peek("samsung", "SM-S921B", "BTU")
+        again = look.peek("samsung", "SM-S921B", "BTU")                 # already being read: not twice
+        took = _t.monotonic() - t0
+        await asyncio.sleep(0.4)
+        return first, again, took, look.peek("samsung", "SM-S921B", "BTU")
+    first, again, took, later = asyncio.run(go())
+    assert first == (None, "") and again == (None, "") and took < 0.05 and calls == ["SM-S921B"]
+    assert later[0]["patch"] == "2026-12-05"
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert "newest, err = self.patches.peek(" in src and "await self.patches.newest(" not in src

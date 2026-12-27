@@ -47,10 +47,9 @@ def fields(h, agent: dict | None, report: dict | None, hw: dict | None, sw: dict
         out += [("Address", ip) for ip in a.get("ips") or []]
     _walk((hw or {}).get("hw") or {}, "Hardware", out)
     for a in (sw or {}).get("apps") or []:
-        if isinstance(a, dict) and a.get("name"):
-            out.append(("Program", f"{a['name']} {a.get('version') or ''}".strip()))
-            if a.get("publisher"):
-                out.append(("Program", f"{a['name']} ({a['publisher']})"))
+        if isinstance(a, dict) and a.get("name"):   # one line each: its name, its version unless the name has it, its maker
+            name, ver, pub = str(a["name"]), str(a.get("version") or ""), str(a.get("publisher") or "")
+            out.append(("Program", name + (f" {ver}" if ver and ver not in name else "") + (f" ({pub})" if pub else "")))
     if wifi:
         out += [("Wi-Fi", wifi.get("on") or ""), ("Wi-Fi", wifi.get("essid") or ""), ("MAC address", wifi.get("mac") or "")]
     if agent:
@@ -73,8 +72,8 @@ def match(flds: list, q: str) -> list | None:
         if not whole:
             hits += [x for x in got if x not in hits][:1]
     seen, out = set(), []
-    for w, t in hits:
-        if (w, t) not in seen:
+    for w, t in sorted(hits, key=lambda x: [y[0] for y in hits].index(x[0])):   # different kinds of match first
+        if (w, t) not in seen and not any(o["where"] == w for o in out):
             seen.add((w, t))
             out.append({"where": w, "text": t[:120]})
     return out[:3]

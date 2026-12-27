@@ -97,7 +97,7 @@ class Demo:
         import devices
         import reports as R
         self.ha.devices, self.ha.entities, self.ha.states = devices.home_assistant(now_iso)
-        for name, ip, rep in (("DC01", "192.168.1.10", R.dc("DC01", "192.168.1.10")),
+        for name, ip, rep in (("DC01", "192.168.1.10", gpo_changes(R.dc("DC01", "192.168.1.10"))),
                               ("DC02", "192.168.1.11", R.dc("DC02", "192.168.1.11", scope_used=41)),
                               ("FS01", "192.168.1.20", R.fileserver("FS01", "192.168.1.20")),
                               ("WEB01", "192.168.1.30", {**R.windows("WEB01", "192.168.1.30", wordpress=R.wordpress_sites()), "pending_reboot": True}),
@@ -111,6 +111,7 @@ class Demo:
         m.vuln_findings = lambda h: [] if h.agent_id else None
         m.extra_findings = lambda h: [f for f in R.VULNS.get(h.name, [])]
         m.wp_findings = lambda h: [f for f in R.VULNS.get(h.name, []) if f.get("source") == "wordfence"]
+        self.new_in_1144()
         for h in list(m.hosts.values()):
             if h.agent_id and h.agent_report:
                 await m.reevaluate(h)
@@ -122,6 +123,47 @@ class Demo:
         except Exception:  # noqa: BLE001
             pass
         await asyncio.to_thread(m.uptime_all)
+
+    def new_in_1144(self):
+        """1.144's parts: shared blips (three IR receivers on one access point), UniFi, a phone's newest patch, and
+        the winget catalogue's matches for the demo's programs."""
+        m, now = self.m, time.time()
+        irs = ["ir-lounge", "ir-kitchen", "ir-bedroom"]
+        m.blips.path = None   # nothing written
+        for n, ago in enumerate((5.2, 3.9, 2.6, 1.4, 0.7)):        # days ago, a few seconds apart each time
+            t = now - ago * 86400
+            for i, k in enumerate(irs):
+                m.blips.note_miss(k, t + i * 20, now)
+                if n >= 2:
+                    m.blips.mark_blip(k, t + i * 20)
+        u = m.hosts["unifi"]
+        ap1, ap2, sw = "f4:e2:c6:00:00:01", "f4:e2:c6:00:00:02", "f4:e2:c6:00:00:10"
+        u.un_data = {"via": "both", "site": "default", "ms": 41, "read_at": int(now - 40), "events": [],
+                     "devices": [{"mac": ap1, "name": "AP-LOUNGE", "model": "U6-Lite", "type": "uap", "ip": "192.168.1.6", "online": True, "uptime": 2 * 3600 + 410, "channels": [6, 44], "version": "6.6.77"},
+                                 {"mac": ap2, "name": "AP-OFFICE", "model": "U6-Pro", "type": "uap", "ip": "192.168.1.3", "online": True, "uptime": 23 * 86400, "channels": [11, 36], "version": "6.6.77"},
+                                 {"mac": sw, "name": "SW01", "model": "USW-24-PoE", "type": "usw", "ip": "192.168.1.2", "online": True, "uptime": 41 * 86400, "channels": [], "version": "7.1.26"}],
+                     "clients": [{"mac": f"a4:cf:12:00:00:0{i}", "ip": f"192.168.1.9{i + 1}", "name": f"ir-{n}", "wired": False, "ap_mac": ap1, "sw_mac": "",
+                                  "essid": "IoT", "channel": 6, "signal": -67 - i * 3, "since": now - 2 * 3600} for i, n in enumerate(("lounge", "kitchen", "bedroom"))]
+                     + [{"mac": "3c:22:fb:00:00:01", "ip": "192.168.1.120", "name": "LAPTOP01", "wired": False, "ap_mac": ap2, "sw_mac": "", "essid": "Office", "channel": 36, "signal": -52, "since": now - 5 * 3600},
+                        {"mac": "00:15:5d:00:00:10", "ip": "192.168.1.10", "name": "DC01", "wired": True, "ap_mac": "", "sw_mac": sw, "essid": "", "channel": None, "signal": None, "since": now - 9 * 86400},
+                        {"mac": "b8:27:eb:00:00:01", "ip": "192.168.1.140", "name": "Living room TV", "wired": False, "ap_mac": ap1, "sw_mac": "", "essid": "IoT", "channel": 44, "signal": -58, "since": now - 3600},
+                        {"mac": "da:a1:19:00:00:02", "ip": "192.168.1.141", "name": "Guest phone", "wired": False, "ap_mac": ap2, "sw_mac": "", "essid": "Guest", "channel": 36, "signal": -71, "since": now - 600}]}
+        u.un_hist = [{"at": now - 0.7 * 86400 - 15, "what": "restarted", "dev": ap1, "dev_name": "AP-LOUNGE", "msg": "AP-LOUNGE restarted"},
+                     {"at": now - 2 * 3600 - 400, "what": "channel", "dev": ap1, "dev_name": "AP-LOUNGE", "msg": "AP-LOUNGE changed channel (1, 44 to 6, 44)"}]
+        for k in irs:
+            m.hosts[k].blip_note = time.strftime("%H:%M", time.localtime(now - 0.7 * 86400)) + " with the other two: AP-LOUNGE restarted"
+        # A phone's newest patch: Google's bulletin, as read in the background
+        m.patches.cache[("android",)] = (now, {"patch": "2026-12-05", "build": "", "date": "", "android": "", "source": "Android security bulletin",
+                                               "url": "https://source.android.com/docs/security/bulletin"}, "")
+        # The winget catalogue (not downloaded in the demo): matches for the programs on the demo's Windows servers
+        import types
+        cat = {"google chrome": ("Google.Chrome", "Google Chrome", "143.0.7499.170", "", "143.0.7499.170"),
+               "microsoft edge": ("Microsoft.Edge", "Microsoft Edge", "143.0.3650.96", "", "143.0.3650.96"),
+               "7-zip": ("7zip.7zip", "7-Zip", "25.01", "", "25.01"), "notepad++": ("Notepad++.Notepad++", "Notepad++", "8.8.8", "", "8.8.8"),
+               "microsoft visual c++ 2015": ("Microsoft.VCRedist.2015+.x64", "Visual C++ Redistributable (x64)", "14.50.35719.0", "", "14.50.35719.0"),
+               "adobe acrobat reader": ("Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader (64-bit)", "25.001.20937", "", "25.001.20937"),
+               "putty": ("PuTTY.PuTTY", "PuTTY", "0.83.0.0", "", "0.83.0.0")}
+        m.winget = types.SimpleNamespace(match=lambda a: next((v for k, v in cat.items() if str(a.get("name") or "").lower().startswith(k)), None))
 
     async def live_checks(self):
         """Rollcall's own checks against made-up devices on this computer: SNMP (a UPS, a printer, a firewall) and
@@ -243,6 +285,8 @@ class Demo:
 
     async def enrol(self, name: str, ip: str, report: dict):
         m = self.m
+        # The agents in the pictures are up to date: their versions come from the agent scripts themselves
+        report = {**report, "agent_version": agent_version(report.get("os_family", "windows"))}
         token = secrets.token_urlsafe(32)
         info = {"hostname": name, "fqdn": report.get("fqdn"), "ips": [ip], "os": report["os"],
                 "agent_version": report["agent_version"], "os_family": report.get("os_family", "windows"), "agent_kind": ""}
@@ -260,6 +304,12 @@ class Demo:
             h.last_check = time.time() - random.randint(5, 50)
             h.failures = 2 if down else 0
             h.fail_since = time.time() - 600 if down else None
+        u = self.m.hosts.get("unifi")
+        if u and u.un_data:   # its check as a read of it gives
+            import unifi
+            for sv in u.services:
+                ok, ms, detail = unifi.evaluate(u.un_data)
+                sv.status, sv.detail, sv.latency, sv.last_check = "green", detail, ms, time.time() - 30
 
 
 async def serve(demo: Demo):
@@ -269,6 +319,24 @@ async def serve(demo: Demo):
     await runner.setup()
     await main.web.TCPSite(runner, "127.0.0.1", PORT).start()
     return runner
+
+
+def gpo_changes(rep: dict) -> dict:
+    """DC01 saw a few Group Policy changes (1.144): from its Security log, as the agent reports them."""
+    t = lambda h: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - h * 3600))  # noqa: E731
+    rep["checks"]["gpo_changes"] = {"audit": True, "items": [
+        {"time": t(2.2), "id": 5136, "what": "edited", "gpo": "Default Domain Policy", "guid": "{31B2F340-016D-11D2-945F-00C04FB984F9}", "target": "", "by": "CONTOSO\\admin"},
+        {"time": t(2.1), "id": 5136, "what": "links changed", "gpo": "Workstation Baseline", "guid": "", "target": "OU=Laptops,OU=Computers,DC=contoso,DC=local", "by": "CONTOSO\\admin"},
+        {"time": t(30), "id": 5137, "what": "created", "gpo": "Workstation Baseline", "guid": "{6AC1786C-016F-11D2-945F-00C04FB984F9}", "target": "", "by": "CONTOSO\\admin"},
+        {"time": t(170), "id": 5136, "what": "edited", "gpo": "Default Domain Controllers Policy", "guid": "{6AC1786C-016F-11D2-945F-00C04FB984F8}", "target": "", "by": "CONTOSO\\admin"}]}
+    return rep
+
+
+def agent_version(os_family: str) -> str:
+    import re
+    f, rx = (("rollcall-agent.py", r'AGENT_VERSION = "([^"]+)"') if os_family == "linux" else
+             ("RollcallAgent.ps1", r"\$AgentVersion = '([^']+)'"))
+    return re.search(rx, (APP / "agent" / f).read_text(encoding="utf-8")).group(1)
 
 
 SHOTS = {}
@@ -316,7 +384,9 @@ async def device(page, key, tab=None, side=None):
         await page.evaluate(f"showDetTab({json.dumps(tab)})")
         await page.wait_for_timeout(800)
     if side:
-        await page.locator(f"#detTabs >> text={side}").first.click()
+        # by the tab itself, not where it is on screen (the page's header can sit over it mid-scroll)
+        await page.evaluate("""t => { const b = [...document.querySelectorAll('#detTabs button')].find(x => x.textContent.trim().startsWith(t));
+            if (!b) throw new Error('no tab ' + t); b.click(); }""", side)
         await page.wait_for_load_state("networkidle")
         await page.wait_for_timeout(1200)
 
@@ -494,6 +564,67 @@ async def _settings(page):
     await save(page, "settings", "dialog[open]")
 
 
+@shot("search")
+async def _search(page):
+    await home(page)
+    await page.evaluate("document.querySelector('[data-sdtab=\"all\"]') && document.querySelector('[data-sdtab=\"all\"]').click()")
+    await page.wait_for_timeout(600)
+    await page.fill("#filter", "7-zip")
+    await page.dispatch_event("#filter", "input")
+    await page.wait_for_timeout(1800)
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await save(page, "search", clip={"x": 230, "y": 0, "width": 1170, "height": 560})
+
+
+@shot("blips")
+async def _blips(page):
+    await home(page)
+    sec = page.locator(".panel:has(h2:has-text('Missing checks together'))").first
+    await sec.scroll_into_view_if_needed()
+    await page.wait_for_timeout(400)
+    await save(page, "blips", selector=".panel:has(h2:has-text('Missing checks together'))")
+
+
+@shot("ir-device")
+async def _ir_device(page):
+    await device(page, "ir-lounge")
+    await save(page, "ir-device")
+
+
+@shot("unifi")
+async def _unifi(page):
+    await device(page, "unifi", side="UniFi")
+    await save(page, "unifi")
+
+
+@shot("gpo-changes")
+async def _gpo(page):
+    await device(page, "dc01", tab="domain")
+    await page.wait_for_timeout(500)
+    await save(page, "gpo-changes", selector=".sect:has(> h3:text-is('Group Policy changes')):visible")
+
+
+@shot("privileged")
+async def _privileged(page):
+    await device(page, "dc01", tab="security")
+    await page.wait_for_timeout(500)
+    await save(page, "privileged", selector=".sect:has(> h3:text-is('Privileged access')):visible")
+
+
+@shot("app-updates")
+async def _app_updates(page):
+    await home(page)
+    await menu(page, "settingsBtn")
+    await page.wait_for_timeout(600)
+    await page.evaluate("""() => { const b = [...document.querySelectorAll('dialog[open] button, dialog[open] [role=tab]')].find(x => /Vulnerabilities and software/.test(x.textContent));
+        if (!b) throw new Error('no software tab'); b.click(); }""")
+    await page.wait_for_timeout(800)
+    f = page.locator(".st-apppick").first
+    await f.scroll_into_view_if_needed()
+    await page.evaluate("document.activeElement && document.activeElement.blur()")
+    await save(page, "app-updates", selector=".st-f:has(.st-apppick)")
+
+
 @shot("ha")
 async def _ha(page):
     await device(page, "pihole", side="Home Assistant")
@@ -565,9 +696,11 @@ async def _wordpress(page):
 @shot("graphs")
 async def _graphs(page):
     await device(page, "fs01", tab="storage")
-    await page.locator("[data-dtab=storage] :text-is(\"Disks\"), :text-is(\"Disks\"):visible").first.click()
-    await page.wait_for_timeout(500)
-    await page.locator('[data-mtoggle="disk:D:"]').first.click()
+    fold = page.locator(".sect.fold:has(> h3:text-is('Disks')):visible > h3")   # folded in some versions
+    if await fold.count():
+        await fold.first.click()
+        await page.wait_for_timeout(500)
+    await page.evaluate("""() => { const b = document.querySelector('#detBody [data-mtoggle="disk:D:"]'); if (!b) throw new Error('no D: graph'); b.click(); }""")
     await page.wait_for_timeout(1200)
     yr = page.locator("button:has-text('1 year'), button:has-text('Year'), button:has-text('365')")
     if await yr.count():

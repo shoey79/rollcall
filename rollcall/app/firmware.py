@@ -114,10 +114,38 @@ class Lookups:
     """What's newest for each model (and Android as a whole), read at most twice a day each."""
     def __init__(self):
         self.cache: dict[tuple, tuple[float, dict | None, str]] = {}   # key -> (read at, result, error)
+        self._busy: set = set()
+
+    @staticmethod
+    def key(maker: str, model: str, csc: str = "") -> tuple:
+        sam = "samsung" in (maker or "").lower() and MODEL_RE.match((model or "").strip().upper() or "-")
+        return ("samsung", model.strip().upper(), csc.strip().upper()) if sam else ("android",)
+
+    def peek(self, maker: str, model: str, csc: str = "") -> tuple[dict | None, str]:
+        """What's known now, never waiting: a stale or missing one is read in the background, for the next check (a
+        phone's own check mustn't wait on Samsung's or Google's site, or on reaching no site at all)."""
+        import asyncio
+        k = self.key(maker, model, csc)
+        got = self.cache.get(k)
+        fresh = got and time.time() - got[0] < (FRESH if got[1] else 3600)
+        if not fresh and k not in self._busy:
+            self._busy.add(k)
+
+            async def read():
+                try:
+                    async with aiohttp.ClientSession() as session:
+                        await self.newest(session, maker, model, csc)
+                finally:
+                    self._busy.discard(k)
+            try:
+                asyncio.get_running_loop().create_task(read())
+            except RuntimeError:
+                self._busy.discard(k)
+        return (got[1], got[2]) if got else (None, "")
 
     async def newest(self, session, maker: str, model: str, csc: str = "") -> tuple[dict | None, str]:
-        sam = "samsung" in (maker or "").lower() and MODEL_RE.match((model or "").strip().upper() or "-")
-        key = ("samsung", model.strip().upper(), csc.strip().upper()) if sam else ("android",)
+        key = self.key(maker, model, csc)
+        sam = key[0] == "samsung"
         got = self.cache.get(key)
         if got and time.time() - got[0] < (FRESH if got[1] else 3600):
             return got[1], got[2]

@@ -57,3 +57,11 @@ def test_added_sensors_have_remove():
     """Owner, 26 Dec: "Added a sensor but how to remove? Need a remove button on the sensor"."""
     assert "function haRemoveBtn(id)" in PAGE and PAGE.count("haRemoveBtn(") >= 6
     assert '[...form.querySelectorAll("#customList .custom")].forEach(r => { if (rx.test(r.querySelector("input").value)) r.remove(); });' in PAGE
+
+
+def test_one_line_per_program():
+    """Found making the guide's screenshots: "7-Zip 24.08 (x64) 24.08" and the same program again with its maker."""
+    sw = {"apps": [{"name": "7-Zip 24.08 (x64)", "version": "24.08", "publisher": "Igor Pavlov"}]}
+    f = search.fields(host("PC01"), None, {}, {}, sw, None)
+    assert [t for w, t in f if w == "Program"] == ["7-Zip 24.08 (x64) (Igor Pavlov)"]
+    assert search.match(f, "7-zip") == [{"where": "Program", "text": "7-Zip 24.08 (x64) (Igor Pavlov)"}]

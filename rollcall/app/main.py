@@ -4186,9 +4186,8 @@ class Monitor:
         if any(t.get("label") == "Security patch" for t in d["tiles"]):
             # A phone: is its patch the newest for its model? (firmware.py, 1.144)
             dv = d["devices"][0]["device"]
-            try:
-                async with ClientSession() as session:
-                    newest, err = await self.patches.newest(session, dv.get("manufacturer") or "", dv.get("model") or "", h.fw_region)
+            try:   # what's known now; it's looked up in the background, never holding this check up
+                newest, err = self.patches.peek(dv.get("manufacturer") or "", dv.get("model") or "", h.fw_region)
             except Exception as e:  # noqa: BLE001 - never stop the device's own check
                 newest, err = None, str(e)[:120]
             phone.updates(d, newest, err)

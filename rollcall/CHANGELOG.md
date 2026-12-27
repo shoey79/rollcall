@@ -7,6 +7,15 @@
   - If an app has no answer yet just after Rollcall starts, it's grey "waiting for the agent's first report", with no alert, for up to 15 minutes.
   - Only the answers are kept (the apps' own replies), never their API keys.
 
+- **The guide is up to date with what Rollcall does today** (owner, 27 Dec).
+  - Every screenshot taken again from the demo, and new ones of search, Missing checks together, an IR receiver's page, a UniFi controller, Group Policy changes, Privileged access and the app update tick boxes.
+  - The Options table now lists every setting (39 were missing), and is made from Rollcall's own settings so it can't fall behind again: a test fails if it does.
+  - New or rewritten: search, Missing checks together, the sensor Remove button, app update tick boxes and which installer is used, Software changes, Group Policy update, acknowledging from the phone, and the Actions window's Refresh. Links within the guide are checked too.
+
+- **The phone patch check no longer waits on Samsung's and Google's sites.** It answers from what it last read and reads again in the background, so on a network without internet, the Home Assistant tab and the phone's checks don't hang while the lookups time out.
+
+- **Search lists each program once** (with its version and publisher), and at most three matches per device.
+
 ## 1.144.0 - 2026-12-26
 
 - **Is a phone's security patch the newest for it?** (owner, 26 Dec). For a phone linked through the Home Assistant Companion app, Rollcall now compares its security patch level with the newest available.

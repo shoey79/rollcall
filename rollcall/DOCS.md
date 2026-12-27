@@ -21,8 +21,6 @@ Every device gets one of these states:
 | 🔵 Paused | Maintenance mode: still checked, but no alerts |
 | ⚪ Off / Off schedule | Outside its monitoring times, or a device that's usually off |
 
-**Missing checks together (shared blips).** When devices keep missing a check at the same moment (three times in a week) and answer again at the retry, Rollcall links them: usually they share a Wi-Fi access point or router that stopped answering for a moment. After that, a linked device's first miss isn't shown amber. At the retry, if others in its group missed at the same moment, it's a shared blip: no alert, not counted against uptime, and a grey mark on the bar. Still not answering at the retry, it goes amber and red as usual. The Overview's **Missing checks together** panel lists the groups.
-
 You get a dashboard in the Home Assistant sidebar, a sensor for every device and check, and phone notifications.
 
 ## Contents
@@ -79,7 +77,7 @@ A **Look** choice at the bottom of the menu sets the device's own light or dark,
   - **Replication**: Active Directory, SYSVOL and DFS Replication across the servers that run them; problems first, then a line for each that's fine.
   - **Agents**: up to date, updating, behind, or not reporting (for longer than **agent_stale_minutes**), as each device's Agent version check says.
   - **Known vulnerabilities**: devices by their worst, as their Vulnerabilities check says (known to be exploited, or scoring `vuln_min_score` or more), and the programs found on the most devices.
-  - **Spam and email threats** and **Attacks the firewall blocked**: the last 24 hours of a Sophos firewall's email protection, and its intrusion prevention and web server protection, from its syslog (see [Syslog](#syslog)), hour by hour. Editors and admins also see the top senders and sources.
+  - **Spam and email threats** and **Attacks the firewall blocked**: the last 24 hours of a Sophos firewall's email protection, and its intrusion prevention and web server protection, from its syslog (see [Syslog](#syslog)), hour by hour. Editors and admins also see the top senders and sources. Clicking a sender opens the firewall's **Email** log searched for it, and clicking an address its **Attacks** log (1.144).
   - **Defender**: Windows devices whose Defender check needs attention or has a warning, and how many are fine.
   - **Software versions**: the programs with a newer version out (Other programs' newer versions in Settings) and on how many devices.
   - **Windows updates**: how long since each Windows device last installed updates: over 60 days, 30 to 60, within 30, or a restart waiting.
@@ -93,12 +91,21 @@ A **Look** choice at the bottom of the menu sets the device's own light or dark,
 
   ![More Keep an eye on cards: outages, restarts, replication, agents, vulnerabilities, email, attacks and more](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/overview-more.png)
 
+  ![A ring card's window: every disk, filtered by how soon it fills, each opening its device](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/overview-window.png)
+
   ![Settings, Dashboard and access: a tick for each card](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/settings-overview.png)
+- **Missing checks together** (1.144), when there are any: devices that keep missing a check at the same moment and answer again at the retry, with how often this week and, with [UniFi Network](#unifi-network), why (*AP-LOUNGE restarted*). See [How status works](#how-status-works).
+
+  ![Missing checks together: three IR receivers that drop off at once, and the access point that restarted](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/blips.png)
 - **Your tabs**, each with a bar of its health: how many are up (every device that answers, including those with something to do), what the amber is (*3 need a restart*, or *need attention* when the reasons differ), and how many are down. Point at a bar to see each device's reason. Untick **Show its health on the Overview** in a tab's Edit to leave it out.
 
 ![The Overview's Keep an eye on cards: disks, backups and certificates as rings, and failed sign-ins](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/overview-cards.png)
 
 **A device's page**, any kind of device, opens beside Rollcall's menu (full screen on a phone). **Back**, **Close**, Esc or anything in the menu leaves it. It has **Check now**, **Pause** and **Edit** at the top, and puts its tabs down the left with a count of what's wrong in each. It starts with **Needs attention** (**Open …** goes to the tab with the problem), then CPU, memory, disks and uptime. CPU and memory each have a small graph of recent use (the last 24 hours, or the last 2 hours live while the agent service is connected), with a dotted line where the Resources check turns amber; click one for the full graph. The Resources check's limits, and **Change**, sit under them. On tabs with nothing wrong, boxes fold down to one line (**All good**; click to open); a tab with a problem keeps every box open.
+
+**Search** (the box at the top of the Overview and of every tab) looks through everything Rollcall knows about each device (1.144): its name, addresses, checks and notes, and also its make, model and serial number, operating system, who's signed in, its hardware (CPU, memory, disks, graphics, BIOS), its network cards (maker and model, MAC address), its installed programs and, with UniFi, its Wi-Fi. Each word must be found somewhere on the device, so *dell optiplex* or *intel i219* narrows it down, and each device found says where (🔎 *Network card: Intel(R) Ethernet Connection I219-LM*).
+
+![Searching for 7-Zip: each device found says where it matched](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/search.png)
 
 **Hover text**: pointing at anything with more to say, or reaching it with the keyboard, shows Rollcall's own box, one line each, rather than the browser's.
 
@@ -302,9 +309,16 @@ Agents (Windows 1.0.13 and Linux 1.0.7 or later) report the machine's manufactur
 - **A red check** makes the device **Degraded** and sends an alert naming it, e.g. "🟠 SQL01: SQL is down". Recovery sends "🟢 SQL01: SQL is back up" if `notify_recovery` is on.
 - **When the whole device stops answering**, you get one "down" alert, not one per check. Its checks start counting again once it's back, which gives services time to start after a reboot.
 - **Pausing** a device pauses its checks too.
+- **Misses that don't count** (1.144): a device can be set to **Ignore single missed checks** (Edit), and devices that keep missing a check together are recognised as **shared blips**. Neither is shown amber or counted against uptime; still not answering at the retry, it goes amber and red as usual. See [Missing checks together](#missing-checks-together).
 - **Uptime %** is time-weighted over the last 24 hours. Amber time counts as down. Gaps when the add-on wasn't running are left out rather than guessed. The row shows ping uptime; each check's own uptime shows when you hover over its chip, and in its sensor.
 
-For devices that can't be pinged, such as laptops reporting over the internet, see [Devices that report over the internet](#computers-that-report-over-the-internet).
+For devices that can't be pinged, such as laptops reporting over the internet, see [Devices that report over the internet](#devices-that-report-over-the-internet).
+
+#### Missing checks together
+
+**Shared blips.** When devices keep missing a check at the same moment (three times in a week) and answer again at the retry, Rollcall links them: usually they share a Wi-Fi access point or router that stopped answering for a moment. After that, a linked device's first miss isn't shown amber. At the retry, if others in its group missed at the same moment, it's a shared blip: no alert, not counted against uptime, and a grey mark on the bar. Still not answering at the retry, it goes amber and red as usual. The Overview's **Missing checks together** panel lists the groups.
+
+![A receiver's page: how it's connected (from UniFi), and the devices it misses checks with](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/ir-device.png)
 
 ### Presets
 
@@ -506,6 +520,8 @@ In **Edit**, search under **Home Assistant sensors** (the search starts with the
 | `ha:binary_sensor.nas_status` | Only needs to exist and not be unavailable |
 
 The condition describes the problem. Operators are `>` `>=` `<` `<=` `=` `!=`. A sensor that's `unavailable` or missing also counts as failing. Sensor checks run with the ping, and pause while the device is down or paused. Some UniFi sensors are disabled by default in Home Assistant; enable them on the device's page first.
+
+A sensor or reading you've added says **Added** in that search, with a **Remove** button beside it (1.144); the ✕ on its line in the list of checks does the same.
 
 To bring in *all* of a device's entities at once, link its Home Assistant device instead; see [Linked Home Assistant devices](#linked-home-assistant-devices).
 
@@ -786,6 +802,7 @@ Leave the address empty for the device's address on the app's usual port (Sonarr
 - The agent reads it there and then, only with its own fixed requests (the same ones Rollcall makes) and only on its own computer. It keeps the answers, never the key, for its next report, so readings are up to one report (5 minutes) behind.
 - Rollcall reads the answers as it reads its own, with the same amber and red. It goes red if the agent hasn't read the app for 20 minutes.
 - Needs Windows agent 2.1.9 or Linux agent 2.0.5.
+- Rollcall keeps the agent's latest answers through its own restarts (1.145), so after an update these checks carry on where they were. For the first 15 minutes after a start, a check with no answer yet, or only one from well before the restart, is grey (waiting, no alert), not red.
 
 A key is only ever sent to the address it was entered for (redirects aren't followed). Change the address to another machine and the form asks for the key again. Keys are never shown again and are only included in a backup made with a passphrase, encrypted with it.
 
@@ -876,7 +893,9 @@ What Rollcall does with it:
 - **The controller's check** goes red when an access point, switch or gateway is offline, and says which.
 - **A UniFi tab** on the controller lists its devices (online, up for, clients, channels), what happened in the last day (restarts, going offline and coming back, channel changes; with only an API key these are worked out from one reading to the next), and **the clients Rollcall doesn't monitor**, each with **Add**.
 - **Each device's page** says how it's connected: Wi-Fi on which access point, the network name, channel and signal, or wired on which switch. Matched by address, and by the network cards agents report.
-- **Shared blips** say why when it can: "AP01 restarted" or "all on AP01" (see Missing checks together, near the top of this guide).
+- **Shared blips** say why when it can: "AP01 restarted" or "all on AP01" (see [Missing checks together](#missing-checks-together)).
+
+![A UniFi controller's tab: its access points and switch, what happened in the last day, and the clients Rollcall doesn't monitor](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/unifi.png)
 
 ### Upstream devices
 
@@ -1363,6 +1382,8 @@ The check goes amber for 24 hours after a change, until it's acknowledged; **Ale
 
 It needs **Audit Directory Service Changes** (Success), which is off by default: in the Default Domain Controllers Policy, Computer Configuration, Policies, Windows Settings, Security Settings, Advanced Audit Policy Configuration, DS Access. The check says when it's off.
 
+![Group Policy changes on a domain controller: links changed, edited, created, with who and when](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/gpo-changes.png)
+
 ### Privileged access
 
 **Privileged access** (1.144) alerts when someone is added to a privileged group: Domain Admins, Enterprise Admins, Schema Admins, Administrators (a computer's own, or the domain's built-in one on a domain controller), Account, Backup or Server Operators, DnsAdmins, Group Policy Creator Owners, Key Admins. On Linux, sudo and root.
@@ -1370,6 +1391,8 @@ It needs **Audit Directory Service Changes** (Success), which is off by default:
 - **At once**, from the security log's group-membership events (4728, 4732 and 4756) as the agent reports them, and also from the group's own list of members, which each report carries (so it's seen even with auditing off).
 - **Red** on servers and domain controllers, **amber** on workstations, for 24 hours until acknowledged on the Security tab. **Additions to privileged groups** (`agent_priv_alert`, Settings) can make it amber everywhere, or off (listed without alerting). Domain security's additions follow the same setting.
 - **Left out:** changes Windows makes itself (by SYSTEM: Restricted Groups, LAPS), security events you've filtered, and accounts in the device's Ignore list as `admin:ACCOUNT` (a service account that's meant to be there).
+
+![Privileged access on a domain controller: an account added to Backup Operators, waiting to be acknowledged](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/privileged.png)
 
 ### Administrators group
 
@@ -2012,7 +2035,16 @@ Admins can ask a Windows agent device to do one of a fixed list of things from i
   - **Restart**: *when nobody's using it* (nobody signed in; a disconnected session counts as in use) or *tell whoever's signed in, then restart* after 1 to 60 minutes, with Windows' own countdown too.
   - **Update Google Chrome / Microsoft Edge**: asks the browser's own updater to check now and install, as its About page does (agent 1.0.88; before, it only woke the updater, which could skip the check). Then *finish the next time it's closed* (nothing interrupts anyone; if it isn't open it's finished straight away), *close and reopen it, telling them first* (closed the way they would close it, the new version put in place, and opened again for each person with their tabs), or *only when it isn't open*. If the browser's updates are turned off by policy it says so rather than going round it: install it from Software Center.
   - **Update Defender definitions** and **Defender quick scan**.
-  - **Update an app** (agent 1.0.98): turn on **Update apps from Rollcall** under **Settings → Vulnerabilities and software → Other programs**. Out-of-date apps on its list (VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP, PuTTY and WinRAR unless you change it) get an **Update** button on the device's Software tab: straight away (closed if open), or once nobody has it open. Rollcall takes the newest version's installer from Microsoft's winget catalogue; the agent downloads exactly that file, checks its SHA-256 and installs it silently, with the address, fingerprint and options all signed by Rollcall. Apps installed per user, or with no silent install, aren't offered. One device at a time.
+  - **Update an app** (agent 1.0.98): turn on **Update apps from Rollcall** under **Settings → Vulnerabilities and software → Other programs**. Out-of-date apps on its list (see *Which apps* below) get an **Update** button on the device's Software tab: straight away (closed if open), or once nobody has it open. Rollcall takes the newest version's installer from Microsoft's winget catalogue; the agent downloads exactly that file, checks its SHA-256 and installs it silently, with the address, fingerprint and options all signed by Rollcall. Apps installed per user, or with no silent install, aren't offered. One device at a time.
+    - **Which apps:** **Apps that may be updated** in the same place lists every program on your devices that the winget catalogue knows (1.144), with how many devices have it and how many of those are behind, the out-of-date ones first: tick the ones Rollcall may update. Below the tick boxes, add winget IDs for apps no device has yet. Until you change it, the standard list is used (VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP, PuTTY, WinRAR and the Visual C++ runtimes, x64 and x86), and those are shown ticked. Only programs installed for the whole computer are listed: the agent can't update one installed for one person.
+
+      ![Apps that may be updated: the programs on your devices that winget knows, ticked or not, with how many are behind](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/app-updates.png)
+    - **Which installer:** the one for the kind of copy installed (64- or 32-bit), so updating never adds a second copy beside it. A package made for one kind (e.g. `Microsoft.VCRedist.2013.x64`) is that kind wherever Windows lists it; and a 64-bit copy may use the maker's only installer when that's a 32-bit one, as Microsoft's VSTOR bootstrapper is. A lone 64-bit installer is never used for a 32-bit copy.
+  - **Uninstalling a program** (Windows agent 2.1.12): **Uninstall** by a program on the device's **Software** list, straight away (closing it if open) or once nobody has it open. Rollcall sends only which entry it is (its Uninstall key, name and version, 64- or 32-bit); the agent checks it's still that version, then removes it silently with Windows Installer (MSI), the program's own quiet uninstall command, or NSIS's or Inno Setup's silent switch. Anything else would wait for someone to click, so it isn't started. It's done once the entry has gone. Programs installed for one user only, and Rollcall's own agent, can't be removed this way.
+  - **Installing an app** (Windows agent 2.1.12): **Install an app…** on the device's **Software** list opens Rollcall's list of well-known apps (browsers, media players, compression and password tools, document and PDF tools, email and meetings, graphics, remote support, utilities, development tools and runtimes), showing which are installed already. Each is installed silently for everyone on the computer: the newest version in winget's catalogue, downloaded from its publisher, checked against its SHA-256 and run by the agent, as app updates are. Only apps with a silent installer for the whole computer are listed; 64-bit where there is one.
+  - **Updating WordPress** (Windows agent 2.1.13): **Update** by a plugin, theme or WordPress itself in a site's WordPress section, or **Update all** for a site's plugins and themes. Rollcall downloads the release from wordpress.org and checks every file against wordpress.org's checksums for that version (themes have none, so they're taken as served over HTTPS), then signs the zip's SHA-256. The agent checks the download against it, unpacks it next to the old folder, swaps them with the site in maintenance mode for a few seconds, and loads the home page through IIS: if it errors where it didn't before, the old version goes back. The database and wp-config.php are never opened; a new WordPress that needs a database update asks the next admin who signs in. The old files are kept for a day in the agent's folder. Must-use plugins, single-file plugins and plugins not on wordpress.org are updated in WordPress.
+  - **A failed install, uninstall or WordPress update** turns the device's **Software changes** check amber (1.144), with what failed and why (e.g. *Uninstall of … failed: This program is blocked by group policy*), for up to a week. **Acknowledge** clears it until something else fails; a later attempt that works for the same app clears it too.
+  - **Group Policy update (gpupdate /force)** (agent 2.1.8): the computer's settings, then each signed-in user's own in their session, as the Group Policy console's *Group Policy Update* does. A console window may show for a moment.
   - **Turn on a fix** (agent 1.0.101): from a row under **Installed but not turned on** on the Vulnerabilities tab, for a computer Group Policy can't reach. The confirmation shows what it writes or removes, that fix's warning and whether it needs a restart, and you must tick that you've tested it on another computer first (once per fix: after that, the confirmation shows who ticked it and when). Rollcall sends only the fix's name; the agent has its own list of what each writes and checks the fix applies there (domain controller fixes only on a DC, Spectre only on a server). It keeps the old values, and **Undo** under **Turned on from Rollcall** puts them back (not the Secure Boot certificates: once in the firmware, they stay). After you send it, the fix's row shows how it's going: waiting for the agent, turning on, done (with a restart button if it needs one) or failed. The row goes once the agent's next report shows the fix on; Secure Boot certificates take Windows a few restarts. If a fix that was turned on is off again later (for example after an in-place upgrade), the row says so and shows **Turn on** again; a done **Undo** brings the button back too. If Windows can't finish them, the row says so and **Now** shows the error code and what it means (e.g. *0x80070005 (access denied)*: on a Hyper-V VM, the VM and its host both need updates from March 2026 or later). One device at a time, never from Actions on many devices.
   - **Force AD replication** (agent 1.0.105, domain controllers only): from **Force replication…** in the DC's **Active Directory** section, or its Actions. The agent runs `repadmin /syncall /AdeP` (every partition, pushed from this DC to all its partners, across sites) and reports "no errors" or each partner that failed with its error (e.g. *DC02: 1722 (0x6ba): The RPC server is unavailable.*). One DC at a time.
   - **DC health checks** (agent 1.0.107, domain controllers only): from **Health checks…** in the DC's **Active Directory** section. Tick the checks to run: `dcdiag /q`, `repadmin /replsummary`, `repadmin /showrepl /errorsonly`, `repadmin /queue`, `netdom query fsmo`, `w32tm /monitor` and `nltest /dsgetdc:<domain>` are ticked to start with; `dcdiag /test:dns /e /q` and `dcdiag /v` can each take several minutes. Rollcall shows how each went in a line ("No replication errors", "dcdiag: 2 tests failed: SystemLog, DNS", "DC02 is +412.5s out (Kerberos allows 300s)"), and **Output** opens what the tool printed, with a filter, **Warnings only** and **Download**. The last 5 runs are kept for each DC. The agent only runs tools from its own list; each stops after 10 minutes. One DC at a time.
@@ -2023,7 +2055,7 @@ Admins can ask a Windows agent device to do one of a fixed list of things from i
 
 - Each action is signed with Rollcall's own key, names the one device it's for and expires (1 hour to 3 days: if it can't be done by then, it isn't). The agent has its own copy of the list and the code for each action, so Rollcall can only choose from it: nothing Rollcall sends is run as a command. An action that doesn't match the list, has the wrong signature or is for another device is refused, and the refusal is reported.
 - With the agent service on it starts within a minute; otherwise at the next report. It runs in its own scheduled task (**Rollcall Agent (actions)**, as SYSTEM), so a long update never holds up reports, and the device reports as soon as each one finishes.
-- The device's **Actions** window lists everything asked of it, who asked, and what happened ("3 of 3 update(s) installed; waiting for a restart", "Updated from 158.0.8127.70 to 158.0.8127.120; reopened for 1 user(s)"). **Withdraw** stops one the device hasn't started. Up to 5 can wait on a device at once, one of each kind. Each request is in Rollcall's log with who made it.
+- The device's **Actions** window lists everything asked of it, who asked, and what happened ("3 of 3 update(s) installed; waiting for a restart", "Updated from 158.0.8127.70 to 158.0.8127.120; reopened for 1 user(s)"). **Withdraw** stops one the device hasn't started. While one is on its way it updates itself every 10 seconds, and **Refresh** reads it again straight away. Up to 5 can wait on a device at once, one of each kind. Each request is in Rollcall's log with who made it.
 - Needs Windows agent 1.0.87, or Linux agent 1.0.35 for the actions below. Not for routers and firewalls.
 
 #### Linux
@@ -2040,14 +2072,9 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 - The progress page counts how many are sent, waiting, running, done, failed or not done in time, device by device, and updates itself every 10 seconds while open. **Withdraw the … not started** takes it back from every device that hasn't begun. **Earlier requests** lists the last 50, with who asked and how far each got.
 - Up to 500 devices at once.
 
+
 ---
 
-
-**Updating WordPress** (Windows agent 2.1.13): **Update** by a plugin, theme or WordPress itself in a site's WordPress section, or **Update all** for a site's plugins and themes. Rollcall downloads the release from wordpress.org and checks every file against wordpress.org's checksums for that version (themes have none, so they're taken as served over HTTPS), then signs the zip's SHA-256. The agent checks the download against it, unpacks it next to the old folder, swaps them with the site in maintenance mode for a few seconds, and loads the home page through IIS: if it errors where it didn't before, the old version goes back. The database and wp-config.php are never opened; a new WordPress that needs a database update asks the next admin who signs in. The old files are kept for a day in the agent's folder. Must-use plugins, single-file plugins and plugins not on wordpress.org are updated in WordPress.
-
-**Installing an app** (Windows agent 2.1.12): **Install an app…** on the device's **Software** list opens Rollcall's list of well-known apps (browsers, media players, compression and password tools, document and PDF tools, email and meetings, graphics, remote support, utilities, development tools and runtimes), showing which are installed already. Each is installed silently for everyone on the computer: the newest version in winget's catalogue, downloaded from its publisher, checked against its SHA-256 and run by the agent, as app updates are. Only apps with a silent installer for the whole computer are listed; 64-bit where there is one.
-
-**Uninstalling a program** (Windows agent 2.1.12): **Uninstall** by a program on the device's **Software** list, straight away (closing it if open) or once nobody has it open. Rollcall sends only which entry it is (its Uninstall key, name and version, 64- or 32-bit); the agent checks it's still that version, then removes it silently with Windows Installer (MSI), the program's own quiet uninstall command, or NSIS's or Inno Setup's silent switch. Anything else would wait for someone to click, so it isn't started. It's done once the entry has gone. Programs installed for one user only, and Rollcall's own agent, can't be removed this way.
 ### Self Service
 
 ![The Self Service window: on or off, which computers, what users can do](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/selfservice.png)
@@ -2142,6 +2169,8 @@ Some amber states clear themselves after a while. **Acknowledge** clears them no
 - **Syslog alerts**: in the Logs tab or on the Overview.
 - **Agent Events and Security**: on the check's card or at the top of its tab, including Security's red for a burst of failed logons. **Undo** puts it back. For security events that are expected every time, use a [security filter](#security-filters) instead.
 - **An SNMP device's restart**: in the SNMP tab or on the Overview.
+- **Group Policy changes, Privileged access and Software changes**: on the check's card or its tab.
+- **A red alert itself** (1.144): **Acknowledge** on the alert in the Home Assistant app on your phone, or on the dashboard. Everyone's notification is replaced with who acknowledged it, and it isn't escalated (see **Escalate after** and **Escalate to** in [Notifications](#notifications)).
 
 Problems that clear themselves once fixed, such as a reading over its limit or a SIP line not registered, can't be acknowledged; they turn green when they're resolved. To stop something alerting at all, use **Ignore** (agents), a [security filter](#security-filters) (security events and failed logons) or **Never alert on these words** (syslog).
 
@@ -2346,117 +2375,152 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | Option | Default | What it does |
 |---|---|---|
 | **Checking** | | |
-| `interval` | 300 | Seconds between checks (30–3600) |
-| `retry_interval` | 300 | Seconds until the re-check after a miss. Lower it (e.g. 60) to go red faster |
-| `ping_count` | 3 | Ping packets per check; any reply means up |
-| `ping_timeout` | 2 | Seconds to wait for each packet |
-| `service_timeout` | 5 | Seconds to wait for a port, web, SIP or certificate check |
-| `service_concurrency` | 64 | Service checks (port, web, SIP, SNMP...) running at once across all devices, 8 to 512; the rest wait their turn |
-| `history_days` | 7 | How long results and syslog messages are kept (1–90) |
-| `metrics_days` | 365 | How long agents' disk, network, CPU and memory history is kept for graphs (7–1825) |
-| **Notifications** | | |
-| `notify_services` | `[]` | `notify.*` services to alert, without the `notify.` prefix |
-| `persistent_notification` | true | A bell notification in Home Assistant while something is down |
-| `notify_recovery` | true | Also notify when something comes back |
-| `voice_targets` | [] | Speakers for voice announcements: `notify.alexa_media_…`, `media_player.…` or `assist_satellite.…` |
-| `voice_tts` | "" | Text-to-speech entity media players speak with, e.g. `tts.piper` |
-| `voice_from` / `voice_to` | 07:00 / 22:00 | The hours announcements are made in (HH:MM; both blank: any time) |
-| `voice_recovery` | false | Also announce when things come back |
-| `notification_url` | blank | Where tapping a notification goes; blank opens this dashboard |
-| `maintenance_minutes` | 30 | Default time limit when pausing a device |
-| **Email alerts** | | |
-| `email_send` | off | `off`, `smtp` or `microsoft365` |
-| `email_to` | `[]` | Addresses that get email alerts and the daily summary |
-| `email_from` | blank | Sender address; for Microsoft 365, the mailbox the app sends as |
-| `email_red` | true | Email red alerts as they happen |
-| `email_recovery` | true | Also email when something that was red works again |
-| `email_warnings` | false | Email amber warnings and events as they happen, instead of in the daily summary |
-| `email_digest` | true | Send the daily summary |
-| `email_digest_time` | 08:00 | When to send the daily summary (HH:MM) |
-| `email_about_devices`, `_services`, `_network`, `_agents`, `_backups`, `_security`, `_updates` | true | What to email about; see [Email alerts](#email-alerts) |
-| `smtp_host` | blank | Mail server name or address |
-| `smtp_port` | 25 | 25 for a relay, 587 with STARTTLS, 465 with SSL |
-| `smtp_security` | starttls | `starttls`, `ssl` or `none` |
-| `smtp_check_certificate` | true | Turn off for a server with a self-signed certificate |
-| `smtp_username` / `smtp_password` | blank | Only for a server that needs signing in |
-| `m365_tenant_id` / `m365_client_id` / `m365_client_secret` | blank | Microsoft 365 app registration with Mail.Send |
-| **Certificates and UPSs** | | |
-| `cert_warn_days` | 30 | Certificate checks go amber this many days before expiry |
-| `cert_crit_days` | 7 | …and red (with a notification) this many days before, or once expired |
-| `ups_runtime_warn_minutes` | 15 | UPS runtime below this is amber |
-| `ups_runtime_crit_minutes` | 5 | …and below this is red |
-| `ups_load_warn` | 80 | UPS load (%) that's amber; 95% or more is red |
-| **Access** | | |
-| `admin_only_changes` | true | Only admins and `editors` can make changes |
-| `editors` | `[]` | Home Assistant usernames of non-admins who may make changes |
+| `interval` | 300 | **Check interval (seconds)** (How often). How often each device and service is checked, from 30 to 3600 seconds. |
+| `retry_interval` | 300 | **Re-check after a miss (seconds)** (How often). How soon something that didn't answer is checked again before it goes red. Lower it (e.g. 60) to find out sooner. |
+| `ping_count` | 3 | **Ping packets per check** (How often). How many pings to send each check. Any reply counts as up. |
+| `ping_timeout` | 2 | **Ping timeout (seconds)** (How often). How long to wait for each ping reply. |
+| `service_timeout` | 5 | **Service check timeout (seconds)** (How often). How long to wait for a port, web page, SIP or certificate check to answer. |
+| `service_concurrency` | 64 | **Service checks at once** (How often). How many port, web page, SIP and other service checks can run at the same time, across all devices (8 to 512). The rest wait their turn, so many devices due together don't open hundreds of connections at once. |
+| `history_days` | 7 | **Keep history for (days)** (History and graphs). How long check results and syslog messages are kept, from 1 to 90 days. |
+| `metrics_days` | 365 | **Keep graphs for (days)** (History and graphs). How long disk, network, CPU and memory history from agents is kept for graphs, from 7 to 1825 days (5 years). After two days it's kept as hourly figures, and after a month as daily ones. |
+| `maintenance_minutes` | 30 | **Default pause length (minutes)** (Maintenance). The time limit offered when you pause a device for a reboot or maintenance. |
+| `offline` | off | **Offline (no internet)** (Internet access). For a network without the internet. Rollcall downloads nothing (vulnerability lists, the winget catalogue, Jellyfin's latest version) and stops warning that it can't; it uses data imported under Manage, Offline data instead, and says how old it is. |
+| **Alerts** | | |
+| `notify_services` | `[]` | **Phone or other notifications** (Phone and Home Assistant). Home Assistant notify services to alert, without the "notify." part, e.g. mobile_app_my_phone. |
+| `persistent_notification` | on | **Home Assistant bell notification** (Phone and Home Assistant). Show a notification in Home Assistant's sidebar while something is down. |
+| `notify_recovery` | on | **Notify when things come back** (Phone and Home Assistant). Also send a notification when something that was down is working again. |
+| `escalate_minutes` | 0 | **Escalate after (minutes)** (Phone and Home Assistant). A red alert nobody has acknowledged (from the phone notification's Acknowledge button, or on the dashboard) is sent to the people below after this long. 0: never. |
+| `escalate_services` | `[]` | **Escalate to** (Phone and Home Assistant). Home Assistant notify services for the second person, without the "notify." part, e.g. mobile_app_second_phone. |
+| `notification_url` |  | **Notification link** (Phone and Home Assistant). Where tapping a notification goes. Leave blank to open the Rollcall dashboard. |
+| `voice_targets` | `[]` | **Speakers** (Voice announcements). What to announce on: an Alexa (notify.alexa_media_kitchen, from the Alexa Media Player integration), a media player (media_player.lounge_speaker, spoken with the text-to-speech below) or a Home Assistant Voice device (assist_satellite.office). Only devices with "Announce on speakers" ticked are announced, and only when they go down or a check goes red. |
+| `voice_tts` |  | **Text-to-speech for media players** (Voice announcements). The text-to-speech entity media players speak with, e.g. tts.google_translate_en_com or tts.piper. Not needed for Alexa or Home Assistant Voice. |
+| `voice_from` | 07:00 | **Announce from** (Voice announcements). HH:MM: no announcements before this (phone and email alerts carry on). Blank, with "until" blank, is any time. |
+| `voice_to` | 22:00 | **Announce until** (Voice announcements). HH:MM: no announcements after this, e.g. 22:00. A window past midnight works too (22:00 to 07:00). |
+| `voice_recovery` | off | **Announce when things come back** (Voice announcements). Also say when a device or check that was announced as down is working again. |
+| `email_send` | off | **Send email with** (Email). "smtp": any mail server, such as an internal relay (e.g. an Exchange receive connector that allows Home Assistant's address) or one that needs a user name and password. "microsoft365": Microsoft 365 through Microsoft Graph, with an app registration. "off": no email. |
+| `email_to` | `[]` | **Send email to** (Email). Addresses that get email alerts and the daily summary. |
+| `email_from` |  | **Send email from** (Email). The sender address. For Microsoft 365, the mailbox the app sends as. |
+| `email_red` | on | **Red alerts** (Email). Problems as they happen: a device down, a check gone red, a failed backup. |
+| `email_recovery` | on | **When things come back** (Email). When something that was red is working again. |
+| `email_warnings` | off | **Amber warnings and events** (Email). As they happen: late backups, log and security events, threats Defender removed. Untick to get them in the daily summary instead. |
+| `email_digest` | on | **Daily summary** (Email). Once a day: everything that's amber or red, plus warnings and events not already emailed. |
+| `email_digest_time` | 08:00 | **Daily summary at** (Email). HH:MM in Home Assistant's time zone, e.g. 08:00. |
+| `email_about_devices` | on | **Devices not responding** (Email). A device that stops replying, and when it's back. |
+| `email_about_services` | on | **Service checks** (Email). Ports, websites, certificates, SIP and Home Assistant sensors. |
+| `email_about_network` | on | **SNMP and syslog** (Email). Firewalls, VPNs, switches, iDRACs and syslog alerts. |
+| `email_about_agents` | on | **Agent checks and log events** (Email). Disks, services, Windows updates and the other agent checks, and Windows or Linux log events. |
+| `email_about_backups` | on | **Backups** (Email). Backup jobs that failed, were missed or are overdue. |
+| `email_about_security` | on | **Security** (Email). Security events, Defender, passwords found in files, privileged group changes and agent file changes. |
+| `email_about_updates` | on | **Updates** (Email). A new app version, or an agent update rollout that stopped. |
+| `smtp_host` |  | **SMTP server** (Email). The mail server's name or address, e.g. mail.example.local. |
+| `smtp_port` | 25 | **SMTP port** (Email). Usually 25 for an internal relay, 587 with STARTTLS, or 465 with SSL. |
+| `smtp_security` | starttls | **SMTP security** (Email). "starttls" (port 587, or 25 if the relay offers it), "ssl" (port 465), or "none" for a relay on your own network that doesn't offer encryption. |
+| `smtp_check_certificate` | on | **Check the server's certificate** (Email). Turn off for an internal mail server whose certificate Home Assistant doesn't trust, such as Exchange's own self-signed one. The connection is still encrypted. |
+| `smtp_username` |  | **SMTP user name** (Email). Leave blank for a relay that doesn't need signing in. |
+| `smtp_password` |  | **SMTP password** (Email). Only needed with a user name. Stored with the add-on's settings and never shown again. |
+| `m365_tenant_id` |  | **Microsoft 365 tenant ID** (Email). Your directory (tenant) ID, from Microsoft Entra ID. |
+| `m365_client_id` |  | **Microsoft 365 application (client) ID** (Email). From the app registration that has the Mail.Send application permission (with admin consent). |
+| `m365_client_secret` |  | **Microsoft 365 client secret** (Email). The app registration's client secret. Stored with the add-on's settings and never shown again. |
 | **Agents** | | |
-| `agent_stale_minutes` | 15 | Red if an agent hasn't reported for this long |
-| `agent_service` | off | Which Windows and Linux devices run the [agent service](#agent-service): `off`, `servers`, `workstations` or `all` |
-| `agent_slow_seconds` | 120 | Amber if an agent run takes longer (0 turns it off) |
-| `agent_disk_warn` | 15 | Default amber level, % free |
-| `agent_disk_crit` | 5 | Default red level, % free |
-| `agent_memory_warn` | 90 | Resources: amber at this much memory used, % (0 turns it off) |
-| `agent_memory_crit` | 95 | Resources: red, and an alert, at this much memory used, % (two reports in a row; 0 turns it off) |
-| `agent_cpu_warn` | 90 | Resources: amber when the CPU is this busy, %, in each of the last `agent_cpu_reports` reports (0 turns it off) |
-| `agent_cpu_reports` | 3 | How many reports in a row (5 minutes apart) the CPU must be that busy |
-| `messages` | false | Lets admins send short messages to the screens of agent devices they include (Manage → Messages) |
-| `agent_failed_logons` | 20 | Failed logons in one report that count as an attack |
-| `agent_laps_overdue_days` | 3 | LAPS goes red once rotation is this many days overdue |
-| `agent_krbtgt_days` | 180 | Domain security: amber once the KRBTGT password is older than this |
-| `agent_sso_key_days` | 30 | Domain security: amber once the Entra Seamless SSO key (`AZUREADSSOACC`) hasn't been rolled over for this long |
-| `agent_machine_key_days` | 180 | ASP.NET machine keys: amber once a fixed key has been unchanged this long (0: never) |
-| `agent_bitlocker_require` | workstations | Which physical devices with a TPM must use BitLocker: `workstations` (Windows 10/11), `all` or `off`. Physical devices that use it are always checked; virtual machines never are |
-| `agent_sql_backup_hours` | 36 | SQL Server: amber when a database has had no full or differential backup for this long |
-| `agent_exchange_queue_warn` | 250 | Exchange: amber when this many messages are waiting for delivery |
-| `agent_time_warn_seconds` | 60 | Time: amber when a domain device's clock is this far from its domain controller's |
-| `agent_time_crit_seconds` | 240 | Time: red at this (Kerberos sign-ins fail at 300) |
-| `printer_supply_warn` | 10 | Printers (SNMP): amber when a toner, ink or other supply is at this % or less |
-| `software_updates` | true | Highlight programs with a newer version: from the winget catalogue (downloaded daily) for Windows, and the package manager for Linux |
-| `offline` | false | For a network without the internet: download nothing, and use imported data instead (see [Offline use](#offline-use)) |
-| `vuln_skip_os` | `[]` | End-of-life operating systems whose own vulnerabilities are listed but never alert (see [Known vulnerabilities](#known-vulnerabilities)) |
-| `vuln_skip_os_programs` | `[]` | End-of-life operating systems whose other programs don't alert either |
-| `vuln_third_party` | `true` | Also check the programs on Rollcall's list against the NVD |
-| `vuln_software_extra` | `[]` | More programs to check, as `program name = vendor:product` |
-| `wordpress_checks` | `true` | WordPress sites on IIS, Apache, nginx and OpenLiteSpeed (CyberPanel) servers: versions, updates and closed plugins (see [WordPress sites](#wordpress-sites)) |
-| `wordfence_api_key` | | A Wordfence Intelligence API key, for WordPress vulnerabilities |
-| `vuln_checks` | true | The **Vulnerabilities** check on devices with an agent (see [Known vulnerabilities](#known-vulnerabilities)) |
-| `vuln_min_score` | 9 | Vulnerabilities scoring this much or more (CVSS, out of 10) go amber; known-exploited ones are always red |
-| `vuln_linux_source` | local | Linux data: `local` (download each distro's data and match in the add-on; nothing is sent), `online` (send OSV.dev one combined list of package names and versions) or `off` |
-| `agent_secret_scan` | off | Which devices look for passwords left in files by default: `off`, `servers`, `workstations` or `all`. Only where each one is reaches Rollcall, never the password (see [Passwords left in files](#passwords-left-in-files)) |
-| `secret_ignore_folders` | `[]` | Folders whose password-scan findings never count, on every device; `*` for any part of a folder's name, `*\` at the start for any depth |
-| `ip_ranges` | `[]` | Names for parts of your network, shown next to each device's address and in Details, e.g. `Servers=10.0.1.0/24`, `IoT=192.168.20.10-200`, `Workstations=10.0.2.*`. Several ranges can share a name (`Servers=10.0.1.0/24, 10.0.3.0/24`); where they overlap, the smallest wins. The search box matches them too |
-| `name_line` | auto | What the list shows under each name, unless a device has its own choice: `auto`, `model`, `os`, `address` or `none` (see **Line under the name** in the Edit form) |
-| `agent_patch_days` | 60 | Amber if no update installed for this long (0 turns it off) |
-| `agent_sfc` | off | Which Windows devices run the weekly read-only system file check: `off`, `servers`, `workstations` or `all` (see [System file check](#system-file-check)) |
-| `agent_sfc_day` | sunday | The day it runs, in Rollcall's time |
-| `agent_sfc_hour` | 3 | The hour it starts (0–23) |
-| `agent_sfc_spread` | 120 | Minutes over which devices that aren't VMs on a known Hyper-V host spread their start |
-| `agent_sfc_dism` | false | Also run DISM `/ScanHealth` (read only) on the component store |
-| `agent_sfc_ignore` | `LServer_PKConfig.xml`, `tls_branding_config.xml` | File names the system file check flags that don't count, on every device; `*` for any part of a name |
-| `agent_event_alerts` | true | Alert on watched System-log events |
-| `agent_security_alerts` | true | Alert on watched Security-log events |
-| `agent_event_logs` | (none) | Other event logs to bring in, one per line: `Log name\|problems, all or ids\|IDs\|IDs that alert`. Easier to choose in Settings |
-| `agent_event_watch` | Kernel-Power:41, EventLog:6008, BugCheck:1001, disk:7/51/153, Ntfs:55/98 | System-log events that alert, as `Source:ID` or an ID |
-| `agent_security_alert_ids` | 4740, 4720, 4726, 4728, 4732, 4756, 1102, 4719 | Security-log event IDs that alert |
-| `agent_watch_services` | `[]` | Extra services to watch on every server |
-| `agent_ignore` | `[]` | Things to ignore on every server; see [Tuning](#tuning) |
-| `agent_auto_add` | true | Add approved servers to the dashboard automatically |
-| `agent_ssl` | false | Serve the agent port over HTTPS with your own certificate, instead of Rollcall's own HTTPS. Not while Rollcall's own HTTPS is on (Manage → Agents); **Settings → Agents → Agent port** says which is in use |
-| `agent_certfile` | fullchain.pem | Certificate in Home Assistant's `/ssl` folder |
-| `agent_keyfile` | privkey.pem | Its private key |
-| **AI hints** (admins only) | | |
-| `claude_hints` | false | Offer **Ask** (hints from AI) on amber and red checks; see [Hints for errors](#hints-for-errors) |
-| `ai_provider` | anthropic | Who answers: `anthropic` (Claude), `openai` (ChatGPT) or `gemini` |
-| `claude_api_key` | | Anthropic API key; never shown again, only sent to Anthropic |
-| `claude_model` | claude-haiku-5-5 | The Claude model |
-| `openai_api_key` | | OpenAI API key; never shown again, only sent to OpenAI |
-| `openai_model` | gpt-5.4-mini | The OpenAI model |
-| `gemini_api_key` | | Gemini API key; never shown again, only sent to Google |
-| `gemini_model` | gemini-3.5-flash-lite | The Gemini model |
-| `claude_hints_per_day` | 30 | At most this many questions to the AI a day (1 to 500) |
+| `agent_auto_add` | on | **Add approved servers automatically** (Joining and reporting). When you approve an agent, add its device to the dashboard straight away. |
+| `agent_stale_minutes` | 15 | **Agent not reporting after (minutes)** (Joining and reporting). An agent goes red when it hasn't reported for this long. |
+| `agent_slow_seconds` | 120 | **Slow agent run (seconds)** (Joining and reporting). An agent goes amber when one run takes longer than this. 0 turns it off. |
+| `agent_service` | off | **Agent service (Windows, Linux and macOS)** (Agent service and relays). Which Windows, Linux and macOS devices' agents also run the agent service, which keeps a connection open to Rollcall. Rollcall then knows within a minute or two when a device has gone, even one that doesn't answer ping, shows a restart the computer announced as Restarting rather than down, and Check now runs the agent's checks straight away. The checks still run every 5 minutes as before. The service comes from inside the agent itself (built on Windows, a systemd unit or launchd job running the same script on Linux and macOS), so nothing is downloaded. Linux devices count as servers, Macs as workstations. Each device can be turned on or off in its details (Agent tab). |
+| `wg_endpoint` |  | **WireGuard's address from the internet** (Remote PCs over WireGuard). Where remote PCs reach your WireGuard server (Home Assistant's add-on or your own, e.g. on a firewall), e.g. home.example.com:51820. |
+| `wg_server_public_key` |  | **WireGuard server's public key** (Remote PCs over WireGuard). The server's public key (for the add-on: from its log or /ssl/wireguard). Rollcall never needs its private key. |
+| `wg_subnet` |  | **Tunnel network** (Remote PCs over WireGuard). The network the WireGuard server hands out, e.g. 10.10.10.0/24 (for the add-on: as in its server.addresses). |
+| `wg_rollcall_addr` |  | **Rollcall's address through the tunnel** (Remote PCs over WireGuard). Where remote agents report to. WireGuard on Home Assistant: its address in the tunnel, e.g. 10.10.10.1. WireGuard elsewhere (a firewall, say): Home Assistant's address on your network, e.g. 192.168.1.20, and let the tunnel reach it. |
+| `agent_ssl` | off | **Use your own certificate on the agent port** (Agent port). Serve the agent port over HTTPS with your own certificate from Home Assistant's /ssl folder, instead of Rollcall's own HTTPS (Manage → Agents). |
+| `agent_certfile` | fullchain.pem | **Agent HTTPS certificate** (Agent port). The certificate file in Home Assistant's /ssl folder. |
+| `agent_keyfile` | privkey.pem | **Agent HTTPS private key** (Agent port). The certificate's private key file in Home Assistant's /ssl folder. |
+| `agent_disk_warn` | 15 | **Disk space warning (% free)** (Disks, memory and CPU). Disks go amber at or below this much free space. Each disk can have its own limits in the device's details. |
+| `agent_disk_crit` | 5 | **Disk space alert (% free)** (Disks, memory and CPU). Disks go red at or below this much free space. |
+| `agent_memory_warn` | 90 | **Memory warning (% used)** (Disks, memory and CPU). The Resources check goes amber at or above this much memory in use. Each device can have its own limits in its details. 0 turns it off. |
+| `agent_memory_crit` | 95 | **Memory alert (% used)** (Disks, memory and CPU). The Resources check goes red, and alerts, at or above this much memory in use (two reports in a row). 0 turns it off. |
+| `agent_cpu_warn` | 90 | **CPU warning (% busy)** (Disks, memory and CPU). The Resources check goes amber when the CPU is at or above this in several reports in a row (below). Amber only: busy isn't broken. 0 turns it off. |
+| `agent_cpu_reports` | 3 | **CPU warning after (reports in a row)** (Disks, memory and CPU). How many reports in a row the CPU must be that busy. Agents report every 5 minutes, and each reading is a moment, so one spike doesn't count. |
+| `agent_watch_services` | `[]` | **Extra services to watch** (Services). Windows or Linux services to watch on every server, as well as the ones Rollcall picks automatically. Tick them from the services the agents have reported, or type a service's name. To watch one on a single server, use its details (Services, All services). |
+| `agent_ignore` | `[]` | **Ignore everywhere** (Services). Things to ignore on every server, e.g. a service, event or disk. Most ignores are easier to add with the Ignore buttons in the dashboard. |
+| `agent_sql_backup_hours` | 36 | **SQL Server backup age (hours)** (Updates and server roles). A database goes amber when it has had no full or differential backup for this long. |
+| `agent_exchange_queue_warn` | 250 | **Exchange queue warning (messages)** (Updates and server roles). The Exchange check goes amber when this many messages are waiting to be delivered. |
+| `agent_time_warn_seconds` | 60 | **Clock out by (amber, seconds)** (Updates and server roles). A domain device's Time check goes amber when its clock is this far from its domain controller's. |
+| `agent_time_crit_seconds` | 240 | **Clock out by (red, seconds)** (Updates and server roles). The Time check goes red at this. Kerberos sign-ins fail at 300 seconds (5 minutes). |
+| `agent_patch_days` | 60 | **Windows updates overdue (days)** (Updates and server roles). The Updates check goes amber when nothing has been installed for this long. 0 turns it off. |
+| `action1_region` | off | **Action1 region** (Action1). "off", or the region your Action1 account is in: "na" North America (app.action1.com), "na2" North America 2, "eu" Europe, "uk" United Kingdom, "au" Australia. Rollcall reads your endpoints every 30 minutes and never changes anything in Action1. Needs internet access. |
+| `action1_client_id` |  | **Action1 API client ID** (Action1). From Action1: Configuration, API Credentials, Add API Credentials (a read-only role is enough). |
+| `action1_client_secret` |  | **Action1 API client secret** (Action1). The secret shown once when the API credentials are made. Stored with the add-on's settings and never shown again. |
+| `action1_org` |  | **Action1 organization ID (optional)** (Action1). Blank for every organization the key can see; or one organization's ID, from the address bar in Action1 (org=...). |
+| `agent_event_alerts` | on | **Alert on System log events** (Event and security logs). Alert when one of the watched System log events below appears (unexpected shutdowns, crashes, disk errors and so on). |
+| `agent_event_watch` | Kernel-Power:41, EventLog:6008, BugCheck:1001, disk:7, disk:51, disk:153, Ntfs:55, Ntfs:98 | **Watched System log events** (Event and security logs). System log events that alert, written as "Source:ID" or just an ID, e.g. Kernel-Power:41. |
+| `agent_event_logs` | `[]` | **Other event logs to bring in** (Event and security logs). Other Windows event logs the agents read, e.g. AppLocker, shown on each device's Events tab, with an alert for any event IDs you choose. Tick them in Rollcall's Settings, from the logs your computers have; written out, one per line: "Log name\|problems, all or ids\|IDs\|IDs that alert". |
+| `agent_security_alerts` | on | **Alert on Security log events** (Event and security logs). Alert when one of the watched Security log events below appears (lockouts, new accounts, group changes, cleared logs). |
+| `agent_security_alert_ids` | 4740, 4720, 4726, 4728, 4732, 4756, 1102, 4719 | **Watched Security log event IDs** (Event and security logs). Security log event IDs that alert, e.g. 4740 for an account lockout. |
+| `agent_failed_logons` | 20 | **Failed logons that count as an attack** (Event and security logs). This many failed logons in one agent report turns the Security check red. With the agent service on, this many in 5 minutes also starts the agent's run straight away. |
+| `agent_laps_overdue_days` | 3 | **LAPS overdue (days)** (LAPS, BitLocker and key ages). The LAPS check goes red once a password rotation is this many days overdue. |
+| `agent_krbtgt_days` | 180 | **KRBTGT password age (days)** (LAPS, BitLocker and key ages). Domain security goes amber once the KRBTGT password is older than this. Checked on the domain controller holding the PDC emulator role. |
+| `agent_gpo_alert` | on | **Alert on Group Policy changes** (LAPS, BitLocker and key ages). A domain controller's Group Policy changes check goes amber for 24 hours when a GPO is created, edited, deleted or linked, until it's acknowledged. Off: the changes are still listed, without the amber. Needs Audit Directory Service Changes (Success) on the domain controllers. |
+| `agent_priv_alert` | red | **Additions to privileged groups** (LAPS, BitLocker and key ages). Someone added to Domain Admins, Enterprise Admins, Schema Admins, a computer's Administrators group (sudo or root on Linux) or another privileged group: "red" alerts on servers (amber on workstations), "amber" only goes amber, "off" lists them without alerting. Until acknowledged, for 24 hours. |
+| `agent_sso_key_days` | 30 | **Seamless SSO key age (days)** (LAPS, BitLocker and key ages). Domain security goes amber once the Entra Seamless SSO key (the AZUREADSSOACC computer account) hasn't been rolled over for this long. Microsoft recommends at least every 30 days. Only where Seamless SSO is set up. |
+| `agent_machine_key_days` | 180 | **ASP.NET machine key age (days)** (LAPS, BitLocker and key ages). On IIS servers, a site with a fixed ASP.NET machine key goes amber once the file holding it hasn't changed for this long. 0 turns the age check off; a fixed key is still reported. |
+| `agent_bitlocker_require` | workstations | **Require BitLocker on** (LAPS, BitLocker and key ages). Which physical devices with a TPM must use BitLocker. "workstations" means Windows 10 and 11. Devices that already use BitLocker are always checked; virtual machines never are. |
+| `agent_sfc` | off | **System file check (Windows)** (System file check (Windows)). Which Windows devices' agents run a weekly read-only system file check (sfc /verifyonly), which never repairs anything. It takes 10 to 30 minutes of CPU and disk, in the background. Each device can be turned on or off, or run now, in its details, where Repair appears if it finds a problem. |
+| `agent_sfc_day` | sunday | **System file check day** (System file check (Windows)). The day of the week the system file check runs, in Rollcall's time (with agents before 1.0.74, each device's own). |
+| `agent_sfc_hour` | 3 | **System file check hour** (System file check (Windows)). The hour it starts (0 to 23), in Rollcall's time. VMs on the same Hyper-V host, and the host itself, take turns: one at a time, each starting as soon as the last one has finished, so they don't all load the host's disks at once. A device that's off then runs it when it's next on. |
+| `agent_sfc_spread` | 120 | **System file check spread (minutes)** (System file check (Windows)). Devices that aren't VMs on a Hyper-V host Rollcall sees start at the hour plus their own steady offset within this many minutes, so they don't all start together either (0: all at the hour). Needs Windows agent 1.0.74 or later; older agents start at the hour. |
+| `agent_sfc_dism` | off | **Also check the component store (DISM)** (System file check (Windows)). After the system file check, run DISM /ScanHealth (also read only), which checks the store Windows repairs system files from. Takes a few more minutes. |
+| `agent_sfc_ignore` | LServer_PKConfig.xml, tls_branding_config.xml | **System files that don't count** (System file check (Windows)). One file name per line. If the system file check flags one of these, it's still listed, marked ignored, but doesn't turn the device amber or offer Repair. * stands for any part of a name. For files Windows flags that never repair, such as LServer_PKConfig.xml and tls_branding_config.xml on Windows Server. A file can also be ignored on just one device from its details. |
+| `agent_weak_tls` | warn | **Old TLS and weak ciphers (agents)** (Old TLS and weak ciphers). What Windows and Linux agents do about old protocols and weak algorithms the computer still allows: SSL 3, TLS 1.0 and 1.1, RC4, 3DES, DES, NULL, EXPORT and anonymous cipher suites (Windows), and weak SSH ciphers, MACs and key exchanges, or OpenSSL set to allow TLS below 1.2 (Linux). warn: a Weak TLS check that goes amber, saying what to turn off; show: the same check, never amber; off: not checked. Windows Server 2019 and older still have TLS 1.0 and 1.1 on by default, so expect those to show. |
+| `agent_secret_scan` |  | **Scan for passwords left in files** (Passwords left in files). Which devices' agents look for passwords saved in plain text (scripts, notes, setup files). Only where each one is reaches Rollcall, never the password. Each device can be turned on or off in its details. |
+| `secret_ignore_folders` |  | **Folders whose password findings don't count** (Passwords left in files). One per line. Anything the password scan finds in these folders, and the folders below them, is listed but never alerts, on every device (for example a folder of daily log files). * stands for any part of a folder's name, and a line starting *\ can be at any depth: "*\Logs" is every folder called Logs. A single folder can also be ignored on one device with Ignore folder in its details. |
+| `messages` | off | **Messages to users' screens** (Messages to users' screens). Lets admins send a short message to the screens of agent devices they include (Manage → Messages). Off by default. |
+| `compromise_check` | on | **Compromise check** (Compromise check). Windows agents list the ways an intruder stays in (services, scheduled tasks, Run keys, startup folders, WMI subscriptions, debugger entries) and the protections one switches off; anything new since each device's normal is listed until marked Expected. Read only. |
+| `threatfox_api_key` |  | **abuse.ch Auth-Key (ThreatFox)** (Compromise check). Optional. The compromise check matches devices' connections and firewall logs with abuse.ch's Feodo Tracker list of botnet controllers (free, no key). With a free abuse.ch Auth-Key, ThreatFox's addresses from the last week are added. Stored with the add-on's settings and never shown again. |
+| `agent_actions` | off | **Actions from Rollcall** (Actions from Rollcall). Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default. |
+| **Vulnerabilities and software** | | |
+| `vuln_checks` | on | **Vulnerability alerts** (Vulnerability alerts). Check Windows builds and Linux packages against public lists of known vulnerabilities (CVEs), downloaded daily: Microsoft's security updates, OSV.dev for Linux, and CISA's list of exploited vulnerabilities. Amber when one scores at or above the level below; red when one is known to be exploited. |
+| `vuln_min_score` | 9 | **Vulnerability score to alert on (CVSS)** (Vulnerability alerts). Vulnerabilities scoring this much or more out of 10 go amber. 9 means "critical"; 7 includes "high" too. Known-exploited ones always count. |
+| `vuln_linux_source` | local | **Linux vulnerability data** (Vulnerability alerts). "local": download each distro's data from OSV.dev daily and match it here, so nothing about your devices is sent anywhere (larger downloads). "online": send OSV.dev one combined list of package names and versions and let it match (small downloads; no device names or addresses). "off": don't check Linux. |
+| `vuln_skip_os` | `[]` | **End-of-life operating systems (no vulnerability alerts)** (End-of-life systems). Devices running these operating systems are kept on purpose though out of support (e.g. Windows 10 without ESU): the operating system's own vulnerabilities are still listed in the device's Vulnerabilities tab, but never alert, known-exploited ones included. In Rollcall's Settings, tick the releases your agents report; others go one per line, matched as whole words against the OS the agent reports ("Ubuntu 20.04" matches "Ubuntu 20.04.6 LTS", "Windows 10" doesn't match Windows 11). LTSC, LTSB and IoT editions are supported for longer, so they're only taken in when named: "Windows 10" leaves Windows 10 LTSC alone. A single device can be excluded from its Vulnerabilities tab too. |
+| `vuln_skip_os_programs` | `[]` | **End-of-life systems: their programs too** (End-of-life systems). Releases from the list above whose programs don't alert either (browsers, archivers and the like), for when they can't be updated on an old system. Ticks as above, or one per line, matched the same way. Without this, only the operating system's own vulnerabilities are quietened; other programs and WordPress keep alerting. A single program can also be quietened on one device from its Vulnerabilities tab. |
+| `software_updates` | on | **Highlight newer software versions** (Other programs). Mark installed programs that have a newer version. Windows uses the winget catalogue, downloaded once a day; Linux uses the package manager. Never alerts. |
+| `vuln_third_party` | on | **Vulnerabilities in other programs** (Other programs). Also check common programs the agents find installed (browsers, 7-Zip, Notepad++, Adobe Reader, VLC, PuTTY, remote-access tools and more; Rollcall keeps the list) against the US National Vulnerability Database, which Microsoft's and the Linux distros' data don't cover. Only the names of the products in use are sent to the NVD, never device names or versions. |
+| `vuln_software_extra` | `[]` | **More programs to check for vulnerabilities** (Other programs). Programs not on Rollcall's own list, one per line as: program name = vendor:product, where vendor:product is the product's name in the National Vulnerability Database (its CPE), e.g. "Openfire = igniterealtime:openfire". The program name is matched as whole words at the start of the name Windows shows. |
+| `app_updates` | off | **Update apps from Rollcall** (Other programs). An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only. |
+| `app_update_allow` | `[]` | **Apps that may be updated** (Other programs). Tick the apps found on your devices that the winget catalogue knows, or add winget IDs (e.g. VideoLAN.VLC). Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP, PuTTY, WinRAR and the Visual C++ runtimes (x64 and x86). |
+| `wordpress_checks` | on | **WordPress sites** (WordPress). On servers whose agent finds WordPress sites (Windows with IIS, or Linux with Apache or nginx), show each site's WordPress, plugin and theme versions on a WordPress tab, and go amber when updates are waiting or a plugin has been closed on wordpress.org. Read from the site's files only: wp-config.php and the database are never opened. Only plugin and theme names are sent to wordpress.org, never site names or addresses. |
+| `wordfence_api_key` |  | **Wordfence API key (WordPress vulnerabilities)** (WordPress). Optional. With a free key from wordfence.com (Wordfence Intelligence), the plugins, themes and WordPress versions your sites run are checked against Wordfence's list of known vulnerabilities, downloaded daily; findings show in each server's Vulnerabilities tab. Stored with the add-on's settings and never shown again. |
+| **Device limits** | | |
+| `cert_warn_days` | 30 | **Certificate warning (days before expiry)** (Certificates). Certificate checks go amber this many days before the certificate expires. |
+| `cert_crit_days` | 7 | **Certificate alert (days before expiry)** (Certificates). Certificate checks go red, with a notification, this many days before expiry or once expired. |
+| `cert_weak_tls` | on | **Flag old TLS and weak ciphers** (Certificates). Certificate checks also go amber when the service still accepts SSL 3, TLS 1.0 or 1.1, or RC4, 3DES, DES, NULL, EXPORT or anonymous cipher suites, and say which, so you know what to turn off. Asked once a day per service, with a few short connections that never complete a handshake. |
+| `ups_runtime_warn_minutes` | 15 | **UPS runtime warning (minutes)** (UPS). A UPS goes amber when its battery would last less than this. 0 turns it off. Each UPS can have its own limits in its details. |
+| `ups_runtime_crit_minutes` | 5 | **UPS runtime alert (minutes)** (UPS). A UPS goes red when its battery would last less than this. 0 turns it off. |
+| `ups_load_warn` | 80 | **UPS load warning (%)** (UPS). A UPS goes amber at this load or more. 95% or more is always red. |
+| `printer_supply_warn` | 10 | **Printer supplies warning (%)** (Printers). A printer goes amber when a toner, ink or other supply is at or below this level. |
+| **AI hints** | | |
+| `claude_hints` | off | **Hints from AI** (Hints from AI). Adds an Ask button to amber and red checks, for a few sentences from the AI you choose below on what the error usually means. Off by default. Only the check and its error are sent, with computer, account and domain names and addresses replaced; security events, account lists and password-scan results are never sent. Uses your own API key, so you pay for what's asked (a fraction of a penny each). |
+| `ai_provider` | anthropic | **AI provider** (Hints from AI). Who writes the hints: anthropic (Claude), openai (ChatGPT) or gemini (Google). Each uses its own API key and model below. |
+| `claude_hints_per_day` | 30 | **AI hints per day** (Hints from AI). At most this many questions to the AI a day. The same error is only asked about once (answers are kept for 30 days). |
+| `claude_model` | claude-haiku-5-5 | **Claude model** (Hints from AI). The Claude model that writes the hints. A small, fast one keeps each hint cheap. |
+| `claude_api_key` |  | **Anthropic API key** (Hints from AI). For Claude, from console.anthropic.com. Stored with the add-on's settings, never shown again, and only ever sent to Anthropic's API. |
+| `openai_model` | gpt-5.4-mini | **OpenAI model** (Hints from AI). The OpenAI model that writes the hints. A small, fast one keeps each hint cheap. |
+| `openai_api_key` |  | **OpenAI API key** (Hints from AI). For ChatGPT, from platform.openai.com. Stored with the add-on's settings, never shown again, and only ever sent to OpenAI's API. |
+| `gemini_model` | gemini-3.5-flash-lite | **Gemini model** (Hints from AI). The Gemini model that writes the hints. A small, fast one keeps each hint cheap. |
+| `gemini_api_key` |  | **Gemini API key** (Hints from AI). For Gemini, from aistudio.google.com. Stored with the add-on's settings, never shown again, and only ever sent to Google's Gemini API. |
+| **Dashboard and access** | | |
+| `overview_cards` | disks, backups, certs, signins | **Overview cards** (Overview: Keep an eye on). The Keep an eye on cards on the Overview, for everyone: disks, backups, outages, restarts, replication, agents, signins, vulns, email, firewall, defender, certs, software, patches, support, power, printers, dhcp, vpn. Tick them in Rollcall's Settings. Anyone can still hide a card for themselves with its ×, and a card with nothing to show stays hidden. |
+| `name_line` | auto | **Line under each name** (Display). What the dashboard shows under each device's name, unless the device has its own choice. "auto" shows the make and model, or else the operating system. |
+| `ip_ranges` | `[]` | **Named IP ranges** (Display). Names for parts of your network, shown next to each device's address, e.g. Servers=10.0.1.0/24 or IoT=192.168.20.10-200. A range can be a subnet, a span (10.0.1.10-50) or end in a wildcard (10.0.1.*); separate several with commas. Where ranges overlap, the smallest one wins. |
+| `rdp_links` | on | **Remote Desktop buttons** (Display). A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password. |
+| `multiboot_offer` | on | **Offer "Same PC as another device?"** (Display). On: devices' pages offer combining them with another device, for a PC that starts more than one operating system. Turning it on again also brings it back on devices where Not needed here was pressed. |
+| `rdp_gateway` |  | **Remote Desktop Gateway** (Display). Your RD Gateway's name, e.g. rdgw.example.local, added to the .rdp file so connections go through it. Leave empty to connect directly. |
+| `log_level` | info | **Log level** (Rollcall's own log and troubleshooting). How much the add-on writes to its Log tab. "info" is right for everyday use; "debug" helps when troubleshooting. |
+| `admin_only_changes` | on | **Only admins can make changes** (Who can make changes). Only Home Assistant administrators (and the people listed under Editors) can add, change, pause or delete things. Everyone else can look. |
+| `editors` | `[]` | **Editors** (Who can make changes). Home Assistant usernames of people who aren't administrators but may make changes. |
+| `api_enabled` | off | **API** (API). Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused. |
 | **Other** | | |
-| `log_level` | info | debug, info, warning or error |
-| `hosts` | `[]` | Optional bulk import; see [Adding and editing devices](#adding-and-editing-computers) |
+| `ingress_only` | on | **Dashboard only through Home Assistant**. Only Home Assistant (its sidebar and ingress) can open Rollcall's dashboard, not other add-ons or containers on Home Assistant's internal network. Turn off only if the dashboard stops opening after an update, and say so on GitHub. |
+| `hosts` | `[]` | **Import devices**. Optional bulk import of devices; see [Adding and editing devices](#adding-and-editing-devices) |
 
 ### Ports
 

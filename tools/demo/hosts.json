@@ -155,5 +155,36 @@
   "check_by": "ha",
   "ha_device": "phone1",
   "ha_device_name": "Pixel 9"
+ },
+ {
+  "id": "ir-lounge",
+  "name": "Lounge IR",
+  "host": "192.168.1.91",
+  "checks": [],
+  "icon": "b:remote"
+ },
+ {
+  "id": "ir-kitchen",
+  "name": "Kitchen IR",
+  "host": "192.168.1.92",
+  "checks": [],
+  "icon": "b:remote"
+ },
+ {
+  "id": "ir-bedroom",
+  "name": "Bedroom IR",
+  "host": "192.168.1.93",
+  "checks": [],
+  "icon": "b:remote"
+ },
+ {
+  "id": "unifi",
+  "name": "UNIFI",
+  "host": "192.168.1.4",
+  "checks": [
+   "unifi-api"
+  ],
+  "unifi_key": "demo-key-not-real-0123456789",
+  "icon": "b:server"
  }
 ]
