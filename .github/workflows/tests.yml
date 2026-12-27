@@ -78,7 +78,7 @@ jobs:
   linux:
     name: Add-on and agents (Linux, PowerShell 7)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20  # about 13-15 now (27 Dec: one run reached 100% as 15 ran out)
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
