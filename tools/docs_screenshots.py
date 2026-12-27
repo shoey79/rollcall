@@ -112,6 +112,7 @@ class Demo:
         m.extra_findings = lambda h: [f for f in R.VULNS.get(h.name, [])]
         m.wp_findings = lambda h: [f for f in R.VULNS.get(h.name, []) if f.get("source") == "wordfence"]
         self.new_in_1144()
+        await self.new_in_1146(R)
         for h in list(m.hosts.values()):
             if h.agent_id and h.agent_report:
                 await m.reevaluate(h)
@@ -164,6 +165,62 @@ class Demo:
                "adobe acrobat reader": ("Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader (64-bit)", "25.001.20937", "", "25.001.20937"),
                "putty": ("PuTTY.PuTTY", "PuTTY", "0.83.0.0", "", "0.83.0.0")}
         m.winget = types.SimpleNamespace(match=lambda a: next((v for k, v in cat.items() if str(a.get("name") or "").lower().startswith(k)), None))
+
+    async def new_in_1146(self, R):
+        """Deployment groups: two workstations with agents, and two groups an admin made (nothing is built in)."""
+        m, now = self.m, time.time()
+        apps = lambda chrome, extra=(): [{"name": "Google Chrome", "version": chrome, "publisher": "Google LLC", "arch": "x64", "scope": "machine", "code": "{8A69D345}"},
+                                         {"name": "Microsoft Edge", "version": "143.0.3650.96", "publisher": "Microsoft Corporation", "arch": "x64", "scope": "machine"},
+                                         {"name": "Rollcall agent", "version": "2.1.14", "publisher": "Rollcall", "arch": "x64", "scope": "machine"}, *extra]
+        for name, ip, sw in (("PC01", "192.168.1.101", apps("142.0.7444.176")),
+                             ("LAPTOP01", "192.168.1.120", apps("143.0.7499.170", [{"name": "7-Zip 25.01 (x64)", "version": "25.01", "publisher": "Igor Pavlov", "arch": "x64", "scope": "machine"},
+                                                                                     {"name": "LibreOffice 25.8.4.2", "version": "25.8.4.2", "publisher": "The Document Foundation", "arch": "x64", "scope": "machine"}]))):
+            rep = R.windows(name, ip)
+            rep.update(os="Microsoft Windows 11 Pro", workstation=True, apps=sw)
+            await self.enrol(name, ip, rep)
+        import types
+        old = m.winget
+        cat = {"Google.Chrome": ("Google.Chrome", "Google Chrome", "143.0.7499.170", "", "143.0.7499.170"),
+               "7zip.7zip": ("7zip.7zip", "7-Zip", "25.01", "", "25.01"), "Notepad++.Notepad++": ("Notepad++.Notepad++", "Notepad++", "8.8.8", "", "8.8.8"),
+               "TheDocumentFoundation.LibreOffice": ("TheDocumentFoundation.LibreOffice", "LibreOffice", "25.8.4", "", "25.8.4.2"),
+               "PuTTY.PuTTY": ("PuTTY.PuTTY", "PuTTY", "0.83.0.0", "", "0.83.0.0"), "Mozilla.Firefox": ("Mozilla.Firefox", "Mozilla Firefox", "146.0.1", "", "146.0.1")}
+        m.winget = types.SimpleNamespace(match=old.match, latest=lambda pid: (cat.get(pid) or (0, 0, None))[2],
+                                         packages={i: v for i, v in enumerate(cat.values())})
+
+        async def installer(pid, ver, arch, install):
+            return {"app": pid, "version": ver, "arch": arch or "x64", "url": f"https://example.invalid/{pid}.msi", "sha256": "A" * 64, "itype": "msi", "args": "", "proc": ""}
+        m._deploy_installer = installer
+
+        async def nothing(keys):
+            return 0
+        m.messages_now = nothing
+        keys = {h.name: k for k, h in m.hosts.items()}
+        m.deploy.groups = []
+        m.deploy.put({"name": "Baseline", "devices": [keys["PC01"], keys["LAPTOP01"]], "when": "window", "window": {"from": "19:00", "to": "07:00"},
+                      "open": "idle", "pilot": True, "alert": True,
+                      "apps": [{"id": "Google.Chrome", "name": "Google Chrome", "want": "keep"}, {"id": "7zip.7zip", "name": "7-Zip", "want": "keep"},
+                               {"id": "TheDocumentFoundation.LibreOffice", "name": "LibreOffice", "want": "keep"}]}, "admin")
+        srv = m.deploy.put({"name": "Server tools", "devices": [keys[n] for n in ("DC01", "FS01", "WEB01", "VBR01")], "when": "now", "open": "warn",
+                            "apps": [{"id": "Notepad++.Notepad++", "name": "Notepad++", "want": "keep"}, {"id": "PuTTY.PuTTY", "name": "PuTTY", "want": "uninstall"}]}, "admin")
+        for n in ("DC01", "FS01", "WEB01", "VBR01"):   # their Uninstall keys, as the agent lists them
+            for a in m.software(self.agent[n]["id"]).get("apps") or []:
+                a.setdefault("code", "{" + a["name"].split()[0].upper() + "}")
+        for g in m.deploy.groups:
+            g["run_until"] = now + 600
+        await m.deploy_tick(now)
+        for a in m.actions.items:   # how far each has got, as their agents said
+            if not a.get("deploy"):
+                continue
+            h = m.hosts.get(a["key"])
+            if a["deploy"] == srv["id"] and h.name == "FS01":
+                a.update(state="waiting", detail="Waiting for Notepad++ to be closed", updated=now - 3000)
+            elif a["deploy"] == srv["id"] and h.name == "DC01":
+                a.update(state="failed", detail="The installer ended with code 1603 (another installation was in progress)", updated=now - 1200)
+            elif h.name == "PC01":
+                a.update(state="running", detail="Installing Google Chrome 143.0.7499.170", updated=now - 30)
+        for g in m.deploy.groups:
+            g["run_until"] = 0
+        m.deploy.save()
 
     async def live_checks(self):
         """Rollcall's own checks against made-up devices on this computer: SNMP (a UPS, a printer, a firewall) and
@@ -435,6 +492,22 @@ async def _overview_more_window(page):
     await page.wait_for_timeout(1200)
     await page.mouse.move(5, 5)
     await save(page, "overview-more-window", "#ovDlg")
+
+
+@shot("deploy-group")
+async def _deploy_group(page):
+    await home(page)
+    await page.evaluate("dpOpen()")
+    await page.wait_for_timeout(900)
+    await save(page, "deploy-groups", "#dpDlg")
+    await page.locator("[data-dpg]").first.click()
+    await page.wait_for_timeout(600)
+    await save(page, "deploy-group", "#dpDlg")
+    await page.locator("[data-dpedit]").click()
+    await page.wait_for_timeout(1200)
+    await page.set_viewport_size({"width": 1400, "height": 1300})
+    await page.wait_for_timeout(500)
+    await save(page, "deploy-edit", "#dpDlg")
 
 
 @shot("vulns-program")

@@ -48,10 +48,6 @@ Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 and 6 built, se
 5. Monthly report: uptime, patching, backups, certificates, vulnerabilities, changes; emailed PDF on the 1st.
 7. Outbound webhooks (Teams, ntfy, Slack, generic) as another alert channel, for when Home Assistant itself is down.
 8. Read-only status page for staff (Email, RD servers, site links), with Self Service's access model.
-9. Deployment groups (owner, 27 Dec; mocked up, not started): admins make named groups, tick agent devices and tick
-   several winget apps (each: install and keep up to date / this version only / install once / uninstall), choose when.
-   **Nothing hard coded: no built-in groups, suggested apps, rules or defaults** (owner: "admins create their own groups
-   and select the software and pcs"). Devices only join when ticked; leaving keeps the software. Mockup in /home/claude/mock.
 
 ## Built, waiting for release
 
@@ -89,3 +85,9 @@ agents (staged rollout as usual). So:
 - Known vulnerabilities card lines clickable (owner, 27 Dec): _slow_cards keeps "per" device detail; rows carry "prog";
   Monitor.vuln_program_devices, /api/overview/list?card=vulns&prog=; ovGenRow data-ovprog -> ovOpen(card, state, prog).
   Shot vulns-program. tests/test_overview_more.py::test_a_programs_line_opens_its_devices.
+- Deployment groups (owner, 27 Dec: "admins create their own groups and select the software and pcs"; **nothing hard
+  coded: no built-in groups, suggested apps, rules or defaults**): deploy.py (Groups, clean_group, copies, need, status,
+  pilot_ok), DEPLOY_PATH deploy.json (exported). Monitor.deploy_grid / deploy_tick (deploy_loop every 120 s, one step per
+  device at a time, as app_install / app_update / app_uninstall actions tagged deploy/pkg/op/version), deploy_note
+  (can't send: a failed step), _deploy_alerts. API /api/deploy (admins). Page: dpDlg, Manage → Deployment groups.
+  Demo: new_in_1146 (PC01, LAPTOP01, two groups), shots deploy-groups/-group/-edit. tests/test_deploy.py.

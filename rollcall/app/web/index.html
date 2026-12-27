@@ -122,6 +122,18 @@ button.danger:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}
 .tlout{margin-top:12px;display:grid;gap:10px}.tlres{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .tlres h5{margin:0 0 6px;font-size:13px;display:flex;gap:8px;align-items:center}.tlres h5 small{font-weight:400;color:var(--muted)}
 .tlres table{margin-top:4px}.tlres .kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:13px}.tlres .kv span:nth-child(odd){color:var(--muted)}
+.dp-g{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px;color:var(--text);font:inherit;cursor:pointer}
+.dp-g:hover{border-color:var(--accent)}.dp-g .nm{flex:1;min-width:0}.dp-g small{color:var(--muted);display:block}
+.dp-bar{display:flex;height:6px;border-radius:4px;overflow:hidden;gap:2px;width:160px;flex:none;background:color-mix(in srgb,var(--muted) 16%,transparent)}.dp-bar i{display:block}
+.dp-grid{width:100%;border-collapse:collapse;font-size:13px}.dp-grid th{font-weight:500;color:var(--muted);font-size:12px;text-align:center;padding:4px 6px;border-bottom:1px solid var(--line)}
+.dp-grid th:first-child,.dp-grid td:first-child{text-align:left}.dp-grid td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:center;vertical-align:top}
+.dp-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--grey)}.dp-dot.done{background:var(--green)}.dp-dot.due,.dp-dot.sending{background:var(--accent)}
+.dp-dot.waiting{background:color-mix(in srgb,var(--accent) 45%,var(--grey))}.dp-dot.failed{background:var(--red)}.dp-dot.cant{background:var(--amber)}
+.dp-why{font-size:12px;color:var(--muted);text-align:left!important}.dp-why .bad{color:var(--red)}
+.dp-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px}@media (max-width:860px){.dp-cols{grid-template-columns:1fr}}
+.dp-pick{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin:6px 0}
+.dp-pick label{display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-bottom:1px solid var(--line)}.dp-pick label:last-child{border-bottom:0}.dp-pick label.no{opacity:.5}
+.dp-pick small{color:var(--muted)}.dp-pick .mono{font-size:11.5px}.dp-app{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:3px}
 .manypick{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:2px 12px;max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0}
 .manypick label{display:flex;gap:7px;align-items:center;padding:2px 0}.manypick label.no{opacity:.5}.manypick small{color:var(--muted)}
 .manybar{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.manybar b{margin-right:4px}
@@ -1093,6 +1105,7 @@ body.home-on #qf{display:none!important}
         <button type="button" id="exBtn" role="menuitem" class="edit-only" title="Everything switched off, ignored or acknowledged, on every device: check nothing stays that way by accident"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M4 12l8-8"/></svg>Ignores and exceptions</button>
         <div class="menuhead" role="presentation">Activity</div>
         <button type="button" id="manyBtn" role="menuitem" hidden title="Ask many devices at once to install updates, restart, update their browsers… (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="4" rx="1"/><rect x="9" y="2.5" width="5" height="4" rx="1"/><rect x="2" y="9.5" width="5" height="4" rx="1"/><rect x="9" y="9.5" width="5" height="4" rx="1"/></svg>Actions on many devices</button>
+        <button type="button" id="dpBtn" role="menuitem" hidden title="Groups of Windows agent devices that get the software you choose for each, and keep it (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13.5 4.5v5.5L8 12.7 2.5 10V4.5z"/><path d="M8 7v7M5.2 11.4 8 14.2l2.8-2.8"/></svg>Deployment groups</button>
         <button type="button" id="msgBtn" role="menuitem" hidden title="Send a short message to the screens of agent devices (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Messages</button>
         <button type="button" id="ssBtn" role="menuitem" hidden title="The Rollcall icon by the clock on the Windows workstations you choose: what users can fix themselves (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="3"/><circle cx="5.5" cy="5.5" r="1"/><circle cx="5.5" cy="8" r="1"/><circle cx="5.5" cy="10.5" r="1"/><path d="M8 5.5h3.5M8 8h2.5M8 10.5h3"/></svg>Self Service</button>
         <button type="button" id="logBtn" role="menuitem" title="Rollcall's log, and tools: ping, traceroute, ports, web pages, DNS, whois, SNMP, Wake-on-LAN, subnets, MAC makers"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="1.8" width="10" height="12.4" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>Log and tools</button>
@@ -1204,6 +1217,13 @@ body.home-on #qf{display:none!important}
     <div class="dlg-head"><h2 id="actTitle">Actions</h2><div class="sub">Ask this device's agent to do one of a fixed list of things. Each is signed for this device only, and listed below with who asked.</div></div>
     <div class="dlg-body" id="actBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div><button type="button" id="actRefresh" title="Read this device's actions again now">Refresh</button> <small class="muted" id="actWhen"></small></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
+<dialog id="dpDlg" class="wide">
+  <form method="dialog" novalidate>
+    <div class="dlg-head"><h2 id="dpTitle">Deployment groups</h2><div class="sub" id="dpSub">Windows agent devices in a group get the software you choose for it, and keep it. Rollcall comes with none: each group, its devices and its apps are yours to choose.</div></div>
+    <div class="dlg-body" id="dpBody"><p class="empty-note">Loading…</p></div>
+    <div class="dlg-foot"><div id="dpFootL"></div><div id="dpFootR"><button class="primary">Close</button></div></div>
   </form>
 </dialog>
 <dialog id="manyDlg" class="wide">
@@ -3897,6 +3917,7 @@ function applyStatus(fresh) {
     document.getElementById("msgBtn").hidden = !data.can_admin;
     document.getElementById("ssBtn").hidden = !data.can_admin;
     document.getElementById("manyBtn").hidden = !(data.can_admin && data.actions_on);
+    document.getElementById("dpBtn").hidden = !(data.can_admin && data.actions_on);
     document.getElementById("ckBtn").hidden = !data.can_admin;
     const ckn = data.can_admin ? data.checklist_todo || 0 : 0;
     document.getElementById("ckChip").hidden = !ckn;
@@ -9233,6 +9254,175 @@ function dbRender(j) {
 let msgInfo = null, msgIncEdit = null;
 const verLt = (a, b) => { if (!a) return false; const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+// ---- Deployment groups (1.146): the admins' own groups of devices and the software each gets; none built in ----
+const DP = {view: "list", info: null, gid: "", ed: null, devs: [], found: [], q: "", dq: "", only: false, timer: null, qt: null};
+const DP_ST = {done: "done", due: "sending next", sending: "on its way", waiting: "waiting", failed: "failed", cant: "can't yet"};
+async function dpOpen() {
+  document.getElementById("mainMenu").hidden = true;
+  const dlg = document.getElementById("dpDlg"); if (!dlg.open) dlg.showModal();
+  DP.view = "list"; DP.gid = ""; DP.ed = null;
+  await dpLoad();
+}
+async function dpLoad() {
+  try { const r = await fetch("api/deploy", {cache: "no-store"}); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); DP.info = j; }
+  catch (e) { document.getElementById("dpBody").innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
+  if (DP.view === "group" && !dpG()) DP.view = "list";
+  if (DP.view !== "edit") dpRender();
+}
+const dpG = () => (DP.info.groups || []).find(g => g.id === DP.gid);
+function dpBar(c, n) {
+  const seg = [["done", "var(--green)"], ["sending", "var(--accent)"], ["due", "var(--accent)"], ["waiting", "color-mix(in srgb,var(--accent) 45%,var(--grey))"], ["cant", "var(--amber)"], ["failed", "var(--red)"]];
+  return `<span class="dp-bar" title="${esc(seg.filter(([k]) => c[k]).map(([k]) => `${c[k]} ${DP_ST[k]}`).join(", ") || "No devices")}">${n ? seg.filter(([k]) => c[k]).map(([k, col]) => `<i style="flex:${c[k]};background:${col}"></i>`).join("") : ""}</span>`;
+}
+function dpRender() {
+  clearInterval(DP.timer);
+  const body = document.getElementById("dpBody"), L = document.getElementById("dpFootL"), info = DP.info;
+  document.getElementById("dpTitle").textContent = "Deployment groups";
+  document.getElementById("dpFootR").innerHTML = `<button class="primary">Close</button>`;
+  if (!info.enabled) { body.innerHTML = `<p class="empty-note">Actions are turned off. Deployment groups send their installs as actions: an admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>`; L.innerHTML = ""; return; }
+  if (DP.view === "group") return dpRenderGroup();
+  L.innerHTML = `<button type="button" data-dpnew>+ New group</button>`;
+  if (!info.groups.length) {
+    body.innerHTML = `<div style="text-align:center;padding:40px 10px"><p style="font-size:16px;margin:0 0 6px">No deployment groups yet</p>
+      <p class="hint" style="max-width:480px;margin:0 auto 14px">Make a group, tick the devices that belong in it and the software they should have. Rollcall comes with none of its own: what's in each group is up to you.</p>
+      <button type="button" class="primary" data-dpnew>+ New group</button></div>`;
+    return;
+  }
+  body.innerHTML = info.groups.map(g => { const c = g.grid.count, n = g.grid.rows.length;
+    return `<button type="button" class="dp-g" data-dpg="${esc(g.id)}"><span class="nm"><b>${esc(g.name)}</b>${g.paused ? ` <span class="ov-tag">paused</span>` : ""}
+      <small>${n} device${n === 1 ? "" : "s"} · ${g.apps.length} app${g.apps.length === 1 ? "" : "s"}${c.failed ? ` · <span style="color:var(--red)">${c.failed} failed</span>` : ""}${c.cant ? ` · ${c.cant} can't yet` : ""}</small></span>${dpBar(c, n)}</button>`; }).join("")
+    + `<p class="hint">Each step is an action Rollcall sends the device, one at a time, signed for it alone: the newest installer from the app's winget manifest, run silently. Taking a device out of a group leaves its software where it is.</p>`;
+}
+function dpRenderGroup() {
+  const g = dpG(), grid = g.grid, c = grid.count, body = document.getElementById("dpBody");
+  document.getElementById("dpTitle").textContent = g.name;
+  const when = g.when === "window" ? `between ${g.window.from} and ${g.window.to}` : "straight away";
+  const chip = (k, cls) => c[k] ? `<span class="ov-tag" style="${cls}">${c[k]} ${DP_ST[k]}</span>` : "";
+  let html = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px">${chip("done", "color:var(--green)")}${chip("sending", "color:var(--accent)")}${chip("due", "color:var(--accent)")}${chip("waiting", "")}${chip("cant", "color:var(--amber)")}${chip("failed", "color:var(--red)")}
+    <span class="muted" style="font-size:12.5px">Installs ${esc(when)}${g.pilot ? ", one device first" : ""}${g.alert ? ", alerts if one fails" : ""}${g.paused ? " · <b>paused</b>" : ""}</span></div>`;
+  html += `<h4 style="margin:6px 0 4px">Software</h4>` + (g.apps.length ? `<table class="dp-grid" style="margin-bottom:12px"><tr><th>App</th><th style="text-align:left">Want</th><th>Done</th></tr>${g.apps.map((a, i) =>
+    `<tr><td>${esc(a.name)}<br><span class="mono muted" style="font-size:11.5px">${esc(a.id)}</span></td><td style="text-align:left">${esc(DP.info.wants[a.want])}${a.want === "pin" ? ` <b>${esc(a.version)}</b>` : ""}</td>
+      <td style="white-space:nowrap${grid.apps[i].failed ? ";color:var(--red)" : ""}">${grid.apps[i].done} of ${grid.apps[i].of}</td></tr>`).join("")}</table>` : `<p class="hint">No apps yet: Edit to tick some.</p>`);
+  html += `<h4 style="margin:6px 0 4px">Devices <small class="muted" style="font-weight:400">${grid.rows.length}, problems first</small></h4>`;
+  html += grid.rows.length ? `<div style="overflow:auto"><table class="dp-grid"><tr><th>Device</th>${g.apps.map(a => `<th title="${esc(a.id)}">${esc(a.name)}</th>`).join("")}<th></th></tr>${grid.rows.map(r => {
+      const odd = r.cells.map((x, i) => [x, g.apps[i]]).filter(([x]) => x.state !== "done");
+      return `<tr><td><button type="button" class="linkbtn" data-dpdev="${esc(r.key)}">${esc(r.name)}</button></td>${r.cells.map((x, i) => `<td><span class="dp-dot ${x.state}" title="${esc(g.apps[i].name + ": " + (DP_ST[x.state] || x.state) + (x.detail ? " · " + x.detail : ""))}"></span></td>`).join("")}
+        <td class="dp-why">${odd.slice(0, 2).map(([x, a]) => `<div${x.state === "failed" ? ` class="bad"` : ""}>${esc(a.name)}: ${esc(x.detail || DP_ST[x.state])}</div>`).join("")}${odd.some(([x]) => x.state === "failed") ? `<button type="button" class="mini" data-dpretry="${esc(r.key)}">Retry</button>` : ""}</td></tr>`; }).join("")}</table></div>
+    <p class="hint"><span class="dp-dot done"></span> done &nbsp; <span class="dp-dot sending"></span> on its way or next &nbsp; <span class="dp-dot waiting"></span> waiting (its window, the first device, its next report) &nbsp; <span class="dp-dot cant"></span> can't yet &nbsp; <span class="dp-dot failed"></span> failed (tried again after 6 hours, up to 3 times)</p>`
+    : `<p class="hint">No devices yet: Edit to tick some.</p>`;
+  body.innerHTML = html;
+  document.getElementById("dpFootL").innerHTML = `<button type="button" data-dpback>← All groups</button> <button type="button" data-dpedit>Edit</button>
+    <button type="button" data-dpdo="${g.paused ? "resume" : "pause"}">${g.paused ? "Resume" : "Pause"}</button>${g.when === "window" ? ` <button type="button" data-dpdo="run" title="Outside its window, for the next hour">Run now</button>` : ""}${c.failed ? ` <button type="button" data-dpdo="retry">Retry failed</button>` : ""} <button type="button" data-dpdo="delete">Delete</button>`;
+  DP.timer = setInterval(() => { if (document.getElementById("dpDlg").open && DP.view === "group") dpLoad(); else clearInterval(DP.timer); }, 10000);
+}
+async function dpEdit(g) {
+  clearInterval(DP.timer);
+  DP.view = "edit"; DP.q = ""; DP.dq = ""; DP.only = false;
+  DP.ed = g ? {id: g.id, name: g.name, devices: new Set(g.devices), apps: new Map(g.apps.map(a => [a.id, {...a}])), when: g.when, from: (g.window || {}).from || "", to: (g.window || {}).to || "",
+    open: g.open || "", pilot: !!g.pilot, alert: !!g.alert} : {id: "", name: "", devices: new Set(), apps: new Map(), when: "", from: "", to: "", open: "", pilot: false, alert: false};
+  document.getElementById("dpTitle").textContent = g ? `Edit ${g.name}` : "New deployment group";
+  document.getElementById("dpBody").innerHTML = `<p class="empty-note">Loading…</p>`;
+  try {
+    const [d, a] = await Promise.all([fetch("api/deploy/devices", {cache: "no-store"}).then(r => r.json()), fetch("api/deploy/apps", {cache: "no-store"}).then(r => r.json())]);
+    DP.devs = d.devices || []; DP.found = a.apps || []; DP.catalogue = a.catalogue;
+  } catch (e) { document.getElementById("dpBody").innerHTML = `<p class="empty-note">Couldn't load the lists.</p>`; return; }
+  dpRenderEdit();
+}
+function dpRenderEdit(keepFocus) {
+  const e = DP.ed, w = DP.info.wants, hosts = new Map((data ? data.hosts : []).map(h => [h.key, h]));
+  const q = DP.dq.trim().toLowerCase();
+  const devs = DP.devs.filter(d => (!DP.only || e.devices.has(d.key)) && (!q || (d.name + " " + d.os).toLowerCase().includes(q) || (hosts.get(d.key) && textMatch(hosts.get(d.key), q))));
+  const tabs = allTabs().filter(t => DP.devs.some(d => hosts.get(d.key) && tabMatch(hosts.get(d.key), t)));
+  const ticked = [...e.apps.values()], more = DP.found.filter(a => !e.apps.has(a.id));
+  const needOpen = ticked.some(a => a.want && a.want !== "once");
+  const ready = e.name.trim() && e.when && (e.when !== "window" || (e.from && e.to && e.from !== e.to)) && ticked.every(a => a.want && (a.want !== "pin" || a.version)) && (!needOpen || e.open);
+  const appRow = (a, on) => `<label><input type="checkbox" data-dpapp="${esc(a.id)}" data-dpname="${esc(a.name)}"${on ? " checked" : ""}><span style="flex:1;min-width:0">${esc(a.name)} <span class="mono muted">${esc(a.id)}</span>
+      <br><small>${a.latest ? `newest ${esc(a.latest)}` : ""}${a.devices ? `${a.latest ? " · " : ""}on ${a.devices} of your devices` : ""}</small>
+      ${on ? `<span class="dp-app"><select data-dpwant="${esc(a.id)}"><option value="">Choose what to do…</option>${Object.entries(w).map(([k, l]) => `<option value="${k}"${a.want === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
+        ${a.want === "pin" ? `<input data-dpver="${esc(a.id)}" value="${esc(a.version || "")}" placeholder="version, e.g. ${esc(a.latest || "8.7.4")}" style="width:150px">` : ""}</span>` : ""}</span></label>`;
+  document.getElementById("dpBody").innerHTML = `<div class="fields" style="grid-template-columns:minmax(0,420px)"><label class="field">Name<input id="dpName" maxlength="60" value="${esc(e.name)}" placeholder="Give it a name" autocomplete="off"></label></div>
+  <div class="dp-cols"><div><h4 style="margin:10px 0 4px">Devices <small class="muted" style="font-weight:400">${e.devices.size} ticked · Windows devices with an agent</small></h4>
+    <input type="search" id="dpDq" value="${esc(DP.dq)}" placeholder="Search devices: name, model, anything" style="width:100%" autocomplete="off">
+    <div class="manybar" style="margin-top:6px">${tabs.length ? `<select id="dpTab"><option value="">Tick all on a tab…</option>${tabs.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select>` : ""}
+      <button type="button" class="mini${DP.only ? " on" : ""}" data-dponly>Show ticked only</button>${devs.length ? `<button type="button" class="mini" data-dpall>Tick these ${devs.length}</button>` : ""}${e.devices.size ? `<button type="button" class="mini" data-dpnone>Untick all</button>` : ""}</div>
+    <div class="dp-pick">${devs.map(d => `<label class="${d.why ? "no" : ""}"><input type="checkbox" data-dpk="${esc(d.key)}"${e.devices.has(d.key) ? " checked" : ""}><span>${esc(d.name)}<br><small>${esc(d.why ? "Can't yet: " + d.why : d.os)}</small></span></label>`).join("") || `<p class="hint">${DP.devs.length ? "None match." : "No Windows agent devices yet."}</p>`}</div>
+    <p class="hint">Only the devices you tick are in the group. A device that can't yet (an older agent) waits until it can.</p></div>
+  <div><h4 style="margin:10px 0 4px">Software <small class="muted" style="font-weight:400">${ticked.length} ticked</small></h4>
+    <input type="search" id="dpQ" value="${esc(DP.q)}" placeholder="Search the winget catalogue: name or ID" style="width:100%" autocomplete="off"${DP.catalogue ? "" : " disabled"}>
+    <div class="dp-pick">${ticked.map(a => appRow({...a, ...(DP.found.find(f => f.id === a.id) || {}), want: a.want, version: a.version, name: a.name}, true)).join("")}
+      ${more.length ? `<div class="hint" style="margin:6px 0 2px">${DP.q.trim() ? "In the catalogue" : "On your devices, and in the catalogue"}</div>${more.map(a => appRow(a, false)).join("")}` : ""}
+      ${!ticked.length && !more.length ? `<p class="hint">${DP.catalogue ? (DP.q.trim() ? "Nothing in the catalogue matches." : "Search for an app.") : "Rollcall hasn't got the winget catalogue yet (it needs internet, or an imported catalogue)."}</p>` : ""}</div>
+    <h4 style="margin:12px 0 4px">When may it install?</h4>
+    ${Object.entries(DP.info.whens).map(([k, l]) => `<label class="actmode"><input type="radio" name="dpWhen" value="${k}"${e.when === k ? " checked" : ""}> <b>${esc(l)}</b>${k === "window" ? ` <span style="margin-left:6px">from <input type="time" id="dpFrom" value="${esc(e.from)}"> to <input type="time" id="dpTo" value="${esc(e.to)}"></span>` : ""}</label>`).join("")}
+    ${needOpen ? `<h4 style="margin:12px 0 4px">If an app to update or remove is open</h4>${Object.entries(DP.info.opens).map(([k, l]) => `<label class="actmode"><input type="radio" name="dpOpen" value="${k}"${e.open === k ? " checked" : ""}> <b>${esc(l)}</b>${k === "warn" ? "<small>10 minutes' warning</small>" : ""}</label>`).join("")}` : ""}
+    <label class="actmode"><input type="checkbox" id="dpPilot"${e.pilot ? " checked" : ""}> <b>Try one device first</b><small>Then the rest an hour after it worked there</small></label>
+    <label class="actmode"><input type="checkbox" id="dpAlert"${e.alert ? " checked" : ""}> <b>Alert me when one fails</b></label>
+  </div></div>`;
+  document.getElementById("dpFootL").innerHTML = `<span class="muted" style="font-size:13px"><b>${ticked.length} app${ticked.length === 1 ? "" : "s"}</b> to <b>${e.devices.size} device${e.devices.size === 1 ? "" : "s"}</b>${ready ? "" : " · choose everything first"}</span>`;
+  document.getElementById("dpFootR").innerHTML = `<button type="button" data-dpcancel>Cancel</button> <button type="button" class="primary" data-dpsave${ready ? "" : " disabled"}>Save group</button>`;
+  if (keepFocus) { const el = document.getElementById(keepFocus); if (el) { el.focus(); el.setSelectionRange && el.setSelectionRange(el.value.length, el.value.length); } }
+}
+async function dpSearch() {
+  try { const r = await fetch("api/deploy/apps?q=" + encodeURIComponent(DP.q), {cache: "no-store"}); const j = await r.json(); DP.found = j.apps || []; } catch (e) { DP.found = []; }
+  if (DP.view === "edit") dpRenderEdit("dpQ");
+}
+async function dpSave() {
+  const e = DP.ed, b = document.querySelector("[data-dpsave]"); if (b) b.disabled = true;
+  const body = {id: e.id || undefined, name: e.name, devices: [...e.devices], apps: [...e.apps.values()].map(a => ({id: a.id, name: a.name, want: a.want, version: a.version || ""})),
+    when: e.when, window: {from: e.from, to: e.to}, open: e.open, pilot: e.pilot, alert: e.alert};
+  const r = await fetch("api/deploy", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || "Couldn't save it"); if (b) b.disabled = false; return; }
+  DP.view = "group"; DP.gid = j.id; DP.ed = null; await dpLoad();
+}
+async function dpDo(what, key) {
+  const g = dpG();
+  if (what === "delete" && !confirm(`Delete the group ${g.name}?\n\nNothing is uninstalled: its devices keep their software, and nothing more is sent.`)) return;
+  const r = await fetch("api/deploy/" + encodeURIComponent(g.id), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({do: what, ...(key ? {key} : {})})});
+  if (!r.ok) { const j = await r.json().catch(() => ({})); return alert(j.error || "Couldn't do that"); }
+  if (what === "delete") DP.view = "list";
+  await dpLoad();
+  if (["run", "retry", "resume"].includes(what)) setTimeout(() => { if (DP.view === "group") dpLoad(); }, 5000);
+}
+document.getElementById("dpBtn").addEventListener("click", dpOpen);
+document.getElementById("dpDlg").addEventListener("click", ev => {
+  const t = ev.target, e = DP.ed;
+  if (t.closest("[data-dpnew]")) { ev.preventDefault(); return dpEdit(null); }
+  const gb = t.closest("[data-dpg]"); if (gb) { ev.preventDefault(); DP.view = "group"; DP.gid = gb.dataset.dpg; return dpRender(); }
+  if (t.closest("[data-dpback]")) { ev.preventDefault(); DP.view = "list"; return dpRender(); }
+  if (t.closest("[data-dpedit]")) { ev.preventDefault(); return dpEdit(dpG()); }
+  if (t.closest("[data-dpcancel]")) { ev.preventDefault(); DP.view = DP.ed && DP.ed.id ? "group" : "list"; DP.ed = null; return dpRender(); }
+  if (t.closest("[data-dpsave]")) { ev.preventDefault(); return dpSave(); }
+  const d = t.closest("[data-dpdo]"); if (d) { ev.preventDefault(); return dpDo(d.dataset.dpdo); }
+  const rt = t.closest("[data-dpretry]"); if (rt) { ev.preventDefault(); return dpDo("retry", rt.dataset.dpretry); }
+  const dv = t.closest("[data-dpdev]"); if (dv) { ev.preventDefault(); document.getElementById("dpDlg").close(); return openDevice(dv.dataset.dpdev); }
+  if (!e) return;
+  if (t.closest("[data-dponly]")) { ev.preventDefault(); DP.only = !DP.only; return dpRenderEdit(); }
+  if (t.closest("[data-dpall]")) { ev.preventDefault(); const q = DP.dq.trim().toLowerCase(), hosts = new Map(data.hosts.map(h => [h.key, h]));
+    DP.devs.filter(x => (!DP.only || e.devices.has(x.key)) && (!q || (x.name + " " + x.os).toLowerCase().includes(q) || (hosts.get(x.key) && textMatch(hosts.get(x.key), q)))).forEach(x => e.devices.add(x.key)); return dpRenderEdit(); }
+  if (t.closest("[data-dpnone]")) { ev.preventDefault(); e.devices.clear(); return dpRenderEdit(); }
+});
+document.getElementById("dpDlg").addEventListener("change", ev => {
+  const t = ev.target, e = DP.ed; if (!e) return;
+  if (t.dataset.dpk) { t.checked ? e.devices.add(t.dataset.dpk) : e.devices.delete(t.dataset.dpk); return dpRenderEdit(); }
+  if (t.dataset.dpapp) { const id = t.dataset.dpapp; t.checked ? e.apps.set(id, {id, name: t.dataset.dpname, want: "", version: ""}) : e.apps.delete(id); return dpRenderEdit(); }
+  if (t.dataset.dpwant) { const a = e.apps.get(t.dataset.dpwant); if (a) a.want = t.value; return dpRenderEdit(); }
+  if (t.id === "dpTab" && t.value) { const tab = allTabs().find(x => x.id === t.value), hosts = new Map(data.hosts.map(h => [h.key, h]));
+    DP.devs.filter(x => hosts.get(x.key) && tabMatch(hosts.get(x.key), tab)).forEach(x => e.devices.add(x.key)); return dpRenderEdit(); }
+  if (t.name === "dpWhen") { e.when = t.value; return dpRenderEdit(); }
+  if (t.name === "dpOpen") { e.open = t.value; return dpRenderEdit(); }
+  if (t.id === "dpFrom" || t.id === "dpTo") { e[t.id === "dpFrom" ? "from" : "to"] = t.value; if (!e.when) e.when = "window"; return dpRenderEdit(); }
+  if (t.id === "dpPilot") e.pilot = t.checked;
+  if (t.id === "dpAlert") e.alert = t.checked;
+});
+document.getElementById("dpDlg").addEventListener("input", ev => {
+  const t = ev.target, e = DP.ed; if (!e) return;
+  if (t.id === "dpName") { e.name = t.value; const b = document.querySelector("[data-dpsave]"); if (b && !t.value.trim()) b.disabled = true; else if (b && b.disabled) dpRenderEdit("dpName"); }
+  if (t.dataset.dpver) { const a = e.apps.get(t.dataset.dpver); if (a) a.version = t.value.trim(); const b = document.querySelector("[data-dpsave]");
+    if (b) b.disabled = ![...e.apps.values()].every(a => a.want && (a.want !== "pin" || a.version)) || !e.name.trim() || !e.when; }
+  if (t.id === "dpDq") { DP.dq = t.value; dpRenderEdit("dpDq"); }
+  if (t.id === "dpQ") { DP.q = t.value; clearTimeout(DP.qt); DP.qt = setTimeout(dpSearch, 300); }
+});
 // ---- Actions on many devices (owner, 11 Dec: "Update Chrome on these 12"): choose, confirm, follow ----
 const MANY = {info: null, action: "", sel: new Set(), batch: null, timer: null, source: ""};
 const MANY_SUGGEST = {   // devices a check says would want it

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Deployment groups.** **Manage → Deployment groups** (admins, with Actions on) keeps chosen software on chosen Windows agent devices: make a group, tick its devices, tick the winget apps they should have, and Rollcall installs what's missing and keeps it that way. Rollcall comes with no groups, apps or rules of its own.
+  - Each app: install and keep up to date, install one version only (never downgraded), install once and leave updates to it, or uninstall.
+  - When: straight away, or in a time window (with **Run now**). If an app to update or remove is open: wait until it's closed, or warn and close it.
+  - Optional: try one device first (the rest an hour after it worked there), and an alert when a step fails.
+  - One step at a time on each device, as the install, update and uninstall actions Rollcall already sends (Windows agent 2.1.12 or later): nothing new for the agents. A grid shows each device against each app: done, on its way, waiting, can't yet, or failed (tried again after 6 hours, up to 3 times, then **Retry**).
+  - Deployment groups are included in an export.
+
 - **Click a program on the Known vulnerabilities card** to see the devices that need it updated. Each line under the ring (Google Chrome, Windows, 7-Zip…) opens a window listing every device that has it, the known-exploited first, with the version installed, how many CVEs, the worst score and what fixes it. Click a device for its Vulnerabilities tab.
   - A device whose Vulnerabilities check is set not to alert (its operating system or programs excluded, or quietened) says so there, which explains a line on the card when the ring counts every device as fine.
 

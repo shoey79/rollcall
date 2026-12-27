@@ -32,7 +32,7 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 5. [Windows agent](#windows-agent)
 6. [Linux agent](#linux-agent) (with Proxmox), [OpenWrt agent](#openwrt-agent), [pfSense, OPNsense and FreeBSD agent](#pfsense-opnsense-and-freebsd-agent) and [macOS agent](#macos-agent)
 7. [Known vulnerabilities](#known-vulnerabilities): CVE alerts for Windows, Linux, other Windows programs and WordPress, [WordPress sites](#wordpress-sites), and [offline use](#offline-use)
-8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens, the compromise check, actions from Rollcall
+8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens, the compromise check, actions from Rollcall, deployment groups
 9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging, pausing, backup windows, schedules
 10. [Administration](#administration): settings, what's new, who can change things, the API, the database, export and import, hints for errors, security
 11. [Reference](#reference): every option, ports, sensors and events, files
@@ -2077,6 +2077,25 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 
 
 ---
+
+### Deployment groups
+
+**Manage → Deployment groups** (admins, with Actions on; 1.146) keeps chosen software on chosen Windows agent devices. Rollcall comes with no groups, apps or rules of its own: you make each group, tick its devices and tick its software.
+
+- **Devices:** tick them from the Windows agent devices (search by anything, or tick all on a tab or all that match). Only ticked devices are in the group; a new PC isn't added by itself. Taking a device out, or deleting the group, leaves its software where it is.
+- **Software:** search the winget catalogue (until you search, it lists the programs already on your devices that the catalogue has) and tick as many as you like. For each, choose **Install and keep up to date**, **Install this version only** (never downgraded), **Install once, leave updates to it**, or **Uninstall**.
+- **When:** straight away, or in a time window (e.g. 19:00 to 07:00, by Rollcall's clock). **Run now** sends outside the window for the next hour.
+- **If an app to update or remove is open:** wait until it's closed, or warn whoever is using it and close it after 10 minutes.
+- **Try one device first:** the first device (by name) that needs a step gets it; the rest an hour after it worked there. If it failed there, the rest wait.
+- **Alert me when one fails:** a notification for each failed step.
+
+How it works: every couple of minutes Rollcall compares each device's software list with the group and sends the next step it needs, **one at a time on each device**, as the actions it already sends (Windows agent 2.1.12 or later): the installer from the app's winget manifest, checked by its SHA-256 and run silently, signed for that one device. A failed step is tried again after 6 hours, up to 3 times, then waits for **Retry**. A step that says it worked, but whose app the next software list still shows as before, isn't sent again until **Retry**. Each step is listed on the device's Actions too, "by Deployment group: *name*".
+
+![Deployment groups: the groups an admin made, with how far each has got](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/deploy-groups.png)
+
+![A group: its apps, and each device against each app](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/deploy-group.png)
+
+![Editing a group: tick its devices and its apps, and choose when](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/deploy-edit.png)
 
 ### Self Service
 

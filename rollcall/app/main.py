@@ -50,6 +50,7 @@ import dchealth as dchlib
 import updatesign
 import messages as msglib
 import actions as actlib
+import deploy as deploylib
 import compromise as ioclib
 import badlist as badlib
 import knownbad
@@ -216,6 +217,7 @@ UI_PREFS_PATH = Path(os.environ.get("PM_UI_PREFS", str(DB_PATH.parent / "ui_pref
 CLAUDE_HINTS_PATH = Path(os.environ.get("PM_CLAUDE_HINTS", str(DB_PATH.parent / "claude_hints.json")))  # hints from Claude: cache and today's count
 DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_health.json")))  # the last database check
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
+DEPLOY_PATH = Path(os.environ.get("PM_DEPLOY", str(DB_PATH.parent / "deploy.json")))  # deployment groups (1.146)
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
 SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
 ESCALATE_PATH = Path(os.environ.get("PM_ESCALATE", str(DB_PATH.parent / "escalate.json")))  # open alerts, acknowledged or not (1.144)
@@ -2437,6 +2439,8 @@ class Monitor:
         self.agents: AgentStore | None = None  # set by attach_agents()
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
+        self.deploy = deploylib.Groups(DEPLOY_PATH)   # deployment groups (1.146): the admins' own, none built in
+        self._deploy_inst: dict = {}                  # (package, version, arch) -> (when, installer or the reason not)
         self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
         self.blips = bliplib.Blips(BLIPS_PATH)       # devices that keep missing a check together (1.144)
         self.patches = fwlib.Lookups()               # the newest patch for each phone model (1.144)
@@ -3161,6 +3165,7 @@ class Monitor:
     async def delete_host(self, h: Host) -> None:
         h.removed = True
         self.boot.forget(h.key)   # its PC carries on with the others (#29)
+        self.deploy.forget_device(h.key)   # out of its deployment groups too (1.146)
         if self.agent_settings["hosts"].pop(h.key, None) is not None:
             self._save_agent_settings()
         self.fwbad.forget(h.key)
@@ -8410,6 +8415,207 @@ class Monitor:
         self._newer[key] = out
         return out
 
+    # ---- Deployment groups (1.146) ----
+    def _agent_for(self, key: str) -> dict | None:
+        return next((x for x in (self.agents.agents.values() if self.agents else []) if x.get("host_key") == key), None)
+
+    DEPLOY_OPS = {"install": "app_install", "update": "app_update", "uninstall": "app_uninstall"}
+
+    def deploy_grid(self, g: dict, now: float | None = None) -> dict:
+        """A group's devices against its apps: one cell each (deploy.status), and its totals."""
+        now = time.time() if now is None else now
+        match = self.winget.match if self.winget else None
+        items = self.actions.items
+        rows, due_by_app = [], {}
+        for key in g["devices"]:
+            h = self.hosts.get(key)
+            if not h or h.removed:
+                continue
+            ag = self._agent_for(key)
+            sw = self.software(ag.get("id")) if ag else {}
+            apps = sw.get("apps") or []
+            cells = []
+            for app in g["apps"]:
+                have = deploylib.copies(apps, app["id"], app.get("name"), match)
+                latest = self.winget.latest(app["id"]) if self.winget else None
+                op = deploylib.need(app, have, latest)[0]
+                why = ("" if not op else "no agent" if not ag else "not Windows" if actlib.agent_os(ag) != "windows"
+                       else actlib.why_not(ag, self.DEPLOY_OPS[op]) or ("its software list hasn't come yet" if sw.get("apps") is None else ""))
+                if op == "uninstall" and not why:
+                    c = deploylib.need(app, have, latest)[2] or {}
+                    why = "" if c.get("code") else "Windows lists no uninstall key for it"
+                cells.append(deploylib.status(g, key, app, have, latest, items, float(sw.get("updated") or 0), now, why))
+                if cells[-1]["state"] == "due":
+                    due_by_app.setdefault(app["id"], []).append((h.name.lower(), key))
+            rows.append({"key": key, "name": h.name, "cells": cells})
+        # Try one device first: hold the rest back (a second pass, now the devices that need each are known)
+        if g.get("pilot"):
+            for r in rows:
+                for app, c in zip(g["apps"], r["cells"]):
+                    if c["state"] == "due":
+                        order = [k for _n, k in sorted(due_by_app.get(app["id"], []))]
+                        if not deploylib.pilot_ok(g, r["key"], app, c["op"], c["version"], items, order, now):
+                            c.update(state="waiting", detail="Waiting for the first device to finish")
+        rows.sort(key=lambda r: (not any(c["state"] == "failed" for c in r["cells"]), not any(c["state"] in ("due", "sending", "waiting", "cant") for c in r["cells"]), r["name"].lower()))
+        count = {}
+        for r in rows:
+            worst = next((s for s in ("failed", "cant", "sending", "due", "waiting", "done") if any(c["state"] == s for c in r["cells"])), "done")
+            r["state"] = worst
+            count[worst] = count.get(worst, 0) + 1
+        per_app = [{"done": sum(1 for r in rows if r["cells"][i]["state"] == "done"), "of": len(rows),
+                    "failed": sum(1 for r in rows if r["cells"][i]["state"] in ("failed", "cant"))} for i in range(len(g["apps"]))]
+        return {"rows": rows, "count": count, "apps": per_app}
+
+    def deploy_view(self) -> dict:
+        now = time.time()
+        out = []
+        for g in self.deploy.groups:
+            grid = self.deploy_grid(g, now)
+            out.append({**{k: v for k, v in g.items() if k != "retry"}, "grid": grid})
+        return {"groups": out, "enabled": bool(self.opts.get("agent_actions")), "wants": deploylib.WANTS, "whens": deploylib.WHENS,
+                "opens": deploylib.OPENS, "catalogue": bool(self.winget)}
+
+    async def _deploy_installer(self, pid: str, ver: str, arch: str, install: bool) -> dict:
+        """The one installer for a step, from the app's winget manifest: kept a day (a reason it can't, an hour)."""
+        k = (pid.casefold(), ver, arch if not install else "")
+        hit = self._deploy_inst.get(k)
+        if hit and time.time() - hit[0] < (86400 if isinstance(hit[1], dict) else 3600):
+            if isinstance(hit[1], str):
+                raise ValueError(hit[1])
+            return hit[1]
+        try:
+            async with ClientSession() as session:
+                got = await (appupdate.resolve_install(session, pid, ver) if install else appupdate.resolve(session, pid, ver, arch))
+        except (ValueError, OSError, asyncio.TimeoutError) as err:
+            self._deploy_inst[k] = (time.time(), str(err) or "Its winget manifest couldn't be read")
+            raise ValueError(self._deploy_inst[k][1]) from err
+        self._deploy_inst[k] = (time.time(), got)
+        return got
+
+    DEPLOY_PER_PASS = 50
+
+    async def deploy_tick(self, now: float | None = None) -> int:
+        """Send each device in each group the next step it needs: one at a time per device. Returns how many sent."""
+        now = time.time() if now is None else now
+        if not self.opts.get("agent_actions") or not self.deploy.groups:
+            return 0
+        self.actions.expire(now)
+        busy = {a["key"] for a in self.actions.items if a.get("deploy") and a["state"] not in actlib.FINAL}
+        sent, keys = 0, []
+        for g in list(self.deploy.groups):
+            if g.get("paused"):
+                continue
+            grid = self.deploy_grid(g, now)
+            for r in grid["rows"]:
+                if r["key"] in busy or sent >= self.DEPLOY_PER_PASS:
+                    continue
+                for app, c in zip(g["apps"], r["cells"]):
+                    if c["state"] != "due":
+                        continue
+                    try:
+                        step = await self._deploy_step(g, r["key"], app, c)
+                    except ValueError as err:
+                        self.deploy_note(g, r["key"], app, str(err), now, c["op"], c.get("version") or "")
+                        continue
+                    if step:
+                        busy.add(r["key"])
+                        keys.append(r["key"])
+                        sent += 1
+                        break   # one step at a time on each device
+        if keys:
+            await self.messages_now(keys)   # the agent service starts it within a minute; otherwise at the next report
+        await self._deploy_alerts(now)
+        return sent
+
+    async def _deploy_step(self, g: dict, key: str, app: dict, c: dict) -> dict | None:
+        op, ver = c["op"], c.get("version") or ""
+        if op == "install":
+            inst = await self._deploy_installer(app["id"], ver, "", True)
+        elif op == "update":
+            inst = await self._deploy_installer(app["id"], ver, "x86" if (c.get("copy") or {}).get("arch") == "x86" else "x64", False)
+        else:
+            ag = self._agent_for(key)
+            cp = c.get("copy") or {}
+            inst = actlib.uninstall_entry(self.software(ag.get("id") if ag else None).get("apps") or [], str(cp.get("name") or ""),
+                                          str(cp.get("code") or ""), str(cp.get("arch") or ""))
+        mode = "now" if op == "install" else (g.get("open") or "idle")
+        try:
+            item = self.actions.add(key, self.DEPLOY_OPS[op], mode, deploylib.WARN_MIN if mode == "warn" else 0, 24,
+                                    f"Deployment group: {g['name']}"[:80], app=inst, save=False)
+        except ValueError as err:
+            if "already" in str(err) or "actions waiting" in str(err):
+                return None   # an admin sent the same by hand, or the device is busy: next time
+            raise
+        item.update(deploy=g["id"], pkg=app["id"], op=op, version=ver if op != "uninstall" else "")
+        self.actions.save()
+        h = self.hosts.get(key)
+        log.info("Deployment group %s: %s %s on %s", g["name"], {"install": "installing", "update": "updating", "uninstall": "uninstalling"}[op],
+                 f"{app['name']} {ver}".strip(), h.name if h else key)
+        return item
+
+    def deploy_note(self, g: dict, key: str, app: dict, why: str, now: float, op: str = "install", ver: str = "") -> None:
+        """A step Rollcall couldn't even send (no usable installer): kept as a failed step, so it's shown and retried later."""
+        pf = app["id"].casefold()
+        if any(a.get("deploy") == g["id"] and a["key"] == key and str(a.get("pkg") or "").casefold() == pf and a["state"] == "failed"
+               and a.get("detail") == f"Can't send it: {why}"[:300] and now - a.get("updated", 0) < deploylib.RETRY_AFTER for a in self.actions.items):
+            return
+        self.actions.items.append({"id": secrets.token_hex(8), "key": key, "action": "app_install", "mode": "now", "warn": 0,
+                                   "by": f"Deployment group: {g['name']}"[:80], "at": now, "expires": now, "state": "failed",
+                                   "detail": f"Can't send it: {why}"[:300], "updated": now, "deploy": g["id"], "pkg": app["id"],
+                                   "op": op, "version": ver if op != "uninstall" else "", "app": app["id"]})
+        self.actions.save()
+
+    async def _deploy_alerts(self, now: float) -> None:
+        groups = {g["id"]: g for g in self.deploy.groups}
+        changed = False
+        for a in self.actions.items:
+            g = groups.get(a.get("deploy") or "")
+            if not g or a["state"] != "failed" or a.get("alerted"):
+                continue
+            a["alerted"] = True
+            changed = True
+            if not g.get("alert") or now - a.get("updated", 0) > DAY:
+                continue
+            h = self.hosts.get(a["key"])
+            name = next((x["name"] for x in g["apps"] if x["id"].casefold() == str(a.get("pkg") or "").casefold()), a.get("pkg") or "an app")
+            await self.notify(f"🟠 {h.name if h else a['key']}: {name} wasn't {'removed' if a.get('op') == 'uninstall' else 'installed'}",
+                              f"Deployment group {g['name']}: {a.get('detail') or 'failed'}", f"ping_monitor_deploy_{g['id']}_{a['key']}")
+        if changed:
+            self.actions.save()
+
+    def _deploy_soon(self) -> None:
+        """After a change: a pass in a few seconds, not at the next two minutes."""
+        try:
+            asyncio.get_running_loop().call_later(3, lambda: asyncio.ensure_future(self.deploy_tick()))
+        except RuntimeError:
+            pass
+
+    async def deploy_loop(self) -> None:
+        await asyncio.sleep(90)
+        while True:
+            try:
+                await self.deploy_tick()
+            except Exception as err:  # noqa: BLE001 - keep going
+                log.warning("Deployment groups: %s", err)
+            await asyncio.sleep(120)
+
+    def deploy_catalogue(self, q: str, limit: int = 60) -> list:
+        """The winget catalogue for the app picker: the programs on your devices that it knows, until you search; then
+        packages whose name or ID has every word. Nothing is suggested."""
+        if not self.winget:
+            return []
+        found = {f["id"].casefold(): f for f in self.winget_found()}
+        words = [w for w in str(q or "").casefold().split() if w][:6]
+        if not words:
+            return [{"id": f["id"], "name": f["name"], "latest": f["latest"], "devices": f["devices"]} for f in list(found.values())[:limit]]
+        out = []
+        for pid, name, latest, _a, _b in self.winget.packages.values():
+            text = f"{pid} {name}".casefold()
+            if all(w in text for w in words):
+                out.append({"id": pid, "name": name or pid, "latest": latest or "", "devices": (found.get(str(pid).casefold()) or {}).get("devices", 0)})
+        out.sort(key=lambda x: (-x["devices"], not x["name"].casefold().startswith(words[0]), len(x["name"]), x["name"].casefold()))
+        return out[:limit]
+
     async def winget_loop(self) -> None:
         """Keep the winget catalogue about a day old: download it when Microsoft has a newer copy."""
         await asyncio.sleep(20)
@@ -11493,6 +11699,64 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                   "list": [{"action": k, "label": v[0], "modes": list(v[1]), "os": [o for o, l in actlib.OS_ACTIONS.items() if k in l]}
                                            for k, v in actlib.ACTIONS.items() if k not in actlib.ONE_AT_A_TIME and k not in actlib.SELF_ONLY],
                                   "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "max": actlib.BATCH_MAX})
+
+    # ---- Deployment groups (1.146): admins only, as actions are ----
+    async def deploy_get(req):
+        return web.json_response(await asyncio.to_thread(monitor.deploy_view))
+
+    async def deploy_devices(req):
+        """The devices that can be ticked: Windows agent devices, with their tabs, and why one can't take part yet."""
+        out = []
+        for h in sorted(monitor.hosts.values(), key=lambda x: x.name.lower()):
+            if h.removed:
+                continue
+            a = monitor._agent_for(h.key)
+            if not a or actlib.agent_os(a) != "windows":
+                continue
+            out.append({"key": h.key, "name": h.name, "os": str((h.agent_report or {}).get("os") or a.get("os") or ""),
+                        "workstation": (h.agent_report or {}).get("workstation") is True, "why": actlib.why_not(a, "app_install")})
+        return web.json_response({"devices": out})
+
+    async def deploy_apps(req):
+        q = req.query.get("q", "")[:80]
+        return web.json_response({"q": q, "apps": await asyncio.to_thread(monitor.deploy_catalogue, q), "catalogue": bool(monitor.winget)})
+
+    async def deploy_save(req):
+        body = await _json_body(req)
+        user = await access.who(req)
+        try:
+            g = monitor.deploy.put(body, user["display"] or "an admin", {k for k, h in monitor.hosts.items() if not h.removed})
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        log.info("%s saved deployment group %s: %d device(s), %d app(s)", user["display"] or "an admin", g["name"], len(g["devices"]), len(g["apps"]))
+        monitor._deploy_soon()
+        return web.json_response({"ok": True, "id": g["id"]})
+
+    async def deploy_do(req):
+        """Pause, Resume, Run now (outside its window, for the next hour), Retry (one device, or all), Delete."""
+        g = monitor.deploy.get(req.match_info["id"])
+        if not g:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        user = await access.who(req)
+        what = str(body.get("do") or "")
+        if what == "delete":
+            monitor.deploy.delete(g["id"])
+        elif what in ("pause", "resume"):
+            g["paused"] = what == "pause"
+        elif what == "run":
+            g["paused"], g["run_until"] = False, time.time() + 3600
+        elif what == "retry":
+            keys = [str(body["key"])] if body.get("key") else list(g["devices"])
+            g.setdefault("retry", {}).update({k: time.time() for k in keys})
+        else:
+            return web.json_response({"error": "Pause, resume, run, retry or delete"}, status=400)
+        if what != "delete":
+            monitor.deploy.save()
+        log.info("%s: deployment group %s: %s%s", user["display"] or "an admin", g["name"], what, f" {body.get('key')}" if body.get("key") else "")
+        if what in ("run", "retry", "resume"):
+            monitor._deploy_soon()
+        return web.json_response({"ok": True})
 
     async def actions_many(req):
         """One action for many devices at once (owner, 11 Dec): each signed for its own device, as one at a time."""
@@ -14833,6 +15097,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/actions", admin_only(actions_send))
     app.router.add_post("/api/actions/{id}/cancel", admin_only(actions_cancel))
     app.router.add_get("/api/actions/devices", admin_only(actions_devices))   # on many devices at once (1.131)
+    app.router.add_get("/api/deploy", admin_only(deploy_get))                  # deployment groups (1.146)
+    app.router.add_get("/api/deploy/devices", admin_only(deploy_devices))
+    app.router.add_get("/api/deploy/apps", admin_only(deploy_apps))
+    app.router.add_post("/api/deploy", admin_only(deploy_save))
+    app.router.add_post("/api/deploy/{id}", admin_only(deploy_do))
     app.router.add_post("/api/actions/many", admin_only(actions_many))
     app.router.add_get("/api/actions/batches", admin_only(actions_batches))
     app.router.add_get("/api/actions/batches/{id}", admin_only(actions_batch))
@@ -15011,7 +15280,8 @@ def backup_files() -> dict[str, Path]:
             # 1.130 (owner, 11 Dec, moving to a new install): who gets messages and what was sent, the Fire TV pairing
             # key (or each TV asks to allow Rollcall again), backup windows, the last network scan, What's new seen
             "messages.json": MESSAGES_PATH, "actions.json": ACTIONS_PATH, "firetv_adbkey": FIRETV_KEY.path, "backup_windows.json": BW_PATH,
-            "discovery.json": DISCOVERY_PATH, "whats_new.json": DB_PATH.parent / "whats_new.json", "offline.json": OFFLINE_PATH}
+            "discovery.json": DISCOVERY_PATH, "whats_new.json": DB_PATH.parent / "whats_new.json", "offline.json": OFFLINE_PATH,
+            "deploy.json": DEPLOY_PATH}   # deployment groups (1.146)
 
 
 # Folders of one file per agent, exported whole: installed software (with its Recent changes) and where the password
@@ -16232,6 +16502,7 @@ async def main() -> None:
         monitor._vulns_task = asyncio.create_task(monitor.vulns_loop())
         monitor._wp_task = asyncio.create_task(monitor.wp_loop())
         monitor._a1_task = asyncio.create_task(monitor.a1_loop())
+        monitor._deploy_task = asyncio.create_task(monitor.deploy_loop())   # deployment groups (1.146)
         monitor._tp_task = asyncio.create_task(monitor.tp_loop())
         monitor._phone_task = asyncio.create_task(monitor.phone_actions_loop())   # notification buttons (1.144)
         monitor.mark_up(watchdog)
