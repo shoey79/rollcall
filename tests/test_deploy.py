@@ -263,3 +263,9 @@ def test_settings_app_search_shows_only_matches():
     assert "r.hidden = !(q ? r.dataset.approw.includes(q) : r.hasAttribute(\"data-on\")" in PAGE
     assert 'id="appNone"' in PAGE and 'id="svcNone"' in PAGE
     assert '[...wrap.querySelectorAll("[data-appid]")].filter(c => c.checked)' in PAGE   # hidden but ticked still saved
+
+
+def test_ticking_keeps_the_scroll():
+    """Ticking a device drew the editor again and jumped back to the top: where both lists were is kept."""
+    assert 'was = [body.scrollTop, ...[...body.querySelectorAll(".dp-pick")].map(x => x.scrollTop)]' in PAGE
+    assert "body.scrollTop = was[0];" in PAGE and "el.focus({preventScroll: true})" in PAGE

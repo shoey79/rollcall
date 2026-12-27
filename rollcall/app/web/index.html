@@ -9346,7 +9346,9 @@ function dpRenderEdit(keepFocus) {
       <br><small>${a.latest ? `newest ${esc(a.latest)}` : ""}${a.devices ? `${a.latest ? " · " : ""}on ${a.devices} of your devices` : ""}</small>
       ${on ? `<span class="dp-app"><select data-dpwant="${esc(a.id)}"><option value="">Choose what to do…</option>${Object.entries(w).map(([k, l]) => `<option value="${k}"${a.want === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
         ${a.want === "pin" ? `<input data-dpver="${esc(a.id)}" value="${esc(a.version || "")}" placeholder="version, e.g. ${esc(a.latest || "8.7.4")}" style="width:150px">` : ""}</span>` : ""}</span></label>`;
-  document.getElementById("dpBody").innerHTML = `<div class="fields" style="grid-template-columns:minmax(0,420px)"><label class="field">Name<input id="dpName" maxlength="60" value="${esc(e.name)}" placeholder="Give it a name" autocomplete="off"></label></div>
+  // Drawn again on each tick: keep where the window and both lists were scrolled to (owner, 27 Dec: it jumped to the top)
+  const body = document.getElementById("dpBody"), was = [body.scrollTop, ...[...body.querySelectorAll(".dp-pick")].map(x => x.scrollTop)];
+  body.innerHTML = `<div class="fields" style="grid-template-columns:minmax(0,420px)"><label class="field">Name<input id="dpName" maxlength="60" value="${esc(e.name)}" placeholder="Give it a name" autocomplete="off"></label></div>
   <div class="dp-cols"><div><h4 style="margin:10px 0 4px">Devices <small class="muted" style="font-weight:400">${e.devices.size} ticked · Windows devices with an agent</small></h4>
     <input type="search" id="dpDq" value="${esc(DP.dq)}" placeholder="Search devices: name, model, anything" style="width:100%" autocomplete="off">
     <div class="manybar" style="margin-top:6px">${tabs.length ? `<select id="dpTab"><option value="">Tick all on a tab…</option>${tabs.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select>` : ""}
@@ -9366,7 +9368,9 @@ function dpRenderEdit(keepFocus) {
   </div></div>`;
   document.getElementById("dpFootL").innerHTML = `<span class="muted" style="font-size:13px"><b>${ticked.length} app${ticked.length === 1 ? "" : "s"}</b> to <b>${e.devices.size} device${e.devices.size === 1 ? "" : "s"}</b>${ready ? "" : " · choose everything first"}</span>`;
   document.getElementById("dpFootR").innerHTML = `<button type="button" data-dpcancel>Cancel</button> <button type="button" class="primary" data-dpsave${ready ? "" : " disabled"}>Save group</button>`;
-  if (keepFocus) { const el = document.getElementById(keepFocus); if (el) { el.focus(); el.setSelectionRange && el.setSelectionRange(el.value.length, el.value.length); } }
+  body.scrollTop = was[0];
+  [...body.querySelectorAll(".dp-pick")].forEach((x, i) => { if (was[i + 1] != null) x.scrollTop = was[i + 1]; });
+  if (keepFocus) { const el = document.getElementById(keepFocus); if (el) { el.focus({preventScroll: true}); el.setSelectionRange && el.setSelectionRange(el.value.length, el.value.length); } }
 }
 async function dpSearch() {
   try { const r = await fetch("api/deploy/apps?q=" + encodeURIComponent(DP.q), {cache: "no-store"}); const j = await r.json(); DP.found = j.apps || []; } catch (e) { DP.found = []; }
