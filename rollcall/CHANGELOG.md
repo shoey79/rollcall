@@ -18,118 +18,118 @@
 
 ## 1.144.0 - 2026-12-26
 
-- **Is a phone's security patch the newest for it?** (owner, 26 Dec). For a phone linked through the Home Assistant Companion app, Rollcall now compares its security patch level with the newest available.
+- **Is a phone's security patch the newest for it?** For a phone linked through the Home Assistant Companion app, Rollcall now compares its security patch level with the newest available.
   - For a Samsung, the newest comes from Samsung's release notes for that model, found from the model in Home Assistant. Updates reach each network at different times, so a **region code** box in Edit (for example BTU or EUX) picks the right notes. Left empty, the unbranded UK and European ones are tried.
   - Any other Android phone is compared with Google's monthly Android security bulletin.
   - The phone's page gets an **Update available** tile with the build, its release date and a link to the release notes. It's amber once a Samsung release is more than a week old and not installed, or once the phone is more than a month behind the bulletin.
   - Read about twice a day per model. Only the model and region are sent, in the page address. If a page can't be read, the phone's page says it couldn't check.
 
-- **Fix: Microsoft's runtimes "can't update"** (owner, 26 Dec). These failed with "has no 64-bit (or 32-bit) installer, the kind installed here".
+- **Fix: Microsoft's runtimes "can't update"**. These failed with "has no 64-bit (or 32-bit) installer, the kind installed here".
   - The VC++ 2013 x64 runtime lists itself among Windows' 32-bit programs. A package made for one kind, like `Microsoft.VCRedist.2013.x64`, is now taken as that kind.
   - VSTOR's only installer is marked 32-bit but installs the 64-bit runtime. A 64-bit copy may now be updated by the maker's only installer when that installer is 32-bit.
   - A lone 64-bit installer still never updates a 32-bit copy, since that would leave two copies (the VLC case).
 
-- **Remove an added sensor where you added it** (owner, 26 Dec). In a device's Edit, a Home Assistant sensor or reading you've added now says **Added** with a **Remove** button beside it, instead of only having the ✕ further down in the list of checks.
+- **Remove an added sensor where you added it**. In a device's Edit, a Home Assistant sensor or reading you've added now says **Added** with a **Remove** button beside it, instead of only having the ✕ further down in the list of checks.
 
-- **Search anything** (owner, 26 Dec). The search box now looks through everything Rollcall knows about each device, not just names, addresses and checks.
+- **Search anything**. The search box now looks through everything Rollcall knows about each device, not just names, addresses and checks.
   - That covers make, model and serial number, operating system, who's signed in, hardware (CPU, memory, disks, graphics, BIOS), network cards (maker, name, MAC address, addresses), installed programs, the device's Wi-Fi from UniFi, its checks and its notes.
   - Each word you type must be found somewhere on the device, so "dell optiplex" or "intel i219" works.
   - Each device it finds says where the match was, for example "🔎 Network card: Intel(R) Ethernet Connection I219-LM".
 
-- **Choose app updates with tick boxes** (owner, 26 Dec). In Settings, **Apps that may be updated** now lists every program on your devices that the winget catalogue knows. Each shows how many devices have it and how many of those are behind, with the out-of-date ones first, and a search box. Tick one and its **Update** button appears on the devices' Software lists. IDs can still be added by hand for apps no device has yet.
+- **Choose app updates with tick boxes**. In Settings, **Apps that may be updated** now lists every program on your devices that the winget catalogue knows. Each shows how many devices have it and how many of those are behind, with the out-of-date ones first, and a search box. Tick one and its **Update** button appears on the devices' Software lists. IDs can still be added by hand for apps no device has yet.
 
-- **Visual C++ runtimes** (owner, 26 Dec). Both the x64 and x86 runtimes are now on the standard list of apps Rollcall updates, and **Install an app** has both. Rollcall now recognises Microsoft's new "v14" names, so the dialog says **Update** rather than **Install** for a runtime that's already there.
+- **Visual C++ runtimes**. Both the x64 and x86 runtimes are now on the standard list of apps Rollcall updates, and **Install an app** has both. Rollcall now recognises Microsoft's new "v14" names, so the dialog says **Update** rather than **Install** for a runtime that's already there.
 
-- **Privileged access** (owner, 26 Dec). Someone added to Domain Admins, Enterprise Admins, Schema Admins, a computer's Administrators group (sudo or root on Linux) or another privileged group now alerts at once.
+- **Privileged access**. Someone added to Domain Admins, Enterprise Admins, Schema Admins, a computer's Administrators group (sudo or root on Linux) or another privileged group now alerts at once.
   - Seen from the security log's events (4728, 4732, 4756) as soon as the agent reports them, and also from the group's own member list.
   - Red on servers and domain controllers, amber on workstations, for 24 hours until acknowledged. **Additions to privileged groups** in Settings can make it amber everywhere, or turn it off; Domain security's additions follow the same setting.
   - Changes Windows makes itself (Restricted Groups, LAPS), filtered security events and accounts ignored as `admin:ACCOUNT` don't count.
 
-- **UniFi Network** (owner, 26 Dec). Tick **UniFi (API)** on your UniFi controller and enter an API key, a local read-only account, or both.
+- **UniFi Network**. Tick **UniFi (API)** on your UniFi controller and enter an API key, a local read-only account, or both.
   - The controller's check goes red when an access point, switch or gateway is offline.
   - A **UniFi** tab lists its devices, what happened in the last day (restarts, outages, channel changes) and the clients Rollcall doesn't monitor, each with **Add**.
   - Each device's page says how it's connected: which access point, network name, channel and signal, or which switch.
   - Shared blips say why when the controller knows, for example "AP01 restarted" or "all on AP01".
 
-- **Acknowledge from your phone, and escalation** (owner, 26 Dec).
+- **Acknowledge from your phone, and escalation**.
   - Red alerts in the Home Assistant app have an **Acknowledge** button, and so do alerts on the dashboard. Acknowledging replaces everyone's notification with who acknowledged it, and the dashboard shows the same.
   - New settings: **Escalate after** (minutes) and **Escalate to**. A red alert nobody has acknowledged in that time is sent once to the second person. An alert that clears first is never escalated.
 
-- **Group Policy changes** on domain controllers (owner, 26 Dec; Windows agent 2.1.14).
+- **Group Policy changes** on domain controllers (Windows agent 2.1.14).
   - Lists GPOs created, edited, deleted, renamed or switched on or off, and links changed on a domain, site or OU, with who made the change and when. Changes are kept for 30 days.
   - Amber for 24 hours after a change until it's acknowledged. **Alert on Group Policy changes** in Settings turns the amber off.
   - Needs **Audit Directory Service Changes** (Success) on the domain controllers; the check says when it's off.
 
-- **Devices that miss a check together** (owner, 26 Dec). Several devices missing the same check, and all answering again at the retry, usually means something they share stopped answering for a moment, such as a Wi-Fi access point or router. Rollcall now learns which devices do this: three times together in a week links them.
+- **Devices that miss a check together**. Several devices missing the same check, and all answering again at the retry, usually means something they share stopped answering for a moment, such as a Wi-Fi access point or router. Rollcall now learns which devices do this: three times together in a week links them.
   - When a linked device misses a check, it isn't shown amber. Rollcall re-checks it straight away.
   - If the others in its group missed at the same moment and it's answering again, that's a **shared blip**. It doesn't alert or count against uptime, and shows as a grey mark on the uptime bar.
   - If it's still not answering at the retry, it goes amber, then red, as usual. A miss on its own still counts as down.
   - A **Missing checks together** panel on the Overview lists each group and how often it happened this week, and each device's page says who it misses checks with.
 
-- **Ignore single missed checks**, a new tick in a device's Edit (owner, 26 Dec). One missed check is re-checked straight away and isn't shown amber or counted against uptime. If the device is still not answering at the retry, it goes amber, then red, and the first miss counts after all.
+- **Ignore single missed checks**, a new tick in a device's Edit. One missed check is re-checked straight away and isn't shown amber or counted against uptime. If the device is still not answering at the retry, it goes amber, then red, and the first miss counts after all.
 
-- **The classic dashboard has been retired** (owner, 26 Dec: "the new becomes the norm"). Everyone now gets the side menu, the Overview with charts and a page for each device, including people who had chosen Classic. The **New / Classic** switch, **Try the new look**, and the **Dashboard style for new users** setting (`ui_style`) are gone. Each person's other choices (light or dark, the tab Rollcall opens on, columns) are kept.
+- **The classic dashboard has been retired**. Everyone now gets the side menu, the Overview with charts and a page for each device, including people who had chosen Classic. The **New / Classic** switch, **Try the new look**, and the **Dashboard style for new users** setting (`ui_style`) are gone. Each person's other choices (light or dark, the tab Rollcall opens on, columns) are kept.
 
-- **Per day lists show today first** (owner, 26 Dec), with earlier days below. This covers the firewall's Email, Attacks and Messages logs and a device's event log summary.
+- **Per day lists show today first**, with earlier days below. This covers the firewall's Email, Attacks and Messages logs and a device's event log summary.
 
-- **A device's Actions list updates itself** (owner, 26 Dec). While something is on its way (sent, waiting or running), it's read again every 10 seconds until everything has finished. If you're partway through choosing an action, only the History list changes, so nothing you've picked is lost. A **Refresh** button at the bottom reads it again straight away, and the time it was last read shows beside it.
+- **A device's Actions list updates itself**. While something is on its way (sent, waiting or running), it's read again every 10 seconds until everything has finished. If you're partway through choosing an action, only the History list changes, so nothing you've picked is lost. A **Refresh** button at the bottom reads it again straight away, and the time it was last read shows beside it.
 
-- **Fix (test build 1): "wordpress.org sent something that isn't a zip"** (owner, 26 Dec). Rollcall read only the first part of the download before checking it. It now reads the whole file. Starlink's answers had the same fault and are read whole too.
+- **Fix (test build 1): "wordpress.org sent something that isn't a zip"**. Rollcall read only the first part of the download before checking it. It now reads the whole file. Starlink's answers had the same fault and are read whole too.
 
-- **WinRAR on the default list of apps updated from Rollcall** (owner, 26 Dec): its winget installer is for the whole computer and silent (`-s1`), so it's offered the **Update** button like VLC and 7-Zip, unless your own list says otherwise.
+- **WinRAR on the default list of apps updated from Rollcall**: its winget installer is for the whole computer and silent (`-s1`), so it's offered the **Update** button like VLC and 7-Zip, unless your own list says otherwise.
 
-- **A failed install, uninstall or WordPress update alerts** (owner, 26 Dec: an uninstall blocked by AppLocker showed only on the Software list). A **Software changes** check goes amber on the dashboard with each failure and why, for up to a week. Acknowledge it to clear those; another failure alerts again, and one that later works for the same app clears by itself.
+- **A failed install, uninstall or WordPress update alerts**. A **Software changes** check goes amber on the dashboard with each failure and why, for up to a week. Acknowledge it to clear those; another failure alerts again, and one that later works for the same app clears by itself.
 
-- **Update WordPress plugins, themes and WordPress itself from Rollcall** (owner, 26 Dec; Windows agent 2.1.13): an **Update** button by each one with a newer version in a site's WordPress section, and **Update all** for a site's plugins and themes (admins, with Actions on).
+- **Update WordPress plugins, themes and WordPress itself from Rollcall** (Windows agent 2.1.13): an **Update** button by each one with a newer version in a site's WordPress section, and **Update all** for a site's plugins and themes (admins, with Actions on).
     - Rollcall downloads the release from wordpress.org and checks every file against wordpress.org's own checksums for that version (plugins and WordPress; wordpress.org publishes none for themes, so a theme is taken as served over HTTPS), then signs the zip's SHA-256 into the request.
     - The agent checks its download against that SHA-256, unpacks it beside the old folder (so the files get the site's own permissions), puts the site into maintenance mode for the swap, then loads its home page: if it now errors, the old version goes back.
     - wp-config.php and the database are never opened. If a new WordPress needs a database update, WordPress asks the next admin who signs in. The old files are kept for a day in the agent's own folder, never left where the web could reach them.
     - Must-use plugins, single-file plugins and plugins not on wordpress.org are left to WordPress.
 
-- **Get more from Rollcall brought up to date** (owner, 26 Dec):
+- **Get more from Rollcall brought up to date**:
     - New rows: Self Service (where there are Windows workstations), app updates from Rollcall, the compromise check, and One PC, several operating systems (once Rollcall sees devices that look like one PC).
     - Macs count: in Agents on your computers, the agent service, and Agents that update themselves (macOS on its own; before, a Mac was counted as pfSense / FreeBSD).
     - Updates and restarts from Rollcall now mentions installing and uninstalling apps.
 
-- **Spam and email threats on the Overview open the firewall's Email log** (owner, 26 Dec), searched for that sender, rather than the firewall's Overview. Attacks on the Overview's firewall card open its Attacks log the same way, searched for the address.
+- **Spam and email threats on the Overview open the firewall's Email log**, searched for that sender, rather than the firewall's Overview. Attacks on the Overview's firewall card open its Attacks log the same way, searched for the address.
 
 ## 1.143.0 - 2026-12-25
 
-- **Install an app from Rollcall** (owner, 25 Dec; Windows agent 2.1.12): **Install an app…** on a Windows device's **Software** list (admins, with Actions on) opens Rollcall's list of well-known apps, in groups: browsers (Chrome, Firefox), media (VLC, Audacity, HandBrake, OBS Studio), compression (7-Zip, PeaZip), passwords (KeePassXC, KeePass, Bitwarden), documents and PDF, email and meetings, graphics, remote support, utilities, development tools and runtimes.
+- **Install an app from Rollcall** (Windows agent 2.1.12): **Install an app…** on a Windows device's **Software** list (admins, with Actions on) opens Rollcall's list of well-known apps, in groups: browsers (Chrome, Firefox), media (VLC, Audacity, HandBrake, OBS Studio), compression (7-Zip, PeaZip), passwords (KeePassXC, KeePass, Bitwarden), documents and PDF, email and meetings, graphics, remote support, utilities, development tools and runtimes.
     - Each is installed silently for everyone on the computer: its newest version from winget's catalogue, downloaded from the publisher, checked against its SHA-256 and run by the agent, as app updates are.
     - Only apps with a silent installer for the whole computer are on the list (one that installs per user would install for the agent's own account). The list shows what's installed already, with **Update** where it's older than the newest and **Reinstall** where it's current. Each group's heading stands out from the apps under it.
 
-- **Uninstall a program from Rollcall** (owner, 25 Dec; Windows agent 2.1.12). An **Uninstall** button by each program on a Windows device's **Software** list (admins, with Actions on), e.g. to remove the older of two VLC copies, 32- and 64-bit.
+- **Uninstall a program from Rollcall** (Windows agent 2.1.12). An **Uninstall** button by each program on a Windows device's **Software** list (admins, with Actions on), e.g. to remove the older of two VLC copies, 32- and 64-bit.
     - Rollcall names only the entry, by its Uninstall key, name and version. The agent checks it's still that program and version, then removes it silently: with Windows Installer for an MSI, the program's own quiet uninstall where it has one, or NSIS's or Inno Setup's silent switch. One that would wait for someone to click isn't started.
     - Asked in Rollcall's own dialog: straight away (closing it if open), once nobody has it open, or after warning whoever is signed in (5 to 60 minutes). It's done when the entry has gone from the list. The Software list shows how far each one has got (asked, waiting, uninstalling, failed with why), so the button isn't offered again while one is on its way; the same for installs.
     - Programs installed for one user only, and Rollcall's own agent, can't be removed this way.
 
-- **Installed applications on a Mac** (owner, 25 Dec; macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Test build 13 fix: the Software tab wasn't shown for Macs. Apple's own are those in Applications (Safari included), not its helpers elsewhere. Read with `system_profiler` once a day, or when /Applications changes; applications in the Applications folders that it misses (it relies on Spotlight, which can be off) are read from their own bundles.
+- **Installed applications on a Mac** (macOS agent 1.2.0), on the device's **Software** tab as for Windows and Linux: each application's name, version, publisher (from who signed it: Apple, the Mac App Store or the developer), date and whether it's for one user. Test build 13 fix: the Software tab wasn't shown for Macs. Apple's own are those in Applications (Safari included), not its helpers elsewhere. Read with `system_profiler` once a day, or when /Applications changes; applications in the Applications folders that it misses (it relies on Spotlight, which can be off) are read from their own bundles.
     - Homebrew's formulae and casks too, with the newer version where Homebrew already knows of one (from its own cache: nothing is downloaded or updated).
     - Apple's own updates are counted by the update check, as before.
 
-- **A Mac's agent logs** (owner, 25 Dec; macOS agent 1.2.0): **Show the agent's logs** on the Mac's **Agent** tab (admins). A Mac keeps no connection open, so Rollcall asks for the log and it comes with the next report: within seconds with the agent service on, else within 5 minutes. The dialog waits for it.
+- **A Mac's agent logs** (macOS agent 1.2.0): **Show the agent's logs** on the Mac's **Agent** tab (admins). A Mac keeps no connection open, so Rollcall asks for the log and it comes with the next report: within seconds with the agent service on, else within 5 minutes. The dialog waits for it.
 
-- **A Mac's IPv6 addresses** (owner, 25 Dec; macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
+- **A Mac's IPv6 addresses** (macOS agent 1.2.0): its details listed only IPv4. Now IPv6 too, except link-local, loopback and the temporary privacy addresses macOS replaces each day.
 
-- **Failed sign-ins show the name of the address they came from** (owner, 25 Dec): Rollcall looks up each address's name by reverse DNS and shows it beside the address on the Security tab (e.g. "admin from 192.168.1.50 = pc01.contoso.local (PC01)"). Looked up when the page opens, at most two seconds, and kept for six hours.
+- **Failed sign-ins show the name of the address they came from**: Rollcall looks up each address's name by reverse DNS and shows it beside the address on the Security tab (e.g. "admin from 192.168.1.50 = pc01.contoso.local (PC01)"). Looked up when the page opens, at most two seconds, and kept for six hours.
 
-- **Latency on the device's Network tab** (owner, 25 Dec): the ping time, when it was checked, where from (a relay) and the last 24 hours' uptime, at the top of the Network tab as well as in the dashboard's Latency column.
+- **Latency on the device's Network tab**: the ping time, when it was checked, where from (a relay) and the last 24 hours' uptime, at the top of the Network tab as well as in the dashboard's Latency column.
 
-- **Spam and email threats on the Overview show the subject** (owner, 25 Dec): each sender's newest subject line, and how many other subjects it sent (editors and admins, as before).
+- **Spam and email threats on the Overview show the subject**: each sender's newest subject line, and how many other subjects it sent (editors and admins, as before).
 
-- **Fix: a new Mac agent waited half an hour before updating** (owner, 25 Dec). A new agent version goes to one device first, and Rollcall waited 30 minutes for a server to try it before a workstation could. Macs are all workstations, so every Mac update waited. The wait now applies only where that kind of agent has servers.
+- **Fix: a new Mac agent waited half an hour before updating**. A new agent version goes to one device first, and Rollcall waited 30 minutes for a server to try it before a workstation could. Macs are all workstations, so every Mac update waited. The wait now applies only where that kind of agent has servers.
 
-- **Compromise check on Linux and macOS** (owner, 25 Dec; Linux agent 2.0.7, macOS agent 1.1.0). It said it needed a Windows agent; now the Linux and Mac agents send their own list every 15 minutes, compared with each device's normal as on Windows.
+- **Compromise check on Linux and macOS** (Linux agent 2.0.7, macOS agent 1.1.0). It said it needed a Windows agent; now the Linux and Mac agents send their own list every 15 minutes, compared with each device's normal as on Windows.
     - Compared: systemd services and timers, cron jobs, launchd daemons and launch agents, sign-in and start-up scripts, SSH keys allowed to sign in (as fingerprints, never the keys), sudo rules and a Mac's configuration profiles and hidden administrators.
     - Red whenever found: a library in `/etc/ld.so.preload` and a second account with root's user ID.
     - Protections: the firewall, SELinux or AppArmor, System Integrity Protection and Gatekeeper turned off, and a Mac's Remote Login or Screen Sharing turned on.
     - Commands running from a temporary folder, downloading and running something, decoding hidden text or opening a shell over the network are called out.
     - The device page says which agent version it needs, and the router and firewall agents no longer show the check at all.
 
-- **Agent service on a Mac** (owner, 25 Dec; macOS agent 1.1.0). A second launchd job that posts the Mac's status every 30 seconds, so Rollcall knows within a minute or two when it's gone, shows a shutdown as Restarting, and Check now runs at once. Turned on like the Windows and Linux ones (the **Agent service** option, or the Mac's Agent tab); Macs count as workstations.
+- **Agent service on a Mac** (macOS agent 1.1.0). A second launchd job that posts the Mac's status every 30 seconds, so Rollcall knows within a minute or two when it's gone, shows a shutdown as Restarting, and Check now runs at once. Turned on like the Windows and Linux ones (the **Agent service** option, or the Mac's Agent tab); Macs count as workstations.
 
-- **Fix: "update check failed" on a Mac** (macOS agent 1.1.0; owner, 25 Dec, macOS 10.15). With no update from macOS's updater in its install history, the agent called its whole update check failed. It now reports the waiting updates and leaves out when one was last installed.
+- **Fix: "update check failed" on a Mac** (macOS agent 1.1.0; macOS 10.15). With no update from macOS's updater in its install history, the agent called its whole update check failed. It now reports the waiting updates and leaves out when one was last installed.
 
 - **A macOS tab** on the Overview, for devices with the Mac agent (they were under Linux), and **macOS (agent)** in views' Operating system rule.
 
@@ -146,18 +146,18 @@
 
 - **Fix: apps read through a Windows agent stayed on "waiting for the agent to read it"** (Windows agent 2.1.10). Windows PowerShell 5.1 passes a list of answers on as one item, so Rollcall couldn't read them. Now also tested in Windows PowerShell 5.1 on GitHub's Windows machines.
 
-- **Group Policy update in Actions** (owner, 25 Dec), for one computer or many: **Group Policy update (gpupdate /force)**, under Group Policy.
+- **Group Policy update in Actions**, for one computer or many: **Group Policy update (gpupdate /force)**, under Group Policy.
     - The agent gets the computer's settings, then runs `gpupdate /target:user` in each signed-in user's own session for their settings, as the Group Policy console's "Group Policy Update" does. A console window may show for a moment.
     - User settings need Windows agent 2.1.8; older agents get the computer's settings only. Self Service's "get the latest settings" gets both too.
 
-- **Download and request apps, read with their API keys** (owner, 25 Dec): Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr, SABnzbd, Ombi, and Overseerr or Jellyseerr. Tick the app on a device (e.g. **Sonarr (API key)**) and enter its key. A device can have any number of them, each with its own address and key.
+- **Download and request apps, read with their API keys**: Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr, SABnzbd, Ombi, and Overseerr or Jellyseerr. Tick the app on a device (e.g. **Sonarr (API key)**) and enter its key. A device can have any number of them, each with its own address and key.
     - Amber for the app's own health warnings and errors, queue errors, a nearly full folder, a paused SABnzbd or a failed download, requests in Overseerr needing a restart. Red, with an alert, if it stops answering.
     - Shown: version, update available, the queue (SABnzbd's speed and what's left), free space, failed downloads and requests waiting for approval, with each app in full on the device's new **Apps** tab.
     - Read only. Each key goes only to its own address, is never shown again, and is in backups only when sealed with a passphrase.
     - Test build 2 fix: the Apps tab said "Couldn't read it" above each reading. The check's line is now short enough not to be cut off; the Apps tab has the app's messages in full.
     - **Apps listening on localhost only** can be read through the device's agent instead: tick **Read it through this device's agent** (Windows agent 2.1.9, Linux agent 2.0.5). Rollcall sends the key signed, only over its HTTPS. The agent reads the app at once with its own fixed requests, on its own computer only, and sends the answers (never the key) with its next report.
 
-- **A macOS agent** (owner, 24 Dec), for Macs on macOS 10.15 or later. It's a shell script using only what macOS has (curl, openssl, launchd), so nothing needs installing: **Agents → macOS → Download**, then `sudo sh rollcall-agent-macos.sh --install`.
+- **A macOS agent**, for Macs on macOS 10.15 or later. It's a shell script using only what macOS has (curl, openssl, launchd), so nothing needs installing: **Agents → macOS → Download**, then `sudo sh rollcall-agent-macos.sh --install`.
     - It reports uptime, CPU, memory, load, disks (the startup disk and other local disks) and network interfaces with traffic and errors.
     - It reports the macOS updates waiting (checked once a day) and when one was last installed.
     - **Mac security:** FileVault, the firewall, Gatekeeper and System Integrity Protection, amber when any is off.
