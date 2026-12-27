@@ -97,8 +97,9 @@ agents (staged rollout as usual). So:
   = deploy.packages (clean_package) + PACKAGES_DIR files (not exported), uploaded in 1 MB chunks (/api/deploy/upload),
   action pkg_install (GROUP_ONLY) with url rollcall:<pid> and mst=<sha>, served by /agent/package/{pid}/{part} (token,
   HTTPS, live step only). Agent: Get-RollcallPackage, TRANSFORMS, props checked again, cleared when done.
-- Wake-on-LAN (owner, 27 Dec: "don't test yet"; NOT YET TESTED), 1.146.0-test.5, Windows agent 2.1.16: action wol_on
+- Wake-on-LAN (owner, 27 Dec), 1.146.0-test.5, Windows agent 2.1.16: action wol_on
   (Invoke-ActWolOn: wired physical cards' *WakeOnMagicPacket / S5WakeOnLan / EnablePME with -NoRestart,
   Set-NetAdapterPowerManagement, powercfg /deviceenablewake, HiberbootEnabled 0); Get-NetworkReport adds wol, wake_armed per
   physical card and fast_startup (normalize_report keeps them). Network tab line + button; ACT_GROUPS "Power".
-  tests/test_wol_on.py written, not run.
+  tests/test_wol_on.py. test.6, Windows agent 2.1.17: not on virtual machines (agent skips wol when Get-VirtualKind,
+  action refuses; PHYSICAL_ONLY in _action_why_not / actions_send; page hides when r.virtual).

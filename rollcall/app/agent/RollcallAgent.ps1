@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.16'
+$AgentVersion = '2.1.17'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1558,11 +1558,16 @@ function Get-NetworkReport {
     } catch { }
     $adapters = $null
     try { $adapters = @(Get-NetAdapter -ErrorAction Stop) } catch { }
-    # Wake-on-LAN (2.1.16): each physical card's "wake on magic packet", and whether Windows lets it wake the computer
+    # Wake-on-LAN (2.1.16): each physical card's "wake on magic packet", and whether Windows lets it wake the computer.
+    # Not on a virtual machine (2.1.17): its cards look like hardware from inside, but it's started by its host.
     $pm = @{}
-    try { foreach ($x in @(Get-NetAdapterPowerManagement -ErrorAction Stop)) { $pm[[string]$x.Name] = [string]$x.WakeOnMagicPacket } } catch { }
     $armed = @()
-    try { $armed = @((Invoke-ToolCapture 'powercfg.exe' @('/devicequery', 'wake_armed') 30).out -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } catch { }
+    $vm = $true
+    try { $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop; $vm = [bool](Get-VirtualKind ([string]$cs.Manufacturer) ([string]$cs.Model)) } catch { }
+    if (-not $vm) {
+        try { foreach ($x in @(Get-NetAdapterPowerManagement -ErrorAction Stop)) { $pm[[string]$x.Name] = [string]$x.WakeOnMagicPacket } } catch { }
+        try { $armed = @((Invoke-ToolCapture 'powercfg.exe' @('/devicequery', 'wake_armed') 30).out -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } catch { }
+    }
     if ($null -ne $adapters) {
         $stats = @{}
         try { foreach ($x in @(Get-NetAdapterStatistics -ErrorAction Stop)) { $stats[[string]$x.Name] = $x } } catch { }
@@ -1601,7 +1606,7 @@ function Get-NetworkReport {
         }
     }
     $fs = $null
-    try { $fs = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -ErrorAction Stop).HiberbootEnabled -eq 1 } catch { }
+    if (-not $vm) { try { $fs = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -ErrorAction Stop).HiberbootEnabled -eq 1 } catch { } }
     $res = [ordered]@{ adapters = $out.ToArray() }
     if ($null -ne $fs) { $res.fast_startup = [bool]$fs }   # on, a shut-down computer can't be woken by most cards
     return $res
@@ -7102,6 +7107,8 @@ function Invoke-ActWolOn($A) {
     # "wake from shut down" and PME settings where the driver has them), Windows allowed to let the card wake the
     # computer, and Fast Startup off (with it on, a shut-down computer is hibernated and most cards won't wake it).
     # The BIOS or UEFI has a setting of its own, which Windows can't change: it's said in the result.
+    try { $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop; $kind = Get-VirtualKind ([string]$cs.Manufacturer) ([string]$cs.Model) } catch { $kind = '' }
+    if ($kind) { return @{ state = 'failed'; detail = "This is a virtual machine ($kind): its host starts it, not Wake-on-LAN" } }
     $cards = @()
     try { $cards = @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object { [string]$_.MediaType -eq '802.3' -and [string]$_.Status -ne 'Disabled' }) } catch { }
     if (-not $cards.Count) { return @{ state = 'failed'; detail = 'No wired network card found' } }

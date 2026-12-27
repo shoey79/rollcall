@@ -11742,6 +11742,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         why = actlib.why_not(a, action)
         if not why and action in actlib.LAPS_ONLY and not actlib.has_windows_laps(h.agent_report):
             why = "Windows LAPS doesn't manage its password"
+        if not why and action in actlib.PHYSICAL_ONLY and (h.agent_report or {}).get("virtual"):
+            why = "it's a virtual machine"
         return why
 
     def _batch_row(b: dict, detail: bool = False) -> dict:
@@ -12168,6 +12170,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             why = "it doesn't have the RD web client"
         if not why and body.get("action") in actlib.LAPS_ONLY and not actlib.has_windows_laps(h.agent_report):
             why = "Windows LAPS doesn't manage its password (legacy LAPS rotates only when its expiry passes)"
+        if not why and body.get("action") in actlib.PHYSICAL_ONLY and (h.agent_report or {}).get("virtual"):
+            why = "it's a virtual machine: its host starts it, not Wake-on-LAN"
         if not why and body.get("action") in actlib.GROUP_ONLY:
             why = "that's only sent by a deployment group"
         if not why and body.get("action") in actlib.SELF_ONLY:

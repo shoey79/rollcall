@@ -34,7 +34,7 @@ def test_the_readings_are_kept():
 
 
 def test_agent_side():
-    assert "$AgentVersion = '2.1.16'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.17'" in AGENT and AGENT.isascii()
     assert "wol_on          = @('now')" in AGENT and "'wol_on' { Invoke-ActWolOn $next }" in AGENT
     body = AGENT[AGENT.index("function Invoke-ActWolOn($A) {"):AGENT.index("function Invoke-ActNetFix($A) {")]
     for part in ("Get-NetAdapter -Physical", "[string]$_.MediaType -eq '802.3'", "'*WakeOnMagicPacket', 'S5WakeOnLan', 'EnablePME'",
@@ -48,3 +48,15 @@ def test_agent_side():
 def test_page():
     assert '["Power", ["wol_on"]]' in PAGE and 'actBtn(null, "wol_on", "Turn on Wake-on-LAN")' in PAGE
     assert "Wake-on-LAN: ${a.wol === \"unsupported\"" in PAGE and "Fast Startup is on" in PAGE
+
+
+def test_not_on_virtual_machines():
+    """Virtual machines' cards look like hardware from inside: no Wake-on-LAN for them (their host starts them)."""
+    assert A.PHYSICAL_ONLY == ("wol_on",)
+    body = AGENT[AGENT.index("function Invoke-ActWolOn($A) {"):AGENT.index("function Invoke-ActNetFix($A) {")]
+    assert "This is a virtual machine ($kind): its host starts it, not Wake-on-LAN" in body
+    net = AGENT[AGENT.index("function Get-NetworkReport {"):AGENT.index("function Get-BitLockerStatus {")]
+    assert "$vm = [bool](Get-VirtualKind" in net and "if (-not $vm) {" in net
+    assert "(!r.virtual && ads.some(a => a.wol)" in PAGE and "${a.wol && !r.virtual ?" in PAGE
+    src = (APP / "main.py").read_text(encoding="utf-8")
+    assert 'action in actlib.PHYSICAL_ONLY and (h.agent_report or {}).get("virtual")' in src
