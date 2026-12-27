@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.15'
+$AgentVersion = '2.1.16'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1558,6 +1558,11 @@ function Get-NetworkReport {
     } catch { }
     $adapters = $null
     try { $adapters = @(Get-NetAdapter -ErrorAction Stop) } catch { }
+    # Wake-on-LAN (2.1.16): each physical card's "wake on magic packet", and whether Windows lets it wake the computer
+    $pm = @{}
+    try { foreach ($x in @(Get-NetAdapterPowerManagement -ErrorAction Stop)) { $pm[[string]$x.Name] = [string]$x.WakeOnMagicPacket } } catch { }
+    $armed = @()
+    try { $armed = @((Invoke-ToolCapture 'powercfg.exe' @('/devicequery', 'wake_armed') 30).out -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } catch { }
     if ($null -ne $adapters) {
         $stats = @{}
         try { foreach ($x in @(Get-NetAdapterStatistics -ErrorAction Stop)) { $stats[[string]$x.Name] = $x } } catch { }
@@ -1571,6 +1576,10 @@ function Get-NetworkReport {
                 status = $status; speed_mbps = $speed; mac = ([string]$a.MacAddress).Replace('-', ':')
                 virtual = -not [bool]$a.HardwareInterface; media = [string]$a.MediaType
                 ips = @(if ($ips.ContainsKey([int]$a.ifIndex)) { $ips[[int]$a.ifIndex].ToArray() })
+            }
+            if ([bool]$a.HardwareInterface -and $pm.ContainsKey([string]$a.Name)) {
+                $row.wol = switch ($pm[[string]$a.Name]) { 'Enabled' { 'on' } 'Disabled' { 'off' } default { 'unsupported' } }
+                $row.wake_armed = $armed -contains ([string]$a.InterfaceDescription)
             }
             if ($x) {
                 $row.rx_bytes = [int64]$x.ReceivedBytes; $row.tx_bytes = [int64]$x.SentBytes
@@ -1591,7 +1600,11 @@ function Get-NetworkReport {
             })
         }
     }
-    return [ordered]@{ adapters = $out.ToArray() }
+    $fs = $null
+    try { $fs = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -ErrorAction Stop).HiberbootEnabled -eq 1 } catch { }
+    $res = [ordered]@{ adapters = $out.ToArray() }
+    if ($null -ne $fs) { $res.fast_startup = [bool]$fs }   # on, a shut-down computer can't be woken by most cards
+    return $res
 }
 
 function Get-BitLockerStatus {
@@ -5336,6 +5349,7 @@ $ActionList = @{
     app_install     = @('now')
     wp_update       = @('now')
     pkg_install     = @('now', 'idle', 'warn')   # 2.1.15: one of your own installers, from Rollcall (deployment groups)
+    wol_on          = @('now')   # 2.1.16: Wake-on-LAN on the wired network cards, and Fast Startup off
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -6443,6 +6457,7 @@ function Invoke-RollcallActions {
                         'app_uninstall' { Invoke-ActAppUninstall $next }
                         'app_install' { Invoke-ActAppUpdate $next }   # the same: one signed installer, checked and run silently
                         'pkg_install' { Invoke-ActAppUpdate $next }   # 2.1.15: the same, fetched from Rollcall itself
+                        'wol_on' { Invoke-ActWolOn $next }
                         'wp_update' { Invoke-ActWpUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
@@ -7080,6 +7095,43 @@ function Invoke-ActLapsRotate($A) {
     try { Reset-LapsPassword -ErrorAction Stop | Out-Null }
     catch { return @{ state = 'failed'; detail = 'Windows LAPS could not rotate the password: ' + (Limit-Text $_.Exception.Message 200) } }
     return @{ state = 'done'; detail = 'Windows LAPS made a new password and backed it up as its policy says' }
+}
+
+function Invoke-ActWolOn($A) {
+    # Wake-on-LAN (2.1.16): on each connected-or-not wired, physical card, "wake on magic packet" in the driver (and its
+    # "wake from shut down" and PME settings where the driver has them), Windows allowed to let the card wake the
+    # computer, and Fast Startup off (with it on, a shut-down computer is hibernated and most cards won't wake it).
+    # The BIOS or UEFI has a setting of its own, which Windows can't change: it's said in the result.
+    $cards = @()
+    try { $cards = @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object { [string]$_.MediaType -eq '802.3' -and [string]$_.Status -ne 'Disabled' }) } catch { }
+    if (-not $cards.Count) { return @{ state = 'failed'; detail = 'No wired network card found' } }
+    $done = New-Object Collections.ArrayList
+    $fail = New-Object Collections.ArrayList
+    foreach ($c in $cards) {
+        $n = [string]$c.Name
+        try {
+            foreach ($kw in '*WakeOnMagicPacket', 'S5WakeOnLan', 'EnablePME') {
+                $p = Get-NetAdapterAdvancedProperty -Name $n -RegistryKeyword $kw -ErrorAction SilentlyContinue
+                if ($p -and [string]$p.RegistryValue -ne '1' -and @($p.ValidRegistryValues) -contains '1') { Set-NetAdapterAdvancedProperty -Name $n -RegistryKeyword $kw -RegistryValue '1' -NoRestart -ErrorAction Stop }
+            }
+            $pmx = Get-NetAdapterPowerManagement -Name $n -ErrorAction SilentlyContinue
+            if ($pmx -and [string]$pmx.WakeOnMagicPacket -eq 'Disabled') { Set-NetAdapterPowerManagement -Name $n -WakeOnMagicPacket Enabled -NoRestart -ErrorAction Stop }
+            $r = Invoke-ToolCapture 'powercfg.exe' @('/deviceenablewake', [string]$c.InterfaceDescription) 30
+            if ($r.code -ne 0) { throw "powercfg couldn't let it wake the computer" }
+            [void]$done.Add((Limit-Text ([string]$c.InterfaceDescription) 60))
+        } catch { [void]$fail.Add("$(Limit-Text ([string]$c.InterfaceDescription) 60): $(Limit-Text $_.Exception.Message 80)") }
+    }
+    $fsNote = ''
+    try {
+        $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+        if ((Get-ItemProperty -LiteralPath $k -Name HiberbootEnabled -ErrorAction SilentlyContinue).HiberbootEnabled -eq 1) {
+            Set-ItemProperty -LiteralPath $k -Name HiberbootEnabled -Value 0 -Type DWord -ErrorAction Stop; $fsNote = '; Fast Startup turned off'
+        }
+    } catch { $fsNote = '; Fast Startup couldn''t be turned off' }
+    if (-not $done.Count) { return @{ state = 'failed'; detail = "Couldn't turn it on: $($fail -join '; ')" } }
+    $msg = "Turned on for $($done -join ', ')$fsNote; the card's settings take effect when the computer next restarts. The BIOS must allow waking from the network too (Windows can't change that)"
+    if ($fail.Count) { $msg += ". Not on $($fail -join '; ')" }
+    return @{ state = 'done'; detail = $msg }
 }
 
 function Invoke-ActNetFix($A) {

@@ -56,6 +56,8 @@ ACTIONS = {
     # 1.146 (owner, 27 Dec: "add your own applications with transform files"): one of your own installers, kept on
     # Rollcall and fetched from Rollcall's own HTTPS with the agent's token, checked by SHA-256 (and its transform's)
     "pkg_install": ("Install your own installer", ("now", "idle", "warn")),
+    # 1.146 (owner, 27 Dec): Wake-on-LAN on the wired cards (driver and Windows' own setting) and Fast Startup off
+    "wol_on": ("Turn on Wake-on-LAN", ("now",)),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")
@@ -65,7 +67,7 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
-                         "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15"}
+                         "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16"}
 PROPS_MIN = "2.1.15"     # install options (props) on an install or update (1.146)
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
@@ -80,7 +82,7 @@ MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
-                          "pkg_install"),
+                          "pkg_install", "wol_on"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 

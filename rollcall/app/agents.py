@@ -596,8 +596,12 @@ def normalize_report(r) -> dict:
              "status": a.get("status") if a.get("status") in NIC_STATUS else "down",
              "speed_mbps": n(a.get("speed_mbps")) or 0, "mac": str(a.get("mac") or "")[:40], "virtual": a.get("virtual") is True,
              "media": str(a.get("media") or "")[:40], "ips": [str(x)[:50] for x in _as_list(a.get("ips"))][:8],
+             # Wake-on-LAN (Windows agent 2.1.16): the card's own setting, and whether Windows lets it wake the computer
+             **({"wol": a["wol"]} if a.get("wol") in ("on", "off", "unsupported") else {}),
+             **({"wake_armed": a["wake_armed"]} if isinstance(a.get("wake_armed"), bool) else {}),
              **{k: n(a.get(k)) for k in NIC_COUNTERS if n(a.get(k)) is not None}}
-            for a in _as_list(_as_dict(c["nics"]).get("adapters")) if isinstance(a, dict) and a.get("name")][:40]}
+            for a in _as_list(_as_dict(c["nics"]).get("adapters")) if isinstance(a, dict) and a.get("name")][:40],
+            **({"fast_startup": _as_dict(c["nics"])["fast_startup"]} if isinstance(_as_dict(c["nics"]).get("fast_startup"), bool) else {})}
     if "certs" in c:
         c["certs"] = {"certs": [
             {"thumbprint": str(x.get("thumbprint") or "").lower()[:40], "store": str(x.get("store") or "")[:30],
