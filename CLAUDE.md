@@ -102,10 +102,14 @@ agents (staged rollout as usual). So:
   Set-NetAdapterPowerManagement, powercfg /deviceenablewake, HiberbootEnabled 0); Get-NetworkReport adds wol, wake_armed per
   physical card and fast_startup (normalize_report keeps them). Network tab line + button; ACT_GROUPS "Power".
   tests/test_wol_on.py. test.6, Windows agent 2.1.17: not on virtual machines (agent skips wol when Get-VirtualKind,
-  action refuses; PHYSICAL_ONLY in _action_why_not / actions_send; page hides when r.virtual). test.8 (NOT YET TESTED,
-  owner: build only): the button only while a card is off or Fast Startup on, else "✓ Wake-on-LAN is on".
+  action refuses; PHYSICAL_ONLY in _action_why_not / actions_send; page hides when r.virtual). test.8: the button only while a card is off or Fast Startup on, else "✓ Wake-on-LAN is on".
 - BitLocker key in AD (owner, 27 Dec), 1.146.0-test.7, Windows agent 2.1.18: bitlocker volumes carry rp_ids (recovery
   password protector IDs); PDC's Get-DomainSecurity adds bitlocker_keys [{c, id, at}] from msFVE-RecoveryInformation cn
   and DN only; agentlib.bitlocker_key_state, Monitor.bitlocker_keys_in_ad / bitlocker_key_check (check "blkey", amber).
   Action bl_backup (Invoke-ActBitLockerBackup: WMI BackupRecoveryInformationToActiveDirectory / ...ToCloudDomain, adds a
   recovery password if none). tests/test_bitlocker_ad.py.
+  test.10, Windows agent 2.1.19: return 1 (S_FALSE, Group Policy refuses) names the OS or fixed drive recovery policy;
+  agentlib.bitlocker_skip checks VMs that use BitLocker (only VMs without it are skipped).
+- Shell agents' HTTPS port built in (issue 30), 1.146.0-test.9: build_agent_script(..., https_port) fills TLS_PORT in
+  the Mac (1.2.1), FreeBSD (2.0.5) and OpenWrt (2.0.4) agents; tls_builtin seeds $TLSPORT once per install (tls_seeded).
+  Mac --install waits for launchd's RunAtLoad run and shows its log lines. tests/test_sh_https_port.py.
