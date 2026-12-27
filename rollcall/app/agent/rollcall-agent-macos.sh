@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.0"
+AGENT_VERSION="1.2.1"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -28,6 +28,8 @@ IGNORE_CERT=0
 # trusted; a certificate in a reply never replaces it.
 TLS_CA='__PM_TLS_CA__'
 TLS_CA_ID=''   # which authorities those are, as Rollcall named them: sent back in reports
+TLS_PORT=''    # Rollcall's HTTPS port, built in with the authorities: a new install's first report uses it, so it
+               # joins when plain HTTP is off (issue 30)
 # Rollcall's public key, the one the other agents check updates with. Checked with macOS's openssl (LibreSSL): an
 # update, or word that Rollcall's HTTPS is off or has moved, is taken only when Rollcall signed it.
 RC_KEY='__PM_RC_KEY__'
@@ -450,6 +452,8 @@ tls_builtin() {
     mkdir -p "$DIR"
     printf '%s\n' "$TLS_CA" > "$TMP.ca"
     cmp -s "$TMP.ca" "$PEM" || { cp "$TMP.ca" "$PEM"; chmod 600 "$PEM"; }
+    # The built-in port, once per install (not again after Rollcall says, signed, that HTTPS is off or moved)
+    case "$TLS_PORT" in ""|*[!0-9]*) ;; *) [ -f "$DIR/tls_seeded" ] || { echo "$TLS_PORT" > "$TLSPORT"; echo 1 > "$DIR/tls_seeded"; } ;; esac
 }
 # The reply only says which port Rollcall's HTTPS is on. A copy without Rollcall's authority built in stays on
 # plain HTTP (1.0.1, security review F-04: before, it trusted the certificate its first reply sent, which someone on
@@ -685,10 +689,26 @@ install() {
 </plist>
 PL
     chmod 644 "$PLIST"; chown root:wheel "$PLIST" 2>/dev/null
+    rm -f "$DIR/tls_used" "$TLSPORT" "$DIR/tls_seeded"   # installed again by hand: what it learnt about HTTPS starts again
+    n=$(wc -c < "$LOG" 2>/dev/null || echo 0); n=$((n + 0))
     launchctl unload "$PLIST" 2>/dev/null; launchctl load -w "$PLIST" 2>/dev/null || echo "Note: launchctl couldn't load $PLIST"
-    rm -f "$DIR/tls_used" "$TLSPORT"   # installed again by hand: what it learnt about HTTPS starts again
     echo "Installed in $DIR: it reports every 5 minutes. Sending the first report now..."
-    sleep 2; sh "$DIR/agent.sh"; tail -1 "$LOG"
+    # (1.2.1, issue 30) launchd runs the job as soon as it's loaded: wait for that run and show what it logged,
+    # rather than starting a second run that is skipped and hides the first one's result
+    i=0; started=""
+    while [ $i -lt 180 ]; do   # up to 15 s for it to start, then up to 3 minutes for it to finish
+        sleep 1; i=$((i + 1))
+        now=$(wc -c < "$LOG" 2>/dev/null || echo 0); [ "$now" -lt "$n" ] && n=0   # the log was trimmed
+        { [ -d "$LOCK" ] || [ "$now" -gt "$n" ]; } && started=1
+        [ -n "$started" ] && [ ! -d "$LOCK" ] && break
+        [ -z "$started" ] && [ $i -ge 15 ] && break
+    done
+    if [ -z "$started" ]; then
+        sh "$DIR/agent.sh" > /dev/null   # launchd didn't run it: run it here (its lines are shown below)
+    elif [ -d "$LOCK" ]; then
+        echo "The first report is still being put together; its result will be in $LOG"
+    fi
+    tail -c +$((n + 1)) "$LOG" 2>/dev/null | grep -v 'Another run is still going' | tail -5 | sed 's/^[0-9-]* [0-9:]* //'
 }
 
 uninstall() {

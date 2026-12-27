@@ -13736,7 +13736,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             raise web.HTTPBadRequest(text=json.dumps({"error": "Enter each address as http://host:port (up to 4)"}),
                                      content_type="application/json")
         os_name = req.query.get("os") if req.query.get("os") in ("linux", "openwrt", "freebsd", "macos") else "windows"
-        body = build_agent_script(os_name, server, monitor.agents.enrol_key, req.query.get("ignore_cert") == "1")
+        body = build_agent_script(os_name, server, monitor.agents.enrol_key, req.query.get("ignore_cert") == "1",
+                                     getattr(monitor, "tls_public_port", AGENT_HTTPS_PORT))
         name = {"linux": "rollcall-agent.py", "openwrt": "rollcall-agent.sh", "freebsd": "rollcall-agent-freebsd.sh",
                 "macos": "rollcall-agent-macos.sh"}.get(os_name, "RollcallAgent.ps1")
         return web.Response(body=body, content_type="application/octet-stream", headers={
@@ -15918,8 +15919,9 @@ def update_public_key() -> str:
         return ""
 
 
-def build_agent_script(os_name: str, server: str, enrol_key: str, ignore_cert: bool) -> bytes:
-    """The agent script with this add-on's address and enrolment key built in."""
+def build_agent_script(os_name: str, server: str, enrol_key: str, ignore_cert: bool, https_port: int | None = None) -> bytes:
+    """The agent script with this add-on's address and enrolment key built in. https_port: where agents reach
+    Rollcall's own HTTPS (None: not mapped), built into the shell agents with its authorities (issue 30)."""
     if os_name in SH_SCRIPTS:
         text = (SH_SCRIPTS[os_name] or SH_AGENT_SCRIPT).read_text(encoding="utf-8")
         text = text.replace('SERVER="__PM_SERVER__"', f'SERVER="{server}"', 1)
@@ -15928,6 +15930,8 @@ def build_agent_script(os_name: str, server: str, enrol_key: str, ignore_cert: b
         if "BEGIN CERTIFICATE" in ca and "'" not in ca:  # the authorities it trusts, built in (review F1, R6)
             text = text.replace("TLS_CA='__PM_TLS_CA__'", f"TLS_CA='{ca}'", 1)
             text = text.replace("TLS_CA_ID=''", f"TLS_CA_ID='{AGENT_TLS.bundle_id(ca)}'", 1)
+            if https_port and 0 < int(https_port) < 65536:   # a new install's first report goes over HTTPS
+                text = text.replace("TLS_PORT=''", f"TLS_PORT='{int(https_port)}'", 1)
         if os_name in OPENSSL_SH:   # Rollcall's key, for updates and signed HTTPS answers it checks with openssl (1.133)
             try:
                 text = text.replace("RC_KEY='__PM_RC_KEY__'", f"RC_KEY='{SIGNER.public_pem()}'", 1)
@@ -16253,7 +16257,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if not server:
             raise web.HTTPBadRequest(text="invalid server address")
         server = ",".join(monitor.agent_servers()) or server  # the addresses set under Agents, if any
-        body = build_agent_script(os_name, server, store.enrol_key, req.query.get("ignore_cert") == "1")
+        body = build_agent_script(os_name, server, store.enrol_key, req.query.get("ignore_cert") == "1",
+                                     getattr(monitor, "tls_public_port", AGENT_HTTPS_PORT))
         if req.query.get("sig") != "rsa":
             log.warning("Didn't send %s an update: its agent is too old to check one with Rollcall's key; reinstall it",
                         agent.get("hostname"))
@@ -16322,7 +16327,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if not server:
             return refused("the server address it sent isn't valid", 400)
         server = ",".join(monitor.agent_servers()) or server
-        script = build_agent_script(os_name, server, store.enrol_key, str(body.get("ignore_cert")) == "1")
+        script = build_agent_script(os_name, server, store.enrol_key, str(body.get("ignore_cert")) == "1",
+                                     getattr(monitor, "tls_public_port", AGENT_HTTPS_PORT))
         if body.get("part") == "sig":
             try:   # the router agent checks with usign, the firewall agent with openssl and Rollcall's own key
                 sig = await asyncio.to_thread(ROUTER_KEY.sign if os_name == "openwrt" else SIGNER.sign, script)

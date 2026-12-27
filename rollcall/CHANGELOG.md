@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Mac, pfSense/FreeBSD and router agents join when plain HTTP is off** (Mac agent 1.2.1, FreeBSD agent 2.0.5, OpenWrt agent 2.0.4) ([#30](https://github.com/shoey79/rollcall/issues/30), thanks to [tomvining](https://github.com/tomvining) for the report). Their downloads now carry Rollcall's HTTPS port as well as its certificate, so a new install sends its first report over HTTPS, as the Windows and Linux agents already do. Before, the first report went over plain HTTP, and with plain HTTP turned off it never got through.
+  - The Mac installer waits for the first report and shows how it went, instead of "Another run is still going; skipped this one".
+
 - **BitLocker key in AD**, a new check for domain-joined devices (Windows agent 2.1.18): amber when a BitLocker-protected drive's current recovery key isn't stored in Active Directory, only an older one is, or the drive has no recovery password.
   - Each device's agent reports its recovery passwords' IDs (never the passwords), and the PDC emulator's agent lists the recovery entries in AD once an hour (their names, never the passwords). Rollcall matches them.
   - **Back up BitLocker key to AD**, an action for one device or many: backs up each protected drive's recovery key to AD, or to Entra ID on an Entra-joined device, adding a recovery password first to a drive that has none.

@@ -15,7 +15,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.4"
+AGENT_VERSION="2.0.5"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -23,6 +23,8 @@ IGNORE_CERT=0
 # trusted; a certificate in a reply never replaces it.
 TLS_CA='__PM_TLS_CA__'
 TLS_CA_ID=''   # which authorities those are, as Rollcall named them (2.0.1): sent back in reports
+TLS_PORT=''    # Rollcall's HTTPS port, built in with the authorities: a new install's first report uses it, so it
+               # joins when plain HTTP is off (issue 30)
 # Rollcall's public key (1.0.2), the one Windows and Linux agents check updates with. This agent checks it with the
 # openssl command, which pfSense, OPNsense and FreeBSD all have: it takes an update, or word that Rollcall's HTTPS is
 # off or has moved, only when Rollcall signed it.
@@ -302,6 +304,8 @@ tls_builtin() {
     mkdir -p "$DIR"
     printf '%s\n' "$TLS_CA" > "$TMP.ca"
     cmp -s "$TMP.ca" "$PEM" || { cp "$TMP.ca" "$PEM"; chmod 600 "$PEM"; }
+    # The built-in port, once per install (not again after Rollcall says, signed, that HTTPS is off or moved)
+    case "$TLS_PORT" in ""|*[!0-9]*) ;; *) [ -f "$DIR/tls_seeded" ] || { echo "$TLS_PORT" > "$TLSPORT"; echo 1 > "$DIR/tls_seeded"; } ;; esac
 }
 # The reply only says which port Rollcall's HTTPS is on. A copy without Rollcall's authority built in stays on
 # plain HTTP (1.0.1, security review F-04: before, it trusted the certificate its first reply sent, which someone on
@@ -430,7 +434,7 @@ install() {
     mkdir -p "$CROND" && printf '# Rollcall agent: a report every 5 minutes\n*/5\t*\t*\t*\t*\troot\t/bin/sh %s/agent.sh\n' "$DIR" > "$CROND/rollcall" \
         && chmod 644 "$CROND/rollcall" || { echo "Couldn't add the cron job in $CROND"; exit 1; }
     have curl || echo "Note: curl isn't installed, so reports can't be sent. On FreeBSD: pkg install curl"
-    rm -f "$DIR/tls_used" "$TLSPORT"   # (2.0.1) installed again by hand: what it learnt about HTTPS starts again
+    rm -f "$DIR/tls_used" "$TLSPORT" "$DIR/tls_seeded"   # (2.0.1) installed again by hand: what it learnt about HTTPS starts again
     echo "Installed in $DIR: it reports every 5 minutes. Sending the first report now..."
     sh "$DIR/agent.sh"; tail -1 "$LOG"
 }
