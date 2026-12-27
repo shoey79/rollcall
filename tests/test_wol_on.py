@@ -48,6 +48,8 @@ def test_agent_side():
 def test_page():
     assert '["Power", ["wol_on"]]' in PAGE and 'actBtn(null, "wol_on", "Turn on Wake-on-LAN")' in PAGE
     assert "Wake-on-LAN: ${a.wol === \"unsupported\"" in PAGE and "Fast Startup is on" in PAGE
+    # The button only while something is off; otherwise it says it's on
+    assert "if (!off.length && !c.nics.fast_startup) return" in PAGE and "✓ Wake-on-LAN is on (" in PAGE
 
 
 def test_not_on_virtual_machines():

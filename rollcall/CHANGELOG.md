@@ -9,6 +9,7 @@
 
 - **Turn on Wake-on-LAN from Rollcall** (Windows agent 2.1.16), for one device from its Network tab or many at once. On each wired card it turns on "wake on magic packet" in the driver (and its wake-from-shut-down and PME settings where it has them), lets the card wake the computer, and turns Fast Startup off, which otherwise stops most cards waking a shut-down computer. The card's settings take effect at the next restart. The BIOS has a setting of its own, which Windows can't change.
   - The Network tab says, for each wired card, whether Wake-on-LAN is on (or on in the card but not allowed to wake the computer), and whether Fast Startup is on.
+  - The **Turn on Wake-on-LAN** button shows only while the agent says Wake-on-LAN is off or Fast Startup is on; otherwise the tab says it's on.
   - Physical computers only (Windows agent 2.1.17): a virtual machine's cards look like hardware from inside, but its host starts it, so it isn't shown or offered there.
 
 - **Deployment groups.** **Manage → Deployment groups** (admins, with Actions on) keeps chosen software on chosen Windows agent devices: make a group, tick its devices, tick the winget apps they should have, and Rollcall installs what's missing and keeps it that way. Rollcall comes with no groups, apps or rules of its own.

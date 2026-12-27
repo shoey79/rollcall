@@ -5091,7 +5091,14 @@ function renderDetails(d) {
     const order = a => (nw[a.name.toLowerCase()] ? 0 : 2) + (a.virtual ? 1 : 0);
     html += sect(`Network adapters (${upN} of ${ads.length} connected)`,
       `<p class="hint" style="margin:0 0 6px">Tick <b>Alert</b> for adapters that should always be connected, such as a second LAN, a team member, iSCSI or a backup network. They go red if they disconnect or disappear, and amber if they're disabled or the link drops below the speed it had when ticked. Other adapters are just shown.</p>` +
-      (!r.virtual && ads.some(a => a.wol) ? `<p class="hint" style="margin:0 0 6px">${ads.some(a => a.wol && !(a.wol === "on" && a.wake_armed !== false) && a.wol !== "unsupported") ? `Wake-on-LAN is off on ${ads.filter(a => a.wol && a.wol !== "unsupported" && !(a.wol === "on" && a.wake_armed !== false)).map(a => esc(a.name)).join(", ")}${c.nics.fast_startup ? ", and Fast Startup is on" : ""}. ` : c.nics.fast_startup ? "Fast Startup is on, so a shut-down computer may not wake. " : ""}${actBtn(null, "wol_on", "Turn on Wake-on-LAN")}<small class="muted">The BIOS has its own setting, which Windows can't change.</small></p>` : "") +
+      // Wake-on-LAN (1.146): the button only while the agent says something is off; otherwise it says it's on
+      (!r.virtual && ads.some(a => a.wol) ? (() => {
+        const cards = ads.filter(a => a.wol && a.wol !== "unsupported"), off = cards.filter(a => !(a.wol === "on" && a.wake_armed !== false));
+        const bios = `<small class="muted">The BIOS has its own setting, which Windows can't change.</small>`;
+        if (!cards.length) return `<p class="hint" style="margin:0 0 6px">Wake-on-LAN: not supported by ${ads.length === 1 ? "this network card" : "these network cards"}.</p>`;
+        if (!off.length && !c.nics.fast_startup) return `<p class="hint" style="margin:0 0 6px">✓ Wake-on-LAN is on (${cards.map(a => esc(a.name)).join(", ")}), and Fast Startup is off. ${bios}</p>`;
+        return `<p class="hint" style="margin:0 0 6px">${off.length ? `Wake-on-LAN is off on ${off.map(a => esc(a.name)).join(", ")}${c.nics.fast_startup ? ", and Fast Startup is on" : ""}. ` : "Wake-on-LAN is on, but Fast Startup is on, so a shut-down computer may not wake. "}${actBtn(null, "wol_on", "Turn on Wake-on-LAN")}${bios}</p>`;
+      })() : "") +
       tbl(["Adapter", "Status", "Addresses", "Traffic", "Errors in / out", "Alert"], ads.slice().sort((x, y) => order(x) - order(y) || collator.compare(x.name, y.name)).map(row)
         .concat(missing.map(([k, w]) => `<tr class="bad"><td><b>${esc(w.name || k)}</b></td><td><span class="dot red"></span> Missing: not in the agent's report</td><td></td><td></td><td></td>
           <td><input type="checkbox" data-nicwatch="${esc(w.name || k)}" checked ${canEdit ? "" : "disabled"} aria-label="Stop alerting for ${esc(w.name || k)}"></td></tr>`))) +
