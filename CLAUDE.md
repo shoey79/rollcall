@@ -91,3 +91,9 @@ agents (staged rollout as usual). So:
   device at a time, as app_install / app_update / app_uninstall actions tagged deploy/pkg/op/version), deploy_note
   (can't send: a failed step), _deploy_alerts. API /api/deploy (admins). Page: dpDlg, Manage → Deployment groups.
   Demo: new_in_1146 (PC01, LAPTOP01, two groups), shots deploy-groups/-group/-edit. tests/test_deploy.py.
+  test.4 (owner, 27 Dec, Duo): want "update" (never installs); install options = props (deploylib.clean_props, PROP regex,
+  no TRANSFORMS/PATCH) kept in deploy_secrets.json (Secrets, not exported), referenced by props_ref on the action and
+  added only in actions_for(agent, via) over https/own_cert, signed as "props=" (agent 2.1.15, PROPS_MIN); your installers
+  = deploy.packages (clean_package) + PACKAGES_DIR files (not exported), uploaded in 1 MB chunks (/api/deploy/upload),
+  action pkg_install (GROUP_ONLY) with url rollcall:<pid> and mst=<sha>, served by /agent/package/{pid}/{part} (token,
+  HTTPS, live step only). Agent: Get-RollcallPackage, TRANSFORMS, props checked again, cleared when done.

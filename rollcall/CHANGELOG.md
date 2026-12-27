@@ -8,6 +8,10 @@
   - Optional: try one device first (the rest an hour after it worked there), and an alert when a step fails.
   - One step at a time on each device, as the install, update and uninstall actions Rollcall already sends (Windows agent 2.1.12 or later): nothing new for the agents. A grid shows each device against each app: done, on its way, waiting, can't yet, or failed (tried again after 6 hours, up to 3 times, then **Retry**).
   - Admins only. An app must be in the winget catalogue; an installer that only installs per user can't be deployed. Deployment groups are included in an export.
+  - **Keep up to date where installed (never installs):** updates the copies already there and leaves PCs without it alone, for an app such as Duo that needs its settings to install.
+  - **Install options** (Windows agent 2.1.15): `NAME=value` pairs added after an app's silent switches (e.g. Duo's IKEY, SKEY and HOST). Kept as a secret: never shown again, not exported, sent only in a signed step over Rollcall's HTTPS, and dropped by the agent once it has run. TRANSFORMS and PATCH aren't allowed.
+  - **Your installers** (Windows agent 2.1.15): upload an .msi (with a transform made in Orca, if you like) or an .exe with its silent switches, and tick it in any group. Kept on Rollcall and fetched by the agents from Rollcall's own HTTPS with their token, only while they have a step for it, each file checked by SHA-256.
+  - **Windows agent 2.1.15:** runs your own installers and transforms, and takes install options.
 
 - **Click a program on the Known vulnerabilities card** to see the devices that need it updated. Each line under the ring (Google Chrome, Windows, 7-Zip…) opens a window listing every device that has it, the known-exploited first, with the version installed, how many CVEs, the worst score and what fixes it. Click a device for its Vulnerabilities tab.
   - A device whose Vulnerabilities check is set not to alert (its operating system or programs excluded, or quietened) says so there, which explains a line on the card when the ring counts every device as fine.

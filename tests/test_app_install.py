@@ -61,7 +61,7 @@ def test_signed_like_an_update_and_run_by_the_same_code(tmp_path):
     assert "action=app_install\n" in t and "url=https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe\n" in t and "sha256=" + "A" * 64 in t
     with pytest.raises(ValueError, match="already on its way"):
         acts.add("pc01", "app_install", "now", 0, 24, "admin", app=spec)
-    assert "if ([string]$A.action -eq 'app_update' -or [string]$A.action -eq 'app_install') {" in AGENT
+    assert "if ([string]$A.action -eq 'app_update' -or [string]$A.action -eq 'app_install' -or [string]$A.action -eq 'pkg_install') {" in AGENT
     assert "'app_install' { Invoke-ActAppUpdate $next }" in AGENT and "app_install     = @('now')" in AGENT
 
 
@@ -69,7 +69,7 @@ def test_server_and_page():
     src = (APP / "main.py").read_text(encoding="utf-8")
     assert 'entry = appupdate.catalog_entry(str(body.get("app") or ""))' in src and "appupdate.resolve_install(session, entry[0], latest)" in src
     assert 'app.router.add_get("/api/hosts/{key}/app-catalog", admin_only(host_app_catalog))' in src
-    assert 'if a["action"] in ("app_update", "app_install") else {}' in src
+    assert 'if a["action"] in actlib.INSTALLS else {}' in src and 'INSTALLS = ("app_update", "app_install", "pkg_install")' in (APP / "actions.py").read_text()
     assert "data-appinstopen" in PAGE and 'action: "app_install", app: b.dataset.appinst' in PAGE
 
 

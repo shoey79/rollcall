@@ -53,6 +53,9 @@ ACTIONS = {
     "app_install": ("Install an app", ("now",)),
     # 1.144 (owner, 26 Dec): a WordPress plugin, theme or WordPress itself, from wordpress.org, checked by Rollcall first
     "wp_update": ("Update WordPress", ("now",)),
+    # 1.146 (owner, 27 Dec: "add your own applications with transform files"): one of your own installers, kept on
+    # Rollcall and fetched from Rollcall's own HTTPS with the agent's token, checked by SHA-256 (and its transform's)
+    "pkg_install": ("Install your own installer", ("now", "idle", "warn")),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")
@@ -62,7 +65,8 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
-                         "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13"}
+                         "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15"}
+PROPS_MIN = "2.1.15"     # install options (props) on an install or update (1.146)
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
 EXPIRY_HOURS = (1, 4, 24, 72)
 PER_DEVICE = 5           # waiting at once on one device
@@ -75,7 +79,8 @@ MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in
 MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
-                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update"),
+                          "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
+                          "pkg_install"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
@@ -88,9 +93,10 @@ def has_windows_laps(report: dict | None) -> bool:
     # Windows LAPS proper, backing up somewhere: not legacy emulation, and not "none" (nobody could read the new one)
     return isinstance(laps, dict) and laps.get("product") == "Windows LAPS" and str(laps.get("backup") or "").lower() != "none"
 ONE_AT_A_TIME = ("app_update", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
-                 "app_uninstall", "app_install", "wp_update")
-SOFTWARE_ONLY = ("app_uninstall", "app_install", "wp_update")   # only from a device's Software list (it names one program there), never on many devices
-SELF_ONLY = ("sc_install",)   # only offered through Self Service (it names one update the computer's own Software Center offers)
+                 "app_uninstall", "app_install", "wp_update", "pkg_install")
+SOFTWARE_ONLY = ("app_uninstall", "app_install", "wp_update", "pkg_install")   # only from a device's Software list (it names one program there), never on many devices
+SELF_ONLY = ("sc_install",)
+GROUP_ONLY = ("pkg_install",)   # only sent by a deployment group (1.146), never asked for by hand   # only offered through Self Service (it names one update the computer's own Software Center offers)
 RDWEB_ONLY = ("rdweb_test", "rdweb_publish")   # only offered on a server whose agent reports the RD web client
 
 
@@ -114,12 +120,20 @@ def device_tag(token_hash: str) -> str:
     return str(token_hash or "")[:16].lower()
 
 
-def signed_text(a: dict, device: str) -> bytes:
-    """What's signed for an agent (it builds the same from the reply, with its own device tag)."""
+INSTALLS = ("app_update", "app_install", "pkg_install")
+
+
+def signed_text(a: dict, device: str, props: str = "") -> bytes:
+    """What's signed for an agent (it builds the same from the reply, with its own device tag). props: install options
+    (1.146), only ever added at the moment of sending, never kept with the action."""
     t = (f"rollcall-action/1\nid={a['id']}\ndevice={device}\naction={a['action']}\nmode={a['mode']}\n"
          f"warn={int(a.get('warn') or 0)}\nexpires={int(a['expires'])}\n")
-    if a["action"] in ("app_update", "app_install"):   # exactly which file, its SHA-256 and how it's run
+    if a["action"] in INSTALLS:   # exactly which file, its SHA-256 and how it's run
         t += "".join(f"{k}={a.get(k) or ''}\n" for k in APP_FIELDS)
+        if a.get("mst"):     # your own installer's transform, by its SHA-256 (agent 2.1.15)
+            t += f"mst={a['mst']}\n"
+        if props:            # install options (agent 2.1.15): older agents don't sign them, so refuse such a step
+            t += f"props={props}\n"
     if a["action"] in FIX_ACTIONS:     # which fix: the agent knows what each one writes
         t += f"fix={a.get('fix') or ''}\n"
     if a["action"] == "dc_health":     # which checks, by name: the agent has the commands
@@ -166,6 +180,11 @@ def needs(agent: dict | None) -> str:
     """What to do about an agent older than 2.0, in words."""
     return ("its agent is too old to update itself: reinstall it" if too_old_to_update(agent)
             else f"its agent needs {MIN_AGENT} or later (it updates itself)")
+
+
+def agent_can_props(agent: dict | None) -> bool:
+    """A Windows agent that takes install options and your own installers (2.1.15, Rollcall 1.146)."""
+    return bool(agent) and agent_os(agent) == "windows" and _ver(agent.get("agent_version")) >= _ver(PROPS_MIN)
 
 
 def agent_can(agent: dict) -> bool:
@@ -277,7 +296,7 @@ class Actions:
             raise ValueError("Choose how long it may wait")
         self.expire(now)
         live = [a for a in self.items if a["key"] == key and a["state"] not in FINAL]
-        if any(a["action"] == action and (action not in ("app_update", "app_install") or a.get("app") == (app or {}).get("app"))
+        if any(a["action"] == action and (action not in INSTALLS or a.get("app") == (app or {}).get("app"))
                and (action != "app_uninstall" or (a.get("code"), a.get("arch")) == ((app or {}).get("code"), (app or {}).get("arch")))
                and (action != "wp_update" or (str(a.get("dir")).lower(), a.get("kind"), a.get("slug")) == (str((app or {}).get("dir")).lower(), (app or {}).get("kind"), (app or {}).get("slug")))
                and (action not in FIX_ACTIONS or a.get("fix") == fix) for a in live):
@@ -286,10 +305,22 @@ class Actions:
             raise ValueError(f"This device already has {PER_DEVICE} actions waiting")
         a = {"id": secrets.token_hex(8), "key": str(key), "action": action, "mode": mode, "warn": warn, "by": str(by or "")[:80],
              "at": now, "expires": now + hours * 3600, "state": "sent", "detail": "", "updated": now, **({"batch": batch} if batch else {})}
-        if action in ("app_update", "app_install"):
+        if action in INSTALLS:
             if not app or not all(app.get(k) for k in ("app", "version", "url", "sha256", "itype")):
                 raise ValueError("Which app, and its installer, are needed")
             a.update({k: str(app.get(k) or "")[:500] for k in APP_FIELDS})
+            if action == "pkg_install":
+                import re
+                if not re.fullmatch(r"rollcall:p[0-9a-f]{10}", a["url"]) or a["itype"] not in ("msi", "exe"):
+                    raise ValueError("One of your own installers, by its id")
+                if app.get("mst"):
+                    if not re.fullmatch(r"[0-9A-F]{64}", str(app["mst"])):
+                        raise ValueError("Its transform's SHA-256?")
+                    a["mst"] = str(app["mst"])
+            elif not a["url"].startswith("https://"):
+                raise ValueError("An installer is fetched over https")
+            if app.get("props_ref"):   # which install options to add when it's sent (never the options themselves)
+                a["props_ref"] = str(app["props_ref"])[:80]
         if action == "app_uninstall":
             if not app or not app.get("app") or not app.get("code"):
                 raise ValueError("Which program?")

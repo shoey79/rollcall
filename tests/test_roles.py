@@ -37,7 +37,8 @@ ADMIN_ONLY_PREFIX = ("/api/messages", "/api/actions", "/api/selfservice")
 ADMIN_ONLY |= {("GET", "/api/api-keys"), ("POST", "/api/api-keys"), ("DELETE", "/api/api-keys/{id}"), ("GET", "/api/hosts/{key}/agent-logs"), ("GET", "/api/wg"), ("POST", "/api/wg"), ("DELETE", "/api/wg/{id}"), ("GET", "/api/hosts/{key}/web/{target}/{path}"), ("POST", "/api/hosts/{key}/web/{target}/{path}"), ("PUT", "/api/hosts/{key}/web/{target}/{path}"), ("PATCH", "/api/hosts/{key}/web/{target}/{path}"), ("DELETE", "/api/hosts/{key}/web/{target}/{path}")}  # API keys, WireGuard PCs, device web pages (1.135)
 ADMIN_ONLY |= {("GET", "/api/hosts/{key}/app-catalog")}   # the apps Rollcall can install (1.143)
 # Deployment groups (1.146): they send installs, so admins only, reading them included
-ADMIN_ONLY |= {("GET", "/api/deploy"), ("GET", "/api/deploy/apps"), ("GET", "/api/deploy/devices"), ("POST", "/api/deploy"), ("POST", "/api/deploy/{id}")}
+ADMIN_ONLY |= {("GET", "/api/deploy"), ("GET", "/api/deploy/apps"), ("GET", "/api/deploy/devices"), ("POST", "/api/deploy"), ("POST", "/api/deploy/{id}"),
+               ("POST", "/api/deploy/upload"), ("POST", "/api/deploy/packages"), ("DELETE", "/api/deploy/packages/{id}")}
 # GET routes that show what only someone who can make changes should see
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
                "/api/ha/devices", "/api/ha/entities", "/api/settings",

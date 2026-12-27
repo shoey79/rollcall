@@ -218,6 +218,10 @@ CLAUDE_HINTS_PATH = Path(os.environ.get("PM_CLAUDE_HINTS", str(DB_PATH.parent / 
 DB_HEALTH_PATH = Path(os.environ.get("PM_DB_HEALTH", str(DB_PATH.parent / "db_health.json")))  # the last database check
 MESSAGES_PATH = Path(os.environ.get("PM_MESSAGES", str(DB_PATH.parent / "messages.json")))  # messages to screens
 DEPLOY_PATH = Path(os.environ.get("PM_DEPLOY", str(DB_PATH.parent / "deploy.json")))  # deployment groups (1.146)
+DEPLOY_SECRETS = Path(os.environ.get("PM_DEPLOY_SECRETS", str(DB_PATH.parent / "deploy_secrets.json")))  # install options: not exported
+PACKAGES_DIR = Path(os.environ.get("PM_PACKAGES", str(DB_PATH.parent / "packages")))   # your own installers: not exported
+PACKAGE_MAX = 2 * 1024 ** 3          # an installer, at most
+TRANSFORM_MAX = 20 * 1024 ** 2       # a transform
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
 SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
 ESCALATE_PATH = Path(os.environ.get("PM_ESCALATE", str(DB_PATH.parent / "escalate.json")))  # open alerts, acknowledged or not (1.144)
@@ -2440,6 +2444,7 @@ class Monitor:
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
         self.deploy = deploylib.Groups(DEPLOY_PATH)   # deployment groups (1.146): the admins' own, none built in
+        self.deploy_secrets = deploylib.Secrets(DEPLOY_SECRETS)   # their install options (Duo's keys): never shown again
         self._deploy_inst: dict = {}                  # (package, version, arch) -> (when, installer or the reason not)
         self.ss = sslib.Store(SS_PATH)               # Self Service (1.141): its settings and every press
         self.blips = bliplib.Blips(BLIPS_PATH)       # devices that keep missing a check together (1.144)
@@ -6256,9 +6261,18 @@ class Monitor:
         elif rid and not self.dch.has(key, rid):
             self.want_dch.add(agent.get("id") or "")
 
-    def actions_for(self, agent: dict) -> dict:
+    def deploy_props(self, a: dict) -> str | None:
+        """A step's install options (1.146), read at the moment of sending: "" for none, None if they've gone."""
+        ref = str(a.get("props_ref") or "")
+        if not ref:
+            return ""
+        v = self.deploy_secrets.get(ref)
+        return v or None
+
+    def actions_for(self, agent: dict, via: str = "") -> dict:
         """For the reply to a report: the actions waiting for this device, each signed and bound to it, and the ids
-        of any withdrawn (so an agent holding one it hasn't started drops it). Empty with the option off."""
+        of any withdrawn (so an agent holding one it hasn't started drops it). Empty with the option off. Your own
+        installers and install options (1.146) only go in a reply over Rollcall's HTTPS: until then they wait."""
         if not self.opts.get("agent_actions") or not actlib.agent_can(agent) or not agent.get("host_key"):
             return {}
         self.actions.expire()
@@ -6266,9 +6280,17 @@ class Monitor:
         out = []
         for a in self.actions.pending(agent["host_key"]):
             try:
+                if a.get("props_ref") or a["action"] == "pkg_install":
+                    if via not in ("https", "own_cert"):
+                        continue   # not over plain HTTP: it waits for a report over HTTPS
+                props = self.deploy_props(a)
+                if props is None:
+                    self.actions.cancel(a["id"])   # its install options were cleared: not sent without them
+                    continue
                 out.append({"id": a["id"], "action": a["action"], "mode": a["mode"], "warn": int(a.get("warn") or 0),
-                            "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev)),
-                            **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] in ("app_update", "app_install") else {}),
+                            "expires": int(a["expires"]), "sig": SIGNER.sign(actlib.signed_text(a, dev, props)),
+                            **({k: a.get(k) or "" for k in actlib.APP_FIELDS} if a["action"] in actlib.INSTALLS else {}),
+                            **({"mst": a["mst"]} if a.get("mst") else {}), **({"props": props} if props else {}),
                             **({k: a.get(k) or "" for k in actlib.UNINSTALL_FIELDS} if a["action"] == "app_uninstall" else {}),
                             **({k: a.get(k) or "" for k in actlib.WP_FIELDS} if a["action"] == "wp_update" else {}),
                             **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {}),
@@ -7832,7 +7854,7 @@ class Monitor:
                 later_ok.add(t)
             elif a["state"] == "failed" and t not in later_ok and now - float(a.get("updated") or a.get("at") or 0) < self.SOFT_FAIL_DAYS * 86400:
                 later_ok.add(t)   # one failure per app: the newest
-                what = {"app_uninstall": "Uninstall", "app_install": "Install", "wp_update": "WordPress update"}[a["action"]]
+                what = {"app_uninstall": "Uninstall", "app_install": "Install", "pkg_install": "Install", "wp_update": "WordPress update"}[a["action"]]
                 name = (a.get("name") if a["action"] == "wp_update" else a.get("app")) or ""
                 if a["action"] == "app_install":
                     name = (appupdate.catalog_entry(name) or (0, name))[1]
@@ -8436,11 +8458,30 @@ class Monitor:
             apps = sw.get("apps") or []
             cells = []
             for app in g["apps"]:
-                have = deploylib.copies(apps, app["id"], app.get("name"), match)
-                latest = self.winget.latest(app["id"]) if self.winget else None
+                pkg = self.deploy.package(app["id"]) if app["id"].startswith("pkg:") else None
+                if pkg:   # one of your own installers: found by its product code or its name in Apps & features
+                    have, latest = deploylib.copies(apps, app["id"], pkg.get("detect"), None, pkg.get("code")), pkg["version"]
+                elif app["id"].startswith("pkg:"):
+                    have, latest = [], None
+                else:
+                    have = deploylib.copies(apps, app["id"], app.get("name"), match)
+                    latest = self.winget.latest(app["id"]) if self.winget else None
                 op = deploylib.need(app, have, latest)[0]
+                act = "pkg_install" if pkg and op in ("install", "update") else self.DEPLOY_OPS.get(op, "")
                 why = ("" if not op else "no agent" if not ag else "not Windows" if actlib.agent_os(ag) != "windows"
-                       else actlib.why_not(ag, self.DEPLOY_OPS[op]) or ("its software list hasn't come yet" if sw.get("apps") is None else ""))
+                       else actlib.why_not(ag, act) or ("its software list hasn't come yet" if sw.get("apps") is None else ""))
+                if not why and op and app["id"].startswith("pkg:") and not pkg:
+                    why = "that installer has gone from Your installers"
+                if not why and op and pkg and "installer" not in (pkg.get("files") or {}):
+                    why = "its file isn't on this Rollcall (upload it again)"
+                secret = op in ("install", "update") and (app.get("props") or (pkg and pkg.get("props")))
+                if not why and secret and not self.deploy_secrets.get(f"p:{pkg['id']}" if pkg and pkg.get("props") else f"g:{g['id']}:{app['id']}"):
+                    why = "its install options aren't on this Rollcall (they're never exported): enter them again"
+                if not why and op and (pkg or secret) and op != "uninstall":
+                    if not actlib.agent_can_props(ag):
+                        why = f"its agent needs {actlib.PROPS_MIN} or later for this"
+                    elif ag.get("via") not in ("https", "own_cert"):
+                        why = "it reports over plain HTTP: your own installers and install options only go over Rollcall's HTTPS"
                 if op == "uninstall" and not why:
                     c = deploylib.need(app, have, latest)[2] or {}
                     why = "" if c.get("code") else "Windows lists no uninstall key for it"
@@ -8472,8 +8513,11 @@ class Monitor:
         for g in self.deploy.groups:
             grid = self.deploy_grid(g, now)
             out.append({**{k: v for k, v in g.items() if k != "retry"}, "grid": grid})
-        return {"groups": out, "enabled": bool(self.opts.get("agent_actions")), "wants": deploylib.WANTS, "whens": deploylib.WHENS,
-                "opens": deploylib.OPENS, "catalogue": bool(self.winget)}
+        pk = [{**{k: v for k, v in p.items() if k != "files"}, "files": {k: {"name": f.get("name"), "size": f.get("size"), "sha256": f.get("sha256")}
+                                                                          for k, f in (p.get("files") or {}).items()},
+               "uses": self.deploy.uses(p["id"])} for p in self.deploy.packages]
+        return {"groups": out, "packages": pk, "enabled": bool(self.opts.get("agent_actions")), "wants": deploylib.WANTS, "whens": deploylib.WHENS,
+                "opens": deploylib.OPENS, "kinds": deploylib.KINDS, "catalogue": bool(self.winget), "props_min": actlib.PROPS_MIN}
 
     async def _deploy_installer(self, pid: str, ver: str, arch: str, install: bool) -> dict:
         """The one installer for a step, from the app's winget manifest: kept a day (a reason it can't, an hour)."""
@@ -8529,6 +8573,15 @@ class Monitor:
 
     async def _deploy_step(self, g: dict, key: str, app: dict, c: dict) -> dict | None:
         op, ver = c["op"], c.get("version") or ""
+        pkg = self.deploy.package(app["id"]) if app["id"].startswith("pkg:") else None
+        if pkg and op in ("install", "update"):
+            files = pkg.get("files") or {}
+            inst = {"app": pkg["name"], "version": pkg["version"], "url": f"rollcall:{pkg['id']}", "sha256": files["installer"]["sha256"],
+                    "itype": pkg["kind"], "args": pkg.get("args") or "", "proc": "",
+                    **({"mst": files["transform"]["sha256"]} if files.get("transform") else {}),
+                    **({"props_ref": f"p:{pkg['id']}"} if pkg.get("props") else {})}
+            mode = "now" if op == "install" else (g.get("open") or "idle")
+            return self._deploy_add(g, key, app, "pkg_install", mode, inst, op, ver)
         if op == "install":
             inst = await self._deploy_installer(app["id"], ver, "", True)
         elif op == "update":
@@ -8538,9 +8591,14 @@ class Monitor:
             cp = c.get("copy") or {}
             inst = actlib.uninstall_entry(self.software(ag.get("id") if ag else None).get("apps") or [], str(cp.get("name") or ""),
                                           str(cp.get("code") or ""), str(cp.get("arch") or ""))
+        if app.get("props") and op in ("install", "update"):
+            inst = {**inst, "props_ref": f"g:{g['id']}:{app['id']}"}
         mode = "now" if op == "install" else (g.get("open") or "idle")
+        return self._deploy_add(g, key, app, self.DEPLOY_OPS[op], mode, inst, op, ver)
+
+    def _deploy_add(self, g: dict, key: str, app: dict, action: str, mode: str, inst: dict, op: str, ver: str) -> dict | None:
         try:
-            item = self.actions.add(key, self.DEPLOY_OPS[op], mode, deploylib.WARN_MIN if mode == "warn" else 0, 24,
+            item = self.actions.add(key, action, mode, deploylib.WARN_MIN if mode == "warn" else 0, 24,
                                     f"Deployment group: {g['name']}"[:80], app=inst, save=False)
         except ValueError as err:
             if "already" in str(err) or "actions waiting" in str(err):
@@ -8600,7 +8658,11 @@ class Monitor:
             await asyncio.sleep(120)
 
     def deploy_package(self, pid: str):
-        """The winget catalogue's package (id, name, latest, ...) for an id, any case, or None."""
+        """The winget catalogue's package (id, name, latest, ...) for an id, any case, or one of your own installers
+        ("pkg:p..."), or None."""
+        if str(pid or "").startswith("pkg:"):
+            p = self.deploy.package(pid)
+            return (f"pkg:{p['id']}", p["name"], p["version"], "", "") if p else None
         if not self.winget:
             return None
         ids = getattr(self, "_deploy_ids", None)
@@ -8611,19 +8673,22 @@ class Monitor:
     def deploy_catalogue(self, q: str, limit: int = 60) -> list:
         """The winget catalogue for the app picker: the programs on your devices that it knows, until you search; then
         packages whose name or ID has every word. Nothing is suggested."""
-        if not self.winget:
-            return []
-        found = {f["id"].casefold(): f for f in self.winget_found()}
         words = [w for w in str(q or "").casefold().split() if w][:6]
+        own = [{"id": f"pkg:{p['id']}", "name": p["name"], "latest": p["version"], "devices": 0, "own": True, "kind": p["kind"],
+                "transform": "transform" in (p.get("files") or {})}
+               for p in self.deploy.packages if all(w in f"{p['name']} {p['detect']}".casefold() for w in words)]
+        if not self.winget:
+            return own
+        found = {f["id"].casefold(): f for f in self.winget_found()}
         if not words:
-            return [{"id": f["id"], "name": f["name"], "latest": f["latest"], "devices": f["devices"]} for f in list(found.values())[:limit]]
+            return own + [{"id": f["id"], "name": f["name"], "latest": f["latest"], "devices": f["devices"]} for f in list(found.values())[:limit]]
         out = []
         for pid, name, latest, _a, _b in self.winget.packages.values():
             text = f"{pid} {name}".casefold()
             if all(w in text for w in words):
                 out.append({"id": pid, "name": name or pid, "latest": latest or "", "devices": (found.get(str(pid).casefold()) or {}).get("devices", 0)})
         out.sort(key=lambda x: (-x["devices"], not x["name"].casefold().startswith(words[0]), len(x["name"]), x["name"].casefold()))
-        return out[:limit]
+        return own + out[:limit]
 
     async def winget_loop(self) -> None:
         """Keep the winget catalogue about a day old: download it when Microsoft has a newer copy."""
@@ -11669,7 +11734,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     def _action_row(a: dict) -> dict:
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
                 "label": actlib.ACTIONS[a["action"]][0] + (f": {patchfix.BY_KEY[a['fix']]['title']}" if a.get("fix") in patchfix.BY_KEY else "")
-                + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] in ("app_uninstall", "app_install") else "")
+                + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] in ("app_uninstall", "app_install", "pkg_install") else "")
                 + (f": {a.get('name')} {a.get('from')} to {a.get('to')}" if a["action"] == "wp_update" else ""),
                 **({"fix": a["fix"]} if a.get("fix") else {})}
 
@@ -11733,13 +11798,30 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def deploy_save(req):
         body = await _json_body(req)
         user = await access.who(req)
+        old = monitor.deploy.get(str(body.get("id") or "")) if body.get("id") else None
         try:
-            if not monitor.winget:
+            if not monitor.winget and any(not str((a or {}).get("id") or "").startswith("pkg:") for a in body.get("apps") or [] if isinstance(a, dict)):
                 raise ValueError("Rollcall hasn't got the winget catalogue yet (it needs internet, or an imported catalogue)")
+            # Install options (1.146): new text replaces them, "clear" removes them, otherwise they stay as they were.
+            # Never sent back to the page; kept apart from the group, owner-only, left out of exports.
+            new_props = {}
+            for a in body.get("apps") or []:
+                if not isinstance(a, dict):
+                    continue
+                had = any(x["id"].casefold() == str(a.get("id") or "").casefold() and x.get("props") for x in (old or {}).get("apps") or [])
+                text = str(a.get("props_text") or "").strip()
+                if text:
+                    new_props[str(a.get("id"))] = deploylib.clean_props(text)
+                a["props"] = bool(text) or (had and a.get("props_clear") is not True)
             g = monitor.deploy.put(body, user["display"] or "an admin", {k for k, h in monitor.hosts.items() if not h.removed},
                                    monitor.deploy_package)
         except ValueError as err:
             return web.json_response({"error": str(err)}, status=400)
+        keep = {f"g:{g['id']}:{a['id']}" for a in g["apps"] if a.get("props")}
+        for pid, v in new_props.items():
+            pkg = monitor.deploy_package(pid)
+            monitor.deploy_secrets.set(f"g:{g['id']}:{pkg[0] if pkg else pid}", v)
+        monitor.deploy_secrets.set_all({k: v for k, v in monitor.deploy_secrets.v.items() if not k.startswith(f"g:{g['id']}:") or k in keep})
         log.info("%s saved deployment group %s: %d device(s), %d app(s)", user["display"] or "an admin", g["name"], len(g["devices"]), len(g["apps"]))
         monitor._deploy_soon()
         return web.json_response({"ok": True, "id": g["id"]})
@@ -11754,6 +11836,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         what = str(body.get("do") or "")
         if what == "delete":
             monitor.deploy.delete(g["id"])
+            monitor.deploy_secrets.forget(f"g:{g['id']}:")
         elif what in ("pause", "resume"):
             g["paused"] = what == "pause"
         elif what == "run":
@@ -11770,6 +11853,127 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("%s: deployment group %s: %s%s", user["display"] or "an admin", g["name"], what, f" {body.get('key')}" if body.get("key") else "")
         if what in ("run", "retry", "resume"):
             monitor._deploy_soon()
+        return web.json_response({"ok": True})
+
+    def _incoming(token: str) -> Path:
+        if not re.fullmatch(r"[0-9a-f]{24}", token or ""):
+            raise web.HTTPBadRequest(text="which upload?")
+        return PACKAGES_DIR / "incoming" / token
+
+    async def deploy_upload(req):
+        """One piece of an installer or transform (1 MB at a time: Home Assistant's ingress refuses large requests).
+        The first piece (offset 0, no upload) starts one and says what it is from its first bytes."""
+        kind = req.query.get("kind", "")
+        if kind not in ("installer", "transform"):
+            return web.json_response({"error": "an installer or a transform"}, status=400)
+        try:
+            offset = int(req.query.get("offset", "-1"))
+        except ValueError:
+            offset = -1
+        token = req.query.get("upload") or (secrets.token_hex(12) if offset == 0 else "")
+        path = _incoming(token)
+        data = await req.read()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in path.parent.glob("*"):   # abandoned uploads
+            if time.time() - old.stat().st_mtime > 6 * 3600 and old != path:
+                old.unlink(missing_ok=True)
+        size = path.stat().st_size if path.exists() else 0
+        if offset != size:
+            return web.json_response({"error": f"piece out of order (have {size} bytes, got offset {offset})", "size": size}, status=409)
+        if offset == 0:
+            fk = deploylib.file_kind(data[:8])
+            if not fk or (kind == "transform" and fk != "ole"):
+                return web.json_response({"error": "That isn't an .msi or .exe" if kind == "installer" else "That isn't a transform (.mst)"}, status=400)
+        if size + len(data) > (PACKAGE_MAX if kind == "installer" else TRANSFORM_MAX):
+            path.unlink(missing_ok=True)
+            return web.json_response({"error": "That's too big"}, status=400)
+        if shutil.disk_usage(path.parent).free - len(data) < 1024 ** 3:   # always a gigabyte left for Home Assistant
+            path.unlink(missing_ok=True)
+            return web.json_response({"error": "There isn't room for it: Home Assistant would have under 1 GB free"}, status=400)
+
+        def append():
+            with open(path, "ab") as f:
+                os.fchmod(f.fileno(), 0o600) if hasattr(os, "fchmod") else None
+                f.write(data)
+        await asyncio.to_thread(append)
+        return web.json_response({"upload": token, "size": size + len(data)})
+
+    def _take_upload(token: str, pid: str, part: str, name: str) -> dict:
+        """An upload, finished: hashed, and moved in as this installer's file."""
+        src = _incoming(token)
+        if not src.exists():
+            raise ValueError("That upload has gone: choose the file again")
+        import hashlib
+        h, n = hashlib.sha256(), 0
+        with open(src, "rb") as f:
+            head = f.read(8)
+            f.seek(0)
+            for piece in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(piece)
+                n += len(piece)
+        fk = deploylib.file_kind(head)
+        d = PACKAGES_DIR / pid
+        d.mkdir(parents=True, exist_ok=True)
+        dest = d / part
+        os.replace(src, dest)
+        return {"name": re.sub(r"[^A-Za-z0-9._ ()+-]", "_", name or part)[:80], "size": n, "sha256": h.hexdigest().upper(),
+                "kind": "msi" if fk == "ole" else "exe" if fk == "exe" else ""}
+
+    async def deploy_package_save(req):
+        """Save one of your own installers: its details, and any files just uploaded. Install options are kept as a
+        secret (never shown again); "props_clear" removes them."""
+        body = await _json_body(req)
+        user = await access.who(req)
+        try:
+            old = monitor.deploy.package(str(body.get("id") or "")) if body.get("id") else None
+            files = dict((old or {}).get("files") or {})
+            if not old and not body.get("installer"):
+                raise ValueError("Choose the installer file")
+            props = deploylib.clean_props(body.get("props_text") or "") if str(body.get("props_text") or "").strip() else ""
+            p = monitor.deploy.put_package({**body, "kind": body.get("kind") or (old or {}).get("kind") or "msi"}, user["display"] or "an admin")
+            if body.get("installer"):
+                f = await asyncio.to_thread(_take_upload, str(body["installer"]), p["id"], "installer", str(body.get("installer_name") or ""))
+                if not f["kind"]:
+                    raise ValueError("That isn't an .msi or .exe")
+                files["installer"], p["kind"] = f, f["kind"]
+                if p["kind"] == "exe" and not deploylib.EXE_ARGS.match(p.get("args") or ""):
+                    raise ValueError("An EXE needs its silent switches, e.g. /S or /quiet /norestart")
+            if body.get("transform"):
+                if p["kind"] != "msi":
+                    raise ValueError("A transform goes with an .msi")
+                files["transform"] = await asyncio.to_thread(_take_upload, str(body["transform"]), p["id"], "transform", str(body.get("transform_name") or ""))
+            elif body.get("transform_clear") is True:
+                files.pop("transform", None)
+                (PACKAGES_DIR / p["id"] / "transform").unlink(missing_ok=True)
+            p["files"] = files
+            if props:
+                monitor.deploy_secrets.set(f"p:{p['id']}", props)
+                p["props"] = True
+            elif body.get("props_clear") is True:
+                monitor.deploy_secrets.set(f"p:{p['id']}", None)
+                p["props"] = False
+            monitor.deploy.save()
+        except ValueError as err:
+            if not old and "p" in locals() and monitor.deploy.package(p["id"]) and not (monitor.deploy.package(p["id"]).get("files") or {}).get("installer"):
+                monitor.deploy.packages = [x for x in monitor.deploy.packages if x["id"] != p["id"]]   # not kept half-made
+            return web.json_response({"error": str(err)}, status=400)
+        log.info("%s saved the installer %s %s (%s%s)", user["display"] or "an admin", p["name"], p["version"], p["kind"],
+                 ", with a transform" if files.get("transform") else "")
+        monitor._deploy_soon()
+        return web.json_response({"ok": True, "id": p["id"]})
+
+    async def deploy_package_delete(req):
+        p = monitor.deploy.package(req.match_info["id"])
+        if not p:
+            raise web.HTTPNotFound()
+        used = monitor.deploy.uses(p["id"])
+        if used:
+            return web.json_response({"error": f"It's in {', '.join(used)}: take it out of those groups first"}, status=409)
+        monitor.deploy.delete_package(p["id"])
+        monitor.deploy_secrets.set(f"p:{p['id']}", None)
+        await asyncio.to_thread(shutil.rmtree, PACKAGES_DIR / p["id"], True)
+        user = await access.who(req)
+        log.info("%s deleted the installer %s", user["display"] or "an admin", p["name"])
         return web.json_response({"ok": True})
 
     async def actions_many(req):
@@ -11964,6 +12168,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             why = "it doesn't have the RD web client"
         if not why and body.get("action") in actlib.LAPS_ONLY and not actlib.has_windows_laps(h.agent_report):
             why = "Windows LAPS doesn't manage its password (legacy LAPS rotates only when its expiry passes)"
+        if not why and body.get("action") in actlib.GROUP_ONLY:
+            why = "that's only sent by a deployment group"
         if not why and body.get("action") in actlib.SELF_ONLY:
             why = "that's only offered to the computer's user, through Self Service"
         if why:
@@ -15115,6 +15321,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/deploy/devices", admin_only(deploy_devices))
     app.router.add_get("/api/deploy/apps", admin_only(deploy_apps))
     app.router.add_post("/api/deploy", admin_only(deploy_save))
+    app.router.add_post("/api/deploy/upload", admin_only(deploy_upload))           # your own installers (1.146)
+    app.router.add_post("/api/deploy/packages", admin_only(deploy_package_save))
+    app.router.add_delete("/api/deploy/packages/{id}", admin_only(deploy_package_delete))
     app.router.add_post("/api/deploy/{id}", admin_only(deploy_do))
     app.router.add_post("/api/actions/many", admin_only(actions_many))
     app.router.add_get("/api/actions/batches", admin_only(actions_batches))
@@ -15977,7 +16186,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if shown:
             resp["messages"] = shown  # Windows 1.0.54, Linux 1.0.22 on show them; each is signed
             monitor.messages_follow_up(agent)
-        resp.update(monitor.actions_for(agent))  # Windows agent 1.0.87 on: signed, for this device only
+        resp.update(monitor.actions_for(agent, _arrived_via(req)))  # Windows agent 1.0.87 on: signed, for this device only
         resp.update(monitor.self_service_for(agent))  # Windows agent 2.1.0 on (1.141): on or off, and signed offers
         try:
             resp.update(monitor.immich_key_reply(agent, body, _arrived_via(req), resp.get("sig_serial")))  # Linux agent 2.0.2 on
@@ -16022,6 +16231,33 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         log.info("Sending the %s agent update to %s", os_name.capitalize(), agent.get("hostname"))
         monitor.rollout_sent(agent, os_name)
         return web.json_response({"script": base64.b64encode(body).decode(), "signature": signature})
+
+    async def package(req):
+        """One of your own installers, or its transform (1.146), for an agent fetching it to run a deployment group's
+        step: only an approved agent, by its token; only over Rollcall's HTTPS (a transform or the installer can hold
+        your settings); and only while that device has a step for this installer on its way. The agent checks the
+        SHA-256 signed in the step before it runs anything."""
+        auth = req.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        state, agent = store.lookup(token)
+        if state != "approved":
+            return web.json_response({"error": "unknown agent"}, status=401)
+        if _arrived_via(req) not in ("https", "own_cert"):
+            return web.json_response({"error": "only over Rollcall's HTTPS"}, status=403)
+        pid, part = req.match_info["pid"], req.match_info["part"]
+        if not re.fullmatch(r"p[0-9a-f]{10}", pid) or part not in ("installer", "transform"):
+            raise web.HTTPNotFound()
+        key = agent.get("host_key") or ""
+        live = [a for a in monitor.actions.pending(key) + [x for x in monitor.actions.items if x["key"] == key and x["state"] == "running"]
+                if a["action"] == "pkg_install" and a.get("url") == f"rollcall:{pid}"]
+        if not key or not live or (part == "transform" and not any(a.get("mst") for a in live)):
+            log.warning("%s asked for an installer it has no step for: refused", agent.get("hostname"))
+            return web.json_response({"error": "no step for that installer"}, status=403)
+        path = PACKAGES_DIR / pid / part
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        log.info("Sending %s the %s of %s", agent.get("hostname"), part, (monitor.deploy.package(pid) or {}).get("name") or pid)
+        return web.FileResponse(path, headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
 
     async def router_update(req):
         """A newer router agent, for a router agent offered one (1.133). It sends its token in the body (OpenWrt's
@@ -16149,6 +16385,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     app.router.add_get("/agent/tls-state", tls_state)
     app.router.add_post("/agent/router-update", router_update)
     app.router.add_get("/agent/update", update)
+    app.router.add_get("/agent/package/{pid}/{part}", package)   # your own installers (1.146)
     app.router.add_get("/agent/live", live)
     app.router.add_post("/agent/live", live)
 

@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.14'
+$AgentVersion = '2.1.15'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5335,6 +5335,7 @@ $ActionList = @{
     app_uninstall   = @('idle', 'warn', 'now')
     app_install     = @('now')
     wp_update       = @('now')
+    pkg_install     = @('now', 'idle', 'warn')   # 2.1.15: one of your own installers, from Rollcall (deployment groups)
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5351,8 +5352,10 @@ function Get-ActionText($A, [string]$Device) {
     # An action as the exact text Rollcall signed (see actions.py in the add-on). An app update signs exactly which
     # file to fetch, its SHA-256 and how to run it, so nothing else can be run that way.
     $t = "rollcall-action/1`nid=$([string]$A.id)`ndevice=$Device`naction=$([string]$A.action)`nmode=$([string]$A.mode)`nwarn=$([int]$A.warn)`nexpires=$([long]$A.expires)`n"
-    if ([string]$A.action -eq 'app_update' -or [string]$A.action -eq 'app_install') {
+    if ([string]$A.action -eq 'app_update' -or [string]$A.action -eq 'app_install' -or [string]$A.action -eq 'pkg_install') {
         $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`nurl=$([string]$A.url)`nsha256=$([string]$A.sha256)`nitype=$([string]$A.itype)`nargs=$([string]$A.args)`nproc=$([string]$A.proc)`n"
+        if ([string]$A.mst) { $t += "mst=$([string]$A.mst)`n" }       # 2.1.15: your own installer's transform, by its SHA-256
+        if ([string]$A.props) { $t += "props=$([string]$A.props)`n" }   # 2.1.15: install options, signed with the rest
     }
     if ([string]$A.action -eq 'fix_on' -or [string]$A.action -eq 'fix_undo') { $t += "fix=$([string]$A.fix)`n" }
     if ([string]$A.action -eq 'dc_health') { $t += "tests=$(@($A.tests | ForEach-Object { [string]$_ }) -join ',')`n" }
@@ -5445,7 +5448,7 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
             }
             $item = @{ id = $id; action = [string]$a.action; mode = [string]$a.mode; warn = [int]$a.warn; expires = [long]$a.expires
                 sig = [string]$a.sig; state = 'queued'; detail = '' }
-            if ([string]$a.action -eq 'app_update' -or [string]$a.action -eq 'app_install') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc') { $item[$f] = [string]$a.$f } }
+            if ([string]$a.action -eq 'app_update' -or [string]$a.action -eq 'app_install' -or [string]$a.action -eq 'pkg_install') { foreach ($f in 'app', 'version', 'url', 'sha256', 'itype', 'args', 'proc', 'mst', 'props') { $item[$f] = [string]$a.$f } }
             if ([string]$a.action -eq 'fix_on' -or [string]$a.action -eq 'fix_undo') { $item.fix = [string]$a.fix }
             if ([string]$a.action -eq 'dc_health') { $item.tests = @($a.tests | ForEach-Object { [string]$_ }) }
             if ([string]$a.action -eq 'app_uninstall') { foreach ($f in 'app', 'version', 'code', 'arch') { $item[$f] = [string]$a.$f } }
@@ -5771,12 +5774,50 @@ function New-AgentTempDir {
     return $d
 }
 
+function Get-RollcallPackage([string]$Path, [string]$Dest) {
+    # One of your own installers or its transform, from Rollcall itself (2.1.15): only over Rollcall's HTTPS (pinned to
+    # its key, or your own certificate checked as usual), with this agent's token. Rollcall sends it only while this
+    # device has a step for it; the caller checks its SHA-256. Returns '' or why not.
+    if ($Path -notmatch '^p[0-9a-f]{10}/(installer|transform)$') { return 'not an installer Rollcall keeps' }
+    $st = Read-State
+    if (-not $st.token) { return 'this agent has no token' }
+    $script:PushedServers = @($st.servers | Where-Object { $_ -match '^https?://[^\s,;]+$' })
+    $script:PreferredServer = [string]$st.last_server
+    if (-not $script:TlsPinNow -and $st.tls -and -not $st.tls.off -and $st.tls.pin -and $st.tls.port -gt 0) { $script:TlsPinNow = [string]$st.tls.pin; $script:TlsPortNow = [int]$st.tls.port }
+    $last = 'no address of Rollcall over HTTPS'
+    foreach ($base in @(Get-ServerList | Where-Object { $_ -like 'https://*' })) {
+        $uri = "$base/agent/package/$Path"
+        try {
+            if (Test-PinnedUrl $uri) {
+                $r = Invoke-PinnedRequest $uri 'GET' $null ([string]$st.token) 900
+                if ($r.status -ne 200) { $last = "HTTP $($r.status)"; continue }
+                [IO.File]::WriteAllBytes($Dest, $r.bytes)
+            } else {
+                if ($IgnoreCertificate) { $last = 'only with a certificate that checks out'; continue }
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri $uri -Headers @{ Authorization = "Bearer $([string]$st.token)" } -OutFile $Dest -UseBasicParsing -TimeoutSec 900
+            }
+            return ''
+        } catch { $last = Limit-Text $_.Exception.Message 120 }
+    }
+    return $last
+}
+
 function Invoke-ActAppUpdate($A) {
     # An app's newer version from its publisher (1.0.98, owner 15 Dec): the installer Rollcall named and signed, only
     # over https, only if its SHA-256 matches, run silently as SYSTEM. idle: once the app isn't open; warn: tell
     # whoever is signed in, wait, close it; now: straight away.
     $name = Limit-Text ([string]$A.app) 60
-    if ([string]$A.url -notmatch '^https://[^\s"]+$') { return @{ state = 'failed'; detail = 'Not an https download' } }
+    $own = [string]$A.action -eq 'pkg_install'
+    if ($own) { if ([string]$A.url -notmatch '^rollcall:p[0-9a-f]{10}$') { return @{ state = 'failed'; detail = 'Not one of your installers on Rollcall' } } }
+    elseif ([string]$A.url -notmatch '^https://[^\s"]+$') { return @{ state = 'failed'; detail = 'Not an https download' } }
+    if ([string]$A.mst -and [string]$A.mst -notmatch '^[0-9A-F]{64}$') { return @{ state = 'failed'; detail = "Its transform has no SHA-256 to check it against" } }
+    # Install options (2.1.15): NAME=value pairs only, as Rollcall checked them; nothing else reaches the command line
+    $props = @(([string]$A.props) -split ' ' | Where-Object { $_ })
+    foreach ($pp in $props) {
+        if ($pp -cnotmatch '^[A-Z][A-Z0-9_.]{0,63}=[A-Za-z0-9._:/@#{}+,\\-]{0,256}$') { return @{ state = 'failed'; detail = 'Its install options have something other than NAME=value pairs' } }
+        if (@('TRANSFORMS', 'PATCH') -contains ($pp -split '=', 2)[0]) { return @{ state = 'failed'; detail = 'TRANSFORMS and PATCH aren''t taken as install options' } }
+    }
     if ([string]$A.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return @{ state = 'failed'; detail = 'No SHA-256 to check it against' } }
     if (@('msi', 'wix', 'nullsoft', 'inno', 'exe', 'burn') -notcontains [string]$A.itype) { return @{ state = 'failed'; detail = "Not an installer type this agent runs ($([string]$A.itype))" } }
     if ([string]$A.args -notmatch '^[A-Za-z0-9 /\-_=:.]*$') { return @{ state = 'failed'; detail = 'Its install options have characters this agent won''t pass on' } }
@@ -5797,12 +5838,26 @@ function Invoke-ActAppUpdate($A) {
     Set-ActionProgress $A "Downloading $name $([string]$A.version)"
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        (New-Object Net.WebClient).DownloadFile([string]$A.url, $file)
+        if ($own) {
+            $why = Get-RollcallPackage (([string]$A.url).Substring(9) + '/installer') $file
+            if ($why) { return @{ state = 'failed'; detail = "Couldn't fetch it from Rollcall: $why" } }
+        } else { (New-Object Net.WebClient).DownloadFile([string]$A.url, $file) }
         $got = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
         if ($got -ne ([string]$A.sha256).ToUpper()) { return @{ state = 'failed'; detail = "The download didn't match its SHA-256, so it wasn't run" } }
+        $mstFile = $null
+        if ([string]$A.mst) {
+            $mstFile = Join-Path $tmpDir 'settings.mst'
+            $why = Get-RollcallPackage (([string]$A.url).Substring(9) + '/transform') $mstFile
+            if ($why) { return @{ state = 'failed'; detail = "Couldn't fetch its transform from Rollcall: $why" } }
+            if ((Get-FileHash -LiteralPath $mstFile -Algorithm SHA256).Hash -ne [string]$A.mst) { return @{ state = 'failed'; detail = "Its transform didn't match its SHA-256, so it wasn't run" } }
+        }
+        $extra = $(if ($props.Count) { ' ' + ($props -join ' ') } else { '' })
         Set-ActionProgress $A "Installing $name $([string]$A.version)"
-        if ($ext -eq '.msi') { $p = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i `"$file`" /qn /norestart" -PassThru -WindowStyle Hidden }
-        else { $p = Start-Process -FilePath $file -ArgumentList ([string]$A.args) -PassThru -WindowStyle Hidden }
+        if ($ext -eq '.msi') {
+            $mstArg = $(if ($mstFile) { " TRANSFORMS=`"$mstFile`"" } else { '' })
+            $p = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i `"$file`"$mstArg$extra /qn /norestart" -PassThru -WindowStyle Hidden
+        }
+        else { $p = Start-Process -FilePath $file -ArgumentList (([string]$A.args) + $extra) -PassThru -WindowStyle Hidden }
         if (-not $p.WaitForExit(3600000)) { try { $p.Kill() } catch { }; return @{ state = 'failed'; detail = "The installer didn't finish within an hour" } }
         $code = $p.ExitCode
         if ($code -eq 0) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version)" } }
@@ -6387,13 +6442,15 @@ function Invoke-RollcallActions {
                         'laps_rotate' { Invoke-ActLapsRotate $next }
                         'app_uninstall' { Invoke-ActAppUninstall $next }
                         'app_install' { Invoke-ActAppUpdate $next }   # the same: one signed installer, checked and run silently
+                        'pkg_install' { Invoke-ActAppUpdate $next }   # 2.1.15: the same, fetched from Rollcall itself
                         'wp_update' { Invoke-ActWpUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
                 } catch { $res = @{ state = 'failed'; detail = Limit-Text $_.Exception.Message 250 } }
             }
             $r = $res
-            $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = [string]$r.state; $x.detail = Limit-Text ([string]$r.detail) 300 } }
+            $null = Use-ActionsFile { param($list) foreach ($x in @($list | Where-Object { $_.id -eq $id })) { $x.state = [string]$r.state; $x.detail = Limit-Text ([string]$r.detail) 300
+                if ($r.state -ne 'waiting' -and $x.props) { $x.props = '' } } }   # install options aren't kept once it's done (2.1.15)
             Write-AgentLog "Action $($next.action): $($r.state) - $($r.detail)"
             if ($r.state -ne 'waiting') { Request-Report }
         }

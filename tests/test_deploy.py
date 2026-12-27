@@ -269,3 +269,123 @@ def test_ticking_keeps_the_scroll():
     """Ticking a device drew the editor again and jumped back to the top: where both lists were is kept."""
     assert 'was = [body.scrollTop, ...[...body.querySelectorAll(".dp-pick")].map(x => x.scrollTop)]' in PAGE
     assert "body.scrollTop = was[0];" in PAGE and "el.focus({preventScroll: true})" in PAGE
+
+
+def test_update_only_never_installs(mon):
+    m = mon
+    g = m.deploy.put({**BODY, "devices": ["pc01", "pc02"], "apps": [{"id": "Google.Chrome", "name": "Google Chrome", "want": "update"}]}, "admin")
+    asyncio.run(m.deploy_tick())
+    sent = {a["key"]: a for a in m.actions.items if a.get("deploy")}
+    assert set(sent) == {"pc01"} and sent["pc01"]["action"] == "app_update"     # PC02 hasn't got it: left alone
+    c = next(r for r in m.deploy_grid(g)["rows"] if r["key"] == "pc02")["cells"][0]
+    assert c == {"state": "done", "detail": "Not installed here: left alone"}
+
+
+def test_install_options_are_secret_and_only_over_https(mon, tmp_path, monkeypatch):
+    m = mon
+    import main as M
+    m.deploy_secrets = D.Secrets(tmp_path / "s.json")
+    g = m.deploy.put({**BODY, "devices": ["pc02"], "apps": [{"id": "Google.Chrome", "name": "Google Chrome", "want": "keep", "props": True}]}, "admin")
+    m.deploy_secrets.set(f"g:{g['id']}:Google.Chrome", "IKEY=DIXXXX SKEY=secret123 HOST=api-x.duosecurity.example")
+    ag = m.agents.agents["apc02"]
+    ag["via"], ag["agent_version"] = "http", "2.1.15"
+    c = m.deploy_grid(g)["rows"][0]["cells"][0]
+    assert c["state"] == "cant" and "plain HTTP" in c["detail"]
+    ag["via"] = "https"
+    ag["agent_version"] = "2.1.14"
+    assert "2.1.15" in m.deploy_grid(g)["rows"][0]["cells"][0]["detail"]   # an older agent can't take them
+    ag["agent_version"] = "2.1.15"
+    assert asyncio.run(m.deploy_tick()) == 1
+    a = next(x for x in m.actions.items if x.get("deploy"))
+    assert a["props_ref"] == f"g:{g['id']}:Google.Chrome" and "props" not in a      # never kept with the action
+    assert "secret123" not in (tmp_path / "actions.json").read_text()
+    ag.update(token_hash="ab" * 32)
+    signed = []
+    monkeypatch.setattr(M.SIGNER, "sign", lambda b: signed.append(b) or "sig")
+    assert m.actions_for(ag, "http") == {}                                       # not over plain HTTP
+    out = m.actions_for(ag, "https")["actions"][0]
+    assert out["props"] == "IKEY=DIXXXX SKEY=secret123 HOST=api-x.duosecurity.example"
+    assert signed[-1].decode().endswith("props=IKEY=DIXXXX SKEY=secret123 HOST=api-x.duosecurity.example\n")
+    m.deploy_secrets.set(f"g:{g['id']}:Google.Chrome", None)                     # cleared: not sent without them
+    got = m.actions_for(ag, "https")
+    assert "actions" not in got and a["state"] == "cancelled" and got["actions_cancel"] == [a["id"]]   # and withdrawn there
+    assert actlib.signed_text({**a, "props_ref": ""}, "x") == actlib.signed_text(a, "x")   # without options: as before
+
+
+def test_your_own_installers(mon, tmp_path, monkeypatch):
+    m = mon
+    import main as M
+    monkeypatch.setattr(M, "PACKAGES_DIR", tmp_path / "pk")
+    m.deploy_secrets = D.Secrets(tmp_path / "s.json")
+    with pytest.raises(ValueError, match="silent switches"):
+        D.clean_package({"name": "Label driver", "version": "7.4", "kind": "exe", "detect": "Label driver"})
+    with pytest.raises(ValueError, match="installed"):
+        D.clean_package({"name": "VPN", "version": "3.2", "kind": "msi", "detect": "VP"})
+    p = m.deploy.put_package({"name": "Contoso VPN client", "version": "3.2.0.118", "kind": "msi", "detect": "Contoso VPN client"}, "admin")
+    p["files"] = {"installer": {"name": "vpn.msi", "size": 10, "sha256": "B" * 64}, "transform": {"name": "vpn.mst", "size": 5, "sha256": "C" * 64}}
+    p["props"] = True
+    m.deploy_secrets.set(f"p:{p['id']}", "SERVER=vpn.contoso.example")
+    m.deploy.save()
+    assert D.Groups(m.deploy.path).package(p["id"])["files"]["transform"]["sha256"] == "C" * 64   # kept, checked when read
+    with pytest.raises(ValueError, match="one version already"):
+        m.deploy.put({**BODY, "apps": [{"id": f"pkg:{p['id']}", "want": "pin", "version": "1"}]}, "admin", catalogue=m.deploy_package)
+    g = m.deploy.put({**BODY, "devices": ["pc01", "pc02"], "apps": [{"id": f"pkg:{p['id']}", "name": "whatever", "want": "keep"}]}, "admin",
+                     catalogue=m.deploy_package)
+    assert g["apps"][0]["name"] == "Contoso VPN client" and m.deploy.uses(p["id"]) == [g["name"]]
+    m._sw["apc01"]["apps"].append({"name": "Contoso VPN client", "version": "3.2.0.118", "scope": "machine"})
+    for k in ("apc01", "apc02"):
+        m.agents.agents[k].update(agent_version="2.1.15", via="https", token_hash="cd" * 32)
+    assert asyncio.run(m.deploy_tick()) == 1                                    # PC01 has 3.2.0.118 already
+    a = next(x for x in m.actions.items if x.get("deploy"))
+    assert a["key"] == "pc02" and a["action"] == "pkg_install" and a["url"] == f"rollcall:{p['id']}" and a["mst"] == "C" * 64
+    assert a["sha256"] == "B" * 64 and a["props_ref"] == f"p:{p['id']}" and a["mode"] == "now"
+    monkeypatch.setattr(M.SIGNER, "sign", lambda b: "sig")
+    out = m.actions_for(m.agents.agents["apc02"], "https")["actions"][0]
+    assert out["props"] == "SERVER=vpn.contoso.example" and out["mst"] == "C" * 64
+    with pytest.raises(ValueError, match="by hand|id"):
+        actlib.Actions(tmp_path / "x.json").add("pc01", "pkg_install", "now", 0, 24, "admin", app={**a, "url": "https://evil.example/x.msi"})
+
+
+def test_agent_side_and_page():
+    agent = (APP / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    assert "$AgentVersion = '2.1.15'" in agent and "pkg_install     = @('now', 'idle', 'warn')" in agent
+    assert agent.isascii()
+    assert "'^rollcall:p[0-9a-f]{10}$'" in agent and "TRANSFORMS=`\"$mstFile`\"" in agent
+    assert "@('TRANSFORMS', 'PATCH') -contains" in agent and "if ($r.state -ne 'waiting' -and $x.props) { $x.props = '' }" in agent
+    assert "foreach ($base in @(Get-ServerList | Where-Object { $_ -like 'https://*' }))" in agent   # never over plain HTTP
+    assert 'if ([string]$A.props) { $t += "props=$([string]$A.props)`n" }' in agent
+    assert 'add_get("/agent/package/{pid}/{part}", package)' in SRC and 'only over Rollcall\'s HTTPS' in SRC
+    assert 'add_post("/api/deploy/upload", admin_only(deploy_upload))' in SRC and "Your installers" in PAGE
+    assert '"deploy_secrets.json"' in SRC and '"deploy_secrets.json":' not in SRC   # install options never exported
+
+
+def test_agent_package_route(tmp_path, monkeypatch):
+    """The installer route: an approved agent, over HTTPS, with a step for that installer on its way; nothing else."""
+    import main as M
+    from aiohttp.test_utils import make_mocked_request
+    monkeypatch.setattr(M, "PACKAGES_DIR", tmp_path)
+    (tmp_path / "p0123456789").mkdir()
+    (tmp_path / "p0123456789" / "installer").write_bytes(b"MZ installer")
+    agent = {"id": "a1", "host_key": "pc01", "hostname": "PC01"}
+    store = SimpleNamespace(lookup=lambda t: ("approved", agent) if t == "good" else ("unknown", None), enrol_key="")
+    items = [{"key": "pc01", "action": "pkg_install", "url": "rollcall:p0123456789", "state": "sent"}]
+    mon = SimpleNamespace(actions=SimpleNamespace(pending=lambda k: [a for a in items if a["key"] == k and a["state"] == "sent"], items=items),
+                          deploy=SimpleNamespace(package=lambda p: {"name": "VPN"}))
+    app = M.build_agent_app.__wrapped__(mon, store) if hasattr(M.build_agent_app, "__wrapped__") else None
+    assert "async def package(req):" in SRC   # the route's rules are checked by reading it, below
+    body = SRC[SRC.index("    async def package(req):"):SRC.index("    async def router_update(req):")]
+    for rule in ('if state != "approved"', 'if _arrived_via(req) not in ("https", "own_cert")', 'a["action"] == "pkg_install" and a.get("url") == f"rollcall:{pid}"',
+                 're.fullmatch(r"p[0-9a-f]{10}", pid)', 'part == "transform" and not any(a.get("mst") for a in live)'):
+        assert rule in body
+
+
+def test_options_gone_says_so_not_resent(mon, tmp_path):
+    """Install options that aren't on this Rollcall (never exported): said, not a step made and cancelled every pass."""
+    m = mon
+    m.deploy_secrets = D.Secrets(tmp_path / "s.json")
+    m.agents.agents["apc02"].update(agent_version="2.1.15", via="https")
+    g = m.deploy.put({**BODY, "devices": ["pc02"], "apps": [{"id": "Google.Chrome", "name": "Google Chrome", "want": "keep", "props": True}]}, "admin")
+    c = m.deploy_grid(g)["rows"][0]["cells"][0]
+    assert c["state"] == "cant" and "enter them again" in c["detail"]
+    assert asyncio.run(m.deploy_tick()) == 0
+    assert "shutil.disk_usage(path.parent).free" in SRC

@@ -23,6 +23,7 @@ from pathlib import Path
 
 WANTS = {   # what an app in a group should be
     "keep": "Install and keep up to date",
+    "update": "Keep up to date where installed (never installs)",   # 1.146 (owner, 27 Dec: Duo needs its keys to install)
     "pin": "Install this version only",
     "once": "Install once, leave updates to it",
     "uninstall": "Uninstall",
@@ -38,6 +39,32 @@ WARN_MIN = 10
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$")
 _VER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,60}$")
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+PKG_ID = re.compile(r"^pkg:p[0-9a-f]{10}$")    # one of your own installers (1.146), in a group's apps
+# Install options (1.146, owner 27 Dec: Duo's IKEY, SKEY and HOST): NAME=value pairs only, each checked here and again
+# by the agent, so nothing else can reach the installer's command line. No quotes, spaces in a value, or shell
+# characters. TRANSFORMS and PATCH would load a file the agent hasn't checked, so they aren't allowed: a transform is
+# uploaded with your own installer instead.
+PROP = re.compile(r"^[A-Z][A-Z0-9_.]{0,63}=[A-Za-z0-9._:/@#{}+,\\-]{0,256}$")
+NO_PROPS = ("TRANSFORMS", "PATCH")
+MAX_PROPS = 40
+
+
+def clean_props(text: str) -> str:
+    """Install options, checked: "NAME=value NAME=value", or ValueError why not."""
+    parts = str(text or "").split()
+    if len(parts) > MAX_PROPS:
+        raise ValueError(f"Up to {MAX_PROPS} install options")
+    seen = set()
+    for p in parts:
+        if not PROP.match(p):
+            raise ValueError(f"Install options are NAME=value pairs, e.g. HOST=api-xxxx.duosecurity.com, with no quotes or spaces in a value ({p[:30]} isn't)")
+        name = p.split("=", 1)[0]
+        if name in NO_PROPS:
+            raise ValueError(f"{name} can't be set here (it would load a file the agent hasn't checked): upload a transform with your own installer instead")
+        if name in seen:
+            raise ValueError(f"{name} is given twice")
+        seen.add(name)
+    return " ".join(parts)
 
 
 def version_lt(a: str, b: str) -> bool:
@@ -62,22 +89,25 @@ def clean_group(body: dict, old: dict | None = None, known_keys=None, catalogue=
         if not isinstance(a, dict):
             continue
         pid = str(a.get("id") or "").strip()
-        if not _ID.match(pid) or pid.casefold() in seen:
+        own = bool(PKG_ID.match(pid))
+        if not (own or _ID.match(pid)) or pid.casefold() in seen:
             continue
         pkg = catalogue(pid) if catalogue else None
         if catalogue and not pkg:
-            raise ValueError(f"{pid} isn't in the winget catalogue")
+            raise ValueError("That installer has gone from Your installers" if own else f"{pid} isn't in the winget catalogue")
         if pkg:
             pid, a = str(pkg[0]), {**a, "name": pkg[1] or pkg[0]}
         want = str(a.get("want") or "")
         if want not in WANTS:
             raise ValueError(f"Choose what to do with {a.get('name') or pid}")
+        if own and want == "pin":
+            raise ValueError(f"{a.get('name') or pid} is one version already: choose another way")
         ver = str(a.get("version") or "").strip()
         if want == "pin" and not _VER.match(ver):
             raise ValueError(f"Which version of {a.get('name') or pid}?")
         seen.add(pid.casefold())
         apps.append({"id": pid, "name": " ".join(str(a.get("name") or pid).split())[:80], "want": want,
-                     **({"version": ver} if want == "pin" else {})})
+                     **({"version": ver} if want == "pin" else {}), **({"props": True} if a.get("props") is True else {})})
         if len(apps) >= MAX_APPS:
             break
     when = str(body.get("when") or "")
@@ -104,10 +134,19 @@ class Groups:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.groups: list[dict] = []
+        self.packages: list[dict] = []   # your own installers (1.146): what's known of each; the files are in PACKAGES_DIR
         try:
             d = json.loads(self.path.read_text())
         except (OSError, ValueError):
             d = {}
+        for p in d.get("packages") or [] if isinstance(d, dict) else []:
+            try:
+                if isinstance(p, dict) and re.fullmatch(r"p[0-9a-f]{10}", str(p.get("id") or "")):
+                    self.packages.append({**clean_package(p, p), "files": {k: v for k, v in dict(p.get("files") or {}).items()
+                                                                          if k in ("installer", "transform") and isinstance(v, dict)
+                                                                          and re.fullmatch(r"[0-9A-F]{64}", str(v.get("sha256") or ""))}})
+            except (ValueError, TypeError, AttributeError):
+                continue
         for g in d.get("groups") or [] if isinstance(d, dict) else []:
             # Checked as a saved one is (a file from an import, or edited by hand): dropped if it isn't sound
             try:
@@ -119,9 +158,16 @@ class Groups:
         self.groups = self.groups[:MAX_GROUPS]
 
     def save(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"groups": self.groups}, indent=1))
-        os.replace(tmp, self.path)
+        import privfile
+        privfile.write(self.path, json.dumps({"groups": self.groups, "packages": self.packages}, indent=1))
+
+    def package(self, pid: str) -> dict | None:
+        pid = str(pid or "").removeprefix("pkg:")
+        return next((p for p in self.packages if p["id"] == pid), None)
+
+    def uses(self, pid: str) -> list[str]:
+        """The groups that have one of your installers in them."""
+        return [g["name"] for g in self.groups if any(a["id"] == f"pkg:{pid}" for a in g["apps"])]
 
     def get(self, gid: str) -> dict | None:
         return next((g for g in self.groups if g["id"] == gid), None)
@@ -142,6 +188,28 @@ class Groups:
             self.groups.append(g)
         self.save()
         return g
+
+    def put_package(self, body: dict, by: str) -> dict:
+        old = self.package(str(body.get("id") or "")) if body.get("id") else None
+        if body.get("id") and not old:
+            raise ValueError("That installer has gone")
+        if not old and len(self.packages) >= MAX_PACKAGES:
+            raise ValueError(f"Up to {MAX_PACKAGES} installers")
+        p = clean_package(body, old)
+        p["by"] = p["by"] or str(by or "")[:80]
+        if old:
+            self.packages[self.packages.index(old)] = p
+        else:
+            self.packages.append(p)
+        return p
+
+    def delete_package(self, pid: str) -> bool:
+        n = len(self.packages)
+        self.packages = [p for p in self.packages if p["id"] != pid]
+        if len(self.packages) != n:
+            self.save()
+            return True
+        return False
 
     def delete(self, gid: str) -> bool:
         n = len(self.groups)
@@ -164,6 +232,79 @@ class Groups:
             self.save()
 
 
+KINDS = {"msi": "MSI", "exe": "EXE"}
+EXE_ARGS = re.compile(r"^[A-Za-z0-9 /\-_=:.]{1,200}$")   # as the agent allows for any installer's silent switches
+MAX_PACKAGES = 100
+
+
+def clean_package(body: dict, old: dict | None = None) -> dict:
+    """One of your own installers, checked (not its files): its name, version, kind, how it's run silently (an EXE's
+    switches), and how Rollcall knows it's installed (its name in Apps & features, or its product code)."""
+    old = old or {}
+    name = " ".join(str(body.get("name") or "").split())[:80]
+    if not name:
+        raise ValueError("Give it a name")
+    ver = str(body.get("version") or "").strip()
+    if not _VER.match(ver):
+        raise ValueError("Which version does it install? (as Apps & features will show it, e.g. 6.0.1.4655)")
+    kind = str(body.get("kind") or old.get("kind") or "")
+    if kind not in KINDS:
+        raise ValueError("An installer is an .msi or an .exe")
+    args = " ".join(str(body.get("args") or "").split())
+    if kind == "exe" and not EXE_ARGS.match(args):
+        raise ValueError("An EXE needs its silent switches, e.g. /S or /quiet /norestart (letters, numbers, / - _ = : . only)")
+    detect = " ".join(str(body.get("detect") or "").split())[:120]
+    code = str(body.get("code") or "").strip().upper()
+    if code and not re.fullmatch(r"\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}", code):
+        raise ValueError("A product code looks like {12345678-1234-1234-1234-123456789ABC}")
+    if len(detect) < 4 and not code:
+        raise ValueError("How will Rollcall know it's installed? Its name in Apps & features (4 letters or more), or its product code")
+    return {"id": old.get("id") or "p" + secrets.token_hex(5), "name": name, "version": ver, "kind": kind,
+            "args": args if kind == "exe" else "", "detect": detect, "code": code, "props": old.get("props") is True,
+            "files": dict(old.get("files") or {}), "by": old.get("by") or "", "at": old.get("at") or int(time.time())}
+
+
+class Secrets:
+    """Install options (1.146), which can hold keys (Duo's SKEY): in a file of their own, owner-only, never sent to the
+    page again and left out of exports. Keyed "g:<group>:<app>" for an app in a group, "p:<installer>" for one of yours."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        try:
+            d = json.loads(self.path.read_text())
+            self.v = {str(k): str(v) for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            self.v = {}
+
+    def get(self, key: str) -> str:
+        return self.v.get(key, "")
+
+    def set(self, key: str, value: str | None) -> None:
+        import privfile
+        if value:
+            self.v[key] = value
+        else:
+            self.v.pop(key, None)
+        privfile.write(self.path, json.dumps(self.v))
+
+    def forget(self, prefix: str) -> None:
+        if any(k.startswith(prefix) for k in self.v):
+            self.set_all({k: v for k, v in self.v.items() if not k.startswith(prefix)})
+
+    def set_all(self, v: dict) -> None:
+        import privfile
+        self.v = dict(v)
+        privfile.write(self.path, json.dumps(self.v))
+
+
+OLE = bytes.fromhex("D0CF11E0A1B11AE1")   # how an .msi and an .mst start (a compound file)
+
+
+def file_kind(head: bytes) -> str:
+    """What an uploaded file is, from its first bytes: "ole" (an .msi or .mst), "exe" (MZ), or ""."""
+    return "ole" if head[:8] == OLE else "exe" if head[:2] == b"MZ" else ""
+
+
 def in_window(g: dict, now: float) -> bool:
     if g.get("when") != "window":
         return True
@@ -173,13 +314,17 @@ def in_window(g: dict, now: float) -> bool:
     return f <= t < to if f < to else (t >= f or t < to)   # 19:00 to 07:00 runs past midnight
 
 
-def copies(apps: list, pid: str, name: str, match) -> list[dict]:
+def copies(apps: list, pid: str, name: str, match, code: str = "") -> list[dict]:
     """This app's copies in a device's software list, installed for the whole computer: those the winget catalogue
-    says are this package (match(app) -> package tuple), else by its name."""
+    says are this package (match(app) -> package tuple), else by its product code (your own installers), else by its
+    name."""
     out = []
-    pidf, namef = pid.casefold(), str(name or "").casefold()
+    pidf, namef, codef = pid.casefold(), str(name or "").casefold(), str(code or "").casefold()
     for a in apps or []:
         if a.get("scope") == "user" or a.get("gone"):
+            continue
+        if codef and str(a.get("code") or "").casefold() == codef:
+            out.append({**a, "_arp": ""})
             continue
         try:
             pkg = match(a) if match else None
@@ -197,6 +342,8 @@ def need(app: dict, have: list[dict], latest: str | None) -> tuple[str, str, dic
     want = app["want"]
     if want == "uninstall":
         return ("uninstall", "", have[0]) if have else ("", "", None)
+    if want == "update" and not have:
+        return ("", "", None)   # never installs
     if not have:
         v = app.get("version") if want == "pin" else latest
         return ("install", v or "", None)
@@ -230,8 +377,10 @@ def status(g: dict, key: str, app: dict, have: list[dict], latest: str | None, i
     op, ver, copy = need(app, have, latest)
     last = steps[0] if steps else None
     if not op:
-        if app["want"] == "keep" and not latest and have:
+        if app["want"] in ("keep", "update") and not latest and have:
             return {"state": "done", "detail": f"Installed {have[0].get('version') or ''} (the catalogue doesn't know its newest)".replace("  ", " ")}
+        if app["want"] == "update" and not have:
+            return {"state": "done", "detail": "Not installed here: left alone"}
         return {"state": "done", "detail": "Removed" if app["want"] == "uninstall" else f"Installed {', '.join(sorted({str(c.get('version') or '?') for c in have}))}"}
     if last and last["state"] == "done" and now - last.get("updated", 0) < LIST_WAIT and sw_updated < last.get("updated", 0):
         return {"state": "waiting", "detail": f"{last.get('detail') or 'Done'}: waiting for its next software list"}

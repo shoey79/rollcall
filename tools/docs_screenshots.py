@@ -195,13 +195,19 @@ class Demo:
             return 0
         m.messages_now = nothing
         keys = {h.name: k for k, h in m.hosts.items()}
-        m.deploy.groups = []
+        m.deploy.groups, m.deploy.packages = [], []
+        vpn = m.deploy.put_package({"name": "Contoso VPN client", "version": "3.2.0.118", "kind": "msi", "detect": "Contoso VPN client"}, "admin")
+        vpn["files"] = {"installer": {"name": "ContosoVPN-3.2.msi", "size": 24 * 1048576, "sha256": "8B17" + "0" * 56 + "04DD"},
+                        "transform": {"name": "ContosoVPN.mst", "size": 12 * 1024, "sha256": "C" * 64}}
+        drv = m.deploy.put_package({"name": "Label printer driver", "version": "7.4", "kind": "exe", "args": "/S /norestart", "detect": "Label printer driver"}, "admin")
+        drv["files"] = {"installer": {"name": "LabelDrv_7.4.exe", "size": 61 * 1048576, "sha256": "C0DE" + "1" * 56 + "77A1"}}
         m.deploy.put({"name": "Baseline", "devices": [keys["PC01"], keys["LAPTOP01"]], "when": "window", "window": {"from": "19:00", "to": "07:00"},
                       "open": "idle", "pilot": True, "alert": True,
                       "apps": [{"id": "Google.Chrome", "name": "Google Chrome", "want": "keep"}, {"id": "7zip.7zip", "name": "7-Zip", "want": "keep"},
-                               {"id": "TheDocumentFoundation.LibreOffice", "name": "LibreOffice", "want": "keep"}]}, "admin")
+                               {"id": "TheDocumentFoundation.LibreOffice", "name": "LibreOffice", "want": "keep"},
+                               {"id": f"pkg:{vpn['id']}", "name": "Contoso VPN client", "want": "keep"}]}, "admin", catalogue=m.deploy_package)
         srv = m.deploy.put({"name": "Server tools", "devices": [keys[n] for n in ("DC01", "FS01", "WEB01", "VBR01")], "when": "now", "open": "warn",
-                            "apps": [{"id": "Notepad++.Notepad++", "name": "Notepad++", "want": "keep"}, {"id": "PuTTY.PuTTY", "name": "PuTTY", "want": "uninstall"}]}, "admin")
+                            "apps": [{"id": "Notepad++.Notepad++", "name": "Notepad++", "want": "update"}, {"id": "PuTTY.PuTTY", "name": "PuTTY", "want": "uninstall"}]}, "admin")
         for n in ("DC01", "FS01", "WEB01", "VBR01"):   # their Uninstall keys, as the agent lists them
             for a in m.software(self.agent[n]["id"]).get("apps") or []:
                 a.setdefault("code", "{" + a["name"].split()[0].upper() + "}")
@@ -508,6 +514,17 @@ async def _deploy_group(page):
     await page.set_viewport_size({"width": 1400, "height": 1300})
     await page.wait_for_timeout(500)
     await save(page, "deploy-edit", "#dpDlg")
+    await page.locator("[data-dpcancel]").click()
+    await page.wait_for_timeout(300)
+    await page.locator("[data-dpback]").click()
+    await page.locator("[data-dptab='pkgs']").click()
+    await page.wait_for_timeout(500)
+    await page.set_viewport_size({"width": 1400, "height": 900})
+    await save(page, "deploy-installers", "#dpDlg")
+    await page.locator("[data-pkgedit]").first.click()
+    await page.wait_for_timeout(500)
+    await page.set_viewport_size({"width": 1400, "height": 1300})
+    await save(page, "deploy-installer", "#dpDlg")
 
 
 @shot("vulns-program")
