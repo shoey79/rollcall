@@ -581,6 +581,8 @@ def normalize_report(r) -> dict:
              "protection": str(v.get("protection") or "unknown")[:10], "status": str(v.get("status") or "unknown")[:20],
              "percent": v.get("percent") if isinstance(v.get("percent"), (int, float)) else None,
              "method": str(v.get("method") or "")[:40], "protectors": [str(x)[:40] for x in _as_list(v.get("protectors"))][:12],
+             # the recovery passwords' IDs (Windows agent 2.1.18), never the passwords: matched against AD's
+             "rp_ids": [str(x).lower() for x in _as_list(v.get("rp_ids")) if GUID_RE.fullmatch(str(x))][:8],
              "locked": v.get("locked") if isinstance(v.get("locked"), bool) else None}
             for v in _as_list(bl.get("volumes")) if isinstance(v, dict) and v.get("drive")][:26]}
         tpm = _as_dict(bl.get("tpm"))
@@ -619,7 +621,11 @@ def normalize_report(r) -> dict:
                        "sso_pwd_set": str(dm.get("sso_pwd_set") or "")[:25],
                        "groups": [{"name": str(g.get("name") or "")[:64], "members": [acct(a) for a in _as_list(g.get("members")) if isinstance(a, dict) and a.get("name")][:100]}
                                   for g in _as_list(dm.get("groups")) if isinstance(g, dict) and g.get("name")][:12],
-                       **{k: lst(k) for k in ("never_expires", "no_password", "stale_users", "stale_computers")}}
+                       **{k: lst(k) for k in ("never_expires", "no_password", "stale_users", "stale_computers")},
+                       # BitLocker recovery keys in AD (Windows agent 2.1.18): the computer and ID of each, never the key
+                       **({"bitlocker_keys": [{"c": str(k.get("c") or "")[:64].lower(), "id": str(k.get("id")).lower(), "at": str(k.get("at") or "")[:25]}
+                                              for k in _as_list(dm.get("bitlocker_keys")) if isinstance(k, dict) and GUID_RE.fullmatch(str(k.get("id") or ""))
+                                              and k.get("c")][:20000]} if "bitlocker_keys" in dm else {})}
     if "exchange" in c:
         x = _as_dict(c["exchange"])
         num = lambda v: int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # noqa: E731
@@ -1036,6 +1042,34 @@ def _watch_match(entries, source: str, event_id: int) -> bool:
 # Evaluation
 # --------------------------------------------------------------------------
 NIC_STATUS = ("up", "down", "disabled", "notpresent")
+GUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def bitlocker_key_state(bl: dict, host: str, ad: dict | None, domain_joined: bool) -> tuple[str, str] | None:
+    """Is each BitLocker-protected drive's current recovery password in AD? (1.146) bl: the device's BitLocker report;
+    ad: {computer: {id: when}} from a domain controller's agent, or None before one has reported. None: nothing to say
+    (not in a domain, no protected drive, or no domain controller's list yet)."""
+    if not domain_joined or ad is None or not bl:
+        return None
+    vols = [v for v in bl.get("volumes") or [] if v.get("status") not in ("decrypted", "unknown")]
+    if not vols:
+        return None
+    mine = ad.get(str(host or "").split(".")[0].lower()) or {}
+    bad, good = [], []
+    for v in vols:
+        d = v["drive"].rstrip(":") + ":"
+        ids = v.get("rp_ids") or []
+        if not ids:
+            bad.append(f"{d} has no recovery password to back up")
+        elif any(i in mine for i in ids):
+            good.append(d)
+        elif mine:
+            bad.append(f"{d}'s current recovery key isn't in AD (only an older one)")
+        else:
+            bad.append(f"{d}'s recovery key isn't in AD")
+    if bad:
+        return WARN, "; ".join(bad) + ". Back up BitLocker key to AD sends it"
+    return OK, f"Recovery key{'s' if len(good) > 1 else ''} for {', '.join(good)} in AD"
 NIC_COUNTERS = ("rx_bytes", "tx_bytes", "rx_errors", "tx_errors", "rx_drops", "tx_drops")
 
 

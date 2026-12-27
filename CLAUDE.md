@@ -103,3 +103,8 @@ agents (staged rollout as usual). So:
   physical card and fast_startup (normalize_report keeps them). Network tab line + button; ACT_GROUPS "Power".
   tests/test_wol_on.py. test.6, Windows agent 2.1.17: not on virtual machines (agent skips wol when Get-VirtualKind,
   action refuses; PHYSICAL_ONLY in _action_why_not / actions_send; page hides when r.virtual).
+- BitLocker key in AD (owner, 27 Dec), 1.146.0-test.7, Windows agent 2.1.18: bitlocker volumes carry rp_ids (recovery
+  password protector IDs); PDC's Get-DomainSecurity adds bitlocker_keys [{c, id, at}] from msFVE-RecoveryInformation cn
+  and DN only; agentlib.bitlocker_key_state, Monitor.bitlocker_keys_in_ad / bitlocker_key_check (check "blkey", amber).
+  Action bl_backup (Invoke-ActBitLockerBackup: WMI BackupRecoveryInformationToActiveDirectory / ...ToCloudDomain, adds a
+  recovery password if none). tests/test_bitlocker_ad.py.

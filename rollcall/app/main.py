@@ -7864,6 +7864,36 @@ class Monitor:
         return {"key": "softchanges", "label": "Software changes", "level": agentlib.WARN, "ids": sorted(i for i, _ in fails),
                 "detail": "; ".join(t for _, t in fails)[:600]}
 
+    def bitlocker_keys_in_ad(self) -> dict | None:
+        """{computer: {recovery password ID: when}} from the newest domain report that lists them (a PDC emulator's
+        agent, Windows 2.1.18), or None when none has yet."""
+        best = None
+        for o in self.hosts.values():
+            dm = ((o.agent_report or {}).get("checks") or {}).get("domain") or {}
+            if "bitlocker_keys" in dm and (best is None or str(dm.get("checked") or "") > str(best.get("checked") or "")):
+                best = dm
+        if best is None:
+            return None
+        hit = getattr(self, "_bl_ad", None)
+        if hit and hit[0] is best:
+            return hit[1]
+        idx: dict = {}
+        for k in best["bitlocker_keys"]:
+            idx.setdefault(k["c"], {})[k["id"]] = k.get("at") or ""
+        self._bl_ad = (best, idx)
+        return idx
+
+    def bitlocker_key_check(self, h: Host) -> dict | None:
+        """The "BitLocker key in AD" check (1.146): amber while a protected drive's current recovery key isn't in AD."""
+        r = h.agent_report or {}
+        bl = (r.get("checks") or {}).get("bitlocker")
+        if r.get("os_family") == "linux" or not bl:
+            return None
+        res = agentlib.bitlocker_key_state(bl, r.get("hostname") or h.name, self.bitlocker_keys_in_ad(), r.get("part_of_domain") is True)
+        if not res:
+            return None
+        return {"key": "blkey", "label": "BitLocker key in AD", "level": res[0], "detail": res[1]}
+
     def action1_check(self, h: Host) -> dict | None:
         """The "Updates (Action1)" agent check, for a device Action1 manages."""
         e = self.a1_matches().get(h.key)
@@ -10859,6 +10889,9 @@ class Monitor:
         scc = self.software_change_check(h)   # installs, uninstalls and WordPress updates that failed (1.144)
         if scc:
             checks.append(scc)
+        bk = self.bitlocker_key_check(h)      # BitLocker recovery keys in AD (1.146)
+        if bk:
+            checks.append(bk)
         new_list = []
         for c in checks:
             key = f"agent_{c['key']}"

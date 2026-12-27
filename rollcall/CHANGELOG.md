@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **BitLocker key in AD**, a new check for domain-joined devices (Windows agent 2.1.18): amber when a BitLocker-protected drive's current recovery key isn't stored in Active Directory, only an older one is, or the drive has no recovery password.
+  - Each device's agent reports its recovery passwords' IDs (never the passwords), and the PDC emulator's agent lists the recovery entries in AD once an hour (their names, never the passwords). Rollcall matches them.
+  - **Back up BitLocker key to AD**, an action for one device or many: backs up each protected drive's recovery key to AD, or to Entra ID on an Entra-joined device, adding a recovery password first to a drive that has none.
+  - The guide says which Group Policy setting backs keys up (the older Windows Vista one is ignored by Windows 10 and 11), and that drives encrypted before it applied need backing up once.
+
 - **Turn on Wake-on-LAN from Rollcall** (Windows agent 2.1.16), for one device from its Network tab or many at once. On each wired card it turns on "wake on magic packet" in the driver (and its wake-from-shut-down and PME settings where it has them), lets the card wake the computer, and turns Fast Startup off, which otherwise stops most cards waking a shut-down computer. The card's settings take effect at the next restart. The BIOS has a setting of its own, which Windows can't change.
   - The Network tab says, for each wired card, whether Wake-on-LAN is on (or on in the card but not allowed to wake the computer), and whether Fast Startup is on.
   - Physical computers only (Windows agent 2.1.17): a virtual machine's cards look like hardware from inside, but its host starts it, so it isn't shown or offered there.

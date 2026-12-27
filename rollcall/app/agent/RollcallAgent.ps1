@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.17'
+$AgentVersion = '2.1.18'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1633,6 +1633,7 @@ function Get-BitLockerStatus {
             if ([int]$cs.ReturnValue -eq 0) { $conv = [int]$cs.ConversionStatus; $pct = [int]$cs.EncryptionPercentage }
         } catch { }
         $prot = New-Object System.Collections.Generic.List[string]
+        $rp = New-Object System.Collections.Generic.List[string]   # 2.1.18: the recovery passwords' IDs (never the passwords)
         try {
             $kp = Invoke-CimMethod -InputObject $v -MethodName GetKeyProtectors -Arguments @{ KeyProtectorType = [uint32]0 } -ErrorAction Stop
             foreach ($id in @($kp.VolumeKeyProtectorID)) {
@@ -1640,6 +1641,7 @@ function Get-BitLockerStatus {
                 $t = Invoke-CimMethod -InputObject $v -MethodName GetKeyProtectorType -Arguments @{ VolumeKeyProtectorID = [string]$id } -ErrorAction Stop
                 $n = $kinds[[int]$t.KeyProtectorType]
                 if ($n -and -not $prot.Contains($n)) { $prot.Add($n) }
+                if ([int]$t.KeyProtectorType -eq 3 -and $rp.Count -lt 8) { $rp.Add(([string]$id).Trim('{}').ToLower()) }
             }
         } catch { }
         $locked = $null
@@ -1656,6 +1658,7 @@ function Get-BitLockerStatus {
             percent    = $pct
             method     = [string]$methods[[int]$v.EncryptionMethod]
             protectors = @($prot)
+            rp_ids     = @($rp)
             locked     = $locked
         })
         if ($list.Count -ge 26) { break }
@@ -2734,6 +2737,20 @@ function Get-DomainSecurity($State) {
     $stale = "(|(lastLogonTimestamp<=$cut)(&(!(lastLogonTimestamp=*))(whenCreated<=$created)))"
     $out.stale_users = @(Find-AdObjects "(&(objectCategory=person)(objectClass=user)$enabled$stale)" $props 200 | ForEach-Object { & $acct $_ })
     $out.stale_computers = @(Find-AdObjects "(&(objectCategory=computer)$enabled$stale)" $props 200 | ForEach-Object { & $acct $_ })
+    # BitLocker recovery keys stored in AD (2.1.18): for each, the computer it's under and the ID it's named with
+    # ("<when>{ID}"), never msFVE-RecoveryPassword itself. Rollcall matches each computer's own IDs against these.
+    $bl = New-Object System.Collections.Generic.List[object]
+    try {
+        foreach ($o in @(Find-AdObjects '(objectClass=msFVE-RecoveryInformation)' @('cn', 'distinguishedName') 20000)) {
+            $cn = [string]$o.cn
+            if ($cn -notmatch '\{([0-9A-Fa-f-]{36})\}$') { continue }
+            $id = $Matches[1].ToLower()
+            $parts = ([string]$o.distinguishedName) -split '(?<!\\),'
+            if ($parts.Count -lt 2 -or $parts[1] -notmatch '^CN=(.+)$') { continue }
+            $bl.Add([ordered]@{ c = Limit-Text ($Matches[1] -replace '\\(.)', '$1') 64; id = $id; at = Limit-Text ($cn.Substring(0, [Math]::Max(0, $cn.Length - 38))) 25 })
+        }
+        $out.bitlocker_keys = $bl.ToArray()
+    } catch { }
     $State.ad_report = ($out | ConvertTo-Json -Depth 5 -Compress)
     $State.ad_checked = $nowTs
     return $out
@@ -5355,6 +5372,7 @@ $ActionList = @{
     wp_update       = @('now')
     pkg_install     = @('now', 'idle', 'warn')   # 2.1.15: one of your own installers, from Rollcall (deployment groups)
     wol_on          = @('now')   # 2.1.16: Wake-on-LAN on the wired network cards, and Fast Startup off
+    bl_backup       = @('now')   # 2.1.18: BitLocker recovery keys backed up to AD (or Entra ID)
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -6463,6 +6481,7 @@ function Invoke-RollcallActions {
                         'app_install' { Invoke-ActAppUpdate $next }   # the same: one signed installer, checked and run silently
                         'pkg_install' { Invoke-ActAppUpdate $next }   # 2.1.15: the same, fetched from Rollcall itself
                         'wol_on' { Invoke-ActWolOn $next }
+                        'bl_backup' { Invoke-ActBitLockerBackup $next }
                         'wp_update' { Invoke-ActWpUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
@@ -7138,6 +7157,50 @@ function Invoke-ActWolOn($A) {
     if (-not $done.Count) { return @{ state = 'failed'; detail = "Couldn't turn it on: $($fail -join '; ')" } }
     $msg = "Turned on for $($done -join ', ')$fsNote; the card's settings take effect when the computer next restarts. The BIOS must allow waking from the network too (Windows can't change that)"
     if ($fail.Count) { $msg += ". Not on $($fail -join '; ')" }
+    return @{ state = 'done'; detail = $msg }
+}
+
+function Invoke-ActBitLockerBackup($A) {
+    # 2.1.18: each BitLocker-protected drive's recovery password backed up to AD (domain-joined) or Entra ID (Entra-joined),
+    # as manage-bde -protectors -adbackup does. A drive with no recovery password gets one first, so there's something to
+    # back up. The passwords never leave this computer except to AD or Entra ID themselves, and aren't logged or reported.
+    $domain = $false; $entra = $false
+    try { $domain = [bool](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).PartOfDomain } catch { }
+    if (-not $domain) { try { $entra = [bool]((Invoke-ToolCapture 'dsregcmd.exe' @('/status') 60).out -match 'AzureAdJoined\s*:\s*YES') } catch { } }
+    if (-not $domain -and -not $entra) { return @{ state = 'failed'; detail = 'This computer is in neither a domain nor Entra ID, so there is nowhere to back the keys up to' } }
+    $vols = @()
+    try { $vols = @(Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -ErrorAction Stop |
+        Where-Object { $_.DriveLetter -and [int]$_.VolumeType -ne 2 -and [int]$_.ConversionStatus -ne 0 }) } catch { return @{ state = 'failed'; detail = 'BitLocker isn''t on this computer' } }
+    if (-not $vols.Count) { return @{ state = 'failed'; detail = 'No drive here is encrypted with BitLocker' } }
+    $ok = New-Object Collections.ArrayList; $bad = New-Object Collections.ArrayList; $added = New-Object Collections.ArrayList
+    foreach ($v in $vols) {
+        $d = ([string]$v.DriveLetter).ToUpper()
+        try {
+            $ids = @((Invoke-CimMethod -InputObject $v -MethodName GetKeyProtectors -Arguments @{ KeyProtectorType = [uint32]3 } -ErrorAction Stop).VolumeKeyProtectorID | Where-Object { $_ })
+            if (-not $ids.Count) {
+                $r = Invoke-CimMethod -InputObject $v -MethodName ProtectKeyWithNumericalPassword -ErrorAction Stop   # a new recovery password, never shown
+                if ([int]$r.ReturnValue -ne 0) { throw "couldn't add a recovery password (0x$('{0:X8}' -f [int]$r.ReturnValue))" }
+                $ids = @([string]$r.VolumeKeyProtectorID); [void]$added.Add($d)
+            }
+            foreach ($id in $ids) {
+                if ($domain) {
+                    $r = Invoke-CimMethod -InputObject $v -MethodName BackupRecoveryInformationToActiveDirectory -Arguments @{ VolumeKeyProtectorID = [string]$id } -ErrorAction Stop
+                } else {
+                    $r = Invoke-CimMethod -InputObject $v -MethodName BackupRecoveryInformationToCloudDomain -Arguments @{ VolumeKeyProtectorID = [string]$id } -ErrorAction Stop
+                }
+                if ([int]$r.ReturnValue -ne 0) {
+                    $why = switch ([int]$r.ReturnValue) { -2147024891 { 'access denied' } -2147023541 { 'no domain controller reached' } default { "error 0x{0:X8} (is 'Save BitLocker recovery information to AD DS' on in the drive type's recovery policy?)" -f [int]$r.ReturnValue } }
+                    throw $why
+                }
+            }
+            [void]$ok.Add($d)
+        } catch { [void]$bad.Add("${d}: $(Limit-Text $_.Exception.Message 100)") }
+    }
+    $where = $(if ($domain) { 'AD' } else { 'Entra ID' })
+    if (-not $ok.Count) { return @{ state = 'failed'; detail = "Couldn't back up to ${where}: $($bad -join '; ')" } }
+    $msg = "Backed up the recovery keys of $($ok -join ', ') to $where"
+    if ($added.Count) { $msg += " ($($added -join ', ') had no recovery password, so one was added first)" }
+    if ($bad.Count) { $msg += ". Not $($bad -join '; ')" }
     return @{ state = 'done'; detail = $msg }
 }
 

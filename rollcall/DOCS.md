@@ -1248,6 +1248,17 @@ Rollcall checks BitLocker on each fixed drive of physical devices (agent 1.0.21 
 
 The Security tab shows each drive with its state, protection, encryption method and what unlocks it (TPM, PIN, recovery password, password…). To leave out one drive, use **Ignore** on its row (`bitlocker:D:`); to leave the check off a device, **Ignore** the whole check (`bitlocker:bitlocker`).
 
+
+#### Recovery keys in AD
+
+**BitLocker key in AD** (1.146, Windows agent 2.1.18) checks that each BitLocker-protected drive's current recovery password is stored in Active Directory, for domain-joined devices.
+
+- **How:** each device's agent reports the IDs of its recovery passwords (an ID only, never a password), and once an hour the PDC emulator's agent lists the recovery entries stored in AD: the computer each is under and the ID it's named with, never the recovery password itself. Rollcall matches the two.
+- **Green** when every protected drive's current recovery key is in AD; **amber** when one isn't, when only an older key is (the drive's key has changed since), or when a drive has no recovery password at all. Not shown until the PDC emulator's agent (2.1.18) has reported, or for devices not in a domain (Entra-joined devices keep their keys in Entra ID, which Rollcall can't see).
+- **Back up BitLocker key to AD** (an action, on the device's Security tab or on many devices at once) does what `manage-bde -protectors -adbackup` does for each protected drive, or backs up to Entra ID on an Entra-joined device. A drive with no recovery password gets one first, so there's something to back up. The check turns green after the PDC emulator's next hourly look.
+
+**No keys in AD at all?** The Group Policy setting that does it is *Computer Configuration → Administrative Templates → Windows Components → BitLocker Drive Encryption → Operating System Drives* (and *Fixed Data Drives*) → **Choose how BitLocker-protected operating system drives can be recovered**, with **Save BitLocker recovery information to AD DS** ticked. The older *Store BitLocker recovery information in Active Directory Domain Services (Windows Server 2008 and Windows Vista)* is ignored by Windows 10 and 11. Either way, a drive encrypted before the policy applied isn't backed up by itself: run the action (or `manage-bde -protectors -adbackup C: -id {ID}`) once.
+
 ### Exchange
 
 On Exchange servers (agent 1.0.27 or later), Rollcall checks mail flow and the databases. It's on the **Roles** tab.
