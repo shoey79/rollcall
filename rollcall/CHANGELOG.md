@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.145.0 - 2026-12-27
 
 - **Media apps no longer go amber after Rollcall restarts or updates**. Sonarr, Radarr, Lidarr, SABnzbd, Ombi and the other apps read through a device's agent used to show amber "waiting for the agent to read it" for several minutes after every restart, until the agents reported again.
   - The agents' latest answers are now kept across a restart, so the apps carry on straight away.
