@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.18'
+$AgentVersion = '2.1.19'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -7189,12 +7189,17 @@ function Invoke-ActBitLockerBackup($A) {
                     $r = Invoke-CimMethod -InputObject $v -MethodName BackupRecoveryInformationToCloudDomain -Arguments @{ VolumeKeyProtectorID = [string]$id } -ErrorAction Stop
                 }
                 if ([int]$r.ReturnValue -ne 0) {
-                    $why = switch ([int]$r.ReturnValue) { -2147024891 { 'access denied' } -2147023541 { 'no domain controller reached' } default { "error 0x{0:X8} (is 'Save BitLocker recovery information to AD DS' on in the drive type's recovery policy?)" -f [int]$r.ReturnValue } }
+                    # (2.1.19) 1 (S_FALSE): Group Policy doesn't allow it for this kind of drive; named, so the right policy is changed
+                    $kind = $(if ([int]$v.VolumeType -eq 0) { 'operating system' } else { 'fixed' })
+                    $why = switch ([int]$r.ReturnValue) {
+                        1 { "Group Policy doesn't allow it: tick 'Save BitLocker recovery information to AD DS' in 'Choose how BitLocker-protected $kind drives can be recovered'" }
+                        -2147024891 { 'access denied' } -2147023541 { 'no domain controller reached' }
+                        default { "error 0x{0:X8} (is 'Save BitLocker recovery information to AD DS' on in the $kind drives' recovery policy?)" -f [int]$r.ReturnValue } }
                     throw $why
                 }
             }
             [void]$ok.Add($d)
-        } catch { [void]$bad.Add("${d}: $(Limit-Text $_.Exception.Message 100)") }
+        } catch { [void]$bad.Add("$d ($(Limit-Text $_.Exception.Message 200))") }
     }
     $where = $(if ($domain) { 'AD' } else { 'Entra ID' })
     if (-not $ok.Count) { return @{ state = 'failed'; detail = "Couldn't back up to ${where}: $($bad -join '; ')" } }

@@ -64,7 +64,7 @@ def test_rollcall_takes_the_newest_list(tmp_path, monkeypatch):
 def test_the_action_and_agent():
     assert A.ACTIONS["bl_backup"] == ("Back up BitLocker key to AD", ("now",)) and A.ACTION_MIN["bl_backup"] == "2.1.18"
     assert "bl_backup" in A.OS_ACTIONS["windows"] and "bl_backup" not in A.ONE_AT_A_TIME
-    assert "$AgentVersion = '2.1.18'" in AGENT and AGENT.isascii() and "'bl_backup' { Invoke-ActBitLockerBackup $next }" in AGENT
+    assert "$AgentVersion = '2.1.19'" in AGENT and AGENT.isascii() and "'bl_backup' { Invoke-ActBitLockerBackup $next }" in AGENT
     act = AGENT[AGENT.index("function Invoke-ActBitLockerBackup($A) {"):AGENT.index("function Invoke-ActNetFix($A) {")]
     for part in ("BackupRecoveryInformationToActiveDirectory", "BackupRecoveryInformationToCloudDomain", "ProtectKeyWithNumericalPassword",
                  "AzureAdJoined", "KeyProtectorType = [uint32]3"):
@@ -75,3 +75,15 @@ def test_the_action_and_agent():
     assert "if ([int]$t.KeyProtectorType -eq 3 -and $rp.Count -lt 8)" in AGENT
     assert '["BitLocker", ["bl_backup"]]' in PAGE and 'actBtn(null, "bl_backup", "Back up BitLocker key to AD")' in PAGE
     assert 'blkey: ["security", "BitLocker"]' in PAGE
+
+
+def test_a_drive_policy_refusal_names_the_policy():
+    # (2.1.19) BackupRecoveryInformationToActiveDirectory returns 1 (S_FALSE) when Group Policy doesn't allow it for that
+    # kind of drive: a fixed data drive has its own recovery policy, separate from the operating system drive's
+    act = AGENT[AGENT.index("function Invoke-ActBitLockerBackup($A) {"):AGENT.index("function Invoke-ActNetFix($A) {")]
+    assert "1 { \"Group Policy doesn't allow it: tick 'Save BitLocker recovery information to AD DS' in 'Choose how BitLocker-protected $kind drives can be recovered'\" }" in act
+    assert "if ([int]$v.VolumeType -eq 0) { 'operating system' } else { 'fixed' }" in act
+    assert '[void]$bad.Add("$d ($(Limit-Text $_.Exception.Message 200))")' in act
+    worst = "Backed up the recovery keys of C: to AD. Not D: (Group Policy doesn't allow it: tick 'Save BitLocker recovery " \
+            "information to AD DS' in 'Choose how BitLocker-protected operating system drives can be recovered')"
+    assert len(worst) < 300                                      # the agent keeps 300 characters of a result
