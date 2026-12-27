@@ -45,8 +45,10 @@ def version_lt(a: str, b: str) -> bool:
     return wingetidx.version_lt(str(a or ""), str(b or ""))
 
 
-def clean_group(body: dict, old: dict | None = None, known_keys=None) -> dict:
-    """A group from the page's form, checked. Everything must be chosen: there are no defaults."""
+def clean_group(body: dict, old: dict | None = None, known_keys=None, catalogue=None) -> dict:
+    """A group from the page's form, checked. Everything must be chosen: there are no defaults. catalogue(id) gives the
+    winget package (id, name, ...) or None: an app must be in it, and its name is the catalogue's, never the page's
+    (a name is used to find the app's copies, so "Microsoft" with Uninstall would match far too much)."""
     if not isinstance(body, dict):
         raise ValueError("Nothing to save")
     name = " ".join(str(body.get("name") or "").split())[:60]
@@ -62,6 +64,11 @@ def clean_group(body: dict, old: dict | None = None, known_keys=None) -> dict:
         pid = str(a.get("id") or "").strip()
         if not _ID.match(pid) or pid.casefold() in seen:
             continue
+        pkg = catalogue(pid) if catalogue else None
+        if catalogue and not pkg:
+            raise ValueError(f"{pid} isn't in the winget catalogue")
+        if pkg:
+            pid, a = str(pkg[0]), {**a, "name": pkg[1] or pkg[0]}
         want = str(a.get("want") or "")
         if want not in WANTS:
             raise ValueError(f"Choose what to do with {a.get('name') or pid}")
@@ -99,9 +106,17 @@ class Groups:
         self.groups: list[dict] = []
         try:
             d = json.loads(self.path.read_text())
-            self.groups = [g for g in d.get("groups") or [] if isinstance(g, dict) and g.get("id")][:MAX_GROUPS]
         except (OSError, ValueError):
-            pass
+            d = {}
+        for g in d.get("groups") or [] if isinstance(d, dict) else []:
+            # Checked as a saved one is (a file from an import, or edited by hand): dropped if it isn't sound
+            try:
+                if isinstance(g, dict) and re.fullmatch(r"g[0-9a-f]{10}", str(g.get("id") or "")):
+                    c = clean_group(g, {**g, "retry": {str(k)[:64]: v for k, v in dict(g.get("retry") or {}).items() if isinstance(v, (int, float))}})
+                    self.groups.append({**c, "paused": g.get("paused") is True, "run_until": float(g.get("run_until") or 0)})
+            except (ValueError, TypeError, AttributeError):
+                continue
+        self.groups = self.groups[:MAX_GROUPS]
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
@@ -111,13 +126,13 @@ class Groups:
     def get(self, gid: str) -> dict | None:
         return next((g for g in self.groups if g["id"] == gid), None)
 
-    def put(self, body: dict, by: str, known_keys=None) -> dict:
+    def put(self, body: dict, by: str, known_keys=None, catalogue=None) -> dict:
         old = self.get(str(body.get("id") or "")) if body.get("id") else None
         if body.get("id") and not old:
             raise ValueError("That group has gone")
         if not old and len(self.groups) >= MAX_GROUPS:
             raise ValueError(f"Up to {MAX_GROUPS} groups")
-        g = clean_group(body, old, known_keys)
+        g = clean_group(body, old, known_keys, catalogue)
         if any(x["name"].casefold() == g["name"].casefold() and x["id"] != g["id"] for x in self.groups):
             raise ValueError("There's already a group with that name")
         g["by"] = g["by"] or str(by or "")[:80]
@@ -172,8 +187,8 @@ def copies(apps: list, pid: str, name: str, match) -> list[dict]:
             pkg = None
         if pkg and str(pkg[0]).casefold() == pidf:
             out.append({**a, "_arp": pkg[4] or pkg[2] or ""})
-        elif not pkg and namef and len(namef) >= 4 and str(a.get("name") or "").casefold().startswith(namef):
-            out.append({**a, "_arp": ""})
+        elif not pkg and len(namef) >= 4 and re.match(re.escape(namef) + r"(?![a-z0-9])", str(a.get("name") or "").casefold()):
+            out.append({**a, "_arp": ""})   # "7-Zip 24.08 (x64)" for 7-Zip; a whole word, so Git isn't GitHub Desktop
     return out
 
 

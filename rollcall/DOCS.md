@@ -2091,6 +2091,8 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 
 How it works: every couple of minutes Rollcall compares each device's software list with the group and sends the next step it needs, **one at a time on each device**, as the actions it already sends (Windows agent 2.1.12 or later): the installer from the app's winget manifest, checked by its SHA-256 and run silently, signed for that one device. A failed step is tried again after 6 hours, up to 3 times, then waits for **Retry**. A step that says it worked, but whose app the next software list still shows as before, isn't sent again until **Retry**. Each step is listed on the device's Actions too, "by Deployment group: *name*".
 
+Only admins see or change deployment groups. An app must be in the winget catalogue, and its name is the catalogue's (it's how its copies are found in each software list). Its installer comes from the app's manifest in Microsoft's winget-pkgs repository, as for updates, and one that only installs per user can't be deployed (the agent would install it for SYSTEM). Rollcall's own agent is never uninstalled this way.
+
 ![Deployment groups: the groups an admin made, with how far each has got](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/deploy-groups.png)
 
 ![A group: its apps, and each device against each app](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/deploy-group.png)

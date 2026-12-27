@@ -8599,6 +8599,15 @@ class Monitor:
                 log.warning("Deployment groups: %s", err)
             await asyncio.sleep(120)
 
+    def deploy_package(self, pid: str):
+        """The winget catalogue's package (id, name, latest, ...) for an id, any case, or None."""
+        if not self.winget:
+            return None
+        ids = getattr(self, "_deploy_ids", None)
+        if not ids or ids[0] is not self.winget.packages:
+            ids = self._deploy_ids = (self.winget.packages, {str(p[0]).casefold(): p for p in self.winget.packages.values()})
+        return ids[1].get(str(pid or "").casefold())
+
     def deploy_catalogue(self, q: str, limit: int = 60) -> list:
         """The winget catalogue for the app picker: the programs on your devices that it knows, until you search; then
         packages whose name or ID has every word. Nothing is suggested."""
@@ -11725,7 +11734,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         body = await _json_body(req)
         user = await access.who(req)
         try:
-            g = monitor.deploy.put(body, user["display"] or "an admin", {k for k, h in monitor.hosts.items() if not h.removed})
+            if not monitor.winget:
+                raise ValueError("Rollcall hasn't got the winget catalogue yet (it needs internet, or an imported catalogue)")
+            g = monitor.deploy.put(body, user["display"] or "an admin", {k for k, h in monitor.hosts.items() if not h.removed},
+                                   monitor.deploy_package)
         except ValueError as err:
             return web.json_response({"error": str(err)}, status=400)
         log.info("%s saved deployment group %s: %d device(s), %d app(s)", user["display"] or "an admin", g["name"], len(g["devices"]), len(g["apps"]))
@@ -11747,6 +11759,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         elif what == "run":
             g["paused"], g["run_until"] = False, time.time() + 3600
         elif what == "retry":
+            if body.get("key") and str(body["key"]) not in g["devices"]:
+                return web.json_response({"error": "That device isn't in this group"}, status=400)
             keys = [str(body["key"])] if body.get("key") else list(g["devices"])
             g.setdefault("retry", {}).update({k: time.time() for k in keys})
         else:

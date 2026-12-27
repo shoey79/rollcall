@@ -228,3 +228,29 @@ def test_the_page_and_routes():
     assert 'document.getElementById("dpBtn").hidden = !(data.can_admin && data.actions_on);' in PAGE
     assert "Choose what to do…" in PAGE and "Suggested" not in PAGE[PAGE.index("// ---- Deployment groups"):PAGE.index("// ---- Actions on many devices")]
     assert "self.deploy.forget_device(h.key)" in SRC and "monitor.deploy_loop()" in SRC
+
+
+def test_security_review(tmp_path, mon):
+    """The review of 1.146: an app's name comes from the catalogue (it finds the app's copies), it must be in it, name
+    matches are whole words, Retry takes only a device in the group, and a group file is checked when it's read."""
+    cat = {"google.chrome": ("Google.Chrome", "Google Chrome", "143.0.1", "", "")}
+    g = D.Groups(tmp_path / "d.json")
+    s = g.put({**BODY, "apps": [{"id": "google.chrome", "name": "Microsoft", "want": "uninstall"}]}, "admin", catalogue=lambda p: cat.get(p.casefold()))
+    assert s["apps"][0] == {"id": "Google.Chrome", "name": "Google Chrome", "want": "uninstall"}   # not the page's "Microsoft"
+    with pytest.raises(ValueError, match="isn't in the winget catalogue"):
+        g.put({**BODY, "name": "X", "apps": [{"id": "Made.Up", "name": "Made Up", "want": "keep"}]}, "admin", catalogue=lambda p: cat.get(p.casefold()))
+    apps = [{"name": "GitHub Desktop", "version": "3.4", "scope": "machine"}, {"name": "Git", "version": "2.47", "scope": "machine"},
+            {"name": "Git version 2.47.1", "version": "2.47.1", "scope": "machine"}]
+    assert [c["name"] for c in D.copies(apps, "Git.Git", "Git", None)] == []          # under 4 letters: never by name
+    apps2 = [{"name": "Zoom Workplace", "version": "6"}, {"name": "ZoomIt", "version": "8"}]
+    assert [c["name"] for c in D.copies(apps2, "Zoom.Zoom", "Zoom", None)] == ["Zoom Workplace"]   # a whole word
+    # A group file from an import, or edited by hand: checked as a saved one is
+    (tmp_path / "bad.json").write_text(__import__("json").dumps({"groups": [
+        {"id": "g0123456789", "name": "Fine", "devices": ["pc01"], "when": "now", "open": "idle", "apps": [{"id": "Google.Chrome", "name": "Google Chrome", "want": "keep"}],
+         "retry": {"pc01": 5, "x" * 500: 1, "y": "no"}},
+        {"id": "g9999999999", "name": "Bad", "devices": [], "when": "always", "apps": []},
+        {"id": "../evil", "name": "Bad", "devices": [], "when": "now", "apps": []},
+        "nonsense"]}))
+    got = D.Groups(tmp_path / "bad.json").groups
+    assert [x["name"] for x in got] == ["Fine"] and set(got[0]["retry"]) == {"pc01", "x" * 64}
+    assert "deploy_package" in SRC and 'error": "That device isn\'t in this group"' in SRC
