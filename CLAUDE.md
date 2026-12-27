@@ -48,6 +48,10 @@ Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 and 6 built, se
 5. Monthly report: uptime, patching, backups, certificates, vulnerabilities, changes; emailed PDF on the 1st.
 7. Outbound webhooks (Teams, ntfy, Slack, generic) as another alert channel, for when Home Assistant itself is down.
 8. Read-only status page for staff (Email, RD servers, site links), with Self Service's access model.
+9. Deployment groups (owner, 27 Dec; mocked up, not started): admins make named groups, tick agent devices and tick
+   several winget apps (each: install and keep up to date / this version only / install once / uninstall), choose when.
+   **Nothing hard coded: no built-in groups, suggested apps, rules or defaults** (owner: "admins create their own groups
+   and select the software and pcs"). Devices only join when ticked; leaving keeps the software. Mockup in /home/claude/mock.
 
 ## Built, waiting for release
 
