@@ -9860,7 +9860,16 @@ class Monitor:
                 acks[check]["ids"] = list((agentlib.mecm_check(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) or {}).get("ids") or [])
         self._save_agent_settings()
         log.info("%s: %s %s%s", h.name, "un-acknowledged" if undo else "acknowledged", check, f" by {who}" if who else "")
+        if not undo:
+            await self._ack_phone(h, check, who)
         await self.reevaluate(h)
+
+    async def _ack_phone(self, h: Host, check: str, who: str | None) -> None:
+        """Acknowledged on the dashboard: the phones' red alert for that check says who acknowledged it, as the phone's
+        own Acknowledge button does, rather than being followed by a 🟢 "OK" (1.146)."""
+        sv = next((s for s in h.agent_checks if s.key == f"agent_{check}"), None)
+        if sv and sv.status == RED:
+            await self.ack_alerts([f"ping_monitor_{svc_key(h, sv)}"], who or "someone")
 
     def _ack_time(self, h: Host, kind: str) -> float:
         return float(((self.agent_settings["hosts"].get(h.key) or {}).get("ack") or {}).get(kind, {}).get("at") or 0)
@@ -9886,6 +9895,8 @@ class Monitor:
             ack[kind] = {"at": time.time(), "by": who or ""}
         self._save_agent_settings()
         log.info("%s: %s %s%s", h.name, "un-acknowledged" if undo else "acknowledged", kind, f" by {who}" if who else "")
+        if not undo:
+            await self._ack_phone(h, kind, who)
         await self.reevaluate(h)
 
     # -- per-server agent settings (ignores, disk thresholds) -------------------
@@ -10657,6 +10668,9 @@ class Monitor:
             await self.persist(tag, f"Rollcall: {h.name} {s.label}", s.detail or "")
         elif old == RED:
             await self.dismiss(tag)
+            kind = s.key[len("agent_"):]
+            if kind in TIME_ACK_KINDS and time.time() - self._ack_time(h, kind) < 300:
+                return   # green because someone acknowledged it, not because it recovered: the acknowledgement said so (1.146)
             if self.opts["notify_recovery"]:
                 word = "OK" if new == GREEN else "no longer critical"
                 await self.notify(f"🟢 {h.name}: {s.label} {word}", s.detail or "", tag, cat=cat)

@@ -2171,7 +2171,7 @@ Some amber states clear themselves after a while. **Acknowledge** clears them no
 - **Agent Events and Security**: on the check's card or at the top of its tab, including Security's red for a burst of failed logons. **Undo** puts it back. For security events that are expected every time, use a [security filter](#security-filters) instead.
 - **An SNMP device's restart**: in the SNMP tab or on the Overview.
 - **Group Policy changes, Privileged access and Software changes**: on the check's card or its tab.
-- **A red alert itself** (1.144): **Acknowledge** on the alert in the Home Assistant app on your phone, or on the dashboard. Everyone's notification is replaced with who acknowledged it, and it isn't escalated (see **Escalate after** and **Escalate to** in [Notifications](#notifications)).
+- **A red alert itself** (1.144): **Acknowledge** on the alert in the Home Assistant app on your phone, or on the dashboard. Acknowledging a check on the dashboard does the same for its phone alert, and isn't followed by a 🟢 "OK" (1.146). Everyone's notification is replaced with who acknowledged it, and it isn't escalated (see **Escalate after** and **Escalate to** in [Notifications](#notifications)).
 
 Problems that clear themselves once fixed, such as a reading over its limit or a SIP line not registered, can't be acknowledged; they turn green when they're resolved. To stop something alerting at all, use **Ignore** (agents), a [security filter](#security-filters) (security events and failed logons) or **Never alert on these words** (syslog).
 

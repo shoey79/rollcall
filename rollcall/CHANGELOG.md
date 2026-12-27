@@ -7,6 +7,10 @@
   - Domain security does the same for an addition a domain controller's Privileged access check has already alerted on.
   - With **Additions to privileged groups** set to off, Security and Domain security alert on them as they used to.
 
+- **Acknowledging isn't followed by an "OK".** Acknowledging a red alert on the dashboard (Privileged access, say) turned the check green, which sent a 🟢 "Privileged access OK: No additions to privileged groups in 24 hours", as though it had recovered and nothing had happened.
+  - Now the phone's alert changes to say who acknowledged it, as the phone's own **Acknowledge** button does, and no 🟢 follows. A check that really recovers later still says so.
+  - Privileged access's green after acknowledging says "1 addition to a privileged group in 24 hours, acknowledged" until the day is up.
+
 ## 1.145.0 - 2026-12-27
 
 - **Media apps no longer go amber after Rollcall restarts or updates**. Sonarr, Radarr, Lidarr, SABnzbd, Ombi and the other apps read through a device's agent used to show amber "waiting for the agent to read it" for several minutes after every restart, until the agents reported again.

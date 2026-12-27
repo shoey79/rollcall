@@ -2094,9 +2094,9 @@ def privileged_state(admin_changes: list, priv_events: list, now: float, ack_at:
     for e in priv_events or []:
         items.append({"time": e.get("_rx") or 0, "account": e.get("account") or "", "group": e.get("group") or "", "by": e.get("by") or "",
                       "how": "event", "at": e.get("time") or ""})
-    out, seen = [], []
+    out, seen, acked = [], [], 0
     for i in sorted(items, key=lambda i: (i["time"], i["how"] != "event")):   # one line for the event and the group's own list
-        if now - i["time"] >= DAY or i["time"] <= ack_at:
+        if now - i["time"] >= DAY:
             continue
         acct = i["account"].lower().split("\\")[-1]
         if ign and (ign.has("admin", i["account"]) or ign.has("admin", acct)):
@@ -2105,8 +2105,13 @@ def privileged_state(admin_changes: list, priv_events: list, now: float, ack_at:
         if any(s[0] == acct and (s[1] == g or "administrators" in (s[1], g)) and abs(s[2] - i["time"]) < 7200 for s in seen):
             continue
         seen.append((acct, g, i["time"]))
+        if i["time"] <= ack_at:
+            acked += 1          # still said, so green after acknowledging doesn't read as if nothing happened (1.146)
+            continue
         out.append(i)
     if not out:
+        if acked:
+            return OK, f"{acked} addition{'s' if acked != 1 else ''} to a privileged group in 24 hours, acknowledged", []
         return OK, "No additions to privileged groups in 24 hours", []
     first = out[-1]
     txt = f"{first['account'] or 'An account'} added to {first['group']}" + (f" by {first['by']}" if first.get("by") else "")

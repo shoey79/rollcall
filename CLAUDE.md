@@ -79,3 +79,6 @@ agents (staged rollout as usual). So:
   leaves 4728/4732/4756 to privileged groups (not by SYSTEM) to Privileged access, marked "covered"; Monitor.
   _domain_changes_covered marks Domain security additions any host's priv_events already have (priv_key). Off: as
   before. tests/test_privileged.py::test_alerts_once_not_on_security_too, test_domain_changes_marked_from_any_dc.
+  Also: acknowledging on the dashboard (acknowledge / acknowledge_check) calls _ack_phone -> ack_alerts for that check's
+  tag; on_agent_check_change sends no recovery for a TIME_ACK kind acknowledged in the last 5 min; privileged_state's
+  green says "N addition(s) ..., acknowledged". test_privileged.py::test_acknowledged_is_not_a_recovery.

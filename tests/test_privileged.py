@@ -109,3 +109,47 @@ def test_domain_changes_marked_from_any_dc(tmp_path, monkeypatch):
     assert [c.get("covered") for c in got] == ["Privileged access", None, None]
     m.opts["agent_priv_alert"] = "off"
     assert not any(c.get("covered") for c in m._domain_changes_covered(ch))
+
+
+def test_acknowledged_is_not_a_recovery(tmp_path, monkeypatch):
+    """1.146: acknowledging Privileged access on the dashboard turned it green and sent a 🟢 "OK: No additions to
+    privileged groups in 24 hours". Now the phone's alert says who acknowledged it, no 🟢 follows, and the green
+    text still says there was one."""
+    import asyncio
+    import escalate
+    from test_ip_change_and_acks import monitor
+    monkeypatch.setattr(main, "ESCALATE_PATH", tmp_path / "escalate.json")
+    m, _ = monitor(tmp_path, monkeypatch, [{"id": "dc01", "name": "DC01", "host": "10.0.1.5", "checks": []}])
+    sent = []
+
+    async def service(domain, svc, data):
+        sent.append((svc, data))
+    m.ha.service = service
+    m.opts.update(notify_services=["mobile_app_phone"])
+    m.alerts_open = escalate.Alerts(tmp_path / "escalate.json")
+    h = m.hosts["dc01"]
+    sv = main.Service(key="agent_privileged", label="Privileged access", kind="agent", port=None, url=None, desc="agent")
+    sv.status, sv.detail = main.RED, "CONTOSO\\eve added to CONTOSO\\Domain Admins by CONTOSO\\admin"
+    h.agent_checks = [sv]
+    tag = f"ping_monitor_{main.svc_key(h, sv)}"
+    asyncio.run(m.notify("🟠 DC01: Privileged access", sv.detail, tag))
+    assert tag in m.alerts_open.open
+
+    async def no_reeval(_h):
+        return None
+    m.reevaluate = no_reeval
+    asyncio.run(m.acknowledge(h, "privileged", "admin"))
+    assert "Acknowledged by admin" in sent[-1][1]["message"] and sent[-1][1]["data"]["tag"] == tag
+    n = len(sent)
+    sv.acked = False
+    asyncio.run(m.on_agent_check_change(h, sv, main.RED, main.GREEN))
+    assert not any("🟢" in (d.get("title") or "") for _, d in sent[n:])        # no "OK" after an acknowledgement
+
+    m.agent_settings["hosts"]["dc01"]["ack"]["privileged"]["at"] -= 3600       # later, a real recovery still says so
+    asyncio.run(m.on_agent_check_change(h, sv, main.RED, main.GREEN))
+    assert any("🟢" in (d.get("title") or "") for _, d in sent[n:])
+
+    now = time.time()
+    ev = [{"time": "x", "account": "CONTOSO\\eve", "group": "CONTOSO\\Domain Admins", "by": "CONTOSO\\admin", "_rx": now - 600}]
+    assert agentlib.privileged_state([], ev, now, ack_at=now - 10) == (agentlib.OK, "1 addition to a privileged group in 24 hours, acknowledged", [])
+    assert agentlib.privileged_state([], ev, now + 86400)[1] == "No additions to privileged groups in 24 hours"
