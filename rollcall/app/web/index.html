@@ -3440,11 +3440,11 @@ function svcPickField(v, id, dis) {
   const q = svcFilterText.toLowerCase();
   const rows = seen.map((x, i) => {
     const ticked = on.has(x.name.toLowerCase()), match = !q || x.name.toLowerCase().includes(q) || x.display.toLowerCase().includes(q);
-    return `<label${ticked || (q ? match : i < 30) ? "" : " hidden"} data-svcrow="${esc((x.name + " " + x.display).toLowerCase())}"${ticked ? " data-on" : ""}><input type="checkbox" id="${id}_${i}" data-svc="${esc(x.name)}"${ticked ? " checked" : ""}${dis}>
+    return `<label${(q ? match : ticked || i < 30) ? "" : " hidden"} data-svcrow="${esc((x.name + " " + x.display).toLowerCase())}"${ticked ? " data-on" : ""}><input type="checkbox" id="${id}_${i}" data-svc="${esc(x.name)}"${ticked ? " checked" : ""}${dis}>
       <span>${esc(x.display)}<small>${x.display !== x.name ? `<code>${esc(x.name)}</code> · ` : ""}${x.os === "linux" ? "Linux" : "Windows"} · ${x.devices} device${x.devices === 1 ? "" : "s"}</small></span></label>`;
   }).join("");
   return `<div class="el-tools"><input type="search" id="svcFilter" placeholder="Find a service, e.g. Print Spooler or nginx" value="${esc(svcFilterText)}" autocomplete="off" spellcheck="false"></div>
-    <div class="st-oslist st-svclist">${rows}</div>
+    <div class="st-oslist st-svclist">${rows}</div><p class="hint" id="svcNone"${q && !seen.some(x => x.name.toLowerCase().includes(q) || x.display.toLowerCase().includes(q)) ? "" : " hidden"}>No service the agents report matches that. Add its name below.</p>
     <small>${seen.length > 30 ? `The ${seen.length} services the agents have reported; the commonest are listed first, search for the rest. ` : ""}Others, one per line (a service's name, not its display name), for ones no agent reports yet:</small>
     <textarea id="${id}" rows="${Math.min(6, Math.max(2, others.length + 1))}" spellcheck="false" placeholder="e.g. Spooler"${dis}>${esc(others.join("\n"))}</textarea>`;
 }
@@ -3457,11 +3457,11 @@ function appPickField(v, id, dis) {
   const others = cur.filter(x => !known.has(String(x).trim().toLowerCase())), q = appFilterText.toLowerCase();
   const rows = seen.map((x, i) => {
     const ticked = on.has(x.id.toLowerCase()), match = !q || x.id.toLowerCase().includes(q) || x.name.toLowerCase().includes(q);
-    return `<label${ticked || (q ? match : i < 40) ? "" : " hidden"} data-approw="${esc((x.id + " " + x.name).toLowerCase())}"${ticked ? " data-on" : ""}><input type="checkbox" id="${id}_${i}" data-appid="${esc(x.id)}"${ticked ? " checked" : ""}${dis}>
+    return `<label${(q ? match : ticked || i < 40) ? "" : " hidden"} data-approw="${esc((x.id + " " + x.name).toLowerCase())}"${ticked ? " data-on" : ""}><input type="checkbox" id="${id}_${i}" data-appid="${esc(x.id)}"${ticked ? " checked" : ""}${dis}>
       <span>${esc(x.name)}<small><code>${esc(x.id)}</code> · ${x.devices} device${x.devices === 1 ? "" : "s"}${x.behind ? ` · <b>${x.behind} behind</b> (newest ${esc(x.latest)})` : " · up to date"}</small></span></label>`;
   }).join("");
   return `<div class="el-tools"><input type="search" id="appFilter" placeholder="Find an app, e.g. Chrome or 7-Zip" value="${esc(appFilterText)}" autocomplete="off" spellcheck="false"></div>
-    <div class="st-oslist st-apppick">${rows}</div>
+    <div class="st-oslist st-apppick">${rows}</div><p class="hint" id="appNone"${q && !seen.some(x => x.id.toLowerCase().includes(q) || x.name.toLowerCase().includes(q)) ? "" : " hidden"}>No program on your devices matches that. For one that isn't on them yet, add its winget ID below (e.g. TheDocumentFoundation.LibreOffice).</p>
     <small>The ${seen.length} programs on your devices that the winget catalogue knows, those behind first${seen.length > 40 ? " (search for the rest)" : ""}. Tick one and its <b>Update</b> button appears on the devices' Software lists. ${v && v.length ? "" : "Until you change this, the standard list is used: those ticked. "}Others, one winget ID per line, for apps no device has yet:</small>
     <textarea id="${id}" rows="${Math.min(6, Math.max(2, others.length + 1))}" spellcheck="false" placeholder="e.g. VideoLAN.VLC"${dis}>${esc(others.join("\n"))}</textarea>`;
 }
@@ -3475,7 +3475,11 @@ document.getElementById("stBody").addEventListener("input", e => {
   if (e.target.id !== "appFilter") return;
   appFilterText = e.target.value.trim();
   const q = appFilterText.toLowerCase();
-  [...document.querySelectorAll("#stBody [data-approw]")].forEach((r, i) => { r.hidden = !(r.hasAttribute("data-on") || r.querySelector("input").checked || (q ? r.dataset.approw.includes(q) : i < 40)); });
+  // Searching shows only what matches, ticked or not (owner, 27 Dec: with many ticked, the search seemed to do nothing).
+  // Ticked ones that are hidden stay ticked.
+  const rows = [...document.querySelectorAll("#stBody [data-approw]")];
+  rows.forEach((r, i) => { r.hidden = !(q ? r.dataset.approw.includes(q) : r.hasAttribute("data-on") || r.querySelector("input").checked || i < 40); });
+  const none = document.getElementById("appNone"); if (none) none.hidden = !q || rows.some(r => !r.hidden);
 });
 function svcPickValue(wrap) {
   const want = [...wrap.querySelectorAll("[data-svc]")].filter(c => c.checked).map(c => c.dataset.svc)
@@ -3488,7 +3492,9 @@ document.getElementById("stBody").addEventListener("input", e => {
   if (e.target.id !== "svcFilter") return;
   svcFilterText = e.target.value.trim();
   const q = svcFilterText.toLowerCase();
-  [...document.querySelectorAll("#stBody [data-svcrow]")].forEach((r, i) => { r.hidden = !(r.hasAttribute("data-on") || r.querySelector("input").checked || (q ? r.dataset.svcrow.includes(q) : i < 30)); });
+  const rows = [...document.querySelectorAll("#stBody [data-svcrow]")];
+  rows.forEach((r, i) => { r.hidden = !(q ? r.dataset.svcrow.includes(q) : r.hasAttribute("data-on") || r.querySelector("input").checked || i < 30); });
+  const none = document.getElementById("svcNone"); if (none) none.hidden = !q || rows.some(r => !r.hidden);
 });
 // Other event logs: the logs the agents' computers have, to tick. Saved as "Log|what|IDs|alert IDs" lines.
 const EL_WHAT = [["problems", "Errors and warnings"], ["all", "Everything"], ["ids", "Only these event IDs"]];

@@ -254,3 +254,12 @@ def test_security_review(tmp_path, mon):
     got = D.Groups(tmp_path / "bad.json").groups
     assert [x["name"] for x in got] == ["Fine"] and set(got[0]["retry"]) == {"pc01", "x" * 64}
     assert "deploy_package" in SRC and 'error": "That device isn\'t in this group"' in SRC
+
+
+def test_settings_app_search_shows_only_matches():
+    """Settings, Apps that may be updated: a search showed every ticked app too, so with many ticked it seemed to do
+    nothing. It shows only what matches, ticked or not, and says when nothing on the devices does."""
+    assert '<label${(q ? match : ticked || i < 40) ? "" : " hidden"} data-approw=' in PAGE
+    assert "r.hidden = !(q ? r.dataset.approw.includes(q) : r.hasAttribute(\"data-on\")" in PAGE
+    assert 'id="appNone"' in PAGE and 'id="svcNone"' in PAGE
+    assert '[...wrap.querySelectorAll("[data-appid]")].filter(c => c.checked)' in PAGE   # hidden but ticked still saved
