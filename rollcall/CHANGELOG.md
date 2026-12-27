@@ -2,12 +2,12 @@
 
 ## Unreleased
 
-- **Media apps no longer go amber after Rollcall restarts or updates** (owner, 25 Dec). Sonarr, Radarr, Lidarr, SABnzbd, Ombi and the other apps read through a device's agent used to show amber "waiting for the agent to read it" for several minutes after every restart, until the agents reported again.
+- **Media apps no longer go amber after Rollcall restarts or updates**. Sonarr, Radarr, Lidarr, SABnzbd, Ombi and the other apps read through a device's agent used to show amber "waiting for the agent to read it" for several minutes after every restart, until the agents reported again.
   - The agents' latest answers are now kept across a restart, so the apps carry on straight away.
   - If an app has no answer yet just after Rollcall starts, it's grey "waiting for the agent's first report", with no alert, for up to 15 minutes.
   - Only the answers are kept (the apps' own replies), never their API keys.
 
-- **The guide is up to date with what Rollcall does today** (owner, 27 Dec).
+- **The guide is up to date with what Rollcall does today**.
   - Every screenshot taken again from the demo, and new ones of search, Missing checks together, an IR receiver's page, a UniFi controller, Group Policy changes, Privileged access and the app update tick boxes.
   - The Options table now lists every setting (39 were missing), and is made from Rollcall's own settings so it can't fall behind again: a test fails if it does.
   - New or rewritten: search, Missing checks together, the sensor Remove button, app update tick boxes and which installer is used, Software changes, Group Policy update, acknowledging from the phone, and the Actions window's Refresh. Links within the guide are checked too.

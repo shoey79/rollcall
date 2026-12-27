@@ -29,6 +29,8 @@ docs, changelogs, commit messages or test data:
 
 ## Changelog formatting
 
+- Don't note who asked or when, e.g. "(owner, 25 Dec)" (owner, 27 Dec). Only an outside requester is named and thanked,
+  as above.
 - Leave a blank line between changelog entries (each top-level `- ` bullet), so changes don't run together.
   Sub-bullets under one entry stay together.
 
