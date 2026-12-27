@@ -437,6 +437,15 @@ async def _overview_more_window(page):
     await save(page, "overview-more-window", "#ovDlg")
 
 
+@shot("vulns-program")
+async def _vulns_program(page):
+    await home(page)
+    await page.locator("[data-ovopen='vulns'][data-ovprog]").first.click()
+    await page.wait_for_timeout(1200)
+    await page.mouse.move(5, 5)
+    await save(page, "vulns-program", "#ovDlg")
+
+
 @shot("overview-window")
 async def _overview_window(page):
     await home(page)

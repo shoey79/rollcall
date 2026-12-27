@@ -76,7 +76,9 @@ A **Look** choice at the bottom of the menu sets the device's own light or dark,
   - **Restarts waiting**: Windows devices waiting to restart, why, and how long they've been up.
   - **Replication**: Active Directory, SYSVOL and DFS Replication across the servers that run them; problems first, then a line for each that's fine.
   - **Agents**: up to date, updating, behind, or not reporting (for longer than **agent_stale_minutes**), as each device's Agent version check says.
-  - **Known vulnerabilities**: devices by their worst, as their Vulnerabilities check says (known to be exploited, or scoring `vuln_min_score` or more), and the programs found on the most devices.
+  - **Known vulnerabilities**: devices by their worst, as their Vulnerabilities check says (known to be exploited, or scoring `vuln_min_score` or more), and the programs found on the most devices. Click a program (or Windows) for every device that has it, worst first, with the version installed, how many CVEs, what fixes it, and whether that device's check is set not to alert; click a device for its Vulnerabilities tab (1.146).
+
+    ![Clicking 7-Zip on the Known vulnerabilities card: each device with it, its version and what fixes it](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/vulns-program.png)
   - **Spam and email threats** and **Attacks the firewall blocked**: the last 24 hours of a Sophos firewall's email protection, and its intrusion prevention and web server protection, from its syslog (see [Syslog](#syslog)), hour by hour. Editors and admins also see the top senders and sources. Clicking a sender opens the firewall's **Email** log searched for it, and clicking an address its **Attacks** log (1.144).
   - **Defender**: Windows devices whose Defender check needs attention or has a warning, and how many are fine.
   - **Software versions**: the programs with a newer version out (Other programs' newer versions in Settings) and on how many devices.

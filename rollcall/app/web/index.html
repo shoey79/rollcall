@@ -2674,7 +2674,7 @@ document.getElementById("home").addEventListener("click", async e => {
   if (oh) return setUi({ov_hide: [...new Set([...(UIP.ov_hide || []), oh.dataset.ovhide])]});
   if (e.target.closest("[data-ovshow]")) return setUi({ov_hide: []});
   const oo = e.target.closest("[data-ovopen]");
-  if (oo) return ovOpen(oo.dataset.ovopen, oo.dataset.ovstate);
+  if (oo) return ovOpen(oo.dataset.ovopen, oo.dataset.ovstate, oo.dataset.ovprog);
   const oj = e.target.closest("[data-ovjump]");
   if (oj) return ovJump(oj);
   const t = e.target.closest("[data-hometab]");
@@ -11466,6 +11466,7 @@ function ovGenRow(x) {
   const tag = x.tag ? `<span class="ov-tag"${tone ? ` style="color:${tone}"` : ""}>${esc(x.tag)}</span>` : "";
   const meter = x.meter != null ? `<span class="ov-meter"><i style="width:${Math.max(2, Math.min(100, x.meter))}%;background:${tone || "var(--accent)"}"></i></span>` : "";
   const inner = `<span class="nm">${esc(x.name)}${tag} <small>${esc(x.small || "")}</small></span><span class="rt">${meter}${esc(x.right || "")}</span>`;
+  if (x.prog) return `<button type="button" class="ov-row" data-ovopen="vulns" data-ovprog="${esc(x.prog)}" title="The devices with ${esc(x.prog)}'s vulnerabilities">${inner}</button>`;
   return x.key ? `<button type="button" class="ov-row" data-ovjump="${esc(x.key)}"${x.logs ? ` data-ovlogs="${esc(x.logs)}" data-ovq="${esc(x.q || "")}"` : ""}${j ? ` data-ovpane="${esc(j[0])}"${j[1] ? ` data-ovsect="${esc(j[1])}"` : ""}` : ""}>${inner}</button>`
     : `<div class="ov-row">${inner}</div>`;
 }
@@ -11583,15 +11584,15 @@ function ovCardsHtml(c) {
 }
 // A card's window: its full list, with a filter for each state
 let ovWin = {card: "", state: "", items: []};
-async function ovOpen(card, state) {
+async function ovOpen(card, state, prog) {
   const def = OV_STATES[card] || {title: (OV_MORE[card] || [card])[0], states: []};
   if (!OV_STATES[card]) OV_STATES[card] = def;
   ovWin = {card, state: state || "", items: []};
-  document.getElementById("ovDlgTitle").textContent = card === "certs" && (((data.overview || {}).cards || {}).certs || {}).licences ? "Certificates and licences" : def.title;
+  document.getElementById("ovDlgTitle").textContent = prog ? `${prog}: known vulnerabilities` : card === "certs" && (((data.overview || {}).cards || {}).certs || {}).licences ? "Certificates and licences" : def.title;
   document.getElementById("ovDlgBody").innerHTML = `<p class="empty-note">Loading…</p>`;
   if (!ovDlg.open) ovDlg.showModal();
   try {
-    const r = await fetch(`api/overview/list?card=${card}`, {cache: "no-store"});
+    const r = await fetch(`api/overview/list?card=${card}${prog ? "&prog=" + encodeURIComponent(prog) : ""}`, {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
     ovWin.items = (await r.json()).items || [];
   } catch (e) { document.getElementById("ovDlgBody").innerHTML = `<p class="empty-note">Couldn't load the list.</p>`; return; }

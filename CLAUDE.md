@@ -82,3 +82,6 @@ agents (staged rollout as usual). So:
   Also: acknowledging on the dashboard (acknowledge / acknowledge_check) calls _ack_phone -> ack_alerts for that check's
   tag; on_agent_check_change sends no recovery for a TIME_ACK kind acknowledged in the last 5 min; privileged_state's
   green says "N addition(s) ..., acknowledged". test_privileged.py::test_acknowledged_is_not_a_recovery.
+- Known vulnerabilities card lines clickable (owner, 27 Dec): _slow_cards keeps "per" device detail; rows carry "prog";
+  Monitor.vuln_program_devices, /api/overview/list?card=vulns&prog=; ovGenRow data-ovprog -> ovOpen(card, state, prog).
+  Shot vulns-program. tests/test_overview_more.py::test_a_programs_line_opens_its_devices.

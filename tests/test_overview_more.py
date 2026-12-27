@@ -177,3 +177,24 @@ def test_email_rows_have_the_subject(tmp_path):
     assert top["x@spam.example"]["subjects"] == []
     src = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
     assert '+ (f" · “{x[\'subjects\'][0]}”" + (f" and {len(x[\'subjects\']) - 1} more"' in src
+
+
+def test_a_programs_line_opens_its_devices(mon):
+    """1.146: each program on the Known vulnerabilities card (Google Chrome, Windows...) opens a window of the devices that
+    have it, worst first, each with its version, CVEs and what fixes it, opening the device's Vulnerabilities tab."""
+    import main
+    m = mon
+    per = {"dc01": {"cves": {"CVE-2026-0001", "CVE-2026-0002"}, "installed": {"23.01"}, "worst": 7.8, "exploited": True, "fixed": "24.09"},
+           "pc01": {"cves": {"CVE-2026-0002"}, "installed": {"24.01"}, "worst": 9.1, "exploited": False, "fixed": "24.09"}}
+    m._ov_slow[1]["vulns"]["7-Zip"].update(devices={"dc01", "pc01"}, per=per)
+    row = m.more_cards(["vulns"], True, time.time())["vulns"]["rows"][0]
+    assert row["prog"] == "7-Zip" and "key" not in row
+    got = m.vuln_program_devices("7-Zip")
+    assert [i["name"] for i in got] == ["DC01", "PC01"]                         # exploited first
+    assert got[0]["small"] == "version 23.01 · 2 CVEs · fixed in 24.09" and got[0]["tag"] == "exploited" and got[0]["check"] == "vulns"
+    assert got[1]["small"].endswith("not alerting here (excluded or quietened)")  # its check is green: the card's ring said so
+    assert m.vuln_program_devices("Nothing") == []
+    PAGE = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "web" / "index.html").read_text()
+    SRC = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "main.py").read_text()
+    assert 'data-ovopen="vulns" data-ovprog="${esc(x.prog)}"' in PAGE and '"&prog=" + encodeURIComponent(prog)' in PAGE
+    assert 'monitor.vuln_program_devices, req.query["prog"]' in SRC and main.Monitor.vuln_program_devices

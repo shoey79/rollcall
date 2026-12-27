@@ -5401,11 +5401,18 @@ class Monitor:
             except Exception:  # noqa: BLE001 - one device's odd data mustn't stop the card
                 found = []
             for f in found:
-                x = out["vulns"].setdefault(f.get("what") or "?", {"devices": set(), "exploited": False, "worst": 0.0, "fixed": ""})
+                x = out["vulns"].setdefault(f.get("what") or "?", {"devices": set(), "exploited": False, "worst": 0.0, "fixed": "", "per": {}})
                 x["devices"].add(h.key)
                 x["exploited"] = x["exploited"] or bool(f.get("exploited"))
                 x["worst"] = max(x["worst"], float(f.get("score") or 0))
                 x["fixed"] = x["fixed"] or str(f.get("fixed") or "")
+                d = x["per"].setdefault(h.key, {"cves": set(), "installed": set(), "worst": 0.0, "exploited": False, "fixed": ""})  # for its window (1.146)
+                d["cves"].add(f.get("cve") or "")
+                if f.get("installed"):
+                    d["installed"].add(str(f["installed"]))
+                d["worst"] = max(d["worst"], float(f.get("score") or 0))
+                d["exploited"] = d["exploited"] or bool(f.get("exploited"))
+                d["fixed"] = max(d["fixed"], str(f.get("fixed") or ""), key=ovlib.vkey)
             try:
                 sw, newer = self.software(h.agent_id), self.software_newer(h.agent_id)
             except Exception:  # noqa: BLE001
@@ -5424,6 +5431,29 @@ class Monitor:
                 out["software"].setdefault("\0devices", {"devices": set()})["devices"].add(h.key)
         self._ov_slow = (now, out)
         return out
+
+    def vuln_program_devices(self, prog: str, now: float | None = None) -> list:
+        """The Known vulnerabilities card's line for one program (or Windows), opened: each device that has it, worst
+        first, with the version installed, how many CVEs, the worst score and what fixes it (1.146)."""
+        v = (self._slow_cards(now or time.time()).get("vulns") or {}).get(prog)
+        if not v:
+            return []
+        items = []
+        for key, d in (v.get("per") or {}).items():
+            h = self.hosts.get(key)
+            if not h or h.removed:
+                continue
+            sv = self._chk(h, "vulns")
+            n = len(d["cves"] - {""}) or len(d["cves"])
+            inst = ", ".join(sorted(d["installed"], key=ovlib.vkey))
+            bits = [f"{'build' if prog == 'Windows' else 'version'} {inst}" if inst else "", f"{n} CVE{'s' if n != 1 else ''}",
+                    f"fixed in {d['fixed']}" if d["fixed"] and prog != "Windows" else "",
+                    "acknowledged" if sv and sv.acked else "not alerting here (excluded or quietened)" if sv and sv.status == GREEN else ""]
+            items.append({"key": key, "name": h.name, "small": " · ".join(b for b in bits if b), "right": f"{d['worst']:.1f}" if d["worst"] else "",
+                          "tag": "exploited" if d["exploited"] else "", "tone": "red" if d["exploited"] else "amber",
+                          "state": "exploited" if d["exploited"] else "high", "check": "vulns", "_w": (not d["exploited"], -d["worst"], h.name.lower())})
+        items.sort(key=lambda i: i.pop("_w"))
+        return items
 
     def more_cards(self, want: list, detail: bool = True, now: float | None = None) -> dict:
         """The cards beyond the first four that are ticked in Settings: {key: card, or None with nothing to show}.
@@ -5540,7 +5570,8 @@ class Monitor:
             ms = float(self.opts.get("vuln_min_score", 9))
             top = sorted(((k, v) for k, v in (slow.get("vulns") or {}).items()), key=lambda kv: (not kv[1]["exploited"], -len(kv[1]["devices"]), -kv[1]["worst"]))
             rows = [{"name": k, "small": f"on {len(v['devices'])} device{'s' if len(v['devices']) != 1 else ''}" + (f" · fixed in {v['fixed']}" if v["fixed"] and k != "Windows" else ""),
-                     "right": f"{v['worst']:.1f}" if v["worst"] else "", "tag": "exploited" if v["exploited"] else "", "tone": "red" if v["exploited"] else ""}
+                     "right": f"{v['worst']:.1f}" if v["worst"] else "", "tag": "exploited" if v["exploited"] else "", "tone": "red" if v["exploited"] else "",
+                     "prog": k}   # opens a window of the devices that have it (1.146)
                     for k, v in top]
             out["vulns"] = ovlib.ring([["exploited", "Known to be exploited", "red"], ["high", f"Scoring {ms:g} or more", "amber"],
                                        ["none", "None found", "green"]], ["none"], items, "none found", "devices", rows)
@@ -11855,6 +11886,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             return web.json_response({"card": card, "items": c[card] or []})
         if card not in ovlib.CARDS or card == "signins" or card not in ovlib.chosen(monitor.opts.get("overview_cards")):
             return web.json_response({"error": "no such card on the Overview"}, status=400)
+        if card == "vulns" and req.query.get("prog"):   # one line of the card: the devices with that program (1.146)
+            return web.json_response({"card": card, "prog": req.query["prog"], "items": await asyncio.to_thread(monitor.vuln_program_devices, req.query["prog"])})
         got = (await asyncio.to_thread(monitor.more_cards, [card], bool(user["can_edit"]))).get(card) or {}
         return web.json_response({"card": card, "items": got.get("all") or got.get("rows") or []})
 
