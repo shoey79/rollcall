@@ -277,3 +277,53 @@ $r = Invoke-BrowserOnDemand @{ process = 'msedge'; app = '{56EB18F8-B008-4CBD-B6
     assert p.returncode == 0, p.stderr[-2000:]
     line = next(x for x in p.stdout.splitlines() if x.startswith("state "))
     assert int(line.split()[1]) in (4, 16, 17), line
+
+
+PS_KEPT = r"""
+$ErrorActionPreference = 'Stop'
+$src = Get-Content -Raw -Encoding UTF8 '__AGENT__'
+$ast = [Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
+foreach ($n in 'Test-RollcallSignature', 'Get-DeviceTag', 'Get-ActionText', 'Test-ActionGood', 'Use-ActionsFile', 'Receive-RollcallActions', 'Get-SeenActions', 'Limit-Text') {
+  $f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $n }, $true) | Select-Object -First 1
+  . ([scriptblock]::Create($f.Extent.Text))
+}
+foreach ($v in 'ActionList', 'ActionWarnMinutes') {
+  $s = $ast.FindAll({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and "$($args[0].Left)" -eq "`$$v" }, $false) | Select-Object -First 1
+  . ([scriptblock]::Create($s.Extent.Text))
+}
+$UpdateKey = '__KEY__'
+$ActionsPath = '__FILE__'; $DataPath = Split-Path -Parent $ActionsPath
+function Write-AgentLog($m) { }
+$state = @{ token = 'device-one-token' }
+$got = Get-Content -Raw '__REPLY__' | ConvertFrom-Json
+Receive-RollcallActions $state @($got.actions) @()
+# As the actions task does before running each: read back from actions.json, checked again
+$kept = Use-ActionsFile $null
+@($kept | ForEach-Object { [ordered]@{ id = $_.id; state = $_.state; detail = $_.detail; again = (Test-ActionGood $_ 'device-one-token') } }) | ConvertTo-Json -Depth 4 -Compress
+"""
+
+
+@needs_crypto
+@pytest.mark.skipif(not PWSH, reason="needs PowerShell")
+def test_every_signed_field_is_kept_for_the_actions_task(tmp_path):
+    """Owner, 28 Dec: "Upgrade Windows from your ISO ... Not run: it didn't have a good signature for this device". The
+    agent checked it when it came, then kept only some fields for the actions task, whose second check then failed."""
+    signer = updatesign.SigningKey(tmp_path / "a.pem")
+    me = A.device_tag(hashlib.sha256(b"device-one-token").hexdigest())
+    exp = int(time.time()) + 3600
+    acts = []
+    for i, (name, mode, extra) in enumerate((("fu_iso", "now", {"sha256": "ab" * 32, "size": 9_412_345_678}),   # over 4 GB
+                                             ("sc_install", "now", {"sc": "ScopeId_X/SUM_1"}),
+                                             ("shutdown", "warn", {"warn": 5}),
+                                             ("defender_update", "now", {})), 1):
+        a = {"id": f"{i:016x}", "action": name, "mode": mode, "warn": 0, "expires": exp, **extra}
+        a["sig"] = signer.sign(A.signed_text(a, me))
+        acts.append(a)
+    (tmp_path / "reply.json").write_text(json.dumps({"actions": acts}))
+    script = (PS_KEPT.replace("__AGENT__", str(AGENT_PS).replace("'", "''")).replace("__KEY__", signer.public())
+              .replace("__FILE__", str(tmp_path / "actions.json").replace("'", "''")).replace("__REPLY__", str(tmp_path / "reply.json").replace("'", "''")))
+    env = {k: v for k, v in os.environ.items() if not (WINDOWS and k == "PSModulePath")}
+    p = subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, text=True, timeout=300, env=env)
+    assert p.returncode == 0, p.stderr[-2000:]
+    rows = json.loads(p.stdout.strip().splitlines()[-1])
+    assert [(r["state"], r["again"]) for r in rows] == [("queued", "")] * 4, rows

@@ -183,6 +183,21 @@ agents (staged rollout as usual). So:
   actions_many need ticket + code; ACTION_MIN_LINUX (why_not no longer applies Windows minimums to Linux); done ->
   start_maintenance(30 days, until back, "Shut down from Rollcall"). Agents: Invoke-ActRestart -Shutdown (/s),
   act_restart(off=True) (-h). Page: actCode() prompt. Not in schedules. tests/test_shutdown.py.
+- Remote control (owner, 28 Dec: "remote control the device ... notifying any active users"; "Built into the agent";
+  "Notify, and show while on"; "an option that needs to be turned on in the settings"), for test.11 (NOT YET TESTED; own
+  tests pass): remote.py (sessions, open_message signed "rollcall-remote/1\n"+p {sid, kind, by, device, expires},
+  clean_in / clean_out); opts remote_control (off); Monitor remote_why / remote_start / remote_to_agent /
+  remote_from_agent / remote_end / remote_tick; live_post reply "remote" for a Mac; /api/remote POST + GET,
+  /api/remote/{sid}/ws (opener's uid only), /agent/remote (Mac poll). Page: Remote button, rcDlg. Agents: Linux 2.0.8
+  RemoteSession (pty bash; X11 import/ffmpeg + xdotool); Windows 2.1.28 service 1.9.0 (PowerShell -Command -; screen
+  helper = the service exe --screen <pipe> started as SYSTEM in the console session via CreateProcessAsUser, pipe ACL
+  SYSTEM only, CopyFromScreen + SendInput on the input desktop, red banner form); Mac 1.2.3 (remote_spawn checks the
+  signature, device tag, expiry; --remote polls /agent/remote; zsh via fifo; screencapture + sips; JXA CGEvent).
+  Untested on real machines. tests/test_remote_control.py (mono compiles the service source).
+- ISO upgrade signature failure (owner, 28 Dec: "Not run: it didn't have a good signature for this device"), for
+  test.11, Windows agent 2.1.28: Receive-RollcallActions kept only listed fields; fu_iso's sha256/size (and sc_install's
+  sc) were dropped, so the actions task's second Test-ActionGood failed. Now every scalar field is kept.
+  tests/test_actions.py::test_every_signed_field_is_kept_for_the_actions_task (PowerShell).
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

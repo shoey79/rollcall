@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.2"
+AGENT_VERSION="1.2.3"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -627,14 +627,14 @@ live_status() {
         END {gsub(/\./,"",f); gsub(/\./,"",i); gsub(/\./,"",s); if (ps=="") ps=4096; if (t>0) printf "%.1f", 100-(f+i+s)*ps*100/t; else print "null"}')
     printf '{"type":"status","up_s":%s,"cpu":%s,"mem":%s,"service":"%s","agent":"%s"}' "$(num "$up")" "${cpu:-null}" "${mem:-null}" "$AGENT_VERSION" "$AGENT_VERSION"
 }
-live_send() {   # live_send FILE [SECONDS]: post it to the first address that answers; the reply in $TMP.reply
-    code=000; secs=${2:-20}
+live_send() {   # live_send FILE [SECONDS] [PATH]: post it to the first address that answers; the reply in $TMP.reply
+    code=000; secs=${2:-20}; path=${3:-/agent/live}
     for SRV in $(addresses); do
         CA=""; case "$SRV" in https://*:"$(cat "$TLSPORT" 2>/dev/null)") CA="$PEM" ;; esac
         set -- -sS -o "$TMP.reply" -w '%{http_code}' -m "$secs" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" --data-binary "@$1"
         [ "$IGNORE_CERT" = 1 ] && set -- "$@" -k
         [ -n "$CA" ] && set -- "$@" --cacert "$CA"
-        code=$(curl "$@" "$SRV/agent/live" 2>"$TMP.err" | tail -c 3)
+        code=$(curl "$@" "$SRV$path" 2>"$TMP.err" | tail -c 3)
         [ -n "$code" ] && [ "$code" != 000 ] && break
         code=000
     done
@@ -644,6 +644,131 @@ live_bye() {
     printf '{"type":"bye","reason":"%s"}' "$reason" > "$TMP.bye"; live_send "$TMP.bye" 5
     exit 0
 }
+# --- remote control (1.2.3, Rollcall 1.147) ----------------------------------------------------------------------
+# An admin's command line (zsh, as root) or the screen with the mouse and keyboard. Rollcall's reply to the service's
+# status names a session to open, signed by Rollcall for this Mac with an expiry; nothing is opened without that. The
+# session then posts what it has and asks what's waiting, every half second, to /agent/remote. Whoever is signed in is
+# told when it starts and ends (and every few minutes while it's on). The screen needs Screen Recording, and the mouse
+# and keys Accessibility, allowed for the agent in System Settings, Privacy & Security; macOS asks the first time.
+rc_b64() { openssl base64 -A; }
+rc_user() { stat -f %Su /dev/console 2>/dev/null; }
+rc_uid() { stat -f %u /dev/console 2>/dev/null; }
+rc_tell() {   # a notification to whoever is at the screen
+    u=$(rc_uid); [ -n "$u" ] && [ "$u" != 0 ] || return 0
+    t=$(printf '%s' "$1" | sed 's/["\\]/ /g')
+    launchctl asuser "$u" osascript -e "display notification \"$t\" with title \"Rollcall\" sound name \"Ping\"" >/dev/null 2>&1
+}
+remote_spawn() {   # each session named in the reply: checked, then run in the background
+    osascript -l JavaScript -e 'function run(a){var r=JSON.parse(a[0]),o=[];(r.remote||[]).forEach(function(m){o.push($.NSString.alloc.initWithUTF8String(String(m.p)).dataUsingEncoding($.NSUTF8StringEncoding).base64EncodedStringWithOptions(0).js+" "+String(m.sig).replace(/[^A-Za-z0-9+\/=]/g,""))});return o.join("\n")}' "$(cat "$TMP.reply")" 2>/dev/null > "$TMP.rlist"
+    tag=$(printf '%s' "$token" | { openssl dgst -sha256 2>/dev/null || shasum -a 256; } | awk '{print ($NF == "-" ? $1 : $NF)}' | cut -c1-16)
+    while read -r p64 sig; do
+        [ -n "$p64" ] || continue
+        printf 'rollcall-remote/1\n' > "$TMP.rs"; printf '%s' "$p64" | openssl base64 -d -A >> "$TMP.rs" 2>/dev/null
+        if ! sig_ok || ! signed "$TMP.rs" "$sig"; then log "WARN A remote session wasn't opened: its signature isn't Rollcall's"; continue; fi
+        f=$(osascript -l JavaScript -e 'function run(a){var p=JSON.parse(a[0]);return [p.sid,p.kind,p.device,p.expires,String(p.by||"IT").replace(/[^ -~]/g,"").replace(/\t/g," ").slice(0,80)].join("\t")}' "$(tail -c +19 "$TMP.rs")" 2>/dev/null)
+        sid=$(printf '%s' "$f" | cut -f1); kind=$(printf '%s' "$f" | cut -f2); dev=$(printf '%s' "$f" | cut -f3); exp=$(printf '%s' "$f" | cut -f4); by=$(printf '%s' "$f" | cut -f5)
+        case "$sid" in *[!0-9a-f]*|'') log "WARN A remote session wasn't opened: not a session"; continue ;; esac
+        [ ${#sid} -eq 32 ] || continue
+        case "$kind" in shell|desktop) ;; *) continue ;; esac
+        [ "$dev" = "$tag" ] || { log "WARN A remote session wasn't opened: it was for another computer"; continue; }
+        [ "${exp:-0}" -ge "$(date +%s)" ] 2>/dev/null || { log "WARN A remote session wasn't opened: it had expired"; continue; }
+        mkdir -p "$DIR/remote" && chmod 700 "$DIR/remote"
+        [ -e "$DIR/remote/$sid" ] && continue
+        [ "$(ls "$DIR/remote" | grep -c '^[0-9a-f]*$')" -lt 3 ] || continue
+        : > "$DIR/remote/$sid"
+        log "Remote $( [ "$kind" = shell ] && echo command line || echo screen session ) opened by $by"
+        sh "$DIR/agent.sh" --remote "$sid" "$kind" "$by" </dev/null >/dev/null 2>&1 &
+    done < "$TMP.rlist"
+}
+remote_keys='var K={8:51,9:48,13:36,16:56,17:59,18:58,20:57,27:53,32:49,33:116,34:121,35:119,36:115,37:123,38:126,39:124,40:125,46:117,91:55,92:55,186:41,187:24,188:43,189:27,190:47,191:44,192:50,219:33,220:42,221:30,222:39,112:122,113:120,114:99,115:118,116:96,117:97,118:98,119:100,120:101,121:109,122:103,123:111};
+var A={a:0,s:1,d:2,f:3,h:4,g:5,z:6,x:7,c:8,v:9,b:11,q:12,w:13,e:14,r:15,y:16,t:17,o:31,u:32,i:34,p:35,l:37,j:38,k:40,n:45,m:46};
+for(var ch in A){K[ch.toUpperCase().charCodeAt(0)]=A[ch];}
+var D={0:29,1:18,2:19,3:20,4:21,5:23,6:22,7:26,8:28,9:25};for(var dd in D){K[48+Number(dd)]=D[dd];}'
+remote_session() {   # remote_session SID KIND BY
+    sid=$1; kind=$2; by=$3; token=$(cat "$STATE"); d="$DIR/remote"; off=0; last=""; told=$(date +%s); fr=0; spid=""; done_=""
+    trap 'kill $spid 2>/dev/null; rm -f "${d:?}/${sid:?}" "${d:?}/${sid:?}".*; rc_tell "$by (IT) has disconnected from this Mac."; exit 0' EXIT TERM INT HUP
+    what=$( [ "$kind" = shell ] && echo "command line" || echo "screen, and can use the mouse and keyboard" )
+    if [ "$kind" = shell ]; then
+        mkfifo "$d/$sid.in" || exit 0
+        ( cd /var/root 2>/dev/null; exec /bin/zsh -i < "$d/$sid.in" > "$d/$sid.out" 2>&1 ) & spid=$!
+        exec 3> "$d/$sid.in"
+        printf '[{"type":"remote_ready","note":"zsh, as root"}' > "$TMP.ro"
+    else
+        u=$(rc_uid)
+        if [ -z "$u" ] || [ "$u" = 0 ]; then
+            printf '{"sid":"%s","out":[{"type":"remote_end","why":"Nobody is signed in at the screen of this Mac"}]}' "$sid" > "$TMP.rq"
+            live_send "$TMP.rq" 15 /agent/remote; exit 0
+        fi
+        printf '[{"type":"remote_ready","note":"%s screen (it needs Screen Recording and Accessibility allowed for the agent)"}' "$(rc_user | sed 's/["\\]//g')" > "$TMP.ro"
+    fi
+    rc_tell "$by (IT) has connected to this Mac's $what through Rollcall."
+    while :; do
+        if [ "$kind" = shell ]; then
+            n=$(wc -c < "$d/$sid.out" 2>/dev/null || echo 0); n=$((n + 0))
+            if [ "$n" -gt "$off" ]; then
+                [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
+                printf '{"type":"remote_out","text":' >> "$TMP.ro"
+                tail -c +$((off + 1)) "$d/$sid.out" | head -c 262144 | js_in 262144 >> "$TMP.ro"; printf '}' >> "$TMP.ro"; off=$n
+            fi
+            if ! kill -0 "$spid" 2>/dev/null; then
+                [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
+                printf '{"type":"remote_end","why":"The shell ended"}' >> "$TMP.ro"; done_=1
+            fi
+        elif [ $fr -le 0 ]; then
+            fr=1
+            if launchctl asuser "$(rc_uid)" screencapture -x -C -t jpg "$d/$sid.jpg" 2>/dev/null && [ -s "$d/$sid.jpg" ]; then
+                wh=$(sips -g pixelWidth -g pixelHeight "$d/$sid.jpg" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w" "h}')
+                sips -Z 1600 -s formatOptions 55 "$d/$sid.jpg" >/dev/null 2>&1
+                c=$(cksum < "$d/$sid.jpg")
+                if [ "$c" != "$last" ] || [ -f "$d/$sid.full" ]; then
+                    last=$c; rm -f "${d:?}/${sid:?}.full"
+                    [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
+                    printf '{"type":"remote_frame","w":%s,"h":%s,"jpg":"' "${wh% *}" "${wh#* }" >> "$TMP.ro"
+                    rc_b64 < "$d/$sid.jpg" >> "$TMP.ro"; printf '"}' >> "$TMP.ro"
+                fi
+            fi
+        else
+            fr=$((fr - 1))
+        fi
+        printf ']' >> "$TMP.ro"
+        printf '{"sid":"%s","out":' "$sid" > "$TMP.rq"; cat "$TMP.ro" >> "$TMP.rq"; printf '}' >> "$TMP.rq"
+        printf '[' > "$TMP.ro"
+        live_send "$TMP.rq" 20 /agent/remote
+        [ -n "$done_" ] && exit 0
+        [ "$code" = 200 ] || { sleep 2; continue; }
+        grep -q '"open": *false' "$TMP.reply" && exit 0
+        if grep -q '"type": *"remote' "$TMP.reply"; then
+            if [ "$kind" = shell ]; then
+                osascript -l JavaScript -e 'function run(a){var r=JSON.parse(a[0]),o=[];(r["in"]||[]).forEach(function(m){if(m.type==="remote_close")o.push("X");else if(m.ctrl==="c")o.push("C");else if(typeof m.text==="string")o.push("T "+$.NSString.alloc.initWithUTF8String(m.text).dataUsingEncoding($.NSUTF8StringEncoding).base64EncodedStringWithOptions(0).js)});return o.join("\n")}' "$(cat "$TMP.reply")" 2>/dev/null > "$TMP.rin"
+                while read -r op data; do
+                    case "$op" in
+                        X) exit 0 ;;
+                        C) pkill -INT -P "$spid" 2>/dev/null ;;
+                        T) printf '%s' "$data" | openssl base64 -d -A >&3 2>/dev/null ;;
+                    esac
+                done < "$TMP.rin"
+            else
+                grep -q '"remote_close"' "$TMP.reply" && exit 0
+                grep -q '"t": *"full"' "$TMP.reply" && : > "$d/$sid.full"
+                # The mouse and keys, as the signed-in user: one script for all that came in this time
+                launchctl asuser "$(rc_uid)" osascript -l JavaScript -e 'ObjC.import("CoreGraphics");ObjC.import("AppKit");'"$remote_keys"'
+function run(a){var r=JSON.parse(a[0]),f=$.NSScreen.mainScreen.frame,W=f.size.width,H=f.size.height,se=null;
+(r["in"]||[]).forEach(function(m){var e=m.ev||{};try{
+ if(e.t==="m"){var p=$.CGPointMake(e.x*W,e.y*H),t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
+  $.CGEventPost($.kCGHIDEventTap,$.CGEventCreateMouseEvent(null,t,p,b));}
+ else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateScrollWheelEvent(null,1,1,e.dy));}
+ else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
+ else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
+}catch(x){}});}' "$(cat "$TMP.reply")" >/dev/null 2>&1
+            fi
+        fi
+        if [ $(( $(date +%s) - told )) -ge 300 ]; then
+            told=$(date +%s); rc_tell "$by (IT) is still connected to this Mac's $( [ "$kind" = shell ] && echo command line || echo screen ) through Rollcall."
+        fi
+        sleep 0.5
+    done
+}
+
 live() {
     [ -s "$STATE" ] || { log "Agent service: not enrolled yet"; sleep 60; exit 0; }
     token=$(cat "$STATE")
@@ -656,6 +781,7 @@ live() {
         if [ "$code" = 200 ]; then
             [ -n "$told" ] && log "Agent service: connected to $SRV again"; told=""
             lg=""; grep -q '"logs": *true' "$TMP.reply" 2>/dev/null && { lg=1; echo 1 > "$DIR/send_logs"; }
+            grep -q '"remote": *\[' "$TMP.reply" 2>/dev/null && remote_spawn   # a remote session to open (1.2.3)
             if { grep -q '"run": *true' "$TMP.reply" 2>/dev/null && [ $(( $(date +%s) - last_run )) -ge 60 ]; } || { [ -n "$lg" ] && [ $(( $(date +%s) - last_run )) -ge 15 ]; }; then
                 last_run=$(date +%s); log "Agent service: Rollcall asked for the checks now"
                 sh "$DIR/agent.sh" </dev/null >/dev/null 2>&1 &
@@ -735,6 +861,7 @@ case "$1" in
     --uninstall) uninstall ;;
     --report) build_report; echo ;;
     --live) live ;;
+    --remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ] && remote_session "$2" "$3" "$4" ;;   # started by the service, for a session it checked
     "") take_lock && send ;;
     *) sed -n '2,/^$/p' "$0"; exit 1 ;;
 esac

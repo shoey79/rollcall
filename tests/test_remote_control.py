@@ -142,3 +142,94 @@ def test_through_the_add_on(tmp_path):
         assert "admin opened a remote command line on SRV01" in log and "Remote command line on SRV01 by admin ended" in log
     finally:
         addon.stop()
+
+
+def test_a_mac_polls(tmp_path):
+    """A Mac's service has no WebSocket: the session is named in the reply to its status, and then it polls."""
+    import aiohttp
+    from test_update_signing_e2e import Addon, call, UI
+    addon = Addon(tmp_path / "addon").start()
+    try:
+        key = addon.enrol_key("linux", addon.agent_url)
+        tok = secrets.token_hex(32)
+        mac = {"hostname": "MAC01", "os": "macOS 15.1 (24B83)", "os_family": "linux", "agent_kind": "sh", "platform": "macos", "ips": ["127.0.0.1"]}
+        call(addon.agent_url + "/agent/enrol", {"enrol_key": key, "token": tok, **mac})
+        addon.approve_all()
+        auth = {"Authorization": "Bearer " + tok}
+        call(addon.agent_url + "/agent/report", {**mac, "agent_version": "1.2.3", "checks": {}}, auth)
+        addon.api("/api/settings", {"values": {"remote_control": True}}, "POST")
+        hkey = next(h for h in addon.api("/api/status")["hosts"] if h["name"] == "MAC01")["key"]
+        st, raw = call(addon.ui + "/api/remote", {"key": hkey, "kind": "shell"}, UI, "POST")
+        assert st == 400 and b"hasn't been heard from" in raw
+        call(addon.agent_url + "/agent/live", {"type": "status", "cpu": 5, "mem": 30, "up_s": 100, "service": "1.2.3"}, auth)
+        r = addon.api("/api/remote", {"key": hkey, "kind": "shell"}, "POST")
+        assert r["via"] == "poll"
+        sid = r["sid"]
+        st, raw = call(addon.agent_url + "/agent/live", {"type": "status", "cpu": 5, "mem": 30, "up_s": 130, "service": "1.2.3"}, auth)
+        opened = json.loads(raw)["remote"]
+        assert len(opened) == 1 and json.loads(opened[0]["p"])["sid"] == sid and opened[0]["sig"]
+        # Another agent can't poll this session
+        st, raw = call(addon.agent_url + "/agent/remote", {"sid": sid, "out": []}, {"Authorization": "Bearer " + "0" * 64})
+        assert st == 401
+
+        async def scenario():
+            async with aiohttp.ClientSession() as s:
+                await asyncio.to_thread(call, addon.agent_url + "/agent/remote", {"sid": sid, "out": [{"type": "remote_ready", "note": "zsh, as root"}]}, auth)
+                page = await s.ws_connect(addon.ui.replace("http", "ws") + f"/api/remote/{sid}/ws", headers=UI)
+                assert (await page.receive_json(timeout=5))["t"] == "ready"
+                await page.send_json({"text": "sw_vers\n"})
+                await asyncio.sleep(0.3)
+                st, raw = await asyncio.to_thread(call, addon.agent_url + "/agent/remote", {"sid": sid, "out": [{"type": "remote_out", "text": "ProductName: macOS\n"}]}, auth)
+                got = json.loads(raw)
+                assert got["open"] is True and got["in"] == [{"type": "remote_in", "sid": sid, "text": "sw_vers\n"}]
+                assert await page.receive_json(timeout=5) == {"t": "out", "text": "ProductName: macOS\n"}
+                await page.send_json({"t": "close"})
+                await asyncio.sleep(0.3)
+                st, raw = await asyncio.to_thread(call, addon.agent_url + "/agent/remote", {"sid": sid, "out": []}, auth)
+                got = json.loads(raw)
+                assert got["open"] is False and got["in"] == [{"type": "remote_close", "sid": sid}]
+        asyncio.run(scenario())
+    finally:
+        addon.stop()
+
+
+def test_windows_and_mac_agents():
+    app = ROOT / "rollcall" / "app" / "agent"
+    ps = (app / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    ps.encode("ascii")
+    assert "$ServiceVersion = '1.9.0'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
+    assert '"--screen" && args[1].StartsWith("RollcallScreen-")' in ps and "WellKnownSidType.LocalSystemSid" in ps   # the pipe: SYSTEM only
+    assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
+    mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
+    assert 'AGENT_VERSION="1.2.3"' in mac
+    assert "signed \"$TMP.rs\" \"$sig\"" in mac and "it was for another computer" in mac and "it had expired" in mac
+    assert '--remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ]' in mac      # only a session the service checked
+    assert 'rm -f "${d:?}/${sid:?}"' in mac
+
+
+def test_windows_service_compiles(tmp_path):
+    """The service's C# with mono's compiler, where there is one (Windows' own compiler builds it in CI)."""
+    import shutil
+    import subprocess
+    if not shutil.which("mcs"):
+        pytest.skip("no mono C# compiler here")
+    ps = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    i = ps.index("function Get-ServiceSource { return @'") + len("function Get-ServiceSource { return @'") + 1
+    (tmp_path / "svc.cs").write_text(ps[i:ps.index("\n'@ }", i)])
+    (tmp_path / "stub.cs").write_text("""namespace System.Diagnostics.Eventing.Reader {
+  public enum PathType { LogName = 1, FilePath = 2 }
+  public class EventLogQuery { public EventLogQuery(string p, PathType t, string q) {} }
+  public class EventRecord { public int Id; public string LogName; public string ProviderName; public System.DateTime? TimeCreated; public string FormatDescription() { return ""; }
+    public System.Collections.Generic.IList<EventProperty> Properties { get { return null; } } public byte? Level; public long? RecordId; public string MachineName;
+    public System.Security.Principal.SecurityIdentifier UserId; public void Dispose() {} }
+  public class EventProperty { public object Value; }
+  public class EventRecordWrittenEventArgs : System.EventArgs { public EventRecord EventRecord; public System.Exception EventException; }
+  public class EventLogNotFoundException : System.Exception {}
+  public class EventLogWatcher : System.IDisposable { public EventLogWatcher(EventLogQuery q) {} public event System.EventHandler<EventRecordWrittenEventArgs> EventRecordWritten; public bool Enabled; public void Dispose() {} }
+}""")
+    refs = [f"-r:{r}" for r in ("System.dll", "System.Core.dll", "System.Numerics.dll", "System.ServiceProcess.dll", "System.Web.Extensions.dll",
+                                "Microsoft.CSharp.dll", "System.Drawing.dll", "System.Windows.Forms.dll")]
+    p = subprocess.run(["mcs", "-nologo", "-optimize", f"-out:{tmp_path / 'svc.exe'}", *refs, str(tmp_path / "svc.cs"), str(tmp_path / "stub.cs")],
+                       capture_output=True, text=True, timeout=300)
+    errors = [ln for ln in p.stdout.splitlines() if "error" in ln]
+    assert p.returncode == 0 and not errors, errors[:5]

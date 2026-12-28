@@ -91,6 +91,7 @@ options:
   agent_cpu_reports: 3
   messages: false
   agent_actions: false
+  remote_control: false
   compromise_check: true
   threatfox_api_key: ""
   agent_failed_logons: 20
@@ -250,6 +251,7 @@ schema:
   agent_cpu_reports: int(1,12)
   messages: bool
   agent_actions: bool
+  remote_control: bool
   compromise_check: bool
   threatfox_api_key: password?
   agent_failed_logons: int(1,100000)

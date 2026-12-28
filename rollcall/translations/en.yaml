@@ -197,6 +197,9 @@ configuration:
   agent_actions:
     name: Actions from Rollcall
     description: "Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default."
+  remote_control:
+    name: "Remote control"
+    description: "Lets admins open a command line, or see the screen and use the mouse and keyboard, on a Windows, Linux or Mac agent device from its page, through the agent's own connection to Rollcall (nothing is opened on the device's network). Whoever is signed in is told when it starts and sees a banner while it's on. Each session is signed for that one device, and who connected, when and for how long is kept. Off by default."
   agent_cpu_reports:
     name: CPU warning after (reports in a row)
     description: How many reports in a row the CPU must be that busy. Agents report every 5 minutes, and each reading is a moment, so one spike doesn't count.

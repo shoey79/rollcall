@@ -5654,6 +5654,12 @@ function Receive-RollcallActions($State, $Actions, $Cancel) {
             if ([string]$a.action -eq 'dc_health') { $item.tests = @($a.tests | ForEach-Object { [string]$_ }) }
             if ([string]$a.action -eq 'app_uninstall') { foreach ($f in 'app', 'version', 'code', 'arch') { $item[$f] = [string]$a.$f } }
             if ([string]$a.action -eq 'wp_update') { foreach ($f in 'dir', 'kind', 'slug', 'name', 'from', 'to', 'url', 'sha256') { $item[$f] = [string]$a.$f } }
+            # Every other field Rollcall sent is kept too (2.1.28): the actions task checks the signature again before it
+            # runs, and a signed field left out here failed it then (owner, 28 Dec: the ISO upgrade's sha256 and size,
+            # and Software Center's sc, were dropped). The signature still covers only what Rollcall signed.
+            foreach ($p in $a.PSObject.Properties) {
+                if (-not $item.ContainsKey($p.Name) -and $p.Name -match '^[a-z][a-z0-9_]{0,19}$' -and ($p.Value -is [string] -or $p.Value -is [int] -or $p.Value -is [long] -or $p.Value -is [double] -or $p.Value -is [decimal] -or $p.Value -is [bool])) { $item[$p.Name] = $p.Value }
+            }
             [void]$list.Add($item)
             $null = Get-SeenActions @{ $id = [long]$a.expires }
             Write-AgentLog "Rollcall asked for: $($a.action) ($($a.mode))"
@@ -8461,7 +8467,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.8.3'
+$ServiceVersion = '1.9.0'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8494,6 +8500,9 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace Rollcall
 {
@@ -8526,9 +8535,312 @@ namespace Rollcall
         public string Key() { return Token + "|" + string.Join(",", Servers.ToArray()) + "|" + Pin + "|" + PinPort + "|" + IgnoreCert; }
     }
 
+    class RemoteSession
+    {
+        public string Sid = "", Kind = "", By = "";
+        public volatile Process Proc;
+        public NamedPipeServerStream Pipe;
+        public StreamWriter PipeOut;
+        public int HelperPid;
+        public volatile bool Closed;
+        public readonly object Lock = new object();
+        public readonly StringBuilder Buf = new StringBuilder();
+    }
+
+    static class RcNative
+    {
+        [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attrs, int level, int type, out IntPtr dup);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int cls, ref uint value, int length);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct STARTUPINFO
+        {
+            public int cb; public string lpReserved, lpDesktop, lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+        [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool CreateProcessAsUser(IntPtr token, string app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+        // This program again, as SYSTEM, in the session at the computer's screen: the service's own token, moved to that
+        // session (SYSTEM may), so it can see the sign-in and UAC screens too
+        public static int LaunchInSession(uint session, string cmd)
+        {
+            IntPtr tok, dup;
+            if (!OpenProcessToken(Process.GetCurrentProcess().Handle, 0x0002 | 0x0008 | 0x0001 | 0x0080 | 0x0100, out tok)) throw new Exception("OpenProcessToken failed (" + Marshal.GetLastWin32Error() + ")");
+            try
+            {
+                if (!DuplicateTokenEx(tok, 0x02000000, IntPtr.Zero, 2, 1, out dup)) throw new Exception("DuplicateTokenEx failed (" + Marshal.GetLastWin32Error() + ")");
+                try
+                {
+                    uint sess = session;
+                    if (!SetTokenInformation(dup, 12, ref sess, 4)) throw new Exception("couldn't move to the screen's session (" + Marshal.GetLastWin32Error() + ")");
+                    STARTUPINFO si = new STARTUPINFO();
+                    si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.lpDesktop = "winsta0\\default";
+                    PROCESS_INFORMATION pi;
+                    if (!CreateProcessAsUser(dup, null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref si, out pi))
+                        throw new Exception("CreateProcessAsUser failed (" + Marshal.GetLastWin32Error() + ")");
+                    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                    return pi.dwProcessId;
+                }
+                finally { CloseHandle(dup); }
+            }
+            finally { CloseHandle(tok); }
+        }
+    }
+
+    // The screen helper: the picture of the screen out, the mouse and keyboard in, and the red bar on the screen
+    static class ScreenHelper
+    {
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desk);
+        [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+        [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+        [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
+        [DllImport("user32.dll")] static extern bool DrawIcon(IntPtr hdc, int x, int y, IntPtr icon);
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+        [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public POINT pt; }
+        [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+        [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
+
+        static volatile bool stop, full = true;
+        static readonly Queue<Dictionary<string, object>> inq = new Queue<Dictionary<string, object>>();
+        static readonly AutoResetEvent inputs = new AutoResetEvent(false);
+        static IntPtr desk = IntPtr.Zero;
+        static System.Windows.Forms.Form bar;
+
+        public static void Run(string name, string by)
+        {
+            NamedPipeClientStream pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut);
+            pipe.Connect(15000);
+            StreamWriter w = new StreamWriter(pipe, Encoding.ASCII, 1 << 16);
+            Thread t = new Thread(delegate() { Banner(by); });
+            t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start();
+            Thread r = new Thread(delegate() { ReadInput(pipe); });
+            r.IsBackground = true; r.Start();
+            System.Drawing.Imaging.ImageCodecInfo jpg = null;
+            foreach (System.Drawing.Imaging.ImageCodecInfo c in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpg = c;
+            System.Drawing.Imaging.EncoderParameters ep = new System.Drawing.Imaging.EncoderParameters(1);
+            ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
+            string last = null;
+            DateTime next = DateTime.UtcNow;
+            try
+            {
+                while (!stop)
+                {
+                    AttachInputDesktop();
+                    DoInputs();
+                    if (DateTime.UtcNow >= next)
+                    {
+                        next = DateTime.UtcNow.AddMilliseconds(300);
+                        byte[] data; int vw, vh;
+                        if (Grab(jpg, ep, out data, out vw, out vh))
+                        {
+                            string hash;
+                            using (MD5 md = MD5.Create()) hash = Convert.ToBase64String(md.ComputeHash(data));
+                            if (hash != last || full)
+                            {
+                                last = hash; full = false;
+                                w.Write("F " + vw + " " + vh + " " + Convert.ToBase64String(data) + "\n");
+                                w.Flush();
+                            }
+                        }
+                    }
+                    inputs.WaitOne(30);
+                }
+            }
+            catch (IOException) { }
+            stop = true;
+            try { if (bar != null) bar.Invoke(new System.Windows.Forms.MethodInvoker(delegate { bar.Close(); })); } catch { }
+        }
+
+        static void AttachInputDesktop()
+        {
+            // The desktop that has the keyboard now (the sign-in screen or UAC's, when they're up)
+            IntPtr d = OpenInputDesktop(0, false, 0x10000000);
+            if (d == IntPtr.Zero) return;
+            if (SetThreadDesktop(d)) { if (desk != IntPtr.Zero) CloseDesktop(desk); desk = d; }
+            else CloseDesktop(d);
+        }
+
+        static bool Grab(System.Drawing.Imaging.ImageCodecInfo jpg, System.Drawing.Imaging.EncoderParameters ep, out byte[] data, out int vw, out int vh)
+        {
+            data = null;
+            int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
+            vw = GetSystemMetrics(78); vh = GetSystemMetrics(79);
+            if (vw <= 0 || vh <= 0) return false;
+            try
+            {
+                using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(vw, vh))
+                {
+                    using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp))
+                    {
+                        g.CopyFromScreen(vx, vy, 0, 0, new System.Drawing.Size(vw, vh), System.Drawing.CopyPixelOperation.SourceCopy);
+                        CURSORINFO ci = new CURSORINFO(); ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                        if (GetCursorInfo(ref ci) && ci.flags == 1)
+                        {
+                            IntPtr hdc = g.GetHdc();
+                            try { DrawIcon(hdc, ci.pt.x - vx, ci.pt.y - vy, ci.hCursor); } finally { g.ReleaseHdc(hdc); }
+                        }
+                    }
+                    System.Drawing.Bitmap send = bmp;
+                    if (vw > 1600)
+                    {
+                        int sw = 1600, sh = (int)((long)vh * 1600 / vw);
+                        send = new System.Drawing.Bitmap(sw, sh);
+                        using (System.Drawing.Graphics g2 = System.Drawing.Graphics.FromImage(send))
+                        {
+                            g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                            g2.DrawImage(bmp, 0, 0, sw, sh);
+                        }
+                    }
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        send.Save(ms, jpg, ep);
+                        data = ms.ToArray();
+                    }
+                    if (send != bmp) send.Dispose();
+                }
+                return true;
+            }
+            catch (Exception) { return false; }   // e.g. between desktops: the next try picks the new one
+        }
+
+        static void ReadInput(NamedPipeClientStream pipe)
+        {
+            JavaScriptSerializer js = new JavaScriptSerializer();
+            StreamReader rd = new StreamReader(pipe, Encoding.UTF8);
+            try
+            {
+                string line;
+                while (!stop && (line = rd.ReadLine()) != null)
+                {
+                    Dictionary<string, object> ev;
+                    try { ev = js.Deserialize<Dictionary<string, object>>(line); } catch { continue; }
+                    if (ev == null) continue;
+                    if (Str(ev, "t") == "stop") break;
+                    if (Str(ev, "t") == "full") { full = true; continue; }
+                    lock (inq) { if (inq.Count < 1000) inq.Enqueue(ev); }
+                    inputs.Set();
+                }
+            }
+            catch { }
+            stop = true;
+            inputs.Set();
+        }
+
+        static string Str(Dictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : ""; }
+        static double Num(Dictionary<string, object> m, string k) { double d; return double.TryParse(Str(m, k), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d) ? d : 0; }
+
+        static void DoInputs()
+        {
+            while (true)
+            {
+                Dictionary<string, object> ev;
+                lock (inq) { if (inq.Count == 0) return; ev = inq.Dequeue(); }
+                string t = Str(ev, "t");
+                List<INPUT> list = new List<INPUT>();
+                if (t == "m")
+                {
+                    INPUT i = new INPUT(); i.type = 0;
+                    i.u.mi.dx = (int)(Math.Max(0, Math.Min(1, Num(ev, "x"))) * 65535); i.u.mi.dy = (int)(Math.Max(0, Math.Min(1, Num(ev, "y"))) * 65535);
+                    i.u.mi.dwFlags = 0x0001 | 0x8000 | 0x4000;
+                    list.Add(i);
+                    if (ev.ContainsKey("b"))
+                    {
+                        int b = (int)Num(ev, "b"); bool down = Str(ev, "d") == "True" || Str(ev, "d") == "true";
+                        INPUT c = new INPUT(); c.type = 0;
+                        c.u.mi.dwFlags = b == 1 ? (down ? 0x0008u : 0x0010u) : b == 2 ? (down ? 0x0020u : 0x0040u) : (down ? 0x0002u : 0x0004u);
+                        list.Add(c);
+                    }
+                }
+                else if (t == "w")
+                {
+                    INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = 0x0800; i.u.mi.mouseData = unchecked((uint)((int)Num(ev, "dy") * 120));
+                    list.Add(i);
+                }
+                else if (t == "k")
+                {
+                    int vk = (int)Num(ev, "vk"); bool down = Str(ev, "d") == "True" || Str(ev, "d") == "true";
+                    if (vk < 1 || vk > 254) continue;
+                    INPUT i = new INPUT(); i.type = 1;
+                    i.u.ki.wVk = (ushort)vk; i.u.ki.wScan = (ushort)MapVirtualKey((uint)vk, 0);
+                    bool ext = (vk >= 33 && vk <= 40) || vk == 45 || vk == 46 || vk == 91 || vk == 92 || vk == 93 || vk == 111 || vk == 144;
+                    i.u.ki.dwFlags = (ext ? 0x0001u : 0u) | (down ? 0u : 0x0002u);
+                    list.Add(i);
+                }
+                else if (t == "text")
+                {
+                    foreach (char ch in Str(ev, "s"))
+                    {
+                        for (int up = 0; up < 2; up++)
+                        {
+                            INPUT i = new INPUT(); i.type = 1; i.u.ki.wScan = ch; i.u.ki.dwFlags = 0x0004u | (up == 1 ? 0x0002u : 0u);
+                            list.Add(i);
+                        }
+                    }
+                }
+                if (list.Count > 0) SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+            }
+        }
+
+        static void Banner(string by)
+        {
+            try
+            {
+                BannerForm f = new BannerForm(by + " (IT) is connected to this screen through Rollcall");
+                bar = f;
+                System.Windows.Forms.Application.Run(f);
+            }
+            catch { }
+        }
+
+        class BannerForm : System.Windows.Forms.Form
+        {
+            public BannerForm(string text)
+            {
+                FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
+                ShowInTaskbar = false; TopMost = true; Opacity = 0.92;
+                BackColor = System.Drawing.Color.FromArgb(185, 28, 28);
+                System.Windows.Forms.Label l = new System.Windows.Forms.Label();
+                l.Text = text; l.AutoSize = true; l.ForeColor = System.Drawing.Color.White;
+                l.Font = new System.Drawing.Font("Segoe UI", 10f, System.Drawing.FontStyle.Bold);
+                l.Padding = new System.Windows.Forms.Padding(14, 6, 14, 6);
+                Controls.Add(l);
+                AutoSize = true; AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
+                StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                Load += delegate
+                {
+                    System.Drawing.Rectangle wa = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+                    Location = new System.Drawing.Point(wa.Left + (wa.Width - Width) / 2, wa.Top);
+                };
+                System.Windows.Forms.Timer keep = new System.Windows.Forms.Timer();
+                keep.Interval = 2000; keep.Tick += delegate { TopMost = false; TopMost = true; if (stop) Close(); };
+                keep.Start();
+            }
+            protected override bool ShowWithoutActivation { get { return true; } }
+            protected override System.Windows.Forms.CreateParams CreateParams
+            {
+                get
+                {
+                    System.Windows.Forms.CreateParams cp = base.CreateParams;
+                    cp.ExStyle |= 0x08000000 | 0x00000080 | 0x00000020 | 0x00080000 | 0x00000008;   // no activate, tool window, click-through, layered, topmost
+                    return cp;
+                }
+            }
+        }
+    }
+
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.8.3";
+        public const string Version = "1.9.0";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -8573,6 +8885,15 @@ namespace Rollcall
         public static void Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--version") { Console.WriteLine(Version); return; }
+            // The screen helper (1.9.0): started by the service, as the computer's account, in the session at the
+            // computer's screen, for one remote session; it talks only to the service, over a pipe only SYSTEM can open
+            if (args.Length > 2 && args[0] == "--screen" && args[1].StartsWith("RollcallScreen-"))
+            {
+                string by = "IT";
+                try { by = Encoding.UTF8.GetString(Convert.FromBase64String(args[2])); } catch { }
+                ScreenHelper.Run(args[1], by);
+                return;
+            }
             string dir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             ServicePointManager.Expect100Continue = false;
@@ -8706,6 +9027,7 @@ namespace Rollcall
                     if (DateTime.UtcNow >= next) { Send(sock, Status(c, "status")); next = DateTime.UtcNow.AddSeconds(StatusEvery); }
                     Pause(1000);
                 }
+                RemoteEndAll();   // a remote session doesn't outlive the connection it came on (1.9.0)
                 if (!stopping && !sleeping)
                 {
                     if (sock.State == WebSocketState.Open) Close(sock);
@@ -8752,6 +9074,9 @@ namespace Rollcall
             try { m = json.Deserialize<Dictionary<string, object>>(text); } catch { return; }
             object kind = null;
             if (m != null && m.TryGetValue("type", out kind) && (kind as string) == "run") RequestRun("Rollcall asked for the checks now", false);
+            if (m != null && (kind as string) == "remote_open") { LiveConfig rc = cfg; if (rc != null) RemoteOpen(rc, m); return; }
+            if (m != null && (kind as string) == "remote_in") { RemoteIn(m); return; }
+            if (m != null && (kind as string) == "remote_close") { RemoteSession rs; lock (remote) { remote.TryGetValue(Text(m, "sid"), out rs); } if (rs != null) RemoteEnd(rs, null); return; }
             if (m != null && (kind as string) == "probe")
             {
                 LiveConfig c = cfg;
@@ -8776,10 +9101,16 @@ namespace Rollcall
 
         Dictionary<string, object> SignedProbe(LiveConfig c, Dictionary<string, object> m, out string why)
         {
+            return SignedFor(c, m, out why, "rollcall-probe/1\n");
+        }
+
+        // What it's signed for (1.9.0): a relay's check, or a remote session ("rollcall-remote/1")
+        Dictionary<string, object> SignedFor(LiveConfig c, Dictionary<string, object> m, out string why, string prefix)
+        {
             why = "it wasn't signed by Rollcall";
             object p, sg;
             if (!m.TryGetValue("p", out p) || !(p is string) || !m.TryGetValue("sig", out sg) || !(sg is string)) return null;
-            if (!Signed(c.SignKey, Encoding.UTF8.GetBytes("rollcall-probe/1\n" + (string)p), (string)sg)) { why = "its signature isn't Rollcall's"; return null; }
+            if (!Signed(c.SignKey, Encoding.UTF8.GetBytes(prefix + (string)p), (string)sg)) { why = "its signature isn't Rollcall's"; return null; }
             Dictionary<string, object> pm;
             try { pm = json.Deserialize<Dictionary<string, object>>((string)p); } catch { pm = null; }
             if (pm == null) { why = "not a check"; return null; }
@@ -9274,6 +9605,214 @@ namespace Rollcall
             catch { return null; }
         }
 
+        // -- Remote control (1.9.0, Rollcall 1.147) ------------------------------------------------------------------
+        // An admin's command line (PowerShell, as SYSTEM) or the screen with the mouse and keyboard, through this
+        // connection: nothing listens on the network for it. A session is opened only by a message Rollcall signed for
+        // this computer, with an expiry. Whoever is signed in is told when it starts and ends, and sees a banner on
+        // the screen for as long as a screen session is on.
+        readonly Dictionary<string, RemoteSession> remote = new Dictionary<string, RemoteSession>();
+
+        void RemoteSend(string sid, string type, string k, object v)
+        {
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["type"] = type; r["sid"] = sid;
+            if (k != null) r[k] = v;
+            Reply(r);
+        }
+
+        void RemoteOpen(LiveConfig c, Dictionary<string, object> m)
+        {
+            string why;
+            Dictionary<string, object> pm = SignedFor(c, m, out why, "rollcall-remote/1\n");
+            string sid = pm != null ? Text(pm, "sid") : "", kind = pm != null ? Text(pm, "kind") : "";
+            bool okSid = sid.Length == 32;
+            foreach (char ch in sid) if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) okSid = false;
+            if (pm == null || !okSid || (kind != "shell" && kind != "desktop"))
+            {
+                string raw = "";
+                try { raw = Text(json.Deserialize<Dictionary<string, object>>((string)m["p"]), "sid"); } catch { }
+                Problem("A remote session wasn't opened: " + (pm == null ? why : "not a session"));
+                RemoteSend(raw, "remote_end", "why", "Not opened: " + (pm == null ? why : "not a session"));
+                return;
+            }
+            RemoteSession rs = new RemoteSession();
+            rs.Sid = sid; rs.Kind = kind; rs.By = Text(pm, "by");
+            if (rs.By.Length > 80) rs.By = rs.By.Substring(0, 80);
+            if (rs.By.Length == 0) rs.By = "IT";
+            lock (remote)
+            {
+                if (remote.Count >= 3 || remote.ContainsKey(sid)) { RemoteSend(sid, "remote_end", "why", "This computer already has 3 sessions open"); return; }
+                remote[sid] = rs;
+            }
+            Log("Remote " + (kind == "shell" ? "command line" : "screen session") + " opened by " + rs.By);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { if (kind == "shell") StartShell(rs, true); else StartScreen(rs); }
+                catch (Exception e) { RemoteEnd(rs, "Couldn't start it: " + e.Message); }
+            });
+        }
+
+        static void TellUsers(string text)
+        {
+            // msg.exe to every session, as the restart warning does (Windows Home has none: the banner still shows)
+            try
+            {
+                string win = Environment.GetEnvironmentVariable("SystemRoot") ?? "C:\\Windows";
+                string exe = Path.Combine(win, "Sysnative\\msg.exe");
+                if (!File.Exists(exe)) exe = Path.Combine(win, "System32\\msg.exe");
+                if (!File.Exists(exe)) return;
+                ProcessStartInfo si = new ProcessStartInfo(exe, "* /TIME:120 \"" + text.Replace("\"", "'") + "\"");
+                si.UseShellExecute = false; si.CreateNoWindow = true;
+                Process p = Process.Start(si);
+                if (p != null) p.WaitForExit(10000);
+            }
+            catch { }
+        }
+
+        void StartShell(RemoteSession rs, bool first)
+        {
+            if (first) TellUsers(rs.By + " (IT) has connected to this computer's command line through Rollcall.");
+            string win = Environment.GetEnvironmentVariable("SystemRoot") ?? "C:\\Windows";
+            string ps = Path.Combine(win, "Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe");
+            if (!File.Exists(ps)) ps = Path.Combine(win, "System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+            ProcessStartInfo si = new ProcessStartInfo(ps, "-NoLogo -NoProfile -ExecutionPolicy Bypass -Command -");
+            si.UseShellExecute = false; si.CreateNoWindow = true;
+            si.RedirectStandardInput = true; si.RedirectStandardOutput = true; si.RedirectStandardError = true;
+            si.StandardOutputEncoding = Encoding.UTF8; si.StandardErrorEncoding = Encoding.UTF8;
+            si.WorkingDirectory = win;
+            Process p = new Process();
+            p.StartInfo = si; p.EnableRaisingEvents = true;
+            DataReceivedEventHandler got = delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) lock (rs.Lock) { if (rs.Buf.Length < 1048576) rs.Buf.Append(e.Data).Append("\n"); } };
+            p.OutputDataReceived += got; p.ErrorDataReceived += got;
+            p.Exited += delegate { if (!rs.Closed && rs.Proc == p) RemoteEnd(rs, "PowerShell ended"); };
+            p.Start();
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            p.StandardInput.AutoFlush = true;
+            try { p.StandardInput.WriteLine("[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'"); } catch { }
+            rs.Proc = p;
+            if (!first) return;
+            RemoteSend(rs.Sid, "remote_ready", "note", "PowerShell, as the computer's own account (SYSTEM)");
+            Thread t = new Thread(delegate()
+            {
+                while (!rs.Closed)
+                {
+                    Thread.Sleep(150);
+                    string text = null;
+                    lock (rs.Lock) { if (rs.Buf.Length > 0) { text = rs.Buf.ToString(); rs.Buf.Length = 0; } }
+                    if (text != null) RemoteSend(rs.Sid, "remote_out", "text", text);
+                }
+            });
+            t.IsBackground = true; t.Start();
+        }
+
+        static void KillTree(Process p)
+        {
+            try
+            {
+                if (p == null || p.HasExited) return;
+                ProcessStartInfo si = new ProcessStartInfo("taskkill.exe", "/T /F /PID " + p.Id);
+                si.UseShellExecute = false; si.CreateNoWindow = true;
+                Process k = Process.Start(si);
+                if (k != null) k.WaitForExit(10000);
+            }
+            catch { }
+        }
+
+        void StartScreen(RemoteSession rs)
+        {
+            uint session = RcNative.WTSGetActiveConsoleSessionId();
+            if (session == 0xFFFFFFFF) { RemoteEnd(rs, "Nobody is at this computer's screen just now (no console session)"); return; }
+            string pipe = "RollcallScreen-" + rs.Sid;
+            PipeSecurity sec = new PipeSecurity();
+            sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+            NamedPipeServerStream srv = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 1 << 20, 1 << 16, sec);
+            rs.Pipe = srv;
+            string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            rs.HelperPid = RcNative.LaunchInSession(session, "\"" + exe + "\" --screen " + pipe + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(rs.By)));
+            IAsyncResult ar = srv.BeginWaitForConnection(null, null);
+            if (!ar.AsyncWaitHandle.WaitOne(20000)) { RemoteEnd(rs, "The screen helper didn't start"); return; }
+            srv.EndWaitForConnection(ar);
+            rs.PipeOut = new StreamWriter(srv, new UTF8Encoding(false));
+            rs.PipeOut.AutoFlush = true;
+            TellUsers(rs.By + " (IT) has connected to this computer's screen through Rollcall, and can use the mouse and keyboard. A red bar shows at the top while they're connected.");
+            RemoteSend(rs.Sid, "remote_ready", "note", "the screen of console session " + session);
+            StreamReader rd = new StreamReader(srv, Encoding.ASCII, false, 1 << 16);
+            string line;
+            while (!rs.Closed && (line = rd.ReadLine()) != null)
+            {
+                if (line.StartsWith("F "))
+                {
+                    string[] f = line.Split(new char[] { ' ' }, 4);
+                    int w, h;
+                    if (f.Length == 4 && int.TryParse(f[1], out w) && int.TryParse(f[2], out h))
+                    {
+                        Dictionary<string, object> r = new Dictionary<string, object>();
+                        r["type"] = "remote_frame"; r["sid"] = rs.Sid; r["w"] = w; r["h"] = h; r["jpg"] = f[3];
+                        Reply(r);
+                    }
+                }
+                else if (line.StartsWith("E ")) { RemoteEnd(rs, line.Substring(2)); return; }
+            }
+            if (!rs.Closed) RemoteEnd(rs, "The screen helper stopped");
+        }
+
+        void RemoteIn(Dictionary<string, object> m)
+        {
+            RemoteSession rs;
+            lock (remote) { remote.TryGetValue(Text(m, "sid"), out rs); }
+            if (rs == null || rs.Closed) return;
+            try
+            {
+                if (rs.Kind == "shell")
+                {
+                    if (Text(m, "ctrl") == "c")
+                    {
+                        // A redirected PowerShell can't be sent Ctrl+C: what's running is stopped, and a new one started
+                        Process old = rs.Proc;
+                        StartShell(rs, false);
+                        KillTree(old);
+                        RemoteSend(rs.Sid, "remote_out", "text", "^C (stopped: a new PowerShell has started)\n");
+                    }
+                    else if (m.ContainsKey("text") && m["text"] is string && rs.Proc != null) rs.Proc.StandardInput.Write((string)m["text"]);
+                }
+                else if (rs.PipeOut != null && m.ContainsKey("ev") && m["ev"] is Dictionary<string, object>)
+                {
+                    lock (rs.Lock) rs.PipeOut.WriteLine(json.Serialize(m["ev"]));
+                }
+            }
+            catch { }
+        }
+
+        void RemoteEnd(RemoteSession rs, string why)
+        {
+            lock (remote)
+            {
+                if (rs.Closed) return;
+                rs.Closed = true;
+                remote.Remove(rs.Sid);
+            }
+            if (why != null) RemoteSend(rs.Sid, "remote_end", "why", why);
+            Log("Remote session by " + rs.By + " ended" + (why != null ? ": " + why : ""));
+            if (rs.Kind == "shell") KillTree(rs.Proc);
+            else
+            {
+                try { if (rs.PipeOut != null) lock (rs.Lock) rs.PipeOut.WriteLine("{\"t\":\"stop\"}"); } catch { }
+                try { if (rs.Pipe != null) rs.Pipe.Dispose(); } catch { }
+                if (rs.HelperPid > 0)
+                {
+                    try { Process h = Process.GetProcessById(rs.HelperPid); if (!h.WaitForExit(3000)) h.Kill(); } catch { }
+                }
+            }
+            TellUsers(rs.By + " (IT) has disconnected from this computer.");
+        }
+
+        void RemoteEndAll()
+        {
+            List<RemoteSession> all;
+            lock (remote) all = new List<RemoteSession>(remote.Values);
+            foreach (RemoteSession rs in all) RemoteEnd(rs, null);
+        }
+
         void Reply(Dictionary<string, object> r)
         {
             ClientWebSocket sock = ws;
@@ -9740,7 +10279,7 @@ function Build-AgentService([string]$Source, [string]$Exe) {
     $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
     $cp = New-Object System.CodeDom.Compiler.CompilerParameters
     $cp.GenerateExecutable = $true; $cp.GenerateInMemory = $false; $cp.OutputAssembly = $tmp; $cp.CompilerOptions = '/optimize'
-    foreach ($r in 'System.dll', 'System.Core.dll', 'System.Numerics.dll', 'System.ServiceProcess.dll', 'System.Web.Extensions.dll', 'Microsoft.CSharp.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
+    foreach ($r in 'System.dll', 'System.Core.dll', 'System.Numerics.dll', 'System.ServiceProcess.dll', 'System.Web.Extensions.dll', 'Microsoft.CSharp.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
     $res = $provider.CompileAssemblyFromSource($cp, $Source)
     $errs = @($res.Errors | Where-Object { -not $_.IsWarning })
     if ($errs.Count) { throw ("couldn't build the agent service: " + (($errs | Select-Object -First 3 | ForEach-Object { "line $($_.Line): $($_.ErrorText)" }) -join '; ')) }

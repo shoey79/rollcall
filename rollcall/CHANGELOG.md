@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Remote control** (turn on **Remote control** in Settings, Agents; admins only): a device's **Remote** button opens a
+  command line (PowerShell on Windows, a shell on Linux and macOS) or its screen, with the mouse and keyboard, through the
+  agent's own connection to Rollcall. Nothing is opened on the device's network. Each session is signed by Rollcall for
+  that one device and belongs to the admin who opened it. Whoever is signed in is told when it starts and ends; on
+  Windows a red bar shows at the top of the screen while it's on. Who connected, when and for how long is kept on the
+  device's page and in the log. A session ends when the page closes, after 30 minutes with nothing done, or after 8 hours.
+  - Windows agent 2.1.28 (agent service 1.9.0): PowerShell as the computer's account; the screen through a helper in
+    the session at the computer's screen, which also shows the sign-in and UAC screens.
+  - Linux agent 2.0.8: a shell as root; an X11 desktop with xdotool and ImageMagick or ffmpeg (not Wayland yet).
+  - macOS agent 1.2.3: zsh as root; the screen and mouse need Screen Recording and Accessibility allowed for the agent.
+
+- **"Upgrade Windows from your ISO" failed with "it didn't have a good signature for this device"** (Windows agent
+  2.1.28). The agent checked the action when it arrived, then kept only some of its fields for the task that runs it,
+  so the second check failed. Installing a Software Center update had the same gap. Every field Rollcall sent is now kept.
+
 - **Shut down** (Windows agent 2.1.28, Linux agent 2.0.8), on one device or many: like **Restart**, when nobody's using
   it or after warning whoever is, but Rollcall first shows a number to type back. The number is made by Rollcall for that
   admin, that action and those devices, works once and runs out after three minutes, and Rollcall checks it before

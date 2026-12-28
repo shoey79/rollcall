@@ -2141,6 +2141,34 @@ the 1st at the time you set, for the month before, with the PDF attached, to the
 ones you give; if Rollcall isn't running then, it's sent when it next is. **Email it now** sends a month's straight away.
 The last 13 months are kept.
 
+### Remote control
+
+Off by default: an admin turns on **Remote control** in **Settings → Agents**. Then a Windows, Linux or Mac agent
+device's page has a **Remote** button (admins only) with two choices:
+
+- **Command line**: PowerShell on Windows (as the computer's own account, SYSTEM), a shell as root on Linux, zsh as root
+  on macOS. Each line runs when you press Enter; programs that take over the whole window (editors, top) don't work.
+  **Ctrl+C** stops what's running (on Windows, PowerShell is started again).
+- **Screen**: the screen, with the mouse and keyboard. **Type text…** types what you paste; **Full screen** fills your
+  screen. Ctrl+Alt+Del can't be sent.
+
+It goes through the agent's own connection to Rollcall: nothing on the device listens for it, and no ports are opened.
+The agent service must be on (a Mac's picks a session up within 30 seconds). Each session is opened by a message
+Rollcall signs for that one device, with an expiry, and only the admin who opened it can use it.
+
+Whoever is signed in is told when a session starts and ends. On Windows a red bar shows at the top of the screen while
+it's on; on macOS a notification repeats every 5 minutes. The device's **Remote** window lists its earlier sessions: who,
+when, for how long and how each ended. A session ends when the page is closed, after 30 minutes with nothing done, or
+after 8 hours.
+
+What each needs:
+- **Windows** (agent 2.1.28, service 1.9.0): nothing more. The screen is the console session's, including the sign-in
+  and UAC screens; a Remote Desktop session isn't shown.
+- **Linux** (agent 2.0.8): for the screen, an X11 desktop signed in, with **xdotool** and **ImageMagick** (or ffmpeg)
+  installed. Wayland isn't supported yet.
+- **macOS** (agent 1.2.3): for the screen, allow **Screen Recording** and **Accessibility** for the agent in System
+  Settings, Privacy & Security; macOS asks the first time.
+
 ### Deployment groups
 
 **Manage → Deployment groups** (admins, with Actions on; 1.146) keeps chosen software on chosen Windows agent devices. Rollcall comes with no groups, apps or rules of its own: you make each group, tick its devices and tick its software.
