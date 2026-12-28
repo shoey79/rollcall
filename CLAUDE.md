@@ -75,4 +75,6 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- GP audit policy bursts as one line (owner, 28 Dec), 1.147.0-test.1, Windows agent 2.1.20 (NOT YET TESTED, owner: build
+  only): Get-SecurityReport folds 4719 by SYSTEM / the computer account into one item a minute (gp, count, subcats from
+  the message's Subcategory line); agentlib.gp_audit_burst keeps them from alerting. tests/test_gp_audit_burst.py.
