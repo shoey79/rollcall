@@ -168,7 +168,7 @@ def test_the_windows_service_wakes_and_traces(tmp_path):
     (tmp_path / "svc").mkdir()
     (tmp_path / "RollcallService.cs").write_text(service_source())
     exe = tmp_path / "svc" / "RollcallService.exe"
-    b = subprocess.run(["mcs", "-langversion:5", "-target:exe", "-r:System.ServiceProcess.dll", "-r:System.Web.Extensions.dll",
+    b = subprocess.run(["mcs", "-langversion:5", "-target:exe", "-r:System.ServiceProcess.dll", "-r:System.Web.Extensions.dll", "-r:System.Drawing.dll", "-r:System.Windows.Forms.dll",
                         "-r:System.Core.dll", "-r:System.Numerics.dll", "-r:Microsoft.CSharp.dll", "-out:" + str(exe), str(tmp_path / "RollcallService.cs"),
                         str(ROOT / "tests" / "stubs" / "EventingStub.cs")], capture_output=True, text=True)
     assert b.returncode == 0, b.stdout + b.stderr
