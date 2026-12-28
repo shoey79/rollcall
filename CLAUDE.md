@@ -174,17 +174,17 @@ agents (staged rollout as usual). So:
   Pieces saved one at a time on Monitor-free media_writer (1-thread executor), not to_thread (owner: HA VM on an HDD froze,
   disk at 100%, ~10 MB/s): kept the shared pool free for the database and pages.
 - Actions with nothing to do greyed out (owner, 28 Dec: "when an action has been performed and worked, the button should
-  not be clickable... or for WoL if it's a virtual"), for test.11 (NOT YET TESTED; own tests pass): build_app _action_done
+  not be clickable... or for WoL if it's a virtual"), 1.147.0-test.11 (suite + CI passed 28 Dec): build_app _action_done
   (wol_on from nics wol/wake_armed, bl_backup from bitlocker_key_check OK, tls_harden/tls_undo from checks.tls.hardened);
   actions_list "done" per action and PHYSICAL_ONLY hidden on VMs; page disables with the reason. tests/test_action_nothing_to_do.py.
-- Shut down (owner, 28 Dec: "require a code generated in the same way as a stats reset"), for test.11 (NOT YET TESTED;
+- Shut down (owner, 28 Dec: "require a code generated in the same way as a stats reset"), 1.147.0-test.11 (suite + CI passed 28 Dec;
   own tests pass), Windows agent 2.1.28, Linux 2.0.8: actlib "shutdown" (idle, warn), CODE_ACTIONS, Confirm (6 digits,
   per admin id + action + sorted keys, once, CONFIRM_SECS 180); POST /api/actions/confirm (admin); actions_send and
   actions_many need ticket + code; ACTION_MIN_LINUX (why_not no longer applies Windows minimums to Linux); done ->
   start_maintenance(30 days, until back, "Shut down from Rollcall"). Agents: Invoke-ActRestart -Shutdown (/s),
   act_restart(off=True) (-h). Page: actCode() prompt. Not in schedules. tests/test_shutdown.py.
 - Remote control (owner, 28 Dec: "remote control the device ... notifying any active users"; "Built into the agent";
-  "Notify, and show while on"; "an option that needs to be turned on in the settings"), for test.11 (NOT YET TESTED; own
+  "Notify, and show while on"; "an option that needs to be turned on in the settings"), 1.147.0-test.11 (suite + CI passed 28 Dec; own
   tests pass): remote.py (sessions, open_message signed "rollcall-remote/1\n"+p {sid, kind, by, device, expires},
   clean_in / clean_out); opts remote_control (off); Monitor remote_why / remote_start / remote_to_agent /
   remote_from_agent / remote_end / remote_tick; live_post reply "remote" for a Mac; /api/remote POST + GET,
@@ -195,16 +195,16 @@ agents (staged rollout as usual). So:
   signature, device tag, expiry; --remote polls /agent/remote; zsh via fifo; screencapture + sips; JXA CGEvent).
   Untested on real machines. tests/test_remote_control.py (mono compiles the service source).
 - ISO upgrade signature failure (owner, 28 Dec: "Not run: it didn't have a good signature for this device"), for
-  test.11, Windows agent 2.1.28: Receive-RollcallActions kept only listed fields; fu_iso's sha256/size (and sc_install's
+  1.147.0-test.11 (suite + CI passed), Windows agent 2.1.28: Receive-RollcallActions kept only listed fields; fu_iso's sha256/size (and sc_install's
   sc) were dropped, so the actions task's second Test-ActionGood failed. Now every scalar field is kept.
   tests/test_actions.py::test_every_signed_field_is_kept_for_the_actions_task (PowerShell).
 - Upgrade from its DVD drive (owner, 28 Dec: "mount the ISO via the Virtual Optical drive and then have Rollcall look
-  for that mounted ISO"), for test.11 (NOT YET TESTED; own tests pass), Windows agent 2.1.28: fu_disc action (idle, now;
+  for that mounted ISO"), 1.147.0-test.11 (suite + CI passed 28 Dec), Windows agent 2.1.28: fu_disc action (idle, now;
   ONE_AT_A_TIME); agent Find-FuDisc (Win32_LogicalDisk DriveType=5 with setup.exe and sources\install.wim/esd),
   Invoke-ActFeatureDisc; Invoke-FuSetup shared with fu_iso (signature, Test-FuIsoFits, /compat scanonly, upgrade; $Release
   dismounts the ISO). Report's disc {drive, version}; page shows it in Feature update. Manage menu two columns, same build.
 - Multi-boot row (GitHub #31, tomvining: "showing as Up ... but Paused or off"; macOS running, main entry Ubuntu), for
-  test.11 (NOT YET TESTED; own tests pass): rowHtml takes uptime, history, svcChips, latency, last check, since and the
+  1.147.0-test.11 (suite + CI passed 28 Dec): rowHtml takes uptime, history, svcChips, latency, last check, since and the
   name/Details links from bootRunner(h) (the running OS); status already did. tests/test_multiboot.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
