@@ -16,6 +16,11 @@
 
 - **App updates when the newest version can't be installed silently**: PowerShell 7.7 and later only come as an MSIX package, installed per user. Rollcall now updates to the newest earlier version with an installer it can run (PowerShell 7.6, its long-term release), and says so plainly if that's already installed. Deployment groups and Self Service do the same.
 
+- **Feature updates** (Windows agent 2.1.22), for Windows PCs: a **Feature update** check and section with the edition and version (Pro 24H2, say) and when its updates end, amber once they've ended or within 60 days. Home and Pro get a year less than Enterprise and Education, so a Pro PC on 24H2 has had no updates since October 2026 while Windows Update says nothing is available.
+  - **What's holding it back**: Group Policy (kept on a version, deferred, turned off or paused), WSUS or Configuration Manager, and Windows' own verdict on each newer version (requirements it doesn't meet, Microsoft safeguard holds), plus free space, TPM and Secure Boot.
+  - **Start the feature update**, now or once nobody is signed in: from Windows Update, or Microsoft's Windows 11 Installation Assistant (downloaded from Microsoft and run only if signed by Microsoft). Never past a policy or a block Windows has recorded; PCs under Configuration Manager or WSUS are left to them.
+  - The Vulnerabilities check says when the version is out of support, so its Windows fixes only come with the feature update.
+
 ## 1.146.0 - 2026-12-28
 
 - **Mac, pfSense/FreeBSD and router agents join when plain HTTP is off** (Mac agent 1.2.1, FreeBSD agent 2.0.5, OpenWrt agent 2.0.4) ([#30](https://github.com/shoey79/rollcall/issues/30), thanks to [tomvining](https://github.com/tomvining) for the report). Their downloads now carry Rollcall's HTTPS port as well as its certificate, so a new install sends its first report over HTTPS, as the Windows and Linux agents already do. Before, the first report went over plain HTTP, and with plain HTTP turned off it never got through.

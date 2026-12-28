@@ -349,6 +349,101 @@ def tls_check(t: dict | None, mode: str = "warn", ign=None) -> dict | None:
     return {**_check("tls", "Weak TLS", WARN if mode == "warn" else OK, "; ".join(bad) + "." + how), "ids": sorted(set(ids))}
 
 
+# -- Feature updates (1.147, owner 28 Dec: a Pro PC on 24H2 got no updates; "can Rollcall check if a feature update can be
+# installed, and what may be holding it back?") ----------------------------------------------------------------------
+FU_SOON_DAYS = 60   # amber this long before the version's updates end
+# Windows' EditionID, as people know the edition
+FU_EDITIONS = {"core": "Home", "coresinglelanguage": "Home", "corecountryspecific": "Home", "professional": "Pro",
+               "professionaleducation": "Pro Education", "professionalworkstation": "Pro for Workstations",
+               "enterprise": "Enterprise", "education": "Education", "iotenterprise": "IoT Enterprise"}
+
+
+def fu_edition(e: str) -> str:
+    return FU_EDITIONS.get(str(e or "").lower(), str(e or ""))
+
+
+def clean_feature_update(v) -> dict:
+    d = _as_dict(v)
+    s = lambda x, n: str(x or "")[:n]  # noqa: E731
+    pol = _as_dict(d.get("policy"))
+    dd = pol.get("defer_days")
+    free = d.get("free_gb")
+    return {"edition": s(d.get("edition"), 40), "version": s(d.get("version"), 10),
+            "build": d["build"] if isinstance(d.get("build"), int) and not isinstance(d.get("build"), bool) else None,
+            "targets": [{"name": s(t.get("name"), 20), "verdict": s(t.get("verdict"), 20), "red": s(t.get("red"), 200),
+                         "hold": s(t.get("hold"), 120), "hold_reason": s(t.get("hold_reason"), 200), "dest": s(t.get("dest"), 20),
+                         "full": t.get("full") is True} for t in _as_list(d.get("targets")) if isinstance(t, dict)][:12],
+            "policy": {"target": s(pol.get("target"), 20), "product": s(pol.get("product"), 40),
+                       "defer_days": dd if isinstance(dd, int) and not isinstance(dd, bool) and 0 <= dd <= 3650 else None,
+                       "disabled": pol.get("disabled") is True, "wsus": s(pol.get("wsus"), 120), "no_auto": pol.get("no_auto") is True,
+                       "paused_until": s(pol.get("paused_until"), 25) or None},
+            "free_gb": float(free) if isinstance(free, (int, float)) and not isinstance(free, bool) and 0 <= free < 1e6 else None,
+            "tpm": s(d.get("tpm"), 10) or None, "secure_boot": d.get("secure_boot") if isinstance(d.get("secure_boot"), bool) else None,
+            "mecm": d.get("mecm") is True}
+
+
+def _set(x: str) -> bool:
+    return bool(x) and x.strip().lower() not in ("none", "")
+
+
+def feature_update_blockers(fu: dict) -> list[str]:
+    """What's holding the feature update back, in words, from the agent's report: policies, Windows' own verdict
+    (requirements it doesn't meet, Microsoft safeguard holds), space. The same rules the agent's action applies."""
+    out = []
+    p = fu.get("policy") or {}
+    if p.get("disabled"):
+        out.append("Group Policy turns feature updates off (DisableOSUpgrade)")
+    if p.get("target") and p["target"] == fu.get("version"):
+        out.append(f"Group Policy keeps it on {p['target']} (Select the target Feature Update version)")
+    if p.get("paused_until"):
+        out.append(f"updates are paused until {p['paused_until'][:10]}")
+    for t in fu.get("targets") or []:
+        if _set(t.get("hold")):
+            out.append(f"Microsoft safeguard hold {t['hold']}" + (f" ({t['hold_reason']})" if _set(t.get("hold_reason")) else "") + f" for {t['name']}")
+        if _set(t.get("red")):
+            out.append(f"{t['name']}: this computer doesn't meet its requirements ({t['red']})")
+        if t.get("full"):
+            out.append(f"{t['name']}: not enough free space")
+    if fu.get("free_gb") is not None and fu["free_gb"] < 20:
+        out.append(f"only {fu['free_gb']:g} GB free (about 20 GB needed)")
+    if fu.get("tpm") == "none":
+        out.append("no TPM (Windows 11 needs TPM 2.0)")
+    elif fu.get("tpm") and not str(fu["tpm"]).startswith("2"):
+        out.append(f"TPM {fu['tpm']} (Windows 11 needs 2.0)")
+    if fu.get("secure_boot") is False:
+        out.append("Secure Boot is off")
+    return list(dict.fromkeys(out))
+
+
+def feature_update_check(fu, report: dict, now: float | None = None, ign=None) -> dict | None:
+    """The "Feature update" check (PCs with Windows agent 2.1.22+): amber when this edition's version has stopped
+    getting updates, or stops within FU_SOON_DAYS; says what's holding the next one back. Ignore ("update",
+    "Feature update") turns the amber off."""
+    import oslife
+    if not isinstance(fu, dict) or not fu.get("version"):
+        return None
+    now = now or time.time()
+    rel = oslife.group(report)
+    end = oslife.end(rel)
+    name = f"{fu_edition(fu.get('edition')) or 'Windows'} {fu['version']}"
+    block = feature_update_blockers(fu)
+    held = (" Holding it back: " + "; ".join(block) + ".") if block else ""
+    how = " (from WSUS)" if (fu.get("policy") or {}).get("wsus") else " (through Configuration Manager)" if fu.get("mecm") else ""
+    quiet = ign is not None and ign.has("update", "Feature update")
+    if end:
+        day = datetime.strptime(end, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        left = (day.timestamp() + 86400 - now) / 86400
+        when = day.strftime("%d %b %Y").lstrip("0")
+        if left <= 0:
+            return _check("featureupd", "Feature update", OK if quiet else WARN,
+                          f"{name} stopped getting security updates on {when}: it needs the feature update to a newer version{how}." + held)
+        if left <= FU_SOON_DAYS:
+            return _check("featureupd", "Feature update", OK if quiet else WARN,
+                          f"{name} stops getting security updates on {when} ({int(left)} days): install the feature update{how}." + held)
+        return _check("featureupd", "Feature update", OK, f"{name}, getting updates until {when}." + held)
+    return _check("featureupd", "Feature update", OK, f"{name}." + held)
+
+
 def mecm_check(m: dict | None, now: float) -> dict | None:
     """The "Updates (MECM)" check, from the Configuration Manager client: amber for updates that failed to install,
     updates past their deadline and not installed, or a client that's stopped sending inventory. Never red."""
@@ -762,6 +857,8 @@ def normalize_report(r) -> dict:
     if "macsec" in c:   # the Mac agent's security basics (1.143): each on, off or unknown
         ms = _as_dict(c["macsec"])
         c["macsec"] = {k: (ms.get(k) if isinstance(ms.get(k), bool) else None) for k in MACSEC}
+    if "featureupd" in c:   # Windows agent 2.1.22: feature update readiness (PCs only)
+        c["featureupd"] = clean_feature_update(c["featureupd"])
     if "immich" in c:
         im = c["immich"] = _as_dict(c["immich"])
         im["queues"] = [x for x in _as_list(im.get("queues")) if isinstance(x, dict)]
@@ -3009,6 +3106,9 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     if isinstance(cp, dict) and cp.get("version"):   # 1.141: amber when a newer CyberPanel is out; Ignore turns that off
         upd, line = cplib.state(cp, cp.get("latest"))
         checks.append(_check("cyberpanel", "CyberPanel", WARN if upd and not ign.has("update", "CyberPanel") else OK, line))
+    fc = feature_update_check(rc.get("featureupd"), report, now, ign)
+    if fc:
+        checks.append(fc)
     mc = mecm_check(rc.get("mecm"), now)
     if mc and not ign.has("update", "MECM"):
         checks.append(mc)

@@ -6526,7 +6526,8 @@ class Monitor:
         return None
 
     AGENT_CHECK_KEYS = ("agent", "disk", "services", "updates", "iis", "ad", "dhcp", "hyperv", "printers",
-                        "defender", "security", "events", "immich", "storage", "hardware", "backups", "laps", "bitlocker", "macsec", "certs", "tasks", "sql", "gpo", "sysvol", "exchange", "domain", "nics", "secrets", "integrity", "machinekeys")
+                        "defender", "security", "events", "immich", "storage", "hardware", "backups", "laps", "bitlocker", "macsec", "certs", "tasks", "sql", "gpo", "sysvol", "exchange", "domain", "nics", "secrets", "integrity", "machinekeys",
+                        "featureupd")
 
     async def _unlink(self, h: Host, report: dict | None = None) -> None:
         """Take an agent's checks and sensors off a dashboard entry it was wrongly linked to.
@@ -9163,6 +9164,10 @@ class Monitor:
             return {"key": "vulns", "label": "Vulnerabilities", "level": agentlib.OK, "ids": [], "excluded": True,
                     "detail": self._with_fixes(f"{held} known vulnerabilit{'y' if held == 1 else 'ies'}, not alerted: " + "; ".join(why), self.fixes_off(h))}
         level, detail = vulnlib.summarise(alerting, float(self.opts.get("vuln_min_score", 9)))
+        rel = oslife.group(r) if r.get("os_family") != "linux" else None
+        if oslife.ended(rel) and any(f.get("what") == "Windows" for f in alerting):
+            # (owner, 28 Dec) a Pro PC on 24H2: the fixes listed are only released for editions still supported
+            detail = f"{detail[:200]}. {rel} is out of support (updates ended {_day(oslife.end(rel))}): these fixes only come with the feature update"
         stuck = [n for n in agentlib.browsers_stuck(r, time.time()) if any(f.get("what") == n for f in alerting)]
         if stuck:   # why it's been sitting there (owner, 11 Dec)
             detail = f"{detail[:200]}. {' and '.join(stuck)} can't update {'itself' if len(stuck) == 1 else 'themselves'} here: see Browser updates"

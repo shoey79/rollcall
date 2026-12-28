@@ -1,0 +1,113 @@
+"""Feature updates (1.147, Windows agent 2.1.22, owner 28 Dec): a Pro PC on 24H2 stopped getting updates. Readiness,
+what's holding it back, and Start the feature update. Names are made up.
+
+Run from the repository root:  python3 -m pytest tests/test_feature_update.py
+"""
+import re
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "rollcall" / "app"))
+import actions as A  # noqa: E402
+import agents as agentlib  # noqa: E402
+
+AGENT = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+PAGE = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+MAIN = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+DEC_2026 = time.mktime((2026, 12, 28, 12, 0, 0, 0, 0, 0))
+
+
+class Ign:
+    def __init__(self, *pairs):
+        self.pairs = set(pairs)
+
+    def has(self, kind, value):
+        return (kind, value) in self.pairs
+
+
+def _fu(**kw):
+    raw = {"edition": "Professional", "version": "24H2", "build": 26100, "free_gb": 80.5, "tpm": "2.0", "secure_boot": True, "mecm": False,
+           "policy": {"target": "", "product": "", "defer_days": None, "disabled": False, "wsus": "", "no_auto": False, "paused_until": None},
+           "targets": [{"name": "GE25H2", "verdict": "Green", "red": "None", "hold": "None", "hold_reason": "None", "dest": "26200", "full": False}]}
+    raw.update(kw)
+    return agentlib.clean_feature_update(raw)
+
+
+PRO = {"os": "Microsoft Windows 11 Pro (10.0.26100.9711)", "os_build": "10.0.26100.9711"}
+ENT = {"os": "Microsoft Windows 11 Enterprise (10.0.26100.9711)", "os_build": "10.0.26100.9711"}
+
+
+def test_clean_keeps_only_what_it_should():
+    c = agentlib.clean_feature_update({"edition": "x" * 99, "build": True, "free_gb": "lots", "targets": ["bad", {"name": "GE25H2", "full": 1}],
+                                       "policy": {"defer_days": 99999, "disabled": "yes"}, "secure_boot": "on"})
+    assert len(c["edition"]) == 40 and c["build"] is None and c["free_gb"] is None and c["secure_boot"] is None
+    assert c["targets"] == [{"name": "GE25H2", "verdict": "", "red": "", "hold": "", "hold_reason": "", "dest": "", "full": False}]
+    assert c["policy"]["defer_days"] is None and c["policy"]["disabled"] is False
+    assert agentlib.clean_feature_update("nonsense")["targets"] == []
+
+
+def test_pro_24h2_past_its_end_is_amber():
+    c = agentlib.feature_update_check(_fu(), PRO, DEC_2026, Ign())
+    assert c["level"] == "warn" and c["detail"].startswith("Pro 24H2 stopped getting security updates on 13 Oct 2026: it needs the feature update")
+    assert agentlib.feature_update_check(_fu(), PRO, DEC_2026, Ign(("update", "Feature update")))["level"] == "ok"
+
+
+def test_enterprise_24h2_still_supported():
+    c = agentlib.feature_update_check(_fu(edition="Enterprise"), ENT, DEC_2026, Ign())
+    assert c["level"] == "ok" and "getting updates until 12 Oct 2027" in c["detail"]
+    soon = time.mktime((2027, 9, 1, 12, 0, 0, 0, 0, 0))
+    assert agentlib.feature_update_check(_fu(edition="Enterprise"), ENT, soon, Ign())["level"] == "warn"
+
+
+def test_what_holds_it_back():
+    fu = _fu(policy={"target": "24H2", "product": "Windows 11", "disabled": True, "paused_until": "2027-01-05T00:00:00Z", "wsus": "http://wsus.example.local:8530"},
+             targets=[{"name": "GE25H2", "verdict": "Red", "red": "TPM UEFISecureBoot", "hold": "56318982", "hold_reason": "Display", "full": True}],
+             free_gb=12.0, tpm="1.2", secure_boot=False)
+    b = agentlib.feature_update_blockers(fu)
+    assert "Group Policy turns feature updates off (DisableOSUpgrade)" in b
+    assert "Group Policy keeps it on 24H2 (Select the target Feature Update version)" in b
+    assert "updates are paused until 2027-01-05" in b
+    assert "Microsoft safeguard hold 56318982 (Display) for GE25H2" in b
+    assert "GE25H2: this computer doesn't meet its requirements (TPM UEFISecureBoot)" in b
+    assert "only 12 GB free (about 20 GB needed)" in b and "TPM 1.2 (Windows 11 needs 2.0)" in b and "Secure Boot is off" in b
+    c = agentlib.feature_update_check(fu, PRO, DEC_2026, Ign())
+    assert "(from WSUS)" in c["detail"] and "Holding it back:" in c["detail"]
+    assert agentlib.feature_update_blockers(_fu()) == []
+
+
+def test_edition_names():
+    assert agentlib.fu_edition("Professional") == "Pro" and agentlib.fu_edition("Core") == "Home" and agentlib.fu_edition("Odd") == "Odd"
+
+
+def test_no_version_no_check():
+    assert agentlib.feature_update_check({"version": ""}, PRO, DEC_2026, Ign()) is None
+    assert agentlib.feature_update_check(None, PRO, DEC_2026, Ign()) is None
+
+
+def test_action():
+    assert A.ACTIONS["fu_install"] == ("Start the feature update", ("idle", "now")) and A.ACTION_MIN["fu_install"] == "2.1.22"
+    assert "fu_install" in A.OS_ACTIONS["windows"] and "fu_install" not in A.OS_ACTIONS["linux"] and "fu_install" in A.ONE_AT_A_TIME
+
+
+def test_agent():
+    assert "$AgentVersion = '2.1.22'" in AGENT and AGENT.isascii()
+    assert "fu_install      = @('idle', 'now')" in AGENT and "'fu_install' { Invoke-ActFeatureUpdate $next }" in AGENT
+    assert "Measure-Step 'featureupd'" in AGENT and "TargetVersionUpgradeExperienceIndicators" in AGENT
+    act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
+    # blockers before anything runs; WSUS and Configuration Manager left to themselves
+    assert act.index("Get-FuBlockers") < act.index("Microsoft.Update.Session") < act.index("Invoke-WebRequest")
+    assert act.index("$R.policy.wsus") < act.index("Invoke-WebRequest") and act.index("$R.mecm") < act.index("Invoke-WebRequest")
+    # the Installation Assistant only from Microsoft's fixed address, and only run when signed by Microsoft
+    assert "$FuAssistantUrl = 'https://go.microsoft.com/fwlink/?linkid=2171764'" in AGENT
+    assert act.index("Get-AuthenticodeSignature") < act.index("Start-Process")
+    assert "$sig.Status -ne 'Valid'" in act and "O=Microsoft Corporation" in act
+    assert "[int]$os.ProductType -ne 1" in AGENT   # PCs only
+
+
+def test_page_and_vulns():
+    assert 'html += sect("Feature update"' in PAGE and 'actBtn(null, "fu_install", "Start the feature update…")' in PAGE
+    assert '"updates_security", "fu_install", "restart"' in PAGE
+    assert "these fixes only come with the feature update" in MAIN
+    assert '"featureupd")' in MAIN

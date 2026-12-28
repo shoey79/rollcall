@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.21'
+$AgentVersion = '2.1.22'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -3237,6 +3237,60 @@ function Get-LapsStatus($State, [bool]$IsDc, [bool]$Domain) {
 # Old TLS and weak cipher suites Windows still allows (1.0.80): SCHANNEL's server-side protocol switches, where they're
 # set, else Windows' own default for this version (TLS 1.0 and 1.1 are off by default from build 26100, Windows 11 24H2
 # and Server 2025); and the enabled cipher suites of weak kinds, unless SCHANNEL has that cipher turned off
+# Feature updates (2.1.22, owner 28 Dec: a Pro PC on 24H2 had stopped getting updates; "can Rollcall check if a feature
+# update can be installed, and what may be holding it back?"). PCs only (not servers): the edition and version, Windows'
+# own verdict on each newer version (the compatibility appraiser's TargetVersionUpgradeExperienceIndicators: hardware it
+# can't run on, and Microsoft safeguard holds), the update policies that hold it back, and free space. Registry and CIM
+# reads only.
+$FuPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+
+function Get-FuPolicy {
+    $p = [ordered]@{ target = ''; product = ''; defer_days = $null; disabled = $false; wsus = ''; no_auto = $false; paused_until = $null }
+    $w = Get-ItemProperty -Path $FuPolicyKey -ErrorAction SilentlyContinue
+    if ($w) {
+        if ([int64]$w.TargetReleaseVersion -eq 1) { $p.target = Limit-Text ([string]$w.TargetReleaseVersionInfo) 20; $p.product = Limit-Text ([string]$w.ProductVersion) 40 }
+        if ([int64]$w.DeferFeatureUpdates -eq 1) { $p.defer_days = [int]$w.DeferFeatureUpdatesPeriodInDays }
+        $p.disabled = ([int64]$w.DisableOSUpgrade -eq 1)
+    }
+    $au = Get-ItemProperty -Path "$FuPolicyKey\AU" -ErrorAction SilentlyContinue
+    if ($au -and [int64]$au.UseWUServer -eq 1 -and $w -and $w.WUServer) { $p.wsus = Limit-Text ([string]$w.WUServer) 120 }
+    if ($au) { $p.no_auto = ([int64]$au.NoAutoUpdate -eq 1) }
+    $ux = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings' -ErrorAction SilentlyContinue
+    foreach ($n in 'PauseFeatureUpdatesEndTime', 'PauseUpdatesExpiryTime') {
+        $v = $(if ($ux) { [string]$ux.$n } else { '' })
+        $t = [datetime]::MinValue
+        if ($v -and [datetime]::TryParse($v, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$t) -and $t -gt (Get-Date).ToUniversalTime()) {
+            if (-not $p.paused_until -or $t -gt [datetime]$p.paused_until) { $p.paused_until = $t.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        }
+    }
+    return $p
+}
+
+function Get-FeatureUpdateReport {
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+    if ([int]$os.ProductType -ne 1) { return $null }   # servers move by in-place upgrade, not feature updates
+    $cv = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $r = [ordered]@{ edition = Limit-Text ([string]$cv.EditionID) 40; version = Limit-Text ([string]$cv.DisplayVersion) 10
+        build = [int]$cv.CurrentBuild; targets = @(); policy = (Get-FuPolicy); free_gb = $null; tpm = $null; secure_boot = $null
+        mecm = [bool](Get-MecmClient) }
+    $ind = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\TargetVersionUpgradeExperienceIndicators'
+    foreach ($k in @(Get-ChildItem -Path $ind -ErrorAction SilentlyContinue | Select-Object -First 12)) {
+        $i = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+        if (-not $i) { continue }
+        $r.targets += , [ordered]@{ name = Limit-Text ([string]$k.PSChildName) 20; verdict = Limit-Text ([string]$i.UpgEx) 20
+            red = Limit-Text ([string]$i.RedReason) 200; hold = Limit-Text ([string]$i.GatedBlockId) 120; hold_reason = Limit-Text ([string]$i.GatedBlockReason) 200
+            dest = Limit-Text ([string]$i.DestBuildNum) 20; full = ([int64]$i.SystemDriveTooFull -eq 1) }
+    }
+    try {
+        $d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" -ErrorAction Stop
+        if ($d) { $r.free_gb = [math]::Round($d.FreeSpace / 1GB, 1) }
+    } catch { }
+    $t = Get-TpmInfo
+    if ($t.present -ne $null) { $r.tpm = $(if ($t.present) { [string]$t.version } else { 'none' }) }
+    try { $r.secure_boot = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) } catch { }   # throws on BIOS (non-UEFI) computers: unknown
+    return $r
+}
+
 function Get-TlsReport {
     $root = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL'
     $build = [Environment]::OSVersion.Version.Build
@@ -3318,6 +3372,9 @@ function Get-RoleChecks($Roles, [DateTime]$Since, $State) {
     $checks = [ordered]@{}
     $null = Measure-Step 'tls' {
         try { $checks.tls = Get-TlsReport } catch { Add-CollectorError 'tls' $_ }
+    }
+    $null = Measure-Step 'featureupd' {
+        try { $fu = Get-FeatureUpdateReport; if ($fu) { $checks.featureupd = $fu } } catch { Add-CollectorError 'featureupd' $_ }
     }
     $null = Measure-Step 'mecm' {
         try { $m = Get-MecmReport; if ($m) { $checks.mecm = $m } } catch { Add-CollectorError 'mecm' $_ }
@@ -5413,6 +5470,7 @@ $ActionList = @{
     bl_backup       = @('now')   # 2.1.18: BitLocker recovery keys backed up to AD (or Entra ID)
     tls_harden      = @('now')   # 2.1.21: old TLS and weak ciphers off, as IIS Crypto's Best Practices
     tls_undo        = @('now')   # 2.1.21: the values from before tls_harden put back
+    fu_install      = @('idle', 'now')   # 2.1.22: the feature update, from Windows Update or Microsoft's Installation Assistant
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5660,6 +5718,76 @@ function Invoke-ActUpdatesInstall($A) {
     for ($k = 0; $k -lt $col.Count; $k++) { if ($res.GetUpdateResult($k).ResultCode -eq 2) { $ok++ } else { $bad++ } }
     $detail = "$ok of $($col.Count) update(s) installed" + $(if ($bad) { "; $bad failed" } else { '' }) + $(if ($res.RebootRequired) { '; waiting for a restart' } else { '' })
     return @{ state = $(if ($bad -and -not $ok) { 'failed' } else { 'done' }); detail = $detail }
+}
+
+# Start the feature update (2.1.22, owner 28 Dec). Never past a policy that holds it back, or a block Windows itself has
+# recorded: those are said instead. Windows Update first (Windows Update for Business, or WSUS when IT has approved one);
+# on a PC that gets its updates from Microsoft and isn't offered one, Microsoft's Windows 11 Installation Assistant, from
+# Microsoft's own address, run only when it carries a valid Microsoft signature. PCs under WSUS or Configuration Manager
+# are left to those.
+$FuAssistantUrl = 'https://go.microsoft.com/fwlink/?linkid=2171764'
+$FuUpgradesCategory = '3689BDC8-B205-4AF4-8D4A-A63924C5E9D5'   # Windows Update's "Upgrades" classification
+
+function Get-FuBlockers($R) {
+    $why = @()
+    $p = $R.policy
+    if ($p.disabled) { $why += 'Group Policy turns feature updates off (DisableOSUpgrade)' }
+    if ($p.target -and $p.target -eq $R.version) { $why += "Group Policy keeps it on $($p.target) (Select the target Feature Update version)" }
+    if ($p.paused_until) { $why += "Updates are paused until $($p.paused_until.Substring(0, 10))" }
+    foreach ($t in @($R.targets)) {
+        if ($t.hold -and $t.hold -notmatch '^(None)?$') { $why += "Microsoft safeguard hold $($t.hold)$(if ($t.hold_reason -and $t.hold_reason -ne 'None') { " ($($t.hold_reason))" }) for $($t.name)" }
+        if ($t.red -and $t.red -notmatch '^(None)?$') { $why += "$($t.name): this computer doesn't meet its requirements ($($t.red))" }
+    }
+    return $why
+}
+
+function Invoke-ActFeatureUpdate($A) {
+    $R = Get-FeatureUpdateReport
+    if (-not $R) { return @{ state = 'failed'; detail = 'Not done: feature updates are for Windows 10 and 11 PCs, not servers' } }
+    $why = @(Get-FuBlockers $R)
+    if ($why.Count) { return @{ state = 'failed'; detail = 'Not started: ' + ($why -join '; ') } }
+    if ($A.mode -eq 'idle') {
+        $n = Get-InUseSessions
+        if ($n) { return @{ state = 'waiting'; detail = "Waiting for nobody to be signed in ($n signed in)" } }
+    }
+    if ($R.free_gb -ne $null -and $R.free_gb -lt 20) { return @{ state = 'failed'; detail = "Not started: only $($R.free_gb) GB free on $($env:SystemDrive); a feature update needs about 20 GB" } }
+    # Windows Update first: its Upgrades classification
+    $s = New-Object -ComObject Microsoft.Update.Session
+    $found = $null
+    try { $found = $s.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software' and CategoryIDs contains '$FuUpgradesCategory'") } catch { }
+    if ($found -and $found.Updates.Count) {
+        $col = New-Object -ComObject Microsoft.Update.UpdateColl
+        $x = $found.Updates.Item(0)
+        if (-not $x.EulaAccepted) { try { $x.AcceptEula() } catch { } }
+        [void]$col.Add($x)
+        $title = Limit-Text ([string]$x.Title) 120
+        Set-ActionProgress $A "Downloading $title from Windows Update"
+        $d = $s.CreateUpdateDownloader(); $d.Updates = $col; $null = $d.Download()
+        Set-ActionProgress $A "Installing $title"
+        $i = $s.CreateUpdateInstaller(); $i.Updates = $col
+        $res = $i.Install()
+        if ($res.GetUpdateResult(0).ResultCode -ne 2) { return @{ state = 'failed'; detail = "$title didn't install (Windows Update result $($res.GetUpdateResult(0).ResultCode), HRESULT 0x$('{0:X8}' -f $res.GetUpdateResult(0).HResult))" } }
+        return @{ state = 'done'; detail = "$title installed$(if ($res.RebootRequired) { '; it finishes at the next restart' })" }
+    }
+    if ($R.policy.wsus) { return @{ state = 'failed'; detail = "Not started: this PC gets its updates from WSUS ($($R.policy.wsus)), which offers no feature update for it. Approve one there" } }
+    if ($R.mecm) { return @{ state = 'failed'; detail = 'Not started: Configuration Manager manages this PC''s updates; deploy the feature update from there' } }
+    # Microsoft's Windows 11 Installation Assistant
+    $dir = Join-Path $DataPath 'featureupdate'
+    $null = New-Item -ItemType Directory -Path $dir -Force
+    $exe = Join-Path $dir 'Windows11InstallationAssistant.exe'
+    Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+    Set-ActionProgress $A 'Downloading the Windows 11 Installation Assistant from Microsoft'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $FuAssistantUrl -OutFile $exe -UseBasicParsing -MaximumRedirection 5 -ErrorAction Stop
+    $sig = Get-AuthenticodeSignature -LiteralPath $exe
+    if ($sig.Status -ne 'Valid' -or [string]$sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+        return @{ state = 'failed'; detail = "Not started: the download isn't signed by Microsoft ($($sig.Status))" }
+    }
+    $logs = Join-Path $dir 'logs'
+    $null = New-Item -ItemType Directory -Path $logs -Force
+    $null = Start-Process -FilePath $exe -ArgumentList @('/QuietInstall', '/SkipEULA', '/Auto', 'Upgrade', '/NoRestartUI', '/CopyLogs', "`"$logs`"") -PassThru -ErrorAction Stop
+    return @{ state = 'done'; detail = "Started the Windows 11 Installation Assistant (signed by Microsoft). It downloads and installs the newest Windows 11 in the background, usually in an hour or two, then restarts the computer by itself" }
 }
 
 function Invoke-ActRestart($A) {
@@ -6635,6 +6763,7 @@ function Invoke-RollcallActions {
                         'bl_backup' { Invoke-ActBitLockerBackup $next }
                         'tls_harden' { Invoke-ActTlsHarden $next }
                         'tls_undo' { Invoke-ActTlsUndo $next }
+                        'fu_install' { Invoke-ActFeatureUpdate $next }
                         'wp_update' { Invoke-ActWpUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
