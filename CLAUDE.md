@@ -113,3 +113,7 @@ agents (staged rollout as usual). So:
   agent 2.1.24 (suite + CI passed 28 Dec): KB5121794 (support.microsoft.com/help/5121794) applies to 24H2 and 25H2, needs
   KB5124010 (Sept 22, 2026, .9546) or later; agent reports ubr; $FuEkb / FU_EKB lists per version, first that fits
   (24H2: KB5121794 -> 26H2 at .9546+, else KB5054156 -> 25H2; 25H2: KB5121794).
+- Enablement packages from fixed CDN addresses (owner, 28 Dec: "KB5121794 (x64) wasn't found in the Microsoft Update
+  Catalog": Microsoft doesn't list eKBs there), 1.147.0-test.5, Windows agent 2.1.25 (NOT YET TESTED): $FuEkbFiles has
+  each KB/arch's catalog.sf.dl.delivery.mp.microsoft.com address; SHA-1 from the file name checked, then Authenticode.
+  KB5054156 now needs .5074 (its prerequisite).

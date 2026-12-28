@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.24'
+$AgentVersion = '2.1.25'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5734,7 +5734,15 @@ $FuUpgradesCategory = '3689BDC8-B205-4AF4-8D4A-A63924C5E9D5'   # Windows Update'
 # Update Catalog itself. (The MoSetup AllowUpgradesWithUnsupportedTPMOrCPU value only helps setup run from install media.)
 # 26H2's (KB5121794) works from 24H2 and 25H2 once the September 22, 2026 update (build .9546) or later is in; 24H2
 # without it gets 25H2's (KB5054156). The first that fits; agentlib.FU_EKB must match.
-$FuEkb = @{ '24H2' = @(@{ kb = 'KB5121794'; to = '26H2'; ubr = 9546 }, @{ kb = 'KB5054156'; to = '25H2'; ubr = 0 })
+# Microsoft doesn't list enablement packages in the Update Catalog's search (owner, 28 Dec: "wasn't found"); the files
+# are on Microsoft's delivery CDN, at these fixed addresses. Their names carry the file's SHA-1, which is checked.
+$FuEkbFiles = @{
+    'KB5121794-x64'   = 'https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/94520a88-858f-4832-a57d-7211f6d84a4e/public/Windows11.0-KB5121794-x64_5e20a3cce48d6611b16bdec42b07167f5456586a.msu'
+    'KB5121794-arm64' = 'https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/9d8dc3d0-9cbf-4eb1-9411-722e3e6a19b3/public/Windows11.0-KB5121794-arm64_77a76caf2d362bb293a4d18058388f2717365abe.msu'
+    'KB5054156-x64'   = 'https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/fa84cc49-18b2-4c26-b389-90c96e6ae0d2/public/windows11.0-kb5054156-x64_a0c1638cbcf4cf33dbe9a5bef69db374b4786974.msu'
+    'KB5054156-arm64' = 'https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/78b265e5-83a8-4e0a-9060-efbe0bac5bde/public/windows11.0-kb5054156-arm64_3d5c91aaeb08a87e0717f263ad4a61186746e465.msu'
+}
+$FuEkb = @{ '24H2' = @(@{ kb = 'KB5121794'; to = '26H2'; ubr = 9546 }, @{ kb = 'KB5054156'; to = '25H2'; ubr = 5074 })
     '25H2' = @(, @{ kb = 'KB5121794'; to = '26H2'; ubr = 9546 }) }
 
 function Get-FuEkb($R) {
@@ -5757,31 +5765,25 @@ function Get-FuBlockers($R, [switch]$HardwareOk) {
 }
 
 function Install-FuEnablement($A, $E) {
-    # The package from the Microsoft Update Catalog, as its Download button gets it; installed only when the address is
-    # Microsoft's and Windows confirms the file is signed by Microsoft
+    # From Microsoft's delivery CDN at its fixed address; installed only when the file's SHA-1 is the one in its name and
+    # Windows confirms it's signed by Microsoft
     $arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' })
     $kb = $E.kb
-    Set-ActionProgress $A "Finding $kb (the $($E.to) enablement package) in the Microsoft Update Catalog"
+    $url = $FuEkbFiles["$kb-$arch"]
+    if (-not $url) { return @{ state = 'failed'; detail = "Not started: this agent has no download for $kb ($arch)" } }
+    $sha1 = ([regex]::Match($url, '_([0-9a-f]{40})\.msu$')).Groups[1].Value
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $page = (Invoke-WebRequest -Uri "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" -UseBasicParsing -ErrorAction Stop).Content
-    $id = $null
-    foreach ($m in [regex]::Matches($page, 'goToDetails\("([0-9a-fA-F-]{36})"\);[^>]*>\s*([^<]+?)\s*<')) {
-        $t = $m.Groups[2].Value
-        if ($t -match [regex]::Escape($kb) -and $t -match "\b$arch\b" -and $t -match 'Windows 11') { $id = $m.Groups[1].Value; break }
-    }
-    if (-not $id) { return @{ state = 'failed'; detail = "Not started: $kb ($arch) wasn't found in the Microsoft Update Catalog" } }
-    $body = 'updateIDs=' + [uri]::EscapeDataString("[{`"size`":0,`"languages`":`"`",`"uidInfo`":`"$id`",`"updateID`":`"$id`"}]")
-    $dlg = (Invoke-WebRequest -Uri 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method Post -Body $body -ContentType 'application/x-www-form-urlencoded' -UseBasicParsing -ErrorAction Stop).Content
-    $m = [regex]::Match($dlg, "\.url\s*=\s*'(https://[^']+?\.msu)'")
-    if (-not $m.Success) { return @{ state = 'failed'; detail = "Not started: the Microsoft Update Catalog gave no download for $kb" } }
-    $url = $m.Groups[1].Value
-    if (([uri]$url).Host -notmatch '(^|\.)(windowsupdate\.com|microsoft\.com)$') { return @{ state = 'failed'; detail = "Not started: $kb's download isn't on a Microsoft address" } }
     $dir = Join-Path $DataPath 'featureupdate'
     $null = New-Item -ItemType Directory -Path $dir -Force
     $msu = Join-Path $dir "$kb-$arch.msu"
     Remove-Item -LiteralPath $msu -Force -ErrorAction SilentlyContinue
     Set-ActionProgress $A "Downloading $kb from Microsoft"
     Invoke-WebRequest -Uri $url -OutFile $msu -UseBasicParsing -ErrorAction Stop
+    $got = (Get-FileHash -LiteralPath $msu -Algorithm SHA1).Hash.ToLowerInvariant()
+    if (-not $sha1 -or $got -ne $sha1) {
+        Remove-Item -LiteralPath $msu -Force -ErrorAction SilentlyContinue
+        return @{ state = 'failed'; detail = "Not installed: $kb's download isn't the file Microsoft published (SHA-1 $got)" }
+    }
     $sig = Get-AuthenticodeSignature -LiteralPath $msu
     if ($sig.Status -ne 'Valid' -or [string]$sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
         Remove-Item -LiteralPath $msu -Force -ErrorAction SilentlyContinue

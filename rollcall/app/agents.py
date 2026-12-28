@@ -386,7 +386,7 @@ def clean_feature_update(v) -> dict:
 # Versions whose next one comes as an enablement package (no hardware check): the agent's $FuEkb, which must match.
 # (KB, version it becomes, the update revision it needs at least); the first that fits. 26H2's KB5121794 works from 24H2
 # and 25H2 with the September 22, 2026 update (.9546) or later (support.microsoft.com/help/5121794).
-FU_EKB = {"24H2": [("KB5121794", "26H2", 9546), ("KB5054156", "25H2", 0)], "25H2": [("KB5121794", "26H2", 9546)]}
+FU_EKB = {"24H2": [("KB5121794", "26H2", 9546), ("KB5054156", "25H2", 5074)], "25H2": [("KB5121794", "26H2", 9546)]}
 
 
 def fu_ekb(fu: dict):

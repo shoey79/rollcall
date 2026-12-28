@@ -21,7 +21,7 @@
   - **Start the feature update**, now or once nobody is signed in: from Windows Update, or Microsoft's Windows 11 Installation Assistant (downloaded from Microsoft and run only if signed by Microsoft). Never past a policy or a block Windows has recorded; PCs under Configuration Manager or WSUS are left to them.
   - The Vulnerabilities check says when the version is out of support, so its Windows fixes only come with the feature update.
   - A device whose operating system is excluded as end of life (**End-of-life operating systems**, or **Treat this device as end of life**) isn't alerted about its feature update either. Versions held back for the same reason are listed together.
-  - **Unsupported hardware on 24H2 and 25H2** (Windows agent 2.1.24), an older processor, say: Windows Update won't offer the feature update, so the action installs Microsoft's enablement package from the Microsoft Update Catalog instead: 26H2's (KB5121794) from 24H2 or 25H2 once the September 2026 update is in, otherwise 25H2's (KB5054156), signed by Microsoft and with no hardware check. The check says so, and no longer lists the PC's own version as something in the way.
+  - **Unsupported hardware on 24H2 and 25H2** (Windows agent 2.1.25), an older processor, say: Windows Update won't offer the feature update, so the action installs Microsoft's enablement package instead, from Microsoft's own address (checked against the file Microsoft published): 26H2's (KB5121794) from 24H2 or 25H2 once the September 2026 update is in, otherwise 25H2's (KB5054156), signed by Microsoft and with no hardware check. The check says so, and no longer lists the PC's own version as something in the way.
 
 ## 1.146.0 - 2026-12-28
 

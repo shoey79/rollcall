@@ -92,7 +92,7 @@ def test_action():
 
 
 def test_agent():
-    assert "$AgentVersion = '2.1.24'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.25'" in AGENT and AGENT.isascii()
     assert "fu_install      = @('idle', 'now')" in AGENT and "'fu_install' { Invoke-ActFeatureUpdate $next }" in AGENT
     assert "Measure-Step 'featureupd'" in AGENT and "TargetVersionUpgradeExperienceIndicators" in AGENT
     act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
@@ -126,22 +126,28 @@ def test_unsupported_hardware_uses_the_enablement_package():
     b = agentlib.feature_update_blockers(fu)
     assert not any("GE24H2" in x for x in b)                     # its own version isn't in the way
     assert len(b) == 1 and b[0].endswith("Start the feature update installs KB5054156 (the 25H2 enablement package), which doesn't check")
-    assert "@{ kb = 'KB5121794'; to = '26H2'; ubr = 9546 }, @{ kb = 'KB5054156'; to = '25H2'; ubr = 0 }" in AGENT
+    assert "@{ kb = 'KB5121794'; to = '26H2'; ubr = 9546 }, @{ kb = 'KB5054156'; to = '25H2'; ubr = 5074 }" in AGENT
     # on 25H2, no package: the hardware still blocks
     b2 = agentlib.feature_update_blockers(_fu(version="25H2", targets=[{"name": "GE26H2", "red": "CpuFms"}]))
     assert b2 == ["GE26H2: this computer doesn't meet its requirements (CpuFms)"]
 
 
 def test_enablement_install_is_checked():
+    """Owner, 28 Dec: "KB5121794 (x64) wasn't found in the Microsoft Update Catalog". Microsoft doesn't list enablement
+    packages there; they're on its delivery CDN at fixed addresses, whose names carry the file's SHA-1."""
     fn = re.search(r"^function Install-FuEnablement\b.*?^\}", AGENT, re.M | re.S).group(0)
-    assert "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" in fn and "DownloadDialog.aspx" in fn
-    assert "(windowsupdate\\.com|microsoft\\.com)$" in fn                       # only from Microsoft
-    assert fn.index("Get-AuthenticodeSignature") < fn.index("wusa.exe") and "O=Microsoft Corporation" in fn
-    assert "'/quiet', '/norestart'" in fn and "3010 {" in fn
+    assert "catalog.update.microsoft.com" not in fn and "DownloadDialog" not in fn
+    files = dict(re.findall(r"'(KB\d+-(?:x64|arm64))'\s*=\s*'([^']+)'", AGENT))
+    assert set(files) == {"KB5121794-x64", "KB5121794-arm64", "KB5054156-x64", "KB5054156-arm64"}
+    for k, url in files.items():
+        assert url.startswith("https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/")
+        assert re.search(r"_[0-9a-f]{40}\.msu$", url) and k.split("-")[0].lower() in url.lower() and k.split("-")[1] in url
+    assert fn.index("Get-FileHash -LiteralPath $msu -Algorithm SHA1") < fn.index("Get-AuthenticodeSignature") < fn.index("wusa.exe")
+    assert "O=Microsoft Corporation" in fn and "'/quiet', '/norestart'" in fn and "3010 {" in fn
     act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
     assert "Get-FuBlockers $R -HardwareOk:([bool]$ekb)" in act
     assert act.index("if ($unsupported -and $ekb)") < act.index("Microsoft.Update.Session")
-    assert "MoSetup" not in act                                                  # not set: only media setup reads it
+    assert "MoSetup" not in act
 
 
 def test_windows_10_and_repeated_reasons():
@@ -163,9 +169,9 @@ def test_end_of_life_on_purpose_doesnt_alert():
 
 def test_26h2_package_when_the_prerequisite_is_in():
     """KB5121794 (26H2) from 24H2 or 25H2 needs the September 22, 2026 update (.9546) or later; else 24H2 gets KB5054156."""
-    assert agentlib.FU_EKB == {"24H2": [("KB5121794", "26H2", 9546), ("KB5054156", "25H2", 0)], "25H2": [("KB5121794", "26H2", 9546)]}
+    assert agentlib.FU_EKB == {"24H2": [("KB5121794", "26H2", 9546), ("KB5054156", "25H2", 5074)], "25H2": [("KB5121794", "26H2", 9546)]}
     assert agentlib.fu_ekb(_fu(version="24H2", ubr=9711)) == ("KB5121794", "26H2")
-    assert agentlib.fu_ekb(_fu(version="24H2", ubr=5000)) == ("KB5054156", "25H2")
+    assert agentlib.fu_ekb(_fu(version="24H2", ubr=6000)) == ("KB5054156", "25H2") and agentlib.fu_ekb(_fu(version="24H2", ubr=4000)) is None
     assert agentlib.fu_ekb(_fu(version="25H2", ubr=9974)) == ("KB5121794", "26H2") and agentlib.fu_ekb(_fu(version="25H2", ubr=9000)) is None
     assert agentlib.fu_ekb(_fu(version="22H2", ubr=9999)) is None
     fu = _fu(ubr=9711, targets=[{"name": "GE26H2", "red": "CpuFms"}])
