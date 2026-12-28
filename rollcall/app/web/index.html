@@ -9972,8 +9972,10 @@ function actModes(action) {
   const h = actHost, who = h.agent && (h.agent.users || []).length ? h.agent.users.join(", ") : "", short = action === "chrome_update" ? "Chrome" : "Edge";
   const full = action === "chrome_update" ? "Google Chrome" : "Microsoft Edge";
   const M = {
-    now: ["Straight away", "Nothing anyone has open is closed."],
+    now: action === "fu_install" ? ["Straight away", "Starts now. When it's ready, Windows restarts the computer by itself, whoever's using it."]
+      : ["Straight away", "Nothing anyone has open is closed."],
     idle: action === "restart" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then restarts. Rollcall keeps checking until it stops waiting."]
+      : action === "fu_install" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then starts. Windows restarts the computer by itself when it's ready."]
       : [`Only when ${short} isn't open`, `Waits until nobody has ${short} open, then updates it.`],
     warn: action === "restart" ? [`Tell ${who || "whoever's signed in"}, then restart`, h.agent && h.agent.os_family === "linux" ? "A message to everyone signed in (wall), then a restart once the time's up." : "A message on their screen first, then Windows' own countdown."]
       : [`Close and reopen ${short}, telling ${who || "whoever has it open"} first`, "Their tabs come back after."],

@@ -111,3 +111,10 @@ def test_page_and_vulns():
     assert '"updates_security", "fu_install", "restart"' in PAGE
     assert "these fixes only come with the feature update" in MAIN
     assert '"featureupd")' in MAIN
+
+
+def test_dialog_wording_is_its_own():
+    """Owner, 28 Dec: the feature update's "when nobody's using it" said "Only when Edge isn't open"."""
+    m = re.search(r"function actModes\(action\) \{.*?\n\}", PAGE, re.S).group(0)
+    assert 'action === "fu_install" ? ["When nobody\'s using it", "Waits until nobody is signed in' in m
+    assert 'action === "fu_install" ? ["Straight away", "Starts now. When it\'s ready, Windows restarts the computer by itself' in m
