@@ -7,6 +7,8 @@
 
 - **Mac and pfSense/FreeBSD agents no longer drop every "r"** (Mac agent 1.2.2, FreeBSD agent 2.0.6, OpenWrt agent 2.0.5). Text they sent to Rollcall, such as log lines, service and software names and errors, lost every letter r ("Repot sent", "Agent sevice stated"). The step that removes carriage returns used a pattern that only Linux's sed reads as a carriage return; macOS and FreeBSD read it as the letter r. Carriage returns are now removed another way, and the router agent gets the same change.
 
+- **Shorter Schedule and alerts tab** on a device's Edit: each option shows just its name, with the explanation behind its "i".
+
 ## 1.146.0 - 2026-12-28
 
 - **Mac, pfSense/FreeBSD and router agents join when plain HTTP is off** (Mac agent 1.2.1, FreeBSD agent 2.0.5, OpenWrt agent 2.0.4) ([#30](https://github.com/shoey79/rollcall/issues/30), thanks to [tomvining](https://github.com/tomvining) for the report). Their downloads now carry Rollcall's HTTPS port as well as its certificate, so a new install sends its first report over HTTPS, as the Windows and Linux agents already do. Before, the first report went over plain HTTP, and with plain HTTP turned off it never got through.

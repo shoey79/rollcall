@@ -80,3 +80,5 @@ agents (staged rollout as usual). So:
 - Shell agents lost every "r" on macOS/FreeBSD (owner's Mac log, 28 Dec), same test build: js_in/js used sed 's/\r//g',
   which BSD sed reads as the letter r; CR now removed by tr. Mac 1.2.2, FreeBSD 2.0.6, OpenWrt 2.0.5.
   tests/test_sh_js_portable.py (no \r or \t in sed patterns).
+- Schedule and alerts tab tidied (owner, 28 Dec), 1.147.0-test.2 (NOT YET TESTED, owner: build only, more to come):
+  each option's explanation moved into an "i" tip; the Port/web hint is the tip on "Tell it's up by".
