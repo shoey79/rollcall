@@ -92,7 +92,7 @@ def test_action():
 
 
 def test_agent():
-    assert "$AgentVersion = '2.1.25'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.26'" in AGENT and AGENT.isascii()
     assert "fu_install      = @('idle', 'now')" in AGENT and "'fu_install' { Invoke-ActFeatureUpdate $next }" in AGENT
     assert "Measure-Step 'featureupd'" in AGENT and "TargetVersionUpgradeExperienceIndicators" in AGENT
     act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
@@ -221,3 +221,17 @@ def test_fu_iso_needs_an_iso(tmp_path):
         acts.add("pc01", "fu_iso", "now", 0, 24, "admin", app={"sha256": "nope", "size": 1}, save=False)
     a = acts.add("pc01", "fu_iso", "now", 0, 24, "admin", app={"app": "Win11_26H2.iso", "sha256": "B" * 64, "size": 7}, save=False)
     assert a["sha256"] == "B" * 64 and a["size"] == 7 and a["app"] == "Win11_26H2.iso"
+
+
+def test_iso_must_keep_apps_and_files():
+    """Owner, 28 Dec: "if the wrong language ISO is uploaded... ensure that the inplace upgrade does not remove any apps or
+    files". /auto upgrade never falls back to a clean install; the ISO is checked first and setup's scan waited for."""
+    fn = re.search(r"^function Invoke-ActFeatureIso\b.*?^\}", AGENT, re.M | re.S).group(0)
+    assert "'/auto', 'dataonly'" not in AGENT and "'/auto', 'clean'" not in AGENT
+    i_fit, i_scan = fn.index("Test-FuIsoFits"), fn.index("'/compat', 'scanonly'")
+    i_run = fn.index("'/compat', 'ignorewarning'")
+    assert i_fit < i_scan < i_run and "-Wait -PassThru" in fn[i_scan - 200:i_scan + 60]
+    assert "if ($code -ne 'C1900210')" in fn and "'C1900204' { \"setup can't keep apps and files with this ISO" in fn
+    fits = re.search(r"^function Test-FuIsoFits\b.*?^\}", AGENT, re.M | re.S).group(0)
+    assert "Nls\\Language' -ErrorAction Stop).InstallLanguage" in fits and "[Available UI Languages]" in fits
+    assert "if (-not $read) { return '' }" in fits and "but not this PC's edition" in fits

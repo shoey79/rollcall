@@ -124,3 +124,7 @@ agents (staged rollout as usual). So:
   0x8001, ISO_MAX 12 GB), kept as packages/windows-iso/windows.iso, meta in agent_settings["fu_iso"]; /agent/fu-iso
   serves it (approved, HTTPS, fu_iso on its way, Range); agent Save-PinnedFile streams with resume, SHA-256 checked,
   MoSetup key set, Mount-DiskImage, setup.exe Microsoft-signed, /auto upgrade /quiet; ISO removed after 3 days.
+- ISO must keep apps and files (owner, 28 Dec: "if the wrong language ISO is uploaded..."), same build line, 1.147.0-test.6
+  (NOT YET TESTED): Test-FuIsoFits (lang.ini [Available UI Languages] vs Nls\Language InstallLanguage; install.wim/esd
+  images by architecture and EditionId, skipped if unreadable), then setup /compat scanonly waited for (C1900210 to go
+  on; C1900204 etc. said in words), dismounted on any stop. /auto upgrade only, never dataonly/clean.

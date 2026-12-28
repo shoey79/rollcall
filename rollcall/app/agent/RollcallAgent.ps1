@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.25'
+$AgentVersion = '2.1.26'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5927,6 +5927,34 @@ function Invoke-ActFeatureUpdate($A) {
     return @{ state = 'done'; detail = "Started the Windows 11 Installation Assistant (signed by Microsoft). It downloads and installs the newest Windows 11 in the background, usually in an hour or two, then restarts the computer by itself" }
 }
 
+function Test-FuIsoFits([string]$Drive, $R) {
+    # '' when the mounted ISO can upgrade this PC keeping apps and files, otherwise why not: its languages (sources\lang.ini)
+    # must include this PC's install language, and it must have an image of this PC's architecture and edition
+    $lcid = ''; try { $lcid = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\Language' -ErrorAction Stop).InstallLanguage } catch { }
+    $mine = ''; try { if ($lcid) { $mine = ([Globalization.CultureInfo]::GetCultureInfo([Convert]::ToInt32($lcid, 16))).Name } } catch { }
+    $ini = Join-Path $Drive 'sources\lang.ini'
+    if ($mine -and (Test-Path -LiteralPath $ini)) {
+        $sect = [regex]::Match((Get-Content -LiteralPath $ini -Raw), '(?is)\[Available UI Languages\](.*?)(\r?\n\s*\[|$)').Groups[1].Value   # not [Fallback Languages]
+        $langs = @([regex]::Matches($sect, '(?im)^\s*([a-z]{2,3}-[a-z0-9-]+)\s*=') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+        if ($langs.Count -and -not ($langs | Where-Object { $_ -ieq $mine })) { return "the ISO is $($langs -join ', '), but this PC's Windows is $mine. Setup can only keep apps and files with an ISO in the same language" }
+    }
+    $wim = @('install.wim', 'install.esd') | ForEach-Object { Join-Path $Drive "sources\$_" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $wim) { return "the ISO has no Windows image (sources\install.wim or install.esd)" }
+    if (-not (Get-Command Get-WindowsImage -ErrorAction SilentlyContinue)) { return '' }   # left to setup's own scan
+    $arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 12 } else { 9 })
+    $eds = @(); $read = 0
+    foreach ($img in @(Get-WindowsImage -ImagePath $wim -ErrorAction SilentlyContinue | Select-Object -First 20)) {
+        try { $d = Get-WindowsImage -ImagePath $wim -Index $img.ImageIndex -ErrorAction Stop } catch { continue }
+        $read++
+        if ([int]$d.Architecture -ne $arch) { continue }
+        $eds += [string]$d.EditionId
+    }
+    if (-not $read) { return '' }   # its images couldn't be read here: left to setup's own scan
+    if (-not $eds.Count) { return "the ISO has no $(if ($arch -eq 12) { 'ARM64' } else { '64-bit' }) Windows image for this PC" }
+    if ($R.edition -and -not ($eds | Where-Object { $_ -ieq $R.edition })) { return "the ISO has $(($eds | Select-Object -Unique) -join ', '), but not this PC's edition ($($R.edition))" }
+    return ''
+}
+
 # Upgrade from your ISO (2.1.25, owner 28 Dec: a 21H2 PC on an unsupported CPU, with no enablement package to take it on;
 # "the registry key has worked reliably for the ones I've upgraded"). The ISO uploaded to Rollcall, fetched over its
 # HTTPS and checked against the SHA-256 Rollcall signed; MoSetup's AllowUpgradesWithUnsupportedTPMOrCPU set, as
@@ -5974,6 +6002,29 @@ function Invoke-ActFeatureIso($A) {
         return @{ state = 'failed'; detail = "Not started: the ISO's setup.exe isn't signed by Microsoft ($($sig.Status))" }
     }
     $ver = ''; try { $ver = [string](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion } catch { }
+    # It must be able to keep apps and files (owner, 28 Dec: "if the wrong language ISO is uploaded..."). /auto upgrade
+    # never falls back to a clean install, but it would only fail later, unseen; so the ISO is checked first: its
+    # language, architecture and edition against this PC's, then setup's own compatibility scan, waited for.
+    $why = Test-FuIsoFits "$($letter):" $R
+    if ($why) {
+        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+        return @{ state = 'failed'; detail = "Not started, nothing changed: $why" }
+    }
+    Set-ActionProgress $A 'Windows setup is checking it can upgrade, keeping apps and files (5 to 15 minutes)'
+    $scan = Start-Process -FilePath $setup -ArgumentList @('/auto', 'upgrade', '/quiet', '/eula', 'accept', '/dynamicupdate', 'disable', '/compat', 'scanonly') -Wait -PassThru -ErrorAction Stop
+    $code = '{0:X8}' -f [int]$scan.ExitCode
+    if ($code -ne 'C1900210') {
+        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+        $what = switch ($code) {
+            'C1900204' { "setup can't keep apps and files with this ISO (its edition, language or architecture doesn't match this PC's)" }
+            'C1900208' { 'an app or driver on this PC blocks the upgrade' }
+            'C1900200' { "this PC doesn't meet the requirements, and setup didn't accept the override" }
+            'C1900201' { "this PC doesn't meet the requirements" }
+            'C190020E' { 'there isn''t enough free space' }
+            default { 'setup''s compatibility scan didn''t pass' }
+        }
+        return @{ state = 'failed'; detail = "Not started, nothing changed: $what (setup 0x$code; its logs are in C:\`$WINDOWS.~BT\Sources\Panther)" }
+    }
     Set-ActionProgress $A 'Starting Windows setup'
     $null = Start-Process -FilePath $setup -ArgumentList @('/auto', 'upgrade', '/quiet', '/eula', 'accept', '/dynamicupdate', 'disable', '/compat', 'ignorewarning', '/showoobe', 'none', '/telemetry', 'disable') -PassThru -ErrorAction Stop
     return @{ state = 'done'; detail = "Windows setup$(if ($ver) { " $ver" }) started from the ISO, as an upgrade that keeps apps and files. It takes about an hour and restarts the computer by itself; setup's logs are in C:\`$WINDOWS.~BT\Sources\Panther" }
