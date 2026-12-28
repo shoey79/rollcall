@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A PC with several operating systems looked paused or off while it was up**: its row in the list showed the main
+  entry's own checks, last report and uptime, though another of its operating systems was running. The row now shows
+  the one running (its checks, uptime, latency and last check), and opening it opens that one's page
+  ([#31](https://github.com/shoey79/rollcall/issues/31), thanks to [tomvining](https://github.com/tomvining) for the report).
+
 - **Upgrade Windows from its DVD drive** (Windows agent 2.1.28): insert a Windows ISO in a virtual machine's DVD drive (or
   a disc in a PC's), and the device's **Feature update** section shows it at the next report, with a button to upgrade
   from it: no upload to the media library, and nothing copied to the PC. The same checks as an ISO from the library

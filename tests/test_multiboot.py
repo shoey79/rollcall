@@ -231,3 +231,14 @@ def test_vms_are_never_suggested(tmp_path, monkeypatch):
         m.hosts[k].agent_report["virtual"] = "VMware"
     m.__dict__.pop("_same_pc_cache", None)
     assert m.same_pc() == []
+
+
+def test_the_list_row_is_the_running_os():
+    """GitHub #31 (tomvining): a PC running macOS showed its main entry's (Ubuntu's) checks, a day-old report and its
+    uptime, so it looked paused or off though it was up. The row, and opening it, are the running OS's."""
+    page = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    i = page.index("function rowHtml(h, now)")
+    row = page[i:page.index("\nfunction ", i + 20)]
+    assert "const up = r.uptime_24h;" in row and "stripSegs(r.history, r.history_start)" in row
+    assert "${svcChips(r)}" in row and "ago(r.last_check, now)" in row and "ago(r.last_change, now)" in row and "r.latency_ms" in row
+    assert 'class="namelink" data-device="${esc(r.key)}"' in row and '<button data-device="${esc(r.key)}"' in row

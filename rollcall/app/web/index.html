@@ -2074,28 +2074,30 @@ function bootLine(h) {
 }
 function rowHtml(h, now) {
   {
-    const up = h.uptime_24h;
-    const strip = stripSegs(h.history, h.history_start);
+    // One PC, several OSes (#29): the row shows whichever is running, its checks, uptime and timings too (GitHub #31:
+    // the main entry's own showed, an OS not running for a day, so a PC that was up looked paused or off)
+    const r = bootRunner(h);
+    const up = r.uptime_24h;
+    const strip = stripSegs(r.history, r.history_start);
     const sub = subLine(h), showHost = h.host !== h.ip && (h.subtitle || data.name_line) !== "address";
-    const r = bootRunner(h);   // one PC, several OSes (#29): the row shows whichever is running
     return `<tr class="${r.unreachable && !r.maint_until ? "unreach" : r.status}">
       <td class="first"><div><span class="status" title="${esc(dotTip(r))}"><span class="dot ${dotClass(r)}"></span>${statusLabel(r)}</span>${maintNote(r)}${schedNote(r)}${upstreamNote(r)}${degradedNote(r)}</div></td>
-      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(h.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${bootLine(h)}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${searchWhy(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(h)}</div></div></td>
+      <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(r.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${bootLine(h)}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${searchWhy(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(r)}</div></div></td>
       ${colKeysFor(tabId).map(k => {
         const cell = {
           ip: () => `<td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>`,
           uptime: () => `<td data-label="Uptime (24h)"><div><span class="num ${upClass(up)}">${up == null ? "—" : up.toFixed(up === 100 ? 0 : 2) + "%"}</span>
         <div class="strip" title="Last 24 hours, 30 min per bar">${strip}</div></div></td>`,
-          latency: () => `<td data-label="Latency" class="num">${h.check_by === "ha" ? `<span class="muted" title="Checked by its Home Assistant app reporting, not by ping">${h.ha_seen ? "report " + ago(h.ha_seen, data.now) : "no report"}</span>` : h.check_by === "agent" || h.via_agent ? `<span class="muted" title="${h.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${h.agent && h.agent.last_seen ? "report " + ago(h.agent.last_seen, data.now) : "agent"}</span>` : h.latency_ms == null ? "—" : h.latency_ms + " ms"}</td>`,
-          check: () => `<td data-label="Last check">${isChecking(h) ? "checking…" : ago(h.last_check, now)}</td>`,
-          since: () => `<td data-label="Since">${ago(h.last_change, now)}</td>`}[k];
+          latency: () => `<td data-label="Latency" class="num">${r.check_by === "ha" ? `<span class="muted" title="Checked by its Home Assistant app reporting, not by ping">${r.ha_seen ? "report " + ago(r.ha_seen, data.now) : "no report"}</span>` : r.check_by === "agent" || r.via_agent ? `<span class="muted" title="${r.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${r.agent && r.agent.last_seen ? "report " + ago(r.agent.last_seen, data.now) : "agent"}</span>` : r.latency_ms == null ? "—" : r.latency_ms + " ms"}</td>`,
+          check: () => `<td data-label="Last check">${isChecking(h) ? "checking…" : ago(r.last_check, now)}</td>`,
+          since: () => `<td data-label="Since">${ago(r.last_change, now)}</td>`}[k];
         if (cell) return cell();
         const c = EXTRA_COLUMNS.find(x => x.key === k);
         return c ? `<td data-label="${esc(c.label)}" class="xcol">${c.cell(h, now)}</td>` : "";
       }).join("")}
       <td data-label=""><div class="actions">
         <button data-key="${esc(h.key)}" ${isChecking(h) ? "disabled" : ""}>${checkLabel(h)}</button>
-        <button data-device="${esc(h.key)}" title="${esc(["overview", h.agent && "agent details", h.snmp && "SNMP", h.syslog && "logs"].filter(Boolean).join(", ").replace(/^./, c => c.toUpperCase()))}">Details</button>
+        <button data-device="${esc(r.key)}" title="${esc(["overview", r.agent && "agent details", r.snmp && "SNMP", r.syslog && "logs"].filter(Boolean).join(", ").replace(/^./, c => c.toUpperCase()))}">Details</button>
         ${h.maint_until
           ? `<button class="edit-only" data-resume="${esc(h.key)}" title="Resume monitoring and alerts now">Resume</button>`
           : `<button class="edit-only" data-pause="${esc(h.key)}" data-name="${esc(h.name)}" title="Pause alerts, e.g. for a reboot">Pause</button>`}

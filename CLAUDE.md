@@ -203,6 +203,9 @@ agents (staged rollout as usual). So:
   ONE_AT_A_TIME); agent Find-FuDisc (Win32_LogicalDisk DriveType=5 with setup.exe and sources\install.wim/esd),
   Invoke-ActFeatureDisc; Invoke-FuSetup shared with fu_iso (signature, Test-FuIsoFits, /compat scanonly, upgrade; $Release
   dismounts the ISO). Report's disc {drive, version}; page shows it in Feature update. Manage menu two columns, same build.
+- Multi-boot row (GitHub #31, tomvining: "showing as Up ... but Paused or off"; macOS running, main entry Ubuntu), for
+  test.11 (NOT YET TESTED; own tests pass): rowHtml takes uptime, history, svcChips, latency, last check, since and the
+  name/Details links from bootRunner(h) (the running OS); status already did. tests/test_multiboot.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".
