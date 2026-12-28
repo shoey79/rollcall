@@ -3634,9 +3634,11 @@ class RemoteSession:
             at = termios.tcgetattr(sfd)
             at[3] &= ~termios.ECHO   # the page shows what was typed itself
             termios.tcsetattr(sfd, termios.TCSANOW, at)
-            env = {**os.environ, "TERM": "dumb", "PS1": "\\u@\\h:\\w# ", "HOME": "/root"}
+            home = os.path.expanduser("~")   # root's, as the service runs
+            home = home if os.path.isdir(home) and os.access(home, os.X_OK) else "/"
+            env = {**os.environ, "TERM": "dumb", "PS1": "\\u@\\h:\\w# ", "HOME": home}
             self.proc = subprocess.Popen(["/bin/bash", "--noediting", "--norc", "-i"], stdin=sfd, stdout=sfd, stderr=sfd, env=env,
-                                         start_new_session=True, close_fds=True, cwd="/root" if os.path.isdir("/root") else "/")
+                                         start_new_session=True, close_fds=True, cwd=home)
             os.close(sfd)
             self.fd = mfd
             self.out({"type": "remote_ready", "note": "a shell as root"})
