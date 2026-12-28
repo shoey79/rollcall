@@ -14,7 +14,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.4"
+AGENT_VERSION="2.0.5"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -85,8 +85,8 @@ signed() {   # signed FILE SIGFILE: Rollcall signed FILE
 
 # A JSON string: backslashes, quotes and control characters escaped, at most $2 characters.
 js() {
-    printf '%s' "$1" | head -c "${2:-240}" | tr -d '\000-\010\013\014\016-\037' |
-        sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r//g' | awk 'BEGIN{ORS=""} {if (NR>1) print "\\n"; print}' |
+    printf '%s' "$1" | head -c "${2:-240}" | tr -d '\000-\010\013-\037' |
+        sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'BEGIN{ORS=""} {if (NR>1) print "\\n"; print}' |
         { printf '"'; cat; printf '"'; }
 }
 bbver() {  # "BusyBox v1.36.1". OpenWrt's BusyBox prints no help, so read it from the program itself.

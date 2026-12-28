@@ -15,7 +15,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="2.0.5"
+AGENT_VERSION="2.0.6"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -62,8 +62,8 @@ log() {
 err() { ERRORS="$ERRORS${ERRORS:+,}$(js "$1")"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 js() {
-    printf '%s' "$1" | head -c "${2:-240}" | tr -d '\000-\010\013\014\016-\037' |
-        sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r//g' | awk 'BEGIN{ORS=""} {if (NR>1) print "\\n"; print}' |
+    printf '%s' "$1" | head -c "${2:-240}" | tr -d '\000-\010\013-\037' |
+        sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'BEGIN{ORS=""} {if (NR>1) print "\\n"; print}' |
         { printf '"'; cat; printf '"'; }
 }
 join() { awk 'BEGIN{ORS=""} NR>1{print ","} {print}'; }
