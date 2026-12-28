@@ -128,6 +128,7 @@ _SPEC: dict[str, tuple] = {
     "agent_cpu_reports": ("resources", "int", (1, 12)),
     "messages": ("messages", "bool", None),
     "agent_actions": ("actions", "bool", None),
+    "remote_control": ("actions", "bool", None),
     "compromise_check": ("compromise", "bool", None),
     "threatfox_api_key": ("compromise", "password", 300),
     "agent_sql_backup_hours": ("roles", "int", (1, 8760)),
@@ -271,6 +272,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "messages": ("Messages to users' screens", "Lets admins send a short message to the screens of agent devices they include (Manage → Messages). Off by default."),
     "threatfox_api_key": ("abuse.ch Auth-Key (ThreatFox)", "Optional. The compromise check matches devices' connections and firewall logs with abuse.ch's Feodo Tracker list of botnet controllers (free, no key). With a free abuse.ch Auth-Key, ThreatFox's addresses from the last week are added. Stored with the add-on's settings and never shown again."),
     "compromise_check": ("Compromise check", "Windows agents list the ways an intruder stays in (services, scheduled tasks, Run keys, startup folders, WMI subscriptions, debugger entries) and the protections one switches off; anything new since each device's normal is listed until marked Expected. Read only."),
+    "remote_control": ("Remote control", "Lets admins open a command line, or see the screen and use the mouse and keyboard, on a Windows, Linux or Mac agent device from its page, through the agent's own connection to Rollcall (nothing is opened on the device's network). Whoever is signed in is told when it starts and sees a banner while it's on. Each session is signed for that one device, and who connected, when and for how long is kept. Off by default."),
     "agent_actions": ("Actions from Rollcall", "Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default."),
     "agent_cpu_reports": ("CPU warning after (reports in a row)", "How many reports in a row the CPU must be that busy. Agents report every 5 minutes, and each reading is a moment, so one spike doesn't count."),
     "agent_failed_logons": ("Failed logons that count as an attack", "This many failed logons in one agent report turns the Security check red. With the agent service on, this many in 5 minutes also starts the agent's run straight away."),
@@ -348,7 +350,7 @@ LABELS: dict[str, tuple[str, str]] = {
 
 AI_KEYS = ("claude_hints", "ai_provider", "claude_api_key", "claude_model", "openai_api_key", "openai_model", "gemini_api_key",
            "gemini_model", "claude_hints_per_day")
-ACCESS_KEYS = ("admin_only_changes", "editors", "messages", "agent_actions", "overview_cards") + AI_KEYS  # only real Home Assistant admins may change these
+ACCESS_KEYS = ("admin_only_changes", "editors", "messages", "agent_actions", "remote_control", "overview_cards") + AI_KEYS  # only real Home Assistant admins may change these
 AGENT_PORT_KEYS = ("agent_ssl", "agent_certfile", "agent_keyfile")
 MAX_ITEMS, MAX_ITEM_LEN = 500, 200
 EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")

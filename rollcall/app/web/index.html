@@ -1240,6 +1240,22 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 <div id="mlBar" class="mlbar" hidden></div>
+<dialog id="rcDlg" class="wide rcdlg">
+  <form method="dialog" novalidate>
+    <div class="dlg-head"><h2 id="rcTitle">Remote</h2><div class="sub" id="rcSub">Through its agent's own connection to Rollcall. Whoever is signed in is told, and sees a banner while you're connected.</div></div>
+    <div class="dlg-body" id="rcBody"><p class="empty-note">Loading…</p></div>
+    <div class="dlg-foot"><div id="rcTools"></div><div><button type="button" id="rcClose" class="primary">Close</button></div></div>
+  </form>
+</dialog>
+<style>
+.rcdlg{width:min(1400px,96vw);max-width:96vw}
+.rcout{background:#0b0d10;color:#d6dde6;font:12.5px/1.45 ui-monospace,Consolas,monospace;height:56vh;overflow:auto;padding:10px;margin:0;white-space:pre-wrap;word-break:break-all;border-radius:6px}
+.rcin{display:flex;gap:6px;margin-top:6px}.rcin input{flex:1;font:13px ui-monospace,Consolas,monospace}
+.rcscreen{position:relative;background:#000;border-radius:6px;overflow:hidden;outline:none;display:flex;justify-content:center;align-items:center;min-height:200px}
+.rcscreen img{max-width:100%;max-height:72vh;display:block;cursor:default;user-select:none;-webkit-user-drag:none}
+.rcscreen:focus{box-shadow:0 0 0 2px var(--accent)}
+.rcscreen:fullscreen img{max-height:100vh}
+</style>
 <dialog id="repDlg">
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Monthly report</h2><div class="sub">Uptime, patching, backups, certificates, vulnerabilities and changes for a month, as a PDF.</div></div>
@@ -3277,7 +3293,7 @@ function stParse(f, raw) {
 }
 const stSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function stChanged() { return ST.meta ? ST.meta.fields.filter(f => !stSame(ST.vals[f.key], ST.orig[f.key])).map(f => f.key) : []; }
-const ST_ADMIN_KEYS = ["messages", "agent_actions", "claude_hints", "ai_provider", "claude_api_key", "claude_model", "openai_api_key", "openai_model",
+const ST_ADMIN_KEYS = ["messages", "agent_actions", "remote_control", "claude_hints", "ai_provider", "claude_api_key", "claude_model", "openai_api_key", "openai_model",
   "gemini_api_key", "gemini_model", "claude_hints_per_day"];  // as settingslib.ACCESS_KEYS
 function stLocked(f) { return ((f.section === "access" || ST_ADMIN_KEYS.includes(f.key)) && !ST.meta.can_admin)
   || (f.section === "port" && !!(ST.meta.agent_tls || {}).builtin); }  // not used while Rollcall's own HTTPS is on
@@ -4129,6 +4145,7 @@ function renderDetActions() {
       : `<button type="button" class="edit-only" data-dpause title="Pause alerts, e.g. for a reboot">Pause</button>`) +
     `<button type="button" class="edit-only" data-dedit title="Change this device's checks and settings">Edit</button>` +
     (actAllowed(h) ? `<button type="button" data-dact title="Ask this device to install updates, restart, update its browsers…">Actions</button>` : "") +
+    (data && data.can_admin && data.remote_on && h.agent && ["windows", "linux", "macos"].includes(osOf(h)) ? `<button type="button" data-dremote title="A command line, or its screen with the mouse and keyboard, through its agent (admins)">Remote</button>` : "") +
     // Wake (1.131): while it's off, down or paused, and Rollcall knows a MAC to wake it with
     (h.wakeable && (h.status === "red" || h.status === "unknown" || h.maint_until || h.off_schedule)
       ? `<button type="button" class="edit-only" data-dwake title="Send a Wake-on-LAN packet, from Rollcall or an agent service on its network">Wake</button>` : "") +
@@ -4611,6 +4628,7 @@ document.getElementById("detActions").addEventListener("click", async e => {
   if (!b) return;
   if (b.hasAttribute("data-dedit")) { editFromDetails = true; return openDialog(h); }
   if (b.hasAttribute("data-dact")) return actOpen(h);
+  if (b.hasAttribute("data-dremote")) return rcOpen(h);
   if (b.hasAttribute("data-dwake")) {
     b.disabled = true; b.textContent = "Waking…";
     const r = await fetch(`api/hosts/${encodeURIComponent(h.key)}/wake`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
@@ -9704,6 +9722,100 @@ async function manyHistory() {
       <td>${b.devices}${b.skipped_n ? ` <small class="muted">(+${b.skipped_n} not sent)</small>` : ""}</td><td>${esc(b.by || "")}</td><td><small>${["done", "running", "waiting", "sent", "failed", "expired", "cancelled"].filter(k => c[k]).map(k => `${c[k]} ${ACT_STATE[k][0].toLowerCase()}`).join(", ")}</small></td></tr>`;
   })) + `<p><button type="button" class="mini" data-manynew>New request</button></p>` : `<p class="empty-note">Nothing asked of many devices yet.</p><p><button type="button" class="mini" data-manynew>New request</button></p>`;
 }
+// ---- Remote control (1.147, owner 28 Dec) ----
+// A command line, or the screen with the mouse and keyboard, through the agent's connection to Rollcall. The page talks
+// to Rollcall over a WebSocket; Rollcall passes it on to the agent's own, for the one session it signed.
+const RC = {h: null, ws: null, kind: "", sid: "", hist: [], hi: 0, last: 0, w: 0, hgt: 0};
+async function rcOpen(h) {
+  RC.h = h;
+  document.getElementById("rcTitle").textContent = `Remote: ${h.name}`;
+  const dlg = document.getElementById("rcDlg"); if (!dlg.open) dlg.showModal();
+  document.getElementById("rcTools").innerHTML = "";
+  let st;
+  try { const r = await fetch(`api/remote?key=${encodeURIComponent(h.key)}`, {cache: "no-store"}); st = await r.json(); if (!r.ok) throw new Error(st.error || r.status); }
+  catch (e) { document.getElementById("rcBody").innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
+  const btn = (k, label, sub) => `<button type="button" class="rcpick" data-rcgo="${k}"${st[k] ? " disabled" : ""} style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}</b><br><small class="muted">${esc(st[k] || sub)}</small></button>`;
+  document.getElementById("rcBody").innerHTML = `<div style="display:flex;flex-wrap:wrap">${btn("shell", "Command line", osOf(h) === "windows" ? "PowerShell, as the computer's own account (SYSTEM)" : "A shell, as root")}${btn("desktop", "Screen", "See the screen, and use the mouse and keyboard")}</div>
+    ${(st.log || []).length ? `<h4 style="margin:10px 0 4px">Earlier sessions</h4>` + tbl(["When", "What", "Who", "For", ""], st.log.slice(0, 10).map(x => `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td><td>${x.kind === "shell" ? "Command line" : "Screen"}</td><td>${esc(x.by)}</td><td>${esc(rcDur(x.secs))}</td><td><small class="muted">${esc(x.why)}</small></td></tr>`)) : ""}`;
+}
+function rcDur(s) { return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
+function rcSend(m) { if (RC.ws && RC.ws.readyState === 1) RC.ws.send(JSON.stringify(m)); }
+async function rcStart(kind) {
+  const r = await fetch("api/remote", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key: RC.h.key, kind})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return alert(j.error || noAnswer(r));
+  RC.kind = kind; RC.sid = j.sid; RC.hist = []; RC.hi = 0;
+  const body = document.getElementById("rcBody");
+  const wait = `<p class="hint" id="rcState">Connecting… ${j.via === "poll" ? "(a Mac picks it up within a minute)" : ""}</p>`;
+  if (kind === "shell") {
+    body.innerHTML = wait + `<pre class="rcout" id="rcOut"></pre><div class="rcin"><input id="rcLine" autocomplete="off" spellcheck="false" placeholder="Type a command and press Enter" disabled><button type="button" class="mini" data-rcctrl="c" title="Stop what's running">Ctrl+C</button></div>
+      <p class="hint">Each line is run when you press Enter; programs that take over the whole window (editors, top) won't work here. Up and down go through what you've typed.</p>`;
+  } else {
+    body.innerHTML = wait + `<div class="rcscreen" id="rcScreen" tabindex="0"><img id="rcImg" alt="" draggable="false"></div>
+      <p class="hint">Click the picture to use the mouse and keyboard there. Ctrl+Alt+Del can't be sent; Windows' secure screens (UAC, sign-in) show only while the session runs as the computer's account.</p>`;
+  }
+  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `<button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
+  const u = new URL(`api/remote/${encodeURIComponent(j.sid)}/ws`, location.href);
+  u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  const ws = RC.ws = new WebSocket(u);
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    const st = document.getElementById("rcState");
+    if (m.t === "ready") { if (st) st.textContent = `Connected${m.note ? `: ${m.note}` : ""}. ${RC.h.name}'s user has been told.`; const l = document.getElementById("rcLine"); if (l) { l.disabled = false; l.focus(); } }
+    else if (m.t === "out") { const o = document.getElementById("rcOut"); if (o) { o.textContent = (o.textContent + m.text).slice(-200000); o.scrollTop = o.scrollHeight; } }
+    else if (m.t === "frame") { const im = document.getElementById("rcImg"); if (im) { im.src = "data:image/jpeg;base64," + m.jpg; RC.w = m.w; RC.hgt = m.h; } if (st && !st.dataset.seen) { st.dataset.seen = 1; } }
+    else if (m.t === "end") { if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null; }
+  };
+  ws.onclose = () => { const st = document.getElementById("rcState"); if (st && RC.ws === ws && !/^Ended/.test(st.textContent)) st.textContent = "Disconnected."; if (RC.ws === ws) RC.ws = null; };
+}
+function rcEnd() { rcSend({t: "close"}); if (RC.ws) RC.ws.close(); RC.ws = null; }
+function rcPos(e) {
+  const im = document.getElementById("rcImg"), r = im.getBoundingClientRect();
+  return {x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))};
+}
+const RC_BTN = {0: 0, 1: 2, 2: 1};   // browser buttons (left, middle, right) to the agent's (left, right, middle)
+document.getElementById("rcDlg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.rcgo) rcStart(b.dataset.rcgo);
+  else if (b.dataset.rcctrl) rcSend({ctrl: "c"});
+  else if (b.hasAttribute("data-rcend")) rcEnd();
+  else if (b.hasAttribute("data-rcfull")) { const sc = document.getElementById("rcScreen"); if (sc && sc.requestFullscreen) sc.requestFullscreen(); }
+  else if (b.hasAttribute("data-rcpaste")) { const t = prompt("Text to type on the remote computer:"); if (t) rcSend({t: "text", s: t.slice(0, 2000)}); }
+  else if (b.id === "rcClose") { rcEnd(); document.getElementById("rcDlg").close(); }
+});
+document.getElementById("rcDlg").addEventListener("close", rcEnd);
+document.getElementById("rcDlg").addEventListener("keydown", e => {
+  const l = document.getElementById("rcLine");
+  if (e.target === l) {
+    if (e.key === "Enter") { e.preventDefault(); const v = l.value; RC.hist.push(v); RC.hi = RC.hist.length; rcSend({text: v + "\n"}); const o = document.getElementById("rcOut"); if (o) { o.textContent += `> ${v}\n`; o.scrollTop = o.scrollHeight; } l.value = ""; }
+    else if (e.key === "ArrowUp" && RC.hist.length) { e.preventDefault(); RC.hi = Math.max(0, RC.hi - 1); l.value = RC.hist[RC.hi] || ""; }
+    else if (e.key === "ArrowDown" && RC.hist.length) { e.preventDefault(); RC.hi = Math.min(RC.hist.length, RC.hi + 1); l.value = RC.hist[RC.hi] || ""; }
+    else if (e.key === "c" && e.ctrlKey && !l.selectionEnd) { e.preventDefault(); rcSend({ctrl: "c"}); }
+    return;
+  }
+  const sc = document.getElementById("rcScreen");
+  if (sc && document.activeElement === sc && e.keyCode) { e.preventDefault(); e.stopPropagation(); rcSend({t: "k", vk: e.keyCode, d: true}); }
+}, true);
+document.getElementById("rcDlg").addEventListener("keyup", e => {
+  const sc = document.getElementById("rcScreen");
+  if (sc && document.activeElement === sc && e.keyCode) { e.preventDefault(); rcSend({t: "k", vk: e.keyCode, d: false}); }
+}, true);
+document.getElementById("rcDlg").addEventListener("mousemove", e => {
+  if (!e.target.closest("#rcImg")) return;
+  const now = Date.now(); if (now - RC.last < 40) return; RC.last = now;
+  rcSend({t: "m", ...rcPos(e)});
+});
+for (const [ev, d] of [["mousedown", true], ["mouseup", false]]) document.getElementById("rcDlg").addEventListener(ev, e => {
+  if (!e.target.closest("#rcImg")) return;
+  e.preventDefault(); document.getElementById("rcScreen").focus();
+  rcSend({t: "m", ...rcPos(e), b: RC_BTN[e.button] ?? 0, d});
+});
+document.getElementById("rcDlg").addEventListener("contextmenu", e => { if (e.target.closest("#rcScreen")) e.preventDefault(); });
+document.getElementById("rcDlg").addEventListener("wheel", e => {
+  if (!e.target.closest("#rcImg")) return;
+  e.preventDefault(); rcSend({t: "w", dy: Math.max(-50, Math.min(50, Math.round(-e.deltaY / 40) || (e.deltaY > 0 ? -1 : 1)))});
+}, {passive: false});
+
 // ---- Monthly report (1.147) ----
 let REP = null;
 async function repOpen() {

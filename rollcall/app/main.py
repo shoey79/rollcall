@@ -105,6 +105,7 @@ import agentlive
 import sfcqueue
 import schedules as schedlib
 import report as replib
+import remote as rclib
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
@@ -344,6 +345,7 @@ DEFAULTS = {
     "agent_cpu_reports": 3,
     "messages": False,
     "agent_actions": False,
+    "remote_control": False,   # 1.147: admins' command line and screen on agent devices (remote.py)
     "compromise_check": True,
     "threatfox_api_key": "",
     "agent_failed_logons": 20,
@@ -2449,6 +2451,7 @@ class Monitor:
         self.agents: AgentStore | None = None  # set by attach_agents()
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
+        self.remote: dict[str, dict] = {}         # remote control sessions (1.147): sid -> session
         self.confirm = actlib.Confirm()            # codes for actions that need one typed back: shutting down (1.147)
         self.report = replib.Store(REPORT_PATH)    # the monthly report: each finished day, rolled up (1.147)
         self.deploy = deploylib.Groups(DEPLOY_PATH)   # deployment groups (1.146): the admins' own, none built in
@@ -3658,6 +3661,10 @@ class Monitor:
                     await self.schedule_tick(now)
                 except Exception:  # noqa: BLE001
                     log.exception("Scheduled actions: carrying on")
+                try:
+                    await self.remote_tick(now)
+                except Exception:  # noqa: BLE001
+                    log.exception("Remote control: carrying on")
                 try:
                     await self.report_tick(now)
                 except Exception:  # noqa: BLE001
@@ -7207,6 +7214,8 @@ class Monitor:
                 w[1].set_result(agentlive.clean_probe(msg))
         elif kind == "syslog":         # syslog a relay received on its network, passed on
             self.relay_syslog(agent, msg)
+        elif isinstance(kind, str) and kind.startswith("remote_"):   # a remote control session's output (1.147)
+            await self.remote_from_agent(agent, msg)
 
     def _live_bye(self, agent: dict, rec: dict, msg: dict, now: float) -> None:
         reason = agentlive.bye_reason(msg)
@@ -7255,6 +7264,9 @@ class Monitor:
             rec["recent"] = agentlive.add_recent(rec.get("recent"), rec["status"], now)
         asked = self.live_run_asked.pop(agent["id"], 0)
         out = {"ok": True, "run": bool(asked and now - asked < 300)}
+        opening = [x["open_msg"] for x in self.remote.values() if x["agent_id"] == agent["id"] and x["state"] == "opening" and x.get("open_msg")]
+        if opening:
+            out["remote"] = opening   # a Mac's service (1.2.3): a session to open; it then polls /agent/remote
         if self.mac_logs_wanted(agent["id"], now):
             out["logs"] = True   # a Mac's service (1.2.0): send the logs with a report now
         return out
@@ -9269,6 +9281,120 @@ class Monitor:
             changed = True
         if changed:
             self._save_agent_settings()
+
+    # -- Remote control (1.147, owner 28 Dec) -----------------------------------------------------------------------
+    def remote_why(self, h: Host, kind: str) -> tuple[str, dict | None]:
+        """Why h can't be remote controlled now ('' if it can), and its agent."""
+        if not self.opts.get("remote_control"):
+            return "Remote control is turned off (Settings, Agents, Remote control)", None
+        if kind not in rclib.KINDS:
+            return "Choose a command line or the screen", None
+        agent = self.agents.agents.get(h.agent_id or "") if self.agents and h.agent_id else None
+        if not agent:
+            return "It has no agent", None
+        os_key = agent_os_key(agent, h.agent_report)
+        why = rclib.can(os_key, agent.get("agent_version"))
+        if why:
+            return f"It can't: {why}", None
+        if os_key != "macos" and self.live_ws_for(h) is None:
+            return "Its agent service isn't connected just now (it needs the agent service on, and connected)", None
+        if os_key == "macos" and agentlive.state(self.live.get(agent["id"]), time.time())[0] != "live":
+            return "Its agent service hasn't been heard from in the last few minutes", None
+        if sum(1 for x in self.remote.values() if x["state"] != "ended") >= rclib.MAX_SESSIONS:
+            return f"There are already {rclib.MAX_SESSIONS} sessions open", None
+        if kind == "desktop" and any(x["key"] == h.key and x["kind"] == "desktop" and x["state"] != "ended" for x in self.remote.values()):
+            return "Someone is already on its screen", None
+        return "", agent
+
+    async def remote_start(self, h: Host, kind: str, user: dict) -> dict:
+        why, agent = self.remote_why(h, kind)
+        if why:
+            raise ValueError(why)
+        via = "poll" if self.live_ws_for(h) is None else "ws"
+        s = rclib.new_session(h.key, agent["id"], kind, (user.get("display") or user.get("name") or "an admin")[:80],
+                              str(user.get("id") or user.get("name") or ""), via)
+        s["open_msg"] = rclib.open_message(s, actlib.device_tag(agent.get("token_hash")), SIGNER.sign)
+        self.remote = {k: v for k, v in self.remote.items() if v["state"] != "ended" or time.time() - v["last"] < 300}
+        self.remote[s["sid"]] = s
+        log.info("%s opened a remote %s on %s", s["by"], "command line" if kind == "shell" else "screen session", h.name)
+        if via == "ws":
+            await self.remote_to_agent(s, s["open_msg"])
+        return s
+
+    async def remote_to_agent(self, s: dict, msg: dict) -> None:
+        if s["via"] == "poll":
+            if len(s["inq"]) < 500:
+                s["inq"].append(msg)
+            return
+        h = self.hosts.get(s["key"])
+        ws = self.live_ws_for(h) if h else None
+        if ws is None:
+            await self.remote_end(s, "Its agent service disconnected", tell_agent=False)
+            return
+        try:
+            await ws.send_json(msg)
+        except (ConnectionError, RuntimeError):
+            await self.remote_end(s, "Its agent service disconnected", tell_agent=False)
+
+    async def remote_to_viewers(self, s: dict, out: dict) -> None:
+        if out.get("t") == "out":
+            s["buf"] = (s.get("buf", "") + out["text"])[-64 * 1024:]   # for a viewer who joins after
+        for v in list(s["viewers"]):
+            try:
+                await v.send_json(out)
+            except (ConnectionError, RuntimeError):
+                s["viewers"].discard(v)
+
+    async def remote_from_agent(self, agent: dict, msg: dict) -> None:
+        s = self.remote.get(str(msg.get("sid") or ""))
+        if not s or s["agent_id"] != agent["id"] or s["state"] == "ended":
+            return
+        out = rclib.clean_out(s, msg)
+        if not out:
+            return
+        if out["t"] == "ready":
+            s["state"] = "open"
+            s.pop("open_msg", None)
+        if out["t"] == "end":
+            await self.remote_end(s, out["why"] or "The device ended it", tell_agent=False)
+            return
+        await self.remote_to_viewers(s, out)
+
+    async def remote_end(self, s: dict, why: str, tell_agent: bool = True) -> None:
+        if s["state"] == "ended":
+            return
+        if tell_agent:
+            await self.remote_to_agent(s, {"type": "remote_close", "sid": s["sid"]})
+        s["state"], s["why"] = "ended", why
+        now = time.time()
+        h = self.hosts.get(s["key"])
+        log.info("Remote %s on %s by %s ended after %s: %s", "command line" if s["kind"] == "shell" else "screen session",
+                 h.name if h else s["key"], s["by"], replib.dur(now - s["started"]), why)
+        hs = self.agent_settings["hosts"].setdefault(s["key"], {})
+        hs["remote_log"] = ([rclib.log_entry(s, now)] + list(hs.get("remote_log") or []))[:rclib.KEEP_LOG]
+        self._save_agent_settings()
+        for v in list(s["viewers"]):
+            try:
+                await v.send_json({"t": "end", "why": why})
+                await v.close()
+            except (ConnectionError, RuntimeError):
+                pass
+        s["viewers"].clear()
+
+    async def remote_tick(self, now: float) -> None:
+        for s in list(self.remote.values()):
+            if s["state"] == "ended":
+                continue
+            if not self.opts.get("remote_control"):
+                await self.remote_end(s, "Remote control was turned off")
+            elif s["state"] == "opening" and now - s["started"] > rclib.OPEN_SECS + 30:
+                await self.remote_end(s, "The device didn't answer")
+            elif now - s["started"] > rclib.MAX_SECS:
+                await self.remote_end(s, "8 hours is the longest a session lasts")
+            elif now - s["last"] > rclib.IDLE_SECS:
+                await self.remote_end(s, "Nothing happened for 30 minutes")
+            elif not s["viewers"] and now - s.get("left", s["started"]) > 30 and s["state"] == "open":
+                await self.remote_end(s, "The page was closed")
 
     # -- Monthly report (1.147, owner 26 Dec list item 5) ------------------------------------------------------------------
     REPORT_CHECK_GAP = 3 * 3600   # an agent check's result holds this long (agents report every few minutes)
@@ -12408,6 +12534,65 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("%s removed %s from the media library", user["display"] or "an admin", it.get("name"))
         return web.json_response({"ok": True})
 
+    # Remote control (1.147): admins only, with the remote_control option on
+    async def remote_start(req):
+        body = await _json_body(req)
+        h = monitor.hosts.get(str(body.get("key") or ""))
+        if not h or h.removed:
+            raise web.HTTPNotFound()
+        user = await access.who(req)
+        try:
+            s = await monitor.remote_start(h, str(body.get("kind") or ""), user)
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        return web.json_response({"sid": s["sid"], "kind": s["kind"], "via": s["via"]})
+
+    async def remote_state(req):
+        """Whether a device can be remote controlled now, and its last sessions."""
+        h = monitor.hosts.get(req.query.get("key") or "")
+        if not h:
+            raise web.HTTPNotFound()
+        return web.json_response({"on": bool(monitor.opts.get("remote_control")),
+                                  "shell": monitor.remote_why(h, "shell")[0], "desktop": monitor.remote_why(h, "desktop")[0],
+                                  "open": [{"sid": x["sid"], "kind": x["kind"], "by": x["by"], "started": int(x["started"])}
+                                           for x in monitor.remote.values() if x["key"] == h.key and x["state"] != "ended"],
+                                  "log": (monitor.agent_settings["hosts"].get(h.key) or {}).get("remote_log") or []})
+
+    async def remote_ws(req):
+        s = monitor.remote.get(req.match_info["sid"])
+        user = await access.who(req)
+        if not s or s["state"] == "ended" or s["uid"] != str(user.get("id") or user.get("name") or ""):
+            raise web.HTTPNotFound()   # a session is its opener's alone
+        ws = web.WebSocketResponse(heartbeat=30, max_msg_size=rclib.IN_MAX * 2)
+        await ws.prepare(req)
+        s["viewers"].add(ws)
+        s["last"] = time.time()
+        if s["kind"] == "shell" and s.get("buf"):
+            await ws.send_json({"t": "out", "text": s["buf"]})
+        if s["state"] == "open":
+            await ws.send_json({"t": "ready", "note": ""})
+            if s["kind"] == "desktop":
+                await monitor.remote_to_agent(s, {"type": "remote_in", "sid": s["sid"], "ev": {"t": "full"}})
+        try:
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    continue
+                try:
+                    data = json.loads(msg.data)
+                except ValueError:
+                    continue
+                if isinstance(data, dict) and data.get("t") == "close":
+                    await monitor.remote_end(s, f"{s['by']} disconnected")
+                    break
+                fwd = rclib.clean_in(s, data)
+                if fwd and s["state"] != "ended":
+                    s["last"] = time.time()
+                    await monitor.remote_to_agent(s, fwd)
+        finally:
+            s["viewers"].discard(ws)
+            s["left"] = time.time()
+        return ws
+
     # Monthly report (1.147): admins only
     def _report_info() -> dict:
         st = monitor.report.data["settings"]
@@ -13051,6 +13236,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             # What changed since this admin last looked: admins only, once each (closing it marks it seen)
             snap["whats_new"] = wn.unseen(user["id"])
         snap["messages_on"] = bool(monitor.opts.get("messages"))
+        snap["remote_on"] = bool(monitor.opts.get("remote_control"))   # a Remote button on agent devices (admins, 1.147)
         snap["actions_on"] = bool(monitor.opts.get("agent_actions"))  # an Actions button on Windows agent devices (admins)
         # The same compromise finding on several devices within a day (1.131): security detail, editors and admins only
         snap["together"] = monitor.compromise_together() if user["can_edit"] else []
@@ -15987,6 +16173,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/deploy/apps", admin_only(deploy_apps))
     app.router.add_post("/api/deploy", admin_only(deploy_save))
     app.router.add_post("/api/deploy/upload", admin_only(deploy_upload))           # your own installers (1.146)
+    app.router.add_post("/api/remote", admin_only(remote_start))                     # remote control (1.147)
+    app.router.add_get("/api/remote", admin_only(remote_state))
+    app.router.add_get("/api/remote/{sid}/ws", admin_only(remote_ws))
     app.router.add_get("/api/report", admin_only(report_info))                       # the monthly report (1.147)
     app.router.add_get("/api/report/pdf", admin_only(report_pdf))
     app.router.add_post("/api/report/email", admin_only(report_email))
@@ -17085,6 +17274,23 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             await monitor.live_closed(agent, ws)
         return ws
 
+    async def remote_poll(req):
+        """A Mac's agent service during a remote session (1.147): what it has to send, and what's waiting for it."""
+        auth = req.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        state, agent = store.lookup(token)
+        if state != "approved":
+            return web.json_response({"error": "unknown agent"}, status=401)
+        body = await read_json(req)
+        sess = monitor.remote.get(str((body or {}).get("sid") or ""))
+        if not sess or sess["agent_id"] != agent["id"]:
+            return web.json_response({"open": False, "in": []})
+        for m in ((body or {}).get("out") or [])[:50]:
+            if isinstance(m, dict):
+                await monitor.remote_from_agent(agent, {**m, "sid": sess["sid"]})
+        q, sess["inq"] = sess["inq"], []
+        return web.json_response({"open": sess["state"] != "ended", "in": q})
+
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app.router.add_post("/agent/enrol", enrol)
     app.router.add_post("/agent/report", report)
@@ -17096,6 +17302,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     app.router.add_get("/agent/fu-iso", fu_iso_file)   # the Windows ISO for in-place upgrades (1.147)
     app.router.add_get("/agent/live", live)
     app.router.add_post("/agent/live", live)
+    app.router.add_post("/agent/remote", remote_poll)   # a Mac's remote session (1.147)
 
     async def close_live(_app):  # the services reconnect once Rollcall is back
         for ws in list(monitor.live_ws.values()):

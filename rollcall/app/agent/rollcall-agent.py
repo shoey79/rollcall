@@ -3542,6 +3542,218 @@ class _WebSocket:
             pass
 
 
+# -- Remote control (2.0.8, Rollcall 1.147) -----------------------------------------------------------------------------
+# An admin's command line, or the screen with the mouse and keyboard, through this service's own connection to Rollcall:
+# nothing here listens for it. Each session is opened only by a message Rollcall signed for this computer, with an
+# expiry; whoever is signed in is told when it starts and ends. The command line is a shell as root; the screen is an
+# X11 desktop's (ImageMagick's import or ffmpeg to see it, xdotool for the mouse and keys); Wayland isn't supported yet.
+RC_KEYS = {8: "BackSpace", 9: "Tab", 13: "Return", 16: "Shift_L", 17: "Control_L", 18: "Alt_L", 19: "Pause", 20: "Caps_Lock",
+           27: "Escape", 32: "space", 33: "Prior", 34: "Next", 35: "End", 36: "Home", 37: "Left", 38: "Up", 39: "Right", 40: "Down",
+           44: "Print", 45: "Insert", 46: "Delete", 91: "Super_L", 92: "Super_R", 93: "Menu", 144: "Num_Lock", 145: "Scroll_Lock",
+           186: "semicolon", 187: "equal", 188: "comma", 189: "minus", 190: "period", 191: "slash", 192: "grave",
+           219: "bracketleft", 220: "backslash", 221: "bracketright", 222: "apostrophe",
+           **{96 + i: "KP_%d" % i for i in range(10)}, 106: "KP_Multiply", 107: "KP_Add", 109: "KP_Subtract", 110: "KP_Decimal", 111: "KP_Divide",
+           **{112 + i: "F%d" % (i + 1) for i in range(12)}}
+
+
+def rc_keysym(vk):
+    if 65 <= vk <= 90:
+        return chr(vk + 32)
+    if 48 <= vk <= 57:
+        return chr(vk)
+    return RC_KEYS.get(vk)
+
+
+def rc_x_session():
+    """The active graphical session: (display, xauthority, user, uid), or (None, why)."""
+    try:
+        ids = [ln.split()[0] for ln in subprocess.run(["loginctl", "list-sessions", "--no-legend"], capture_output=True, text=True, timeout=10).stdout.splitlines() if ln.strip()]
+    except (OSError, subprocess.SubprocessError):
+        ids = []
+    wayland = False
+    for sid in ids:
+        out = subprocess.run(["loginctl", "show-session", sid, "-p", "Type", "-p", "Display", "-p", "Name", "-p", "User", "-p", "Active", "-p", "State"],
+                             capture_output=True, text=True, timeout=10).stdout
+        kv = dict(ln.split("=", 1) for ln in out.splitlines() if "=" in ln)
+        if kv.get("Type") == "wayland" and kv.get("Active") == "yes":
+            wayland = True
+        if kv.get("Type") != "x11" or kv.get("Active") != "yes" or not kv.get("Display"):
+            continue
+        uid, user = kv.get("User") or "", kv.get("Name") or ""
+        cands = ["/run/user/%s/gdm/Xauthority" % uid]
+        try:
+            import pwd
+            cands.append(os.path.join(pwd.getpwnam(user).pw_dir, ".Xauthority"))
+        except (KeyError, ImportError):
+            pass
+        cands += glob.glob("/run/user/%s/.mutter-Xwaylandauth*" % uid) + glob.glob("/run/lightdm/%s/xauthority" % user)
+        xa = next((c for c in cands if os.path.isfile(c)), "")
+        if not xa:   # the X server's own -auth file (a sign-in screen, or a display manager that keeps it elsewhere)
+            for pr in glob.glob("/proc/[0-9]*/cmdline"):
+                try:
+                    args = open(pr, "rb").read().split(b"\0")
+                except OSError:
+                    continue
+                if args and os.path.basename(args[0].decode(errors="replace")) in ("Xorg", "X") and b"-auth" in args:
+                    xa = args[args.index(b"-auth") + 1].decode(errors="replace")
+                    break
+        return kv["Display"], xa, user, uid
+    return None, ("This screen uses Wayland, which Rollcall can't show yet: the command line works" if wayland
+                  else "Nobody is signed in to a desktop (X11) on it: the command line works")
+
+
+class RemoteSession:
+    def __init__(self, live, sid, kind, by):
+        self.live, self.sid, self.kind, self.by = live, sid, kind, by
+        self.stop = live.threading.Event()
+        self.proc, self.fd, self.full = None, None, True
+        self.env = None
+
+    def out(self, msg):
+        self.live.send({**msg, "sid": self.sid})
+
+    def tell_users(self, text):
+        try:
+            send_to_terminals(text)
+        except Exception:  # noqa: BLE001
+            pass
+        x = rc_x_session()
+        if x[0]:
+            try:   # a desktop notice that stays until it's dismissed, as the signed-in user
+                subprocess.run(["runuser", "-u", x[2], "--", "env", "DISPLAY=" + x[0], "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus" % x[3],
+                                "notify-send", "-u", "critical", "-a", "Rollcall", "Rollcall", text], capture_output=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+    def start(self):
+        self.tell_users("%s (IT) has connected to this computer's %s through Rollcall." % (self.by, "command line" if self.kind == "shell" else "screen"))
+        if self.kind == "shell":
+            import pty
+            import termios
+            mfd, sfd = pty.openpty()
+            at = termios.tcgetattr(sfd)
+            at[3] &= ~termios.ECHO   # the page shows what was typed itself
+            termios.tcsetattr(sfd, termios.TCSANOW, at)
+            env = {**os.environ, "TERM": "dumb", "PS1": "\\u@\\h:\\w# ", "HOME": "/root"}
+            self.proc = subprocess.Popen(["/bin/bash", "--noediting", "--norc", "-i"], stdin=sfd, stdout=sfd, stderr=sfd, env=env,
+                                         start_new_session=True, close_fds=True, cwd="/root" if os.path.isdir("/root") else "/")
+            os.close(sfd)
+            self.fd = mfd
+            self.out({"type": "remote_ready", "note": "a shell as root"})
+            self.live.threading.Thread(target=self.read_shell, daemon=True).start()
+        else:
+            disp, xa, user, uid = (rc_x_session() + (None, None))[:4]
+            if not disp:
+                self.out({"type": "remote_end", "why": xa})
+                return False
+            self.env = {**os.environ, "DISPLAY": disp, **({"XAUTHORITY": xa} if xa else {})}
+            if not shutil.which("xdotool") or not (shutil.which("import") or shutil.which("ffmpeg")):
+                self.out({"type": "remote_end", "why": "It needs xdotool, and ImageMagick or ffmpeg, to show the screen (e.g. apt install xdotool imagemagick)"})
+                return False
+            self.out({"type": "remote_ready", "note": "%s's desktop (%s)" % (user, disp)})
+            self.live.threading.Thread(target=self.frames, daemon=True).start()
+        return True
+
+    def read_shell(self):
+        import select
+        while not self.stop.is_set():
+            try:
+                r, _w, _x = select.select([self.fd], [], [], 0.5)
+                if not r:
+                    if self.proc.poll() is not None:
+                        break
+                    continue
+                data = os.read(self.fd, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            self.out({"type": "remote_out", "text": data.decode("utf-8", errors="replace")})
+        if not self.stop.is_set():
+            self.out({"type": "remote_end", "why": "The shell ended"})
+            self.live.remote_gone(self.sid)
+
+    def size(self):
+        try:
+            g = subprocess.run(["xdotool", "getdisplaygeometry"], env=self.env, capture_output=True, text=True, timeout=5).stdout.split()
+            return int(g[0]), int(g[1])
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            return 0, 0
+
+    def grab(self):
+        if shutil.which("import"):
+            cmd = ["import", "-silent", "-window", "root", "-resize", "1600x1600>", "-quality", "60", "jpeg:-"]
+        else:
+            cmd = ["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-i", self.env["DISPLAY"], "-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-q:v", "6", "-f", "mjpeg", "-"]
+        return subprocess.run(cmd, env=self.env, capture_output=True, timeout=15).stdout
+
+    def frames(self):
+        last, w, h, n = None, 0, 0, 0
+        while not self.stop.is_set():
+            t0 = time.time()
+            if n % 20 == 0:
+                w, h = self.size()
+            n += 1
+            try:
+                jpg = self.grab()
+            except (OSError, subprocess.SubprocessError):
+                jpg = b""
+            if jpg and w and h:
+                d = hashlib.sha1(jpg).digest()
+                if d != last or self.full:
+                    last, self.full = d, False
+                    self.out({"type": "remote_frame", "jpg": base64.b64encode(jpg).decode(), "w": w, "h": h})
+            self.stop.wait(max(0.1, 0.35 - (time.time() - t0)))
+
+    def xdo(self, *args):
+        try:
+            subprocess.run(["xdotool"] + [str(a) for a in args], env=self.env, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def input(self, m):
+        if self.kind == "shell":
+            if m.get("ctrl") == "c":
+                os.write(self.fd, b"\x03")
+            elif isinstance(m.get("text"), str):
+                os.write(self.fd, m["text"].encode("utf-8"))
+            return
+        ev = m.get("ev") or {}
+        t = ev.get("t")
+        if t == "full":
+            self.full = True
+        elif t == "m":
+            w, h = self.size()
+            if w and h:
+                self.xdo("mousemove", int(float(ev["x"]) * (w - 1)), int(float(ev["y"]) * (h - 1)))
+            if "b" in ev:
+                self.xdo("mousedown" if ev.get("d") else "mouseup", {0: 1, 1: 3, 2: 2}.get(ev["b"], 1))
+        elif t == "w":
+            dy = int(ev.get("dy") or 0)
+            self.xdo("click", "--repeat", min(10, abs(dy)) or 1, 4 if dy > 0 else 5)
+        elif t == "k":
+            ks = rc_keysym(int(ev.get("vk") or 0))
+            if ks:
+                self.xdo("keydown" if ev.get("d") else "keyup", ks)
+        elif t == "text":
+            self.xdo("type", "--delay", "8", "--", str(ev.get("s") or "")[:2000])
+
+    def close(self, why=""):
+        self.stop.set()
+        if self.proc and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, 9)
+            except OSError:
+                pass
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+        self.tell_users("%s (IT) has disconnected from this computer." % self.by)
+
+
 class Live:
     """The agent service (--live)."""
     RUN_GAP, EARLY_PER_HOUR, LOGON_WINDOW = 60, 12, 300
@@ -3558,6 +3770,7 @@ class Live:
         self.early, self.logons = [], []
         self.logon_told = 0.0
         self.cpu_prev = None
+        self.remote = {}   # sid -> RemoteSession (2.0.8)
         self.watching = 0
         self.journal = None
         self.watch_key = None
@@ -4059,6 +4272,40 @@ class Live:
             return
         if m.get("type") == "run":
             self.request_run("Rollcall asked for the checks now", False)
+        elif m.get("type") == "remote_open":
+            pm, why = self.signed_probe(m, b"rollcall-remote/1\n")
+            if pm is None or pm.get("kind") not in ("shell", "desktop") or not re.fullmatch(r"[0-9a-f]{32}", str(pm.get("sid") or "")):
+                log("WARN A remote session wasn't opened: %s" % (why or "not a session"))
+                if isinstance(m.get("p"), str):
+                    try:
+                        self.send({"type": "remote_end", "sid": json.loads(m["p"]).get("sid"), "why": "Not opened: " + (why or "not a session")})
+                    except (ValueError, AttributeError):
+                        pass
+                return
+            if len(self.remote) >= 3 or pm["sid"] in self.remote:
+                self.send({"type": "remote_end", "sid": pm["sid"], "why": "This computer already has 3 sessions open"})
+                return
+            rs = RemoteSession(self, pm["sid"], pm["kind"], str(pm.get("by") or "IT")[:80])
+            self.remote[pm["sid"]] = rs
+            log("Remote %s opened by %s" % ("command line" if rs.kind == "shell" else "screen session", rs.by))
+            try:
+                if not rs.start():
+                    self.remote.pop(pm["sid"], None)
+            except Exception as err:  # noqa: BLE001
+                self.remote.pop(pm["sid"], None)
+                self.send({"type": "remote_end", "sid": pm["sid"], "why": "Couldn't start it: %s" % err})
+        elif m.get("type") == "remote_in":
+            rs = self.remote.get(str(m.get("sid") or ""))
+            if rs:
+                try:
+                    rs.input(m)
+                except (OSError, ValueError, TypeError, KeyError):
+                    pass
+        elif m.get("type") == "remote_close":
+            rs = self.remote.pop(str(m.get("sid") or ""), None)
+            if rs:
+                log("Remote session by %s closed" % rs.by)
+                rs.close()
         elif m.get("type") == "probe":
             relay = bool((self.conf.get("relay") or {}).get("on"))
             pm, why = self.signed_probe(m)
@@ -4069,13 +4316,19 @@ class Live:
             elif relay or pm.get("kind") == "logs":   # its own logs (1.0.37): any computer; checks: relays only
                 self.pool.submit(self.probe, pm)
 
-    def signed_probe(self, m):
+    def remote_gone(self, sid):
+        rs = self.remote.pop(sid, None)
+        if rs:
+            rs.close()
+
+    def signed_probe(self, m, prefix=b"rollcall-probe/1\n"):
         """A check asked of this relay, signed by Rollcall for this computer with an expiry (1.0.35, security review
-        R2): before, someone who could change the connection on the way could ask it to check any address and port."""
+        R2): before, someone who could change the connection on the way could ask it to check any address and port.
+        prefix: what's signed for (a remote session's is rollcall-remote/1, 2.0.8)."""
         p, sig = m.get("p"), m.get("sig")
         if not isinstance(p, str) or not isinstance(sig, str):
             return None, "it wasn't signed by Rollcall"
-        if not rollcall_signed(b"rollcall-probe/1\n" + p.encode("utf-8"), sig):
+        if not rollcall_signed(prefix + p.encode("utf-8"), sig):
             return None, "its signature isn't Rollcall's"
         try:
             pm = json.loads(p)
@@ -4115,6 +4368,8 @@ class Live:
                     nxt = time.time() + 30
         finally:
             self.ws = None
+            for sid in list(self.remote):   # a session doesn't outlive the connection it came on
+                self.remote_gone(sid)
             if not self.stop.is_set():
                 ws.close()
 

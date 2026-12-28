@@ -1,0 +1,114 @@
+"""Remote control (1.147, owner 28 Dec): an admin's command line or screen, mouse and keyboard on an agent device, through
+the agent's own connection to Rollcall. Nothing on the device listens for it and no ports are opened: the agent service
+already keeps a connection to Rollcall open (a WebSocket; a Mac posts every minute and, while a session is open, every
+half second).
+
+- Off unless an admin turns on **Remote control** in Settings (remote_control), and admins only.
+- Each session is opened by a message Rollcall signs for that one device, with an expiry ("rollcall-remote/1\\n" + p,
+  as relay checks are signed): an agent opens nothing that isn't signed. The session's id, in that signed message, is
+  what its keystrokes and frames are known by afterwards.
+- Whoever is signed in is told when it starts, sees a banner for as long as it's on, and is told when it ends.
+- Who opened what, on which device, when and for how long goes in Rollcall's log and the device's own list.
+
+This file is the pure part: sessions, the signed message, and what may pass through.
+"""
+from __future__ import annotations
+
+import json
+import secrets
+import time
+
+KINDS = ("shell", "desktop")
+REMOTE_MIN = {"windows": "2.1.28", "linux": "2.0.8", "macos": "1.2.3"}   # agents that can
+OPEN_SECS = 120          # an agent must pick up the signed message within this
+IDLE_SECS = 30 * 60      # nothing typed, clicked or watched for this long: closed
+MAX_SECS = 8 * 3600      # longest a session lasts
+MAX_SESSIONS = 10
+FRAME_MAX = 2 * 1024 * 1024    # one screen picture (base64), as it arrives from the agent
+IN_MAX = 64 * 1024             # what the page sends in one go
+KEEP_LOG = 30
+
+
+def _ver(v) -> tuple:
+    out = []
+    for x in str(v or "0").split("."):
+        try:
+            out.append(int("".join(c for c in x if c.isdigit()) or 0))
+        except ValueError:
+            out.append(0)
+    return tuple(out)
+
+
+def can(os_key: str, version: str) -> str:
+    """'' if an agent of this kind and version can be remote controlled, else why not."""
+    need = REMOTE_MIN.get(os_key)
+    if not need:
+        return "only Windows, Linux and Mac agents can"
+    if _ver(version) < _ver(need):
+        return f"its agent needs {need} or later"
+    return ""
+
+
+def new_session(key: str, agent_id: str, kind: str, by: str, uid: str, via: str, now: float | None = None) -> dict:
+    now = time.time() if now is None else now
+    return {"sid": secrets.token_hex(16), "key": key, "agent_id": agent_id, "kind": kind, "by": by, "uid": uid, "via": via,
+            "started": now, "last": now, "state": "opening", "why": "", "inq": [], "viewers": set(), "w": 0, "h": 0}
+
+
+def open_message(s: dict, device_tag: str, sign, now: float | None = None) -> dict:
+    """The signed message that opens a session on the agent. sign(bytes) -> base64 signature."""
+    now = time.time() if now is None else now
+    body = {"sid": s["sid"], "kind": s["kind"], "by": s["by"][:80], "device": device_tag, "expires": int(now + OPEN_SECS)}
+    p = json.dumps(body, separators=(",", ":"), sort_keys=True)
+    return {"type": "remote_open", "p": p, "sig": sign(b"rollcall-remote/1\n" + p.encode("utf-8"))}
+
+
+def clean_in(s: dict, msg: dict) -> dict | None:
+    """What the page may send on to the agent: typing for a command line; mouse, keys and wheel for a screen."""
+    if not isinstance(msg, dict):
+        return None
+    if s["kind"] == "shell":
+        text = msg.get("text")
+        if isinstance(text, str) and len(text) <= IN_MAX:
+            return {"type": "remote_in", "sid": s["sid"], "text": text}
+        if msg.get("ctrl") in ("c",):   # stop what's running
+            return {"type": "remote_in", "sid": s["sid"], "ctrl": "c"}
+        return None
+    t = msg.get("t")
+    num = lambda v, lo, hi: isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi   # noqa: E731
+    if t == "m" and num(msg.get("x"), 0, 1) and num(msg.get("y"), 0, 1):
+        ev = {"t": "m", "x": round(float(msg["x"]), 5), "y": round(float(msg["y"]), 5)}
+        if msg.get("b") in (0, 1, 2) and msg.get("d") in (True, False):
+            ev.update(b=msg["b"], d=msg["d"])
+        return {"type": "remote_in", "sid": s["sid"], "ev": ev}
+    if t == "w" and num(msg.get("dy"), -50, 50):
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "w", "dy": int(msg["dy"])}}
+    if t == "k" and num(msg.get("vk"), 1, 254) and msg.get("d") in (True, False):
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "k", "vk": int(msg["vk"]), "d": msg["d"]}}
+    if t == "text" and isinstance(msg.get("s"), str) and 0 < len(msg["s"]) <= 2000:   # pasted text, typed out
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "text", "s": msg["s"]}}
+    if t == "full":   # a whole picture now (a new viewer)
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "full"}}
+    return None
+
+
+def clean_out(s: dict, msg: dict) -> dict | None:
+    """What an agent sends for a session, as passed to the page."""
+    kind = msg.get("type")
+    if kind == "remote_out" and s["kind"] == "shell" and isinstance(msg.get("text"), str):
+        return {"t": "out", "text": msg["text"][:256 * 1024]}
+    if kind == "remote_frame" and s["kind"] == "desktop" and isinstance(msg.get("jpg"), str) and len(msg["jpg"]) <= FRAME_MAX:
+        w, h = msg.get("w"), msg.get("h")
+        if isinstance(w, int) and isinstance(h, int) and 0 < w <= 16384 and 0 < h <= 16384:
+            return {"t": "frame", "jpg": msg["jpg"], "w": w, "h": h}
+        return None
+    if kind == "remote_ready":
+        return {"t": "ready", "note": str(msg.get("note") or "")[:300]}
+    if kind == "remote_end":
+        return {"t": "end", "why": str(msg.get("why") or "")[:300]}
+    return None
+
+
+def log_entry(s: dict, now: float | None = None) -> dict:
+    now = time.time() if now is None else now
+    return {"kind": s["kind"], "by": s["by"], "at": int(s["started"]), "secs": int(now - s["started"]), "why": s.get("why") or ""}
