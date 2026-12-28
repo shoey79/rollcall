@@ -80,14 +80,13 @@ agents (staged rollout as usual). So:
 - Shell agents lost every "r" on macOS/FreeBSD (owner's Mac log, 28 Dec), same test build: js_in/js used sed 's/\r//g',
   which BSD sed reads as the letter r; CR now removed by tr. Mac 1.2.2, FreeBSD 2.0.6, OpenWrt 2.0.5.
   tests/test_sh_js_portable.py (no \r or \t in sed patterns).
-- Schedule and alerts tab tidied (owner, 28 Dec), 1.147.0-test.2 (NOT YET TESTED, owner: build only, more to come):
+- Schedule and alerts tab tidied (owner, 28 Dec), 1.147.0-test.2 (suite + CI passed 28 Dec):
   each option's explanation moved into an "i" tip; the Port/web hint is the tip on "Tell it's up by".
-- Email for new pending agents (owner, 28 Dec), same test build (NOT YET TESTED): agent_pending_notice calls
+- Email for new pending agents (owner, 28 Dec), same test build: agent_pending_notice calls
   email.alert(level info, cat agents) for each new request. tests/test_pending_agent_email.py.
-- Turn off old TLS (owner, 28 Dec: "used IISCrypto ... best practice options"), same test build, Windows agent 2.1.21
-  (NOT YET TESTED): tls_harden / tls_undo actions; agent's Get-TlsHardenSet (IIS Crypto Best Practices, suite order left
+- Turn off old TLS (owner, 28 Dec: "used IISCrypto ... best practice options"), same test build, Windows agent 2.1.21: tls_harden / tls_undo actions; agent's Get-TlsHardenSet (IIS Crypto Best Practices, suite order left
   alone), written with .NET (key names have "/"), old values in tls-undo.json; Undo restores only those exact values.
   Get-TlsReport reads ciphers with .NET too, and reports hardened / restart_pending. tests/test_tls_harden.py.
-- App update fallback (owner, 28 Dec: PowerShell 7.7 is MSIX only), same test build (NOT YET TESTED):
+- App update fallback (owner, 28 Dec: PowerShell 7.7 is MSIX only), same test build:
   appupdate.resolve_usable falls back to the newest same-major version with a runnable installer (versions from the
   GitHub API, only then, kept 6h); have = installed version (page, deployments, Self Service). tests/test_app_update_fallback.py.
