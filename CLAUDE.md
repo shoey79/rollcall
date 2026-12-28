@@ -75,6 +75,8 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- GP audit policy bursts as one line (owner, 28 Dec), 1.147.0-test.1, Windows agent 2.1.20 (NOT YET TESTED, owner: build
-  only): Get-SecurityReport folds 4719 by SYSTEM / the computer account into one item a minute (gp, count, subcats from
+- GP audit policy bursts as one line (owner, 28 Dec), 1.147.0-test.1, Windows agent 2.1.20 (suite + CI passed 28 Dec): Get-SecurityReport folds 4719 by SYSTEM / the computer account into one item a minute (gp, count, subcats from
   the message's Subcategory line); agentlib.gp_audit_burst keeps them from alerting. tests/test_gp_audit_burst.py.
+- Shell agents lost every "r" on macOS/FreeBSD (owner's Mac log, 28 Dec), same test build: js_in/js used sed 's/\r//g',
+  which BSD sed reads as the letter r; CR now removed by tr. Mac 1.2.2, FreeBSD 2.0.6, OpenWrt 2.0.5.
+  tests/test_sh_js_portable.py (no \r or \t in sed patterns).
