@@ -9974,16 +9974,21 @@ async function mlOpen() {
 function mlBar() {
   const bar = document.getElementById("mlBar"), u = ML.up && !ML.up.stop ? ML.up : null;
   bar.hidden = !u;
+  // The speed now, over the last 10 seconds, and on average (owner, 28 Dec: "dropped to an average of 100mbps"), and how
+  // many pieces were tried again: which of the two slowed it
   if (u && !u.t0) { u.t0 = Date.now(); u.off0 = u.off; }
-  const mbps = u && Date.now() - u.t0 > 3000 ? ((u.off - u.off0) * 8 / 1e6) / ((Date.now() - u.t0) / 1000) : 0;
-  if (u) bar.innerHTML = `<span>Uploading <b>${esc(u.file.name)}</b>: ${Math.floor(u.off / Math.max(1, u.file.size) * 100)}% (${mlGb(u.off)} of ${mlGb(u.file.size)})${mbps ? `, ${mbps.toFixed(0)} Mbit/s` : ""}${u.finishing ? ", checking it…" : ""}</span><progress max="${u.file.size}" value="${u.off}"></progress>${u.finishing ? "" : `<button type="button" class="mini" data-mlcancel>Cancel</button>`}`;
+  if (u) { const now = Date.now(); u.marks = (u.marks || []).filter(m => now - m[0] <= 10000); u.marks.push([now, u.off]); }
+  const avg = u && Date.now() - u.t0 > 3000 ? ((u.off - u.off0) * 8 / 1e6) / ((Date.now() - u.t0) / 1000) : 0;
+  const m0 = u && u.marks.length > 1 ? u.marks[0] : null, m1 = m0 ? u.marks[u.marks.length - 1] : null;
+  const cur = m0 && m1[0] - m0[0] > 2000 ? ((m1[1] - m0[1]) * 8 / 1e6) / ((m1[0] - m0[0]) / 1000) : 0;
+  if (u) bar.innerHTML = `<span>Uploading <b>${esc(u.file.name)}</b>: ${Math.floor(u.off / Math.max(1, u.file.size) * 100)}% (${mlGb(u.off)} of ${mlGb(u.file.size)})${cur || avg ? `, ${cur.toFixed(0)} Mbit/s now, ${avg.toFixed(0)} on average` : ""}${u.retries ? `, ${u.retries} piece${u.retries === 1 ? "" : "s"} tried again` : ""}${u.finishing ? ", checking it…" : ""}</span><progress max="${u.file.size}" value="${u.off}"></progress>${u.finishing ? "" : `<button type="button" class="mini" data-mlcancel>Cancel</button>`}`;
 }
 async function mlUpload(file, token) {
   // Six pieces at once (owner, 28 Dec: "only getting 50mbps on a 10gbps link": one at a time waits a round trip through
   // Home Assistant's ingress for each). The server records which have arrived, so carrying on sends just the missing ones;
   // Cancel stops it and discards what's there.
-  const PIECE = 1024 * 1024, WORKERS = 6, count = Math.ceil(file.size / PIECE);
-  ML.up = {file, token, off: 0, stop: false, finishing: false, acs: new Set()};   // acs: the pieces in flight, for Cancel
+  const PIECE = 1024 * 1024, WORKERS = 12, count = Math.ceil(file.size / PIECE);   // 12 at once (owner, 28 Dec: 6 gave about 300 Mbit/s)
+  ML.up = {file, token, off: 0, stop: false, finishing: false, acs: new Set(), retries: 0, marks: []};   // acs: the pieces in flight, for Cancel
   mlBar(); mlRender();
   try {
     const st = await fetch(`api/media/uploads/${encodeURIComponent(token)}`).then(r => r.json());
@@ -10008,6 +10013,7 @@ async function mlUpload(file, token) {
             if (r.status === 400 || tries >= 4) { fail = j.error || `upload failed (${r.status})`; return; }
           } catch (e) { if (ML.up.stop) return; if (tries >= 4) { fail = e.message; return; } }
           finally { clearTimeout(t); ML.up.acs.delete(ac); }
+          ML.up.retries++; mlBar();
           await new Promise(res => setTimeout(res, 1000 * (tries + 1)));
         }
         ML.up.off += part.size; mlBar();

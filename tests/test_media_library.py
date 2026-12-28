@@ -130,7 +130,7 @@ def test_agent_download_and_page():
     assert "monitor.media_lookup(live[0].get(\"sha256\"))" in route and 'PACKAGES_DIR / "media" / f"{item[\'id\']}.iso"' in route
     assert 'body.get("media")' in src and "Add a Windows 11 ISO to the media library first" in src
     assert 'old.name not in keep' in src and 'f"{t}.got"' in src   # unfinished library uploads aren't cleared after 6 hours
-    assert "const PIECE = 1024 * 1024, WORKERS = 6" in PAGE
+    assert "const PIECE = 1024 * 1024, WORKERS = 12" in PAGE and "Mbit/s now" in PAGE and "tried again" in PAGE
     assert 'id="mlDlg"' in PAGE and 'id="mlBtn"' in PAGE and "data-mlcancel" in PAGE and "data-mlresume" in PAGE
     assert 'window.addEventListener("beforeunload"' in PAGE and '{media: (document.getElementById("actMedia") || {}).value || fuIsoPick || ""}' in PAGE
 

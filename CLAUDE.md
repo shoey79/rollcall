@@ -152,3 +152,5 @@ agents (staged rollout as usual). So:
   deploy_upload back to installers/transforms only.
   Cancel (owner: "doesn't work": it waited for a hung piece) aborts the pieces in flight (ML.up.acs) and hides the bar at
   once; checked in Node with a fake server: normal, a flaky piece retried, Cancel during a hung piece.
+- Media library: 12 pieces at once, speed now and on average, retries counted (owner, 28 Dec: 6 gave ~300 Mbit/s, then
+  an average of 100), 1.147.0-test.10 (NOT YET TESTED; Node simulation re-run).
