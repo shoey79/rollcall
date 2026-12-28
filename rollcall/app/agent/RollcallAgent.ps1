@@ -5756,11 +5756,14 @@ function Get-FuBlockers($R, [switch]$HardwareOk) {
     if ($p.disabled) { $why += 'Group Policy turns feature updates off (DisableOSUpgrade)' }
     if ($p.target -and $p.target -eq $R.version) { $why += "Group Policy keeps it on $($p.target) (Select the target Feature Update version)" }
     if ($p.paused_until) { $why += "Updates are paused until $($p.paused_until.Substring(0, 10))" }
+    $hw = [ordered]@{}
     foreach ($t in @($R.targets)) {
         if ($R.version -and $R.build -ge 22000 -and $t.name -like "*$($R.version)") { continue }   # its own version (GE24H2 on Windows 11 24H2); Windows 10 22H2 isn't Windows 11's
         if ($t.hold -and $t.hold -notmatch '^(None)?$') { $why += "Microsoft safeguard hold $($t.hold)$(if ($t.hold_reason -and $t.hold_reason -ne 'None') { " ($($t.hold_reason))" }) for $($t.name)" }
-        if (-not $HardwareOk -and $t.red -and $t.red -notmatch '^(None)?$') { $why += "$($t.name): this computer doesn't meet its requirements ($($t.red))" }
+        if (-not $HardwareOk -and $t.red -and $t.red -notmatch '^(None)?$') { $hw[[string]$t.red] = @($hw[[string]$t.red]) + @($t.name) | Where-Object { $_ } }
     }
+    # one line per reason, with the versions it holds back (owner, 28 Dec: the list ran past the result's length)
+    foreach ($k in $hw.Keys) { $n = @($hw[$k]); $why += "$($n -join ', '): this computer doesn't meet $(if ($n.Count -eq 1) { 'its' } else { 'their' }) requirements ($k)" }
     return $why
 }
 

@@ -117,3 +117,4 @@ agents (staged rollout as usual). So:
   Catalog": Microsoft doesn't list eKBs there), 1.147.0-test.5, Windows agent 2.1.25 (NOT YET TESTED): $FuEkbFiles has
   each KB/arch's catalog.sf.dl.delivery.mp.microsoft.com address; SHA-1 from the file name checked, then Authenticode.
   KB5054156 now needs .5074 (its prerequisite).
+  Agent's Get-FuBlockers groups versions by reason (the 21H2 result was cut off).

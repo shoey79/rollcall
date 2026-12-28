@@ -177,3 +177,9 @@ def test_26h2_package_when_the_prerequisite_is_in():
     fu = _fu(ubr=9711, targets=[{"name": "GE26H2", "red": "CpuFms"}])
     assert agentlib.feature_update_blockers(fu)[0].endswith("installs KB5121794 (the 26H2 enablement package), which doesn't check")
     assert "ubr = [int]$cv.UBR" in AGENT and "$ekb = Get-FuEkb $R" in AGENT
+
+
+def test_agent_groups_reasons_too():
+    """Owner, 28 Dec: on 21H2 the action's "Not started: ..." listed each version and was cut off."""
+    fn = re.search(r"^function Get-FuBlockers\b.*?^\}", AGENT, re.M | re.S).group(0)
+    assert "$hw[[string]$t.red]" in fn and "requirements ($k)" in fn
