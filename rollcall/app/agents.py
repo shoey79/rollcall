@@ -2911,6 +2911,11 @@ def _clock(ts: float) -> str:
 MACSEC = {"filevault": "FileVault", "firewall": "Firewall", "gatekeeper": "Gatekeeper", "sip": "System Integrity Protection"}
 
 
+# Windows Update items that never need a restart: browsers' and Defender's own updates, and the removal tool
+NO_RESTART_UPDATES = re.compile(r"Microsoft Edge|WebView2|Security Intelligence Update|Malicious Software Removal Tool|"
+                                r"Microsoft Defender Antivirus|Update for Microsoft Defender", re.I)
+
+
 def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict | None = None) -> dict:
     """Turn one agent report into {"checks": [...], "notable": {...}}.
 
@@ -3000,8 +3005,12 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
         # (Edge's, say) finishes, so not a warning until it has stayed an hour (owner, 15 Dec)
         asked = [str(x) for x in report.get("reboot_reasons") or [] if not str(x).startswith("Files waiting to be replaced")]
         since = (settings or {}).get("reboot_since")
-        finishing = (asked == ["Windows component servicing"] and not report.get("reboot_packages")
+        # Updates that never need a restart (owner, 28 Dec: Edge's own update, installed through Windows Update, showed
+        # "Reboot pending" until it cleared by itself) don't count as something installed
+        needs = [x for x in report.get("reboot_packages") or [] if not NO_RESTART_UPDATES.search(str(x))]
+        finishing = (asked == ["Windows component servicing"] and not needs
                      and isinstance(since, (int, float)) and now - since < 3600)
+
     if report.get("pending_reboot") and not finishing:
         pk = report.get("reboot_packages") or []
         kbs = [m for x in pk for m in re.findall(r"KB\d{6,8}", x)] or [x if len(x) <= 60 else x[:57] + "..." for x in pk]
@@ -3440,7 +3449,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
     errs = sum((c.get("error") or 0) + (c.get("critical") or 0) for c in counts.values())
     if report.get("agent_kind") != "sh":  # the OpenWrt agent doesn't read a journal or event log
         checks.append(_check("events", "Journal" if linux else "Events", OK, f"{errs} new error(s) since last report"))
-    return {"checks": checks, "notable": notable}
+    return {"checks": checks, "notable": notable, "reboot_finishing": finishing}   # finishing: for the page (1.147)
 
 
 # The Immich API key, set on the dashboard (1.141): the agent reports which key it has only as this fingerprint, and

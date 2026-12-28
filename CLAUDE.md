@@ -128,3 +128,7 @@ agents (staged rollout as usual). So:
   (NOT YET TESTED): Test-FuIsoFits (lang.ini [Available UI Languages] vs Nls\Language InstallLanguage; install.wim/esd
   images by architecture and EditionId, skipped if unreadable), then setup /compat scanonly waited for (C1900210 to go
   on; C1900204 etc. said in words), dismounted on any stop. /auto upgrade only, never dataonly/clean.
+- Short-lived reboot pending with Edge's update (owner, 28 Dec: "I thought this was resolved"), 1.147.0-test.7 (NOT YET
+  TESTED): the 15 Dec hour's grace was skipped because reboot_packages held Edge's Windows Update item; agentlib
+  NO_RESTART_UPDATES (Edge, WebView2, Defender definitions, MSRT) don't count; evaluate returns reboot_finishing, set on
+  the kept report for the page ("Not yet: Windows is finishing an update"). tests/test_reboot_no_restart_updates.py.

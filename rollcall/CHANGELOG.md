@@ -24,6 +24,8 @@
   - A device whose operating system is excluded as end of life (**End-of-life operating systems**, or **Treat this device as end of life**) isn't alerted about its feature update either. Versions held back for the same reason are listed together.
   - **Unsupported hardware on 24H2 and 25H2** (Windows agent 2.1.25), an older processor, say: Windows Update won't offer the feature update, so the action installs Microsoft's enablement package instead, from Microsoft's own address (checked against the file Microsoft published): 26H2's (KB5121794) from 24H2 or 25H2 once the September 2026 update is in, otherwise 25H2's (KB5054156), signed by Microsoft and with no hardware check. The check says so, and no longer lists the PC's own version as something in the way.
 
+- **No short-lived "Reboot pending" for Edge's own update**: when Windows Update installs Microsoft Edge (or Defender's definitions, WebView2 or the Malicious Software Removal Tool), which never need a restart, Windows' brief "restart pending" while it finishes no longer counts as a reboot needed. As before, it only counts if it's still there an hour later; until then the device's page says "Not yet: Windows is finishing an update".
+
 ## 1.146.0 - 2026-12-28
 
 - **Mac, pfSense/FreeBSD and router agents join when plain HTTP is off** (Mac agent 1.2.1, FreeBSD agent 2.0.5, OpenWrt agent 2.0.4) ([#30](https://github.com/shoey79/rollcall/issues/30), thanks to [tomvining](https://github.com/tomvining) for the report). Their downloads now carry Rollcall's HTTPS port as well as its certificate, so a new install sends its first report over HTTPS, as the Windows and Linux agents already do. Before, the first report went over plain HTTP, and with plain HTTP turned off it never got through.

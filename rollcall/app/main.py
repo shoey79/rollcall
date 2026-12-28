@@ -10829,6 +10829,7 @@ class Monitor:
         result = evaluate(self._without(report, self._unwatched_now(h, None if reeval or restoring else received)),
                           self.opts, now=received, settings=settings)
         h.__dict__["ss_checks"] = result.get("checks") or []   # for Self Service's list of what the user can fix (1.141)
+        report["reboot_finishing"] = bool(result.get("reboot_finishing"))   # the page says "Windows is finishing an update" (1.147)
         prev_up = (h.agent_report or {}).get("uptime_s")
         h.agent_report, h.agent_seen = report, received
         up = report.get("uptime_s")
