@@ -26,7 +26,7 @@
 
 - **No short-lived "Reboot pending" for Edge's own update**: when Windows Update installs Microsoft Edge (or Defender's definitions, WebView2 or the Malicious Software Removal Tool), which never need a restart, Windows' brief "restart pending" while it finishes no longer counts as a reboot needed. As before, it only counts if it's still there an hour later; until then the device's page says "Not yet: Windows is finishing an update".
 
-- **Media library** (**Manage → Media library**): Windows ISOs kept on Rollcall, for agents to upgrade PCs from. Uploads show a bar with **Cancel** while you carry on using Rollcall; if the page is closed, the upload is listed as unfinished and can be carried on from where it stopped, or discarded.
+- **Media library** (**Manage → Media library**): Windows ISOs kept on Rollcall, for agents to upgrade PCs from. Uploads send six pieces at once, retrying any that fail, and show a bar with the speed and **Cancel** while you carry on using Rollcall; if the page is closed, the upload is listed as unfinished and can be carried on, sending just the pieces still missing, or discarded.
 
 ## 1.146.0 - 2026-12-28
 

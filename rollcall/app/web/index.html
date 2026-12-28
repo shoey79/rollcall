@@ -9974,22 +9974,45 @@ async function mlOpen() {
 function mlBar() {
   const bar = document.getElementById("mlBar"), u = ML.up;
   bar.hidden = !u;
-  if (u) bar.innerHTML = `<span>Uploading <b>${esc(u.file.name)}</b>: ${Math.floor(u.off / Math.max(1, u.file.size) * 100)}% (${mlGb(u.off)} of ${mlGb(u.file.size)})${u.finishing ? ", checking it…" : ""}</span><progress max="${u.file.size}" value="${u.off}"></progress>${u.finishing ? "" : `<button type="button" class="mini" data-mlcancel>Cancel</button>`}`;
+  if (u && !u.t0) { u.t0 = Date.now(); u.off0 = u.off; }
+  const mbps = u && Date.now() - u.t0 > 3000 ? ((u.off - u.off0) * 8 / 1e6) / ((Date.now() - u.t0) / 1000) : 0;
+  if (u) bar.innerHTML = `<span>Uploading <b>${esc(u.file.name)}</b>: ${Math.floor(u.off / Math.max(1, u.file.size) * 100)}% (${mlGb(u.off)} of ${mlGb(u.file.size)})${mbps ? `, ${mbps.toFixed(0)} Mbit/s` : ""}${u.finishing ? ", checking it…" : ""}</span><progress max="${u.file.size}" value="${u.off}"></progress>${u.finishing ? "" : `<button type="button" class="mini" data-mlcancel>Cancel</button>`}`;
 }
-async function mlUpload(file, token, have) {
-  // One piece at a time from where the server has got to; Cancel stops it and discards what's there
-  ML.up = {file, token, off: have || 0, stop: false, finishing: false};
+async function mlUpload(file, token) {
+  // Six pieces at once (owner, 28 Dec: "only getting 50mbps on a 10gbps link": one at a time waits a round trip through
+  // Home Assistant's ingress for each). The server records which have arrived, so carrying on sends just the missing ones;
+  // Cancel stops it and discards what's there.
+  const PIECE = 1024 * 1024, WORKERS = 6, count = Math.ceil(file.size / PIECE);
+  ML.up = {file, token, off: 0, stop: false, finishing: false};
   mlBar(); mlRender();
-  const CHUNK = 1024 * 1024;
   try {
-    while (ML.up.off < file.size) {
-      if (ML.up.stop) return;
-      const r = await fetch(`api/deploy/upload?kind=iso&offset=${ML.up.off}&upload=${token}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file.slice(ML.up.off, ML.up.off + CHUNK)});
-      const j = await r.json().catch(() => ({}));
-      if (r.status === 409 && typeof j.size === "number") { ML.up.off = j.size; continue; }   // the server has more (or less): carry on from there
-      if (!r.ok) throw new Error(j.error || `upload failed (${r.status})`);
-      ML.up.off = j.size; mlBar();
-    }
+    const st = await fetch(`api/media/uploads/${encodeURIComponent(token)}`).then(r => r.json());
+    if (st.error) throw new Error(st.error);
+    const got = Uint8Array.from(atob(st.got || ""), c => c.charCodeAt(0));
+    const todo = [];
+    for (let n = 0; n < count; n++) { if (got[n]) ML.up.off += Math.min(PIECE, file.size - n * PIECE); else todo.push(n); }
+    ML.up.t0 = Date.now(); ML.up.off0 = ML.up.off;   // the speed counts only what's sent now
+    mlBar();
+    let fail = null;
+    const worker = async () => {
+      while (todo.length && !ML.up.stop && !fail) {
+        const n = todo.shift(), part = file.slice(n * PIECE, Math.min(file.size, (n + 1) * PIECE));
+        for (let tries = 0; ; tries++) {   // a piece that fails is tried again a few times before giving up
+          try {
+            const ac = new AbortController(), t = setTimeout(() => ac.abort(), 120000);   // one that hangs is tried again
+            const r = await fetch(`api/media/uploads/${encodeURIComponent(token)}/piece?n=${n}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: part, signal: ac.signal}).finally(() => clearTimeout(t));
+            if (r.ok) break;
+            const j = await r.json().catch(() => ({}));
+            if (r.status === 400 || tries >= 4) { fail = j.error || `upload failed (${r.status})`; return; }
+          } catch (e) { if (tries >= 4) { fail = e.message; return; } }
+          await new Promise(res => setTimeout(res, 1000 * (tries + 1)));
+        }
+        ML.up.off += part.size; mlBar();
+      }
+    };
+    await Promise.all(Array.from({length: WORKERS}, worker));
+    if (ML.up.stop) return;
+    if (fail) throw new Error(fail);
     ML.up.finishing = true; mlBar();
     const r = await fetch("api/media", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({upload: token})});
     const j = await r.json().catch(() => ({}));
@@ -10014,7 +10037,7 @@ document.getElementById("mlAdd").addEventListener("click", () => {
     const r = await fetch("api/media/uploads", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: f.name, size: f.size})});
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
-    mlUpload(f, j.upload, 0);
+    mlUpload(f, j.upload);
   });
 });
 document.addEventListener("click", async e => {
@@ -10032,7 +10055,7 @@ document.addEventListener("click", async e => {
     return mlPick(f => {
       const nm = f.name.replace(/[^A-Za-z0-9._ ()+-]/g, "_"), short = nm.length <= 80 ? nm : nm.slice(0, 76) + nm.slice(-4);   // as Rollcall shortens it
       if (short !== u.name || f.size !== u.size) return alert(`That isn't the same file: ${u.name}, ${u.size.toLocaleString()} bytes, was being uploaded.`);
-      mlUpload(f, u.token, u.have);
+      mlUpload(f, u.token);
     });
   }
   const gone = t.closest("[data-mlgone]");

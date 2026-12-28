@@ -11926,8 +11926,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         """One piece of an installer or transform (1 MB at a time: Home Assistant's ingress refuses large requests).
         The first piece (offset 0, no upload) starts one and says what it is from its first bytes."""
         kind = req.query.get("kind", "")
-        if kind not in ("installer", "transform", "iso"):
-            return web.json_response({"error": "an installer, a transform or an ISO"}, status=400)
+        if kind not in ("installer", "transform"):
+            return web.json_response({"error": "an installer or a transform"}, status=400)
         try:
             offset = int(req.query.get("offset", "-1"))
         except ValueError:
@@ -11936,27 +11936,18 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         path = _incoming(token)
         data = await req.read()
         path.parent.mkdir(parents=True, exist_ok=True)
-        keep = set(monitor.agent_settings.get("media_uploads") or {})   # the media library's carry on for days
+        keep = {n for t in (monitor.agent_settings.get("media_uploads") or {}) for n in (t, f"{t}.got")}   # the media library's carry on for days
         for old in path.parent.glob("*"):   # abandoned uploads
             if time.time() - old.stat().st_mtime > 6 * 3600 and old != path and old.name not in keep:
                 old.unlink(missing_ok=True)
         size = path.stat().st_size if path.exists() else 0
         if offset != size:
             return web.json_response({"error": f"piece out of order (have {size} bytes, got offset {offset})", "size": size}, status=409)
-        if kind == "iso":
-            up = (monitor.agent_settings.get("media_uploads") or {}).get(token)
-            if not up:
-                return web.json_response({"error": "Start the upload from the media library"}, status=400)
-            if size + len(data) > up["size"]:
-                return web.json_response({"error": "That's more than the file's size"}, status=400)
-        if offset == 0 and kind == "iso":
-            if data[0x8001:0x8006] not in (b"CD001", b"BEA01"):   # ISO 9660 or UDF: what a Windows ISO starts with
-                return web.json_response({"error": "That isn't an ISO"}, status=400)
-        elif offset == 0:
+        if offset == 0:
             fk = deploylib.file_kind(data[:8])
             if not fk or (kind == "transform" and fk != "ole"):
                 return web.json_response({"error": "That isn't an .msi or .exe" if kind == "installer" else "That isn't a transform (.mst)"}, status=400)
-        if size + len(data) > {"installer": PACKAGE_MAX, "iso": ISO_MAX}.get(kind, TRANSFORM_MAX):
+        if size + len(data) > (PACKAGE_MAX if kind == "installer" else TRANSFORM_MAX):
             path.unlink(missing_ok=True)
             return web.json_response({"error": "That's too big"}, status=400)
         if shutil.disk_usage(path.parent).free - len(data) < 1024 ** 3:   # always a gigabyte left for Home Assistant
@@ -12020,6 +12011,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             seen = f.stat().st_mtime if f.exists() else ups[tok].get("at", 0)
             if now - seen > MEDIA_UPLOAD_DAYS * 86400:
                 f.unlink(missing_ok=True)
+                (PACKAGES_DIR / "incoming" / f"{tok}.got").unlink(missing_ok=True)
                 ups.pop(tok)
                 monitor._save_agent_settings()
         return ups
@@ -12032,7 +12024,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.json_response({
             "items": [{k: x.get(k) for k in ("id", "name", "size", "sha256", "by", "at")} for x in _media()],
             "uploads": [{"token": t, **{k: u.get(k) for k in ("name", "size", "by", "at")},
-                         "have": (PACKAGES_DIR / "incoming" / t).stat().st_size if (PACKAGES_DIR / "incoming" / t).exists() else 0}
+                         "have": _media_have(t, int(u.get("size") or 0))}
                         for t, u in ups.items()],
             "free": shutil.disk_usage(PACKAGES_DIR if PACKAGES_DIR.exists() else PACKAGES_DIR.parent).free})
 
@@ -12057,13 +12049,88 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if shutil.disk_usage(PACKAGES_DIR).free - size < 1024 ** 3:
             return web.json_response({"error": "There isn't room for it: Home Assistant would have under 1 GB free"}, status=400)
         tok = secrets.token_hex(12)
+        (PACKAGES_DIR / "incoming").mkdir(parents=True, exist_ok=True)
+        (PACKAGES_DIR / "incoming" / f"{tok}.got").write_bytes(bytes(-(-size // MEDIA_PIECE)))   # which pieces have arrived
         _media_uploads()[tok] = {"name": name, "size": size, "by": user["display"] or "an admin", "at": int(time.time())}
         monitor._save_agent_settings()
         return web.json_response({"upload": tok, "have": 0})
 
+    # Pieces in any order, several at once (owner, 28 Dec: "only getting 50mbps on a 10gbps link": one 1 MB piece at a
+    # time waits a whole round trip through Home Assistant's ingress for each). Each piece is written at its own place in
+    # the file, and a sidecar ("<token>.got", one byte a piece) records which have arrived, so a closed page carries on
+    # with just the missing ones.
+    MEDIA_PIECE = 1024 * 1024
+
+    def _media_got(tok: str, size: int) -> bytearray:
+        f = PACKAGES_DIR / "incoming" / f"{tok}.got"
+        n = -(-size // MEDIA_PIECE)
+        if f.exists():
+            b = bytearray(f.read_bytes()[:n])
+        else:   # begun by test.7/.8's uploader, in order with no record: its whole pieces so far count as arrived
+            part = PACKAGES_DIR / "incoming" / tok
+            have = part.stat().st_size if part.exists() else 0
+            b = bytearray(b"\x01" * min(n, have // MEDIA_PIECE + (1 if have == size and size % MEDIA_PIECE else 0)))
+        return b + bytearray(n - len(b))
+
+    def _media_have(tok: str, size: int) -> int:
+        got = _media_got(tok, size)
+        n = sum(got)
+        return min(size, n * MEDIA_PIECE) - (MEDIA_PIECE - (size % MEDIA_PIECE or MEDIA_PIECE) if got and got[-1] else 0)
+
+    async def media_upload_piece(req):
+        tok = req.match_info["token"]
+        up = _media_uploads().get(tok) if re.fullmatch(r"[0-9a-f]{24}", tok) else None
+        if not up:
+            return web.json_response({"error": "That upload has gone: start it again"}, status=400)
+        try:
+            i = int(req.query.get("n", "-1"))
+        except ValueError:
+            i = -1
+        size = int(up["size"])
+        count = -(-size // MEDIA_PIECE)
+        if not 0 <= i < count:
+            return web.json_response({"error": "Which piece?"}, status=400)
+        want = min(MEDIA_PIECE, size - i * MEDIA_PIECE)
+        data = await req.read()
+        if len(data) != want:
+            return web.json_response({"error": f"Piece {i} should be {want} bytes"}, status=400)
+        if i == 0 and data[0x8001:0x8006] not in (b"CD001", b"BEA01"):   # ISO 9660 or UDF: what a Windows ISO starts with
+            return web.json_response({"error": "That isn't an ISO"}, status=400)
+
+        def put():
+            path = _incoming(tok)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            rec = path.parent / f"{tok}.got"   # made when it started (or asked about): never here, with pieces arriving at once
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                os.pwrite(fd, data, i * MEDIA_PIECE)
+            finally:
+                os.close(fd)
+            g = os.open(rec, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                os.pwrite(g, b"\x01", i)   # only once the piece is written
+            finally:
+                os.close(g)
+        await asyncio.to_thread(put)
+        return web.json_response({"ok": True})
+
+    async def media_upload_state(req):
+        """Which pieces have arrived (base64, one byte each), so carrying on sends just the missing ones."""
+        tok = req.match_info["token"]
+        up = _media_uploads().get(tok) if re.fullmatch(r"[0-9a-f]{24}", tok) else None
+        if not up:
+            return web.json_response({"error": "That upload has gone: start it again"}, status=400)
+        got = _media_got(tok, int(up["size"]))
+        rec = PACKAGES_DIR / "incoming" / f"{tok}.got"
+        if not rec.exists():   # an upload begun in order (test.7/.8): its record from what's there, before pieces arrive
+            rec.parent.mkdir(parents=True, exist_ok=True)
+            rec.write_bytes(bytes(got))
+        return web.json_response({"size": up["size"], "piece": MEDIA_PIECE, "got": base64.b64encode(bytes(got)).decode()})
+
     async def media_upload_discard(req):
         tok = req.match_info["token"]
         _incoming(tok).unlink(missing_ok=True)   # checks the token's form
+        (PACKAGES_DIR / "incoming" / f"{tok}.got").unlink(missing_ok=True)
         if _media_uploads().pop(tok, None) is not None:
             monitor._save_agent_settings()
         return web.json_response({"ok": True})
@@ -12077,7 +12144,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
 
         def take():
             src = _incoming(tok)
-            if not src.exists() or src.stat().st_size != up["size"]:
+            if not src.exists() or src.stat().st_size != up["size"] or not all(_media_got(tok, int(up["size"]))):
                 raise ValueError("It isn't all there yet: carry on uploading it")
             import hashlib
             h = hashlib.sha256()
@@ -12091,6 +12158,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             mid = secrets.token_hex(5)
             (PACKAGES_DIR / "media").mkdir(parents=True, exist_ok=True)
             os.replace(src, (PACKAGES_DIR / "media") / f"{mid}.iso")
+            (PACKAGES_DIR / "incoming" / f"{tok}.got").unlink(missing_ok=True)
             return mid, h.hexdigest().upper()
         try:
             mid, sha = await asyncio.to_thread(take)
@@ -15538,6 +15606,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_delete("/api/media/{id}", admin_only(media_delete))
     app.router.add_post("/api/media/uploads", admin_only(media_upload_start))
     app.router.add_delete("/api/media/uploads/{token}", admin_only(media_upload_discard))
+    app.router.add_get("/api/media/uploads/{token}", admin_only(media_upload_state))
+    app.router.add_post("/api/media/uploads/{token}/piece", admin_only(media_upload_piece))
     app.router.add_post("/api/deploy/packages", admin_only(deploy_package_save))
     app.router.add_delete("/api/deploy/packages/{id}", admin_only(deploy_package_delete))
     app.router.add_post("/api/deploy/{id}", admin_only(deploy_do))

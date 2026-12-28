@@ -144,3 +144,9 @@ agents (staged rollout as usual). So:
 - Media library: long ISO names (owner, 28 Dec: a 9 GB Windows 11 ISO refused as "Choose an .iso file"), 1.147.0-test.8
   (NOT YET TESTED): the name was cut to 80 characters before the ".iso" check; now checked first and shortened keeping
   ".iso" (76 + 4), the page's Carry on compares the same way; the size error says the size.
+- Media library uploads in parallel (owner, 28 Dec: "only getting 50mbps on a 10gbps link"; then "Failed to fetch" at 2.7
+  of 8.8 GB and Carry on didn't move), 1.147.0-test.9 (NOT YET TESTED; only its own tests run): POST
+  /api/media/uploads/{token}/piece?n= writes each 1 MB piece at its place (pwrite), incoming/<token>.got one byte a piece
+  (made at start, or from an in-order test.7/.8 upload's size on first GET /api/media/uploads/{token}; never while pieces
+  arrive); finish needs every piece. Page: 6 at once, each retried 5 times with a pause, 2-minute timeout, speed shown.
+  deploy_upload back to installers/transforms only.

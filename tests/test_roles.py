@@ -40,7 +40,7 @@ ADMIN_ONLY |= {("GET", "/api/hosts/{key}/app-catalog")}   # the apps Rollcall ca
 ADMIN_ONLY |= {("GET", "/api/deploy"), ("GET", "/api/deploy/apps"), ("GET", "/api/deploy/devices"), ("POST", "/api/deploy"), ("POST", "/api/deploy/{id}"),
                ("POST", "/api/deploy/upload"), ("POST", "/api/deploy/packages"), ("DELETE", "/api/deploy/packages/{id}")}
 ADMIN_ONLY |= {("GET", "/api/media"), ("POST", "/api/media"), ("DELETE", "/api/media/{id}"), ("POST", "/api/media/uploads"),
-               ("DELETE", "/api/media/uploads/{token}")}   # the media library (1.147)
+               ("DELETE", "/api/media/uploads/{token}"), ("GET", "/api/media/uploads/{token}"), ("POST", "/api/media/uploads/{token}/piece")}   # the media library (1.147)
 # GET routes that show what only someone who can make changes should see
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
                "/api/ha/devices", "/api/ha/entities", "/api/settings",
