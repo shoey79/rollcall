@@ -175,3 +175,11 @@ def test_an_upload_begun_in_order_carries_on(app, pk):  # noqa: F811
             assert (pk / "media" / f"{it['id']}.iso").read_bytes() == data
     asyncio.run(go())
     assert "setTimeout(() => ac.abort(), 120000)" in PAGE
+
+
+def test_cancel_stops_pieces_in_flight():
+    """Owner, 28 Dec: "clicking cancel doesn't work": it waited for a hung piece. Now the pieces in flight are aborted."""
+    i = PAGE.index("async function mlUpload(file, token) {")
+    up = PAGE[i:PAGE.index("function mlPick(then) {", i)]
+    assert "acs: new Set()" in up and "ML.up.acs.add(ac)" in up and "if (ML.up.stop) return;" in up
+    assert "for (const ac of up.acs || []) ac.abort();" in PAGE and 'document.getElementById("mlBar").hidden = true;' in PAGE

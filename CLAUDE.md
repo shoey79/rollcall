@@ -150,3 +150,5 @@ agents (staged rollout as usual). So:
   (made at start, or from an in-order test.7/.8 upload's size on first GET /api/media/uploads/{token}; never while pieces
   arrive); finish needs every piece. Page: 6 at once, each retried 5 times with a pause, 2-minute timeout, speed shown.
   deploy_upload back to installers/transforms only.
+  Cancel (owner: "doesn't work": it waited for a hung piece) aborts the pieces in flight (ML.up.acs) and hides the bar at
+  once; checked in Node with a fake server: normal, a flaky piece retried, Cancel during a hung piece.
