@@ -107,3 +107,6 @@ agents (staged rollout as usual). So:
   -> 25H2}; Install-FuEnablement finds it in the Update Catalog (Search.aspx, DownloadDialog.aspx), Microsoft host and
   Authenticode checked, wusa /quiet /norestart. Hardware verdicts don't block when an eKB applies; own-version target
   (GE24H2 on 24H2) skipped. Also the dialog's "idle" wording for fu_install. Catalog parsing untested (blocked here).
+- Feature update tied to end of life (owner, 28 Dec: Windows 10 kept on purpose still alerted), same test build (NOT YET
+  TESTED): main sets featureupd OK with "Not alerted: <why>" when vuln_skipped(h); reasons grouped by verdict; own-version
+  skip only on Windows 11 (build 22000+); "Windows 10/11 <edition> <version>" in the detail.

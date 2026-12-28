@@ -10882,6 +10882,11 @@ class Monitor:
         checks = [{"key": "agent", "label": "Agent", "confirm": False, "detail": agent_detail,
                    "level": agentlib.WARN if slow_limit and run_s > slow_limit else agentlib.OK}]
         checks += result["checks"]
+        skip = self.vuln_skipped(h)
+        if skip:   # (owner, 28 Dec) an end-of-life system kept on purpose: its feature update doesn't alert either
+            for c in checks:
+                if c.get("key") == "featureupd" and c.get("level") != agentlib.OK:
+                    c.update(level=agentlib.OK, detail=f"{c.get('detail') or ''} Not alerted: {skip}.".strip())
         avc = self.agent_version_check(h, report)
         if avc:
             checks.append(avc)

@@ -404,14 +404,19 @@ def feature_update_blockers(fu: dict) -> list[str]:
     ekb = FU_EKB.get(str(fu.get("version") or ""))
     hw = []
     for t in fu.get("targets") or []:
-        if fu.get("version") and str(t.get("name") or "").endswith(fu["version"]):
-            continue   # its own version (GE24H2 on 24H2): not in the way
+        if fu.get("version") and (fu.get("build") or 0) >= 22000 and str(t.get("name") or "").endswith(fu["version"]):
+            continue   # its own version (GE24H2 on Windows 11 24H2): not in the way. Windows 10 22H2 isn't Windows 11's.
         if _set(t.get("hold")):
             out.append(f"Microsoft safeguard hold {t['hold']}" + (f" ({t['hold_reason']})" if _set(t.get("hold_reason")) else "") + f" for {t['name']}")
         if _set(t.get("red")):
-            hw.append(f"{t['name']}: this computer doesn't meet its requirements ({t['red']})")
+            hw.append((t["name"], t["red"]))
         if t.get("full"):
             out.append(f"{t['name']}: not enough free space")
+    if hw:   # one line per reason, with the versions it holds back (owner, 28 Dec: six versions, each "(CpuFms Tpm)")
+        by: dict = {}
+        for name, red in hw:
+            by.setdefault(red, []).append(name)
+        hw = [f"{', '.join(n)}: this computer doesn't meet {'its' if len(n) == 1 else 'their'} requirements ({red})" for red, n in by.items()]
     if hw and ekb:   # (owner, 28 Dec: an unsupported CPU) Windows Update won't offer it, but the enablement package has no check
         out.append("; ".join(hw) + f", so Windows Update won't offer it; Start the feature update installs {ekb[0]} (the {ekb[1]} "
                    "enablement package), which doesn't check")
@@ -419,9 +424,10 @@ def feature_update_blockers(fu: dict) -> list[str]:
         out += hw
     if fu.get("free_gb") is not None and fu["free_gb"] < 20:
         out.append(f"only {fu['free_gb']:g} GB free (about 20 GB needed)")
-    if fu.get("tpm") == "none":
+    said_tpm = any("tpm" in str(t.get("red") or "").lower() for t in fu.get("targets") or [])
+    if fu.get("tpm") == "none" and not said_tpm:
         out.append("no TPM (Windows 11 needs TPM 2.0)")
-    elif fu.get("tpm") and not str(fu["tpm"]).startswith("2"):
+    elif fu.get("tpm") and fu["tpm"] != "none" and not str(fu["tpm"]).startswith("2"):
         out.append(f"TPM {fu['tpm']} (Windows 11 needs 2.0)")
     if fu.get("secure_boot") is False:
         out.append("Secure Boot is off")
@@ -438,7 +444,8 @@ def feature_update_check(fu, report: dict, now: float | None = None, ign=None) -
     now = now or time.time()
     rel = oslife.group(report)
     end = oslife.end(rel)
-    name = f"{fu_edition(fu.get('edition')) or 'Windows'} {fu['version']}"
+    win = "Windows 11" if (fu.get("build") or 0) >= 22000 else "Windows 10" if fu.get("build") else "Windows"
+    name = f"{win} {fu_edition(fu.get('edition'))} {fu['version']}".replace("  ", " ")
     block = feature_update_blockers(fu)
     held = (" Holding it back: " + "; ".join(block) + ".") if block else ""
     how = " (from WSUS)" if (fu.get("policy") or {}).get("wsus") else " (through Configuration Manager)" if fu.get("mecm") else ""

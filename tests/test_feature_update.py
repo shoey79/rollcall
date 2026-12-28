@@ -50,7 +50,7 @@ def test_clean_keeps_only_what_it_should():
 
 def test_pro_24h2_past_its_end_is_amber():
     c = agentlib.feature_update_check(_fu(), PRO, DEC_2026, Ign())
-    assert c["level"] == "warn" and c["detail"].startswith("Pro 24H2 stopped getting security updates on 13 Oct 2026: it needs the feature update")
+    assert c["level"] == "warn" and c["detail"].startswith("Windows 11 Pro 24H2 stopped getting security updates on 13 Oct 2026: it needs the feature update")
     assert agentlib.feature_update_check(_fu(), PRO, DEC_2026, Ign(("update", "Feature update")))["level"] == "ok"
 
 
@@ -142,3 +142,20 @@ def test_enablement_install_is_checked():
     assert "Get-FuBlockers $R -HardwareOk:([bool]$ekb)" in act
     assert act.index("if ($unsupported -and $ekb)") < act.index("Microsoft.Update.Session")
     assert "MoSetup" not in act                                                  # not set: only media setup reads it
+
+
+def test_windows_10_and_repeated_reasons():
+    """Owner, 28 Dec: Windows 10 Pro 22H2 listed six versions, each "(CpuFms Tpm)", then "no TPM" again."""
+    fu = _fu(edition="Professional", version="22H2", build=19045, tpm="none",
+             targets=[{"name": n, "red": "CpuFms Tpm", "hold": "None"} for n in ("CO21H2", "GE24H2", "NI22H2", "NI23H2")])
+    c = agentlib.feature_update_check(fu, {"os": "Microsoft Windows 10 Pro (10.0.19045.6456)"}, DEC_2026, Ign())
+    assert c["detail"] == ("Windows 10 Pro 22H2 stopped getting security updates on 14 Oct 2025: it needs the feature update to a newer "
+                           "version. Holding it back: CO21H2, GE24H2, NI22H2, NI23H2: this computer doesn't meet their requirements (CpuFms Tpm).")
+    assert "$R.build -ge 22000 -and $t.name -like" in AGENT    # Windows 10 22H2 isn't Windows 11 22H2
+
+
+def test_end_of_life_on_purpose_doesnt_alert():
+    """Owner, 28 Dec: a Windows 10 PC excluded from vulnerability alerts as end of life still alerted here."""
+    i = MAIN.index('        skip = self.vuln_skipped(h)\n')
+    block = MAIN[i:i + 400]
+    assert 'c.get("key") == "featureupd"' in block and "level=agentlib.OK" in block and "Not alerted: {skip}." in block

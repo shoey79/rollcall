@@ -20,6 +20,7 @@
   - **What's holding it back**: Group Policy (kept on a version, deferred, turned off or paused), WSUS or Configuration Manager, and Windows' own verdict on each newer version (requirements it doesn't meet, Microsoft safeguard holds), plus free space, TPM and Secure Boot.
   - **Start the feature update**, now or once nobody is signed in: from Windows Update, or Microsoft's Windows 11 Installation Assistant (downloaded from Microsoft and run only if signed by Microsoft). Never past a policy or a block Windows has recorded; PCs under Configuration Manager or WSUS are left to them.
   - The Vulnerabilities check says when the version is out of support, so its Windows fixes only come with the feature update.
+  - A device whose operating system is excluded as end of life (**End-of-life operating systems**, or **Treat this device as end of life**) isn't alerted about its feature update either. Versions held back for the same reason are listed together.
   - **Unsupported hardware on 24H2** (Windows agent 2.1.23), an older processor, say: Windows Update won't offer the feature update, so the action installs Microsoft's 25H2 enablement package (KB5054156) from the Microsoft Update Catalog instead, signed by Microsoft and with no hardware check. The check says so, and no longer lists the PC's own version as something in the way.
 
 ## 1.146.0 - 2026-12-28
