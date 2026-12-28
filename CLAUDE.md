@@ -125,15 +125,15 @@ agents (staged rollout as usual). So:
   serves it (approved, HTTPS, fu_iso on its way, Range); agent Save-PinnedFile streams with resume, SHA-256 checked,
   MoSetup key set, Mount-DiskImage, setup.exe Microsoft-signed, /auto upgrade /quiet; ISO removed after 3 days.
 - ISO must keep apps and files (owner, 28 Dec: "if the wrong language ISO is uploaded..."), same build line, 1.147.0-test.6
-  (NOT YET TESTED): Test-FuIsoFits (lang.ini [Available UI Languages] vs Nls\Language InstallLanguage; install.wim/esd
+  (suite + CI passed 28 Dec): Test-FuIsoFits (lang.ini [Available UI Languages] vs Nls\Language InstallLanguage; install.wim/esd
   images by architecture and EditionId, skipped if unreadable), then setup /compat scanonly waited for (C1900210 to go
   on; C1900204 etc. said in words), dismounted on any stop. /auto upgrade only, never dataonly/clean.
-- Short-lived reboot pending with Edge's update (owner, 28 Dec: "I thought this was resolved"), 1.147.0-test.7 (NOT YET
-  TESTED): the 15 Dec hour's grace was skipped because reboot_packages held Edge's Windows Update item; agentlib
+- Short-lived reboot pending with Edge's update (owner, 28 Dec: "I thought this was resolved"), 1.147.0-test.7 (suite + CI
+  passed 28 Dec): the 15 Dec hour's grace was skipped because reboot_packages held Edge's Windows Update item; agentlib
   NO_RESTART_UPDATES (Edge, WebView2, Defender definitions, MSRT) don't count; evaluate returns reboot_finishing, set on
   the kept report for the page ("Not yet: Windows is finishing an update"). tests/test_reboot_no_restart_updates.py.
 - Media library (owner, 28 Dec: "a sort of DML ... central location ... used by the agents"; "navigating away stopped the
-  upload"; "a cancel button too"), same test build (NOT YET TESTED; only its own tests run): agent_settings["media"]
+  upload"; "a cancel button too"), same test build (suite + CI passed 28 Dec): agent_settings["media"]
   items {id, name, size, sha256, by, at} at packages/media/<id>.iso (20 max, ISO_MAX each); media_uploads {token: name,
   size, by, at} for unfinished uploads (kept 7 days; deploy_upload's 6-hour clean-up skips them; iso pieces only for a
   registered upload, never past its size); /api/media (list, finish), /api/media/{id} DELETE, /api/media/uploads POST and
