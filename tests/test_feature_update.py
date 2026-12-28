@@ -205,10 +205,11 @@ def test_upgrade_from_your_iso():
     # Rollcall sends it only to an approved agent, over HTTPS, while that device has the upgrade on its way
     i = MAIN.index("    async def fu_iso_file(req):")
     route = MAIN[i:MAIN.index("    async def router_update(req):", i)]
-    assert 'state != "approved"' in route and '_arrived_via(req) not in ("https", "own_cert")' in route and 'a["action"] == "fu_iso" and a.get("sha256") == sha' in route
+    assert 'state != "approved"' in route and '_arrived_via(req) not in ("https", "own_cert")' in route and 'if a["action"] == "fu_iso"]' in route
     assert 'app.router.add_get("/agent/fu-iso", fu_iso_file)' in MAIN
-    for r in ('add_get("/api/featureupdate/iso", admin_only(fu_iso_get))', 'add_post("/api/featureupdate/iso", admin_only(fu_iso_save))',
-              'add_delete("/api/featureupdate/iso", admin_only(fu_iso_delete))'):
+    for r in ('add_get("/api/media", admin_only(media_list))', 'add_post("/api/media", admin_only(media_finish))',
+              'add_delete("/api/media/{id}", admin_only(media_delete))', 'add_post("/api/media/uploads", admin_only(media_upload_start))',
+              'add_delete("/api/media/uploads/{token}", admin_only(media_upload_discard))'):
         assert r in MAIN
     assert 'data[0x8001:0x8006] not in (b"CD001", b"BEA01")' in MAIN and "ISO_MAX = 12 * 1024 ** 3" in MAIN
     assert 'actBtn(null, "fu_iso", "Upgrade from the ISO…")' in PAGE and '"fu_install", "fu_iso", "restart"' in PAGE

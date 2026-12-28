@@ -40,6 +40,7 @@ FOLDERS = {
     "secrets": "Where password scanning found passwords (never the passwords)",
     "vulns": "Vulnerability data", "winget-source2.msix": "Windows package catalogue (winget)",
     "icons": "Uploaded device pictures", "agent_tls": "Built-in HTTPS certificate",
+    "packages": "Your installers and the media library, with uploads in progress",
     "restore_pending": "An import waiting for the next restart",
     "hosts.json": "Devices", "agents.json": "Agent enrolments", "agent_settings.json": "Agent and alert settings",
     "views.json": "Tabs", "maintenance.json": "Paused devices", "discovery.json": "Last network scan",

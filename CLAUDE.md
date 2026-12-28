@@ -132,3 +132,12 @@ agents (staged rollout as usual). So:
   TESTED): the 15 Dec hour's grace was skipped because reboot_packages held Edge's Windows Update item; agentlib
   NO_RESTART_UPDATES (Edge, WebView2, Defender definitions, MSRT) don't count; evaluate returns reboot_finishing, set on
   the kept report for the page ("Not yet: Windows is finishing an update"). tests/test_reboot_no_restart_updates.py.
+- Media library (owner, 28 Dec: "a sort of DML ... central location ... used by the agents"; "navigating away stopped the
+  upload"; "a cancel button too"), same test build (NOT YET TESTED; only its own tests run): agent_settings["media"]
+  items {id, name, size, sha256, by, at} at packages/media/<id>.iso (20 max, ISO_MAX each); media_uploads {token: name,
+  size, by, at} for unfinished uploads (kept 7 days; deploy_upload's 6-hour clean-up skips them; iso pieces only for a
+  registered upload, never past its size); /api/media (list, finish), /api/media/{id} DELETE, /api/media/uploads POST and
+  /{token} DELETE (Cancel/Discard). test.5/.6's single ISO moves in on first use. fu_iso takes body.media (or the only
+  ISO); /agent/fu-iso serves the item whose sha256 its live fu_iso names (Monitor.media_lookup). Page: Manage → Media
+  library, a bar at the bottom with Cancel that survives views, beforeunload warning, Carry on (same name + size).
+  tests/test_media_library.py.

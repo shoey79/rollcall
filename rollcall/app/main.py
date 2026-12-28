@@ -9179,6 +9179,11 @@ class Monitor:
         return {"key": "vulns", "label": "Vulnerabilities", "detail": detail, "ids": sorted({x["cve"] for x in alerting}),
                 "level": {"ok": agentlib.OK, "warn": agentlib.WARN, "crit": agentlib.CRIT}[level]}
 
+    def media_lookup(self, sha: str | None) -> dict | None:
+        """The media library's ISO with this SHA-256, if its file is there (1.147)."""
+        return next((x for x in self.agent_settings.get("media") or [] if sha and x.get("sha256") == sha
+                     and (PACKAGES_DIR / "media" / f"{x.get('id')}.iso").is_file()), None)
+
     def os_out_of_support(self, h: Host) -> str | None:
         """The Windows release this device runs if its security updates have ended and it isn't ticked under
         End-of-life operating systems (or excluded on its own): amber on the Vulnerabilities check (owner 18 Dec)."""
@@ -11931,12 +11936,19 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         path = _incoming(token)
         data = await req.read()
         path.parent.mkdir(parents=True, exist_ok=True)
+        keep = set(monitor.agent_settings.get("media_uploads") or {})   # the media library's carry on for days
         for old in path.parent.glob("*"):   # abandoned uploads
-            if time.time() - old.stat().st_mtime > 6 * 3600 and old != path:
+            if time.time() - old.stat().st_mtime > 6 * 3600 and old != path and old.name not in keep:
                 old.unlink(missing_ok=True)
         size = path.stat().st_size if path.exists() else 0
         if offset != size:
             return web.json_response({"error": f"piece out of order (have {size} bytes, got offset {offset})", "size": size}, status=409)
+        if kind == "iso":
+            up = (monitor.agent_settings.get("media_uploads") or {}).get(token)
+            if not up:
+                return web.json_response({"error": "Start the upload from the media library"}, status=400)
+            if size + len(data) > up["size"]:
+                return web.json_response({"error": "That's more than the file's size"}, status=400)
         if offset == 0 and kind == "iso":
             if data[0x8001:0x8006] not in (b"CD001", b"BEA01"):   # ISO 9660 or UDF: what a Windows ISO starts with
                 return web.json_response({"error": "That isn't an ISO"}, status=400)
@@ -11979,55 +11991,129 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return {"name": re.sub(r"[^A-Za-z0-9._ ()+-]", "_", name or part)[:80], "size": n, "sha256": h.hexdigest().upper(),
                 "kind": "msi" if fk == "ole" else "exe" if fk == "exe" else ""}
 
-    # A Windows ISO for in-place upgrades (1.147, owner 28 Dec): one at a time, kept with your installers (not exported)
-    FU_ISO = PACKAGES_DIR / "windows-iso"
+    # The media library (1.147, owner 28 Dec: "a sort of DML (Digital Media Library) ... to store ISO images in a central
+    # location, which then can be used by the agents"): Windows ISOs kept on Rollcall with your installers (not exported),
+    # for in-place upgrades. Uploads arrive in 1 MB pieces and can be carried on after the page is closed (owner: "navigating
+    # away stopped the upload"), or cancelled; unfinished ones are listed until they're finished or discarded.
+    MEDIA_MAX_ITEMS, MEDIA_UPLOAD_DAYS = 20, 7
 
-    async def fu_iso_get(req):
-        return web.json_response({"iso": monitor.agent_settings.get("fu_iso") or None})
+    def _media() -> list:
+        items = monitor.agent_settings.setdefault("media", [])
+        old = monitor.agent_settings.pop("fu_iso", None)   # test.5/.6's single ISO: moved into the library
+        old_file = PACKAGES_DIR / "windows-iso" / "windows.iso"
+        if old and old_file.is_file() and not any(x.get("sha256") == old.get("sha256") for x in items):
+            mid = secrets.token_hex(5)
+            (PACKAGES_DIR / "media").mkdir(parents=True, exist_ok=True)
+            os.replace(old_file, (PACKAGES_DIR / "media") / f"{mid}.iso")
+            items.append({**{k: old.get(k) for k in ("name", "size", "sha256", "by", "at")}, "id": mid})
+            monitor._save_agent_settings()
+        elif old:
+            monitor._save_agent_settings()
+        return items
 
-    async def fu_iso_save(req):
+    def _media_uploads(now: float | None = None) -> dict:
+        """Unfinished uploads: {token: {name, size, by, at}}; one untouched for MEDIA_UPLOAD_DAYS is removed."""
+        ups = monitor.agent_settings.setdefault("media_uploads", {})
+        now = now or time.time()
+        for tok in list(ups):
+            f = PACKAGES_DIR / "incoming" / tok
+            seen = f.stat().st_mtime if f.exists() else ups[tok].get("at", 0)
+            if now - seen > MEDIA_UPLOAD_DAYS * 86400:
+                f.unlink(missing_ok=True)
+                ups.pop(tok)
+                monitor._save_agent_settings()
+        return ups
+
+    def media_file(item: dict) -> Path:
+        return (PACKAGES_DIR / "media") / f"{item['id']}.iso"
+
+    async def media_list(req):
+        ups = _media_uploads()
+        return web.json_response({
+            "items": [{k: x.get(k) for k in ("id", "name", "size", "sha256", "by", "at")} for x in _media()],
+            "uploads": [{"token": t, **{k: u.get(k) for k in ("name", "size", "by", "at")},
+                         "have": (PACKAGES_DIR / "incoming" / t).stat().st_size if (PACKAGES_DIR / "incoming" / t).exists() else 0}
+                        for t, u in ups.items()],
+            "free": shutil.disk_usage(PACKAGES_DIR if PACKAGES_DIR.exists() else PACKAGES_DIR.parent).free})
+
+    async def media_upload_start(req):
         body = await _json_body(req)
         user = await access.who(req)
-        token = str(body.get("upload") or "")
-        if not re.fullmatch(r"[0-9a-f]{24}", token):
-            return web.json_response({"error": "Choose the ISO again"}, status=400)
+        name = re.sub(r"[^A-Za-z0-9._ ()+-]", "_", str(body.get("name") or ""))[:80]
+        try:
+            size = int(body.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        if not name.lower().endswith(".iso") or not 0 < size <= ISO_MAX:
+            return web.json_response({"error": f"Choose an .iso file (up to {ISO_MAX // 1024 ** 3} GB)"}, status=400)
+        if len(_media()) >= MEDIA_MAX_ITEMS:
+            return web.json_response({"error": f"The library holds up to {MEDIA_MAX_ITEMS} ISOs: remove one first"}, status=400)
+        PACKAGES_DIR.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(PACKAGES_DIR).free - size < 1024 ** 3:
+            return web.json_response({"error": "There isn't room for it: Home Assistant would have under 1 GB free"}, status=400)
+        tok = secrets.token_hex(12)
+        _media_uploads()[tok] = {"name": name, "size": size, "by": user["display"] or "an admin", "at": int(time.time())}
+        monitor._save_agent_settings()
+        return web.json_response({"upload": tok, "have": 0})
+
+    async def media_upload_discard(req):
+        tok = req.match_info["token"]
+        _incoming(tok).unlink(missing_ok=True)   # checks the token's form
+        if _media_uploads().pop(tok, None) is not None:
+            monitor._save_agent_settings()
+        return web.json_response({"ok": True})
+
+    async def media_finish(req):
+        body = await _json_body(req)
+        tok = str(body.get("upload") or "")
+        up = _media_uploads().get(tok) if re.fullmatch(r"[0-9a-f]{24}", tok) else None
+        if not up:
+            return web.json_response({"error": "That upload has gone: start it again"}, status=400)
 
         def take():
-            src = _incoming(token)
-            if not src.exists():
-                raise ValueError("That upload has gone: choose the file again")
+            src = _incoming(tok)
+            if not src.exists() or src.stat().st_size != up["size"]:
+                raise ValueError("It isn't all there yet: carry on uploading it")
             import hashlib
-            h, n = hashlib.sha256(), 0
+            h = hashlib.sha256()
             with open(src, "rb") as f:
                 head = f.read(0x8006)
                 f.seek(0)
                 for piece in iter(lambda: f.read(4 * 1024 * 1024), b""):
                     h.update(piece)
-                    n += len(piece)
             if head[0x8001:0x8006] not in (b"CD001", b"BEA01"):
-                src.unlink(missing_ok=True)
                 raise ValueError("That isn't an ISO")
-            FU_ISO.mkdir(parents=True, exist_ok=True)
-            os.replace(src, FU_ISO / "windows.iso")
-            return n, h.hexdigest().upper()
+            mid = secrets.token_hex(5)
+            (PACKAGES_DIR / "media").mkdir(parents=True, exist_ok=True)
+            os.replace(src, (PACKAGES_DIR / "media") / f"{mid}.iso")
+            return mid, h.hexdigest().upper()
         try:
-            n, sha = await asyncio.to_thread(take)
+            mid, sha = await asyncio.to_thread(take)
         except ValueError as err:
             return web.json_response({"error": str(err)}, status=400)
-        meta = {"name": re.sub(r"[^A-Za-z0-9._ ()+-]", "_", str(body.get("name") or "windows.iso"))[:80], "size": n, "sha256": sha,
-                "by": user["display"] or "an admin", "at": int(time.time())}
-        monitor.agent_settings["fu_iso"] = meta
+        items = _media()
+        dup = next((x for x in items if x.get("sha256") == sha), None)
+        if dup:   # the same ISO again: one copy kept
+            ((PACKAGES_DIR / "media") / f"{mid}.iso").unlink(missing_ok=True)
+        else:
+            items.append({"id": mid, "name": up["name"], "size": up["size"], "sha256": sha, "by": up["by"], "at": int(time.time())})
+        _media_uploads().pop(tok, None)
         monitor._save_agent_settings()
-        log.info("%s uploaded the Windows ISO %s (%.1f GB) for in-place upgrades", meta["by"], meta["name"], n / 1024 ** 3)
-        return web.json_response({"iso": meta})
+        log.info("%s added %s (%.1f GB) to the media library", up["by"], up["name"], up["size"] / 1024 ** 3)
+        return web.json_response({"ok": True, "same_as": dup["name"] if dup else None})
 
-    async def fu_iso_delete(req):
+    async def media_delete(req):
         user = await access.who(req)
-        (FU_ISO / "windows.iso").unlink(missing_ok=True)
-        monitor.agent_settings.pop("fu_iso", None)
+        mid = req.match_info["id"]
+        items = _media()
+        it = next((x for x in items if x.get("id") == mid), None)
+        if not it:
+            raise web.HTTPNotFound()
+        media_file(it).unlink(missing_ok=True)
+        items.remove(it)
         monitor._save_agent_settings()
-        log.info("%s removed the Windows ISO for in-place upgrades", user["display"] or "an admin")
-        return web.json_response({"iso": None})
+        log.info("%s removed %s from the media library", user["display"] or "an admin", it.get("name"))
+        return web.json_response({"ok": True})
 
     async def deploy_package_save(req):
         """Save one of your own installers: its details, and any files just uploaded. Install options are kept as a
@@ -12349,10 +12435,12 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             if body["action"] == "fix_undo" and not any(x["action"] == "fix_on" and x.get("fix") == fix and x["state"] == "done"
                                                         for x in monitor.actions.for_device(key)):
                 return web.json_response({"error": "It wasn't turned on from Rollcall here"}, status=400)
-        if body.get("action") == "fu_iso":   # the ISO uploaded to Rollcall, by its SHA-256 (1.147)
-            iso = monitor.agent_settings.get("fu_iso") or {}
-            if not iso.get("sha256") or not (PACKAGES_DIR / "windows-iso" / "windows.iso").is_file():
-                return web.json_response({"error": "Upload a Windows 11 ISO first (the device's Feature update section)"}, status=400)
+        if body.get("action") == "fu_iso":   # an ISO from the media library, by its SHA-256 (1.147)
+            items = [x for x in _media() if media_file(x).is_file()]
+            iso = next((x for x in items if x.get("id") == body.get("media")), None) or (items[0] if len(items) == 1 and not body.get("media") else None)
+            if not iso:
+                return web.json_response({"error": "Choose the ISO to upgrade from" if items else
+                                          "Add a Windows 11 ISO to the media library first (Manage → Media library)"}, status=400)
             app = {"app": iso.get("name") or "Windows ISO", "sha256": iso["sha256"], "size": iso["size"]}
         tests = body.get("tests") if body.get("action") == "dc_health" else None
         if tests is not None and not isinstance(tests, list):
@@ -15440,9 +15528,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/deploy/apps", admin_only(deploy_apps))
     app.router.add_post("/api/deploy", admin_only(deploy_save))
     app.router.add_post("/api/deploy/upload", admin_only(deploy_upload))           # your own installers (1.146)
-    app.router.add_get("/api/featureupdate/iso", admin_only(fu_iso_get))            # the Windows ISO for upgrades (1.147)
-    app.router.add_post("/api/featureupdate/iso", admin_only(fu_iso_save))
-    app.router.add_delete("/api/featureupdate/iso", admin_only(fu_iso_delete))
+    app.router.add_get("/api/media", admin_only(media_list))                         # the media library (1.147)
+    app.router.add_post("/api/media", admin_only(media_finish))
+    app.router.add_delete("/api/media/{id}", admin_only(media_delete))
+    app.router.add_post("/api/media/uploads", admin_only(media_upload_start))
+    app.router.add_delete("/api/media/uploads/{token}", admin_only(media_upload_discard))
     app.router.add_post("/api/deploy/packages", admin_only(deploy_package_save))
     app.router.add_delete("/api/deploy/packages/{id}", admin_only(deploy_package_delete))
     app.router.add_post("/api/deploy/{id}", admin_only(deploy_do))
@@ -16395,17 +16485,15 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         if _arrived_via(req) not in ("https", "own_cert"):
             return web.json_response({"error": "only over Rollcall's HTTPS"}, status=403)
         key = agent.get("host_key") or ""
-        sha = (monitor.agent_settings.get("fu_iso") or {}).get("sha256")
         live = [a for a in monitor.actions.pending(key) + [x for x in monitor.actions.items if x["key"] == key and x["state"] in ("running", "waiting")]
-                if a["action"] == "fu_iso" and a.get("sha256") == sha]
-        if not key or not sha or not live:
-            log.warning("%s asked for the Windows ISO without an upgrade on its way: refused", agent.get("hostname"))
+                if a["action"] == "fu_iso"]
+        item = monitor.media_lookup(live[0].get("sha256")) if key and live else None
+        if not item:
+            log.warning("%s asked for a Windows ISO without an upgrade on its way: refused", agent.get("hostname"))
             return web.json_response({"error": "no upgrade on its way"}, status=403)
-        path = PACKAGES_DIR / "windows-iso" / "windows.iso"
-        if not path.is_file():
-            raise web.HTTPNotFound()
+        path = PACKAGES_DIR / "media" / f"{item['id']}.iso"
         if not req.headers.get("Range"):
-            log.info("Sending %s the Windows ISO", agent.get("hostname"))
+            log.info("Sending %s the Windows ISO %s", agent.get("hostname"), item.get("name"))
         return web.FileResponse(path, headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
 
     async def router_update(req):

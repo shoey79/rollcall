@@ -39,7 +39,8 @@ ADMIN_ONLY |= {("GET", "/api/hosts/{key}/app-catalog")}   # the apps Rollcall ca
 # Deployment groups (1.146): they send installs, so admins only, reading them included
 ADMIN_ONLY |= {("GET", "/api/deploy"), ("GET", "/api/deploy/apps"), ("GET", "/api/deploy/devices"), ("POST", "/api/deploy"), ("POST", "/api/deploy/{id}"),
                ("POST", "/api/deploy/upload"), ("POST", "/api/deploy/packages"), ("DELETE", "/api/deploy/packages/{id}")}
-ADMIN_ONLY |= {("GET", "/api/featureupdate/iso"), ("POST", "/api/featureupdate/iso"), ("DELETE", "/api/featureupdate/iso")}   # the Windows ISO (1.147)
+ADMIN_ONLY |= {("GET", "/api/media"), ("POST", "/api/media"), ("DELETE", "/api/media/{id}"), ("POST", "/api/media/uploads"),
+               ("DELETE", "/api/media/uploads/{token}")}   # the media library (1.147)
 # GET routes that show what only someone who can make changes should see
 EDITOR_GETS = {"/api/database", "/api/exceptions", "/api/action1", "/api/log", "/api/agents", "/api/agents/msi", "/api/agents/script", "/api/discovery",
                "/api/ha/devices", "/api/ha/entities", "/api/settings",
