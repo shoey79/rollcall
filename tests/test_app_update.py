@@ -117,7 +117,7 @@ def test_the_device_page_sends_the_copys_architecture():
     main = (Path(__file__).resolve().parents[1] / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
     assert 'data-apparch="${a.arch === "x86" ? "x86" : "x64"}"' in page and 'arch: b.dataset.apparch || "x64"' in page
     assert "copy of ${esc(a.newer)} is also installed: remove this one" in page
-    assert "app = await appupdate.resolve(session, pkg, latest, arch)" in main
+    assert "app = await appupdate.resolve_usable(session, pkg, latest, arch, str(body.get(\"have\") or \"\")[:60])" in main
 
 
 def test_mecm_cycles_on_check_and_install():

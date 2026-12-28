@@ -84,3 +84,10 @@ agents (staged rollout as usual). So:
   each option's explanation moved into an "i" tip; the Port/web hint is the tip on "Tell it's up by".
 - Email for new pending agents (owner, 28 Dec), same test build (NOT YET TESTED): agent_pending_notice calls
   email.alert(level info, cat agents) for each new request. tests/test_pending_agent_email.py.
+- Turn off old TLS (owner, 28 Dec: "used IISCrypto ... best practice options"), same test build, Windows agent 2.1.21
+  (NOT YET TESTED): tls_harden / tls_undo actions; agent's Get-TlsHardenSet (IIS Crypto Best Practices, suite order left
+  alone), written with .NET (key names have "/"), old values in tls-undo.json; Undo restores only those exact values.
+  Get-TlsReport reads ciphers with .NET too, and reports hardened / restart_pending. tests/test_tls_harden.py.
+- App update fallback (owner, 28 Dec: PowerShell 7.7 is MSIX only), same test build (NOT YET TESTED):
+  appupdate.resolve_usable falls back to the newest same-major version with a runnable installer (versions from the
+  GitHub API, only then, kept 6h); have = installed version (page, deployments, Self Service). tests/test_app_update_fallback.py.

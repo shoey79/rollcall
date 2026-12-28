@@ -100,7 +100,7 @@ def mon(tmp_path, monkeypatch):
     m.software = lambda aid: sw.get(aid) or {}
     sent = []
 
-    async def installer(pid, ver, arch, install):
+    async def installer(pid, ver, arch, install, have=""):
         if pid == "TheDocumentFoundation.LibreOffice" and ver == "bad":
             raise ValueError("It only installs per user")
         return {"app": pid, "version": ver, "arch": arch or "x64", "url": f"https://example.invalid/{pid}.msi", "sha256": "A" * 64, "itype": "msi", "args": "", "proc": ""}
@@ -348,7 +348,7 @@ def test_your_own_installers(mon, tmp_path, monkeypatch):
 
 def test_agent_side_and_page():
     agent = (APP / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
-    assert "$AgentVersion = '2.1.20'" in agent and "pkg_install     = @('now', 'idle', 'warn')" in agent
+    assert "$AgentVersion = '2.1.21'" in agent and "pkg_install     = @('now', 'idle', 'warn')" in agent
     assert agent.isascii()
     assert "'^rollcall:p[0-9a-f]{10}$'" in agent and "TRANSFORMS=`\"$mstFile`\"" in agent
     assert "@('TRANSFORMS', 'PATCH') -contains" in agent and "if ($r.state -ne 'waiting' -and $x.props) { $x.props = '' }" in agent

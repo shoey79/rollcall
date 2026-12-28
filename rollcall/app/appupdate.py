@@ -27,11 +27,27 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$")
 _VER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,60}$")
 
 
+KIND_NAMES = {"msix": "an MSIX package (installed per user)", "appx": "an MSIX package (installed per user)",
+              "zip": "a zip file", "portable": "a portable program", "pwa": "a web app"}
+LIST = "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests"
+FALLBACK_TRIES = 5          # older versions tried when the newest has nothing the agent can run
+_versions_cache: dict = {}  # package id -> (time, [versions]): GitHub allows 60 unsigned lookups an hour
+
+
+class NoInstaller(ValueError):
+    """A version whose installers are all of kinds the agent doesn't run (PowerShell 7.7 is MSIX only)."""
+
+
+def _folder(package_id: str) -> str:
+    if not _ID.match(package_id or ""):
+        raise ValueError("Not a package Rollcall can look up")
+    return f"{package_id[0].lower()}/{'/'.join(package_id.split('.'))}"
+
+
 def manifest_url(package_id: str, version: str) -> str:
     if not _ID.match(package_id or "") or not _VER.match(version or ""):
         raise ValueError("Not a package Rollcall can look up")
-    parts = package_id.split(".")
-    return f"{RAW}/{package_id[0].lower()}/{'/'.join(parts)}/{version}/{package_id}.installer.yaml"
+    return f"{RAW}/{_folder(package_id)}/{version}/{package_id}.installer.yaml"
 
 
 def choose(text: str, arch: str = "x64", package_id: str = "") -> dict:
@@ -80,7 +96,9 @@ def choose(text: str, arch: str = "x64", package_id: str = "") -> dict:
     if not usable and other:
         raise ValueError(f"It has no {'32-bit' if arch == 'x86' else '64-bit'} installer, the kind installed here, so updating would add a second copy")
     if not usable:
-        raise ValueError("None of its installers can be run silently by the agent (only msi, exe, Inno, NSIS and WiX are)")
+        kinds = sorted({str(i.get("InstallerType") or top_type).lower() for i in m["Installers"] if isinstance(i, dict)} - set(TYPES) - {""})
+        raise NoInstaller(f"It only comes as {' or '.join(KIND_NAMES.get(k, k) for k in kinds) or 'an installer'}, which the agent "
+                          "doesn't run (only msi, exe, Inno, NSIS and WiX installers)")
     i = sorted(usable, key=score)[0]
     if str(i.get("Scope") or top_scope).lower() == "user":
         raise ValueError("It only installs per user, so it can't be updated for everyone")
@@ -178,10 +196,66 @@ def installed_as(apps: list, entry) -> str:
     return ""
 
 
+async def versions(session, package_id: str) -> list[str]:
+    """The versions winget-pkgs has for a package (its folder's names), newest first; kept 6 hours."""
+    import time
+    from wingetidx import version_lt
+    k = package_id.casefold()
+    hit = _versions_cache.get(k)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    async with session.get(f"{LIST}/{_folder(package_id)}", timeout=20, headers={"Accept": "application/vnd.github+json"}) as r:
+        if r.status != 200:
+            raise ValueError(f"Couldn't list its other versions ({r.status})")
+        items = await r.json(content_type=None)
+    names = [str(i.get("name") or "") for i in items if isinstance(i, dict) and i.get("type") == "dir"] if isinstance(items, list) else []
+    names = [n for n in names if _VER.match(n) and re.match(r"\d", n)][:500]
+    from functools import cmp_to_key
+    names.sort(key=cmp_to_key(lambda a, b: -1 if version_lt(b, a) else 1 if version_lt(a, b) else 0))
+    _versions_cache[k] = (time.time(), names)
+    return names
+
+
+def _major(v: str) -> str:
+    return re.split(r"[.\-+_]", v, 1)[0]
+
+
+async def resolve_usable(session, package_id: str, version: str, arch: str = "x64", have: str = "", install: bool = False) -> dict:
+    """resolve() (resolve_install() for a new install), or, when that version only comes in a form the agent doesn't
+    run (owner, 28 Dec: PowerShell 7.7 is MSIX only; 7.6, its LTS, still has an MSI), the newest older version with the
+    same major number that has one. have: the version installed; it must be older than the one chosen."""
+    from wingetidx import version_lt
+    go = (lambda v: resolve_install(session, package_id, v)) if install else (lambda v: resolve(session, package_id, v, arch))
+    try:
+        return await go(version)
+    except NoInstaller as err:
+        why = str(err)
+    tried = 0
+    for v in await versions(session, package_id):
+        if not version_lt(v, version) or _major(v) != _major(version):
+            continue
+        if have and not version_lt(have, v):
+            break   # nothing newer than what's there has an installer it can run
+        tried += 1
+        try:
+            got = await go(v)
+        except NoInstaller:
+            if tried >= FALLBACK_TRIES:
+                break
+            continue
+        return {**got, "newest": version}
+    why = f"{version}{why[2:]}" if why.startswith("It ") else why   # "7.7.1 only comes as an MSIX package ..."
+    if have:
+        raise NoInstaller(f"{why}. {have}, already installed, is the newest it can install")
+    raise NoInstaller(f"{why}. No earlier {_major(version)}.x version has one it can run either")
+
+
 async def resolve_install(session, package_id: str, version: str) -> dict:
     """The installer for a new install: 64-bit where there is one, else 32-bit (nothing's there to clash with)."""
     try:
         return await resolve(session, package_id, version, "x64")
+    except NoInstaller:
+        raise
     except ValueError as err:
         if "64-bit" not in str(err):
             raise

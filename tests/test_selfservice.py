@@ -171,7 +171,7 @@ def test_software_offers(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "software_newer", lambda _id: {0: {"version": "25.3"}, 1: {"version": "8.8", "id": "Notepad++.Notepad++"}})
     m.opts["app_updates"] = True
     m.opts["app_update_allow"] = ["Notepad++.Notepad++"]
-    m.ss_apps["Notepad++.Notepad++|8.8|x64"] = {"app": "Notepad++.Notepad++", "version": "8.8", "url": "https://example.com/npp.exe", "sha256": "a" * 64,
+    m.ss_apps["Notepad++.Notepad++|8.8|x64|8.7"] = {"app": "Notepad++.Notepad++", "version": "8.8", "url": "https://example.com/npp.exe", "sha256": "a" * 64,
                                             "itype": "nullsoft", "args": "/S", "proc": "notepad++"}
     ss = m.self_service_for(agent)["self_service"]
     sw = {s["name"]: s for s in ss["software"]}
@@ -481,7 +481,7 @@ def test_an_updated_app_has_no_button_until_a_software_check(tmp_path, monkeypat
     monkeypatch.setattr(m, "software_newer", lambda _id: {0: {"version": "3.0.24", "id": "VideoLAN.VLC"}})
     m.opts["app_updates"] = True
     m.opts["app_update_allow"] = ["VideoLAN.VLC"]
-    m.ss_apps["VideoLAN.VLC|3.0.24|x64"] = {"app": "VideoLAN.VLC", "version": "3.0.24", "url": "https://example.com/vlc.exe", "sha256": "b" * 64,
+    m.ss_apps["VideoLAN.VLC|3.0.24|x64|3.0.23"] = {"app": "VideoLAN.VLC", "version": "3.0.24", "url": "https://example.com/vlc.exe", "sha256": "b" * 64,
                                         "itype": "nullsoft", "args": "/S", "proc": "vlc"}
     sw = lambda: m.self_service_for(agent)["self_service"]["software"][0]  # noqa: E731
     assert sw()["how"] == "app" and sw()["offer"]
@@ -537,7 +537,7 @@ def test_an_older_copy_beside_a_newer_one_and_a_failed_fetch(tmp_path, monkeypat
     monkeypatch.setattr(m, "software_newer", lambda _id: {0: {"version": "3.0.24", "id": "VideoLAN.VLC"}, 2: {"version": "8.8", "id": "Notepad++.Notepad++"}})
     m.opts["app_updates"] = True
     m.opts["app_update_allow"] = ["VideoLAN.VLC", "Notepad++.Notepad++"]
-    m.ss_apps["Notepad++.Notepad++|8.8|x86"] = {"error": "No winget manifest", "at": main.time.time()}
+    m.ss_apps["Notepad++.Notepad++|8.8|x86|8.7"] = {"error": "No winget manifest", "at": main.time.time()}
     sw = {s["name"]: s for s in m.self_service_for(agent)["self_service"]["software"]}
     assert sw["VLC media player"]["how"] == "dup" and sw["VLC media player"]["other"] == "64-bit" and "offer" not in sw["VLC media player"]
     assert sw["Notepad++"]["how"] == "cant" and "offer" not in sw["Notepad++"]   # said, not "getting ready"

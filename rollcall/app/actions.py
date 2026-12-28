@@ -61,6 +61,10 @@ ACTIONS = {
     # 1.146 (owner, 27 Dec: "none have to date"): each BitLocker drive's recovery key to AD (or Entra ID), as
     # manage-bde -protectors -adbackup; a drive with no recovery password gets one first
     "bl_backup": ("Back up BitLocker key to AD", ("now",)),
+    # 1.147 (owner, 28 Dec: "can this be an option to perform within Rollcall"; he used IIS Crypto's best practices):
+    # old TLS and weak ciphers off as that template does, from the agent's own fixed list; Undo puts the old values back
+    "tls_harden": ("Turn off old TLS and weak ciphers", ("now",)),
+    "tls_undo": ("Undo turning off old TLS", ("now",)),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")
@@ -70,7 +74,8 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # Agent 2.0 (1.140): every action needs agent 2.0 or later (MIN_AGENT). An action added after 2.0 goes here with the
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
-                         "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16", "bl_backup": "2.1.18"}
+                         "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16", "bl_backup": "2.1.18",
+                         "tls_harden": "2.1.21", "tls_undo": "2.1.21"}
 PHYSICAL_ONLY = ("wol_on",)   # not on a virtual machine (its host starts it)
 PROPS_MIN = "2.1.15"     # install options (props) on an install or update (1.146)
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
@@ -86,7 +91,7 @@ MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
-                          "pkg_install", "wol_on", "bl_backup"),
+                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 

@@ -344,7 +344,7 @@ def tls_check(t: dict | None, mode: str = "warn", ign=None) -> dict | None:
     if not bad:
         return _check("tls", "Weak TLS", OK, "no old protocols or weak cipher suites allowed" if t.get("os") == "windows"
                       else "no weak SSH algorithms or old TLS allowed")
-    how = (" Turn them off with IIS Crypto or the SCHANNEL registry keys (Protocols\\…\\Server, Enabled=0)" if t.get("os") == "windows"
+    how = (" Turn them off from its page in Rollcall (Old TLS and weak ciphers), or with IIS Crypto" if t.get("os") == "windows"
            else " Remove them in sshd_config (Ciphers, MACs, KexAlgorithms) or the system crypto policy")
     return {**_check("tls", "Weak TLS", WARN if mode == "warn" else OK, "; ".join(bad) + "." + how), "ids": sorted(set(ids))}
 

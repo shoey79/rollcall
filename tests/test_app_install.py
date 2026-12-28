@@ -67,7 +67,7 @@ def test_signed_like_an_update_and_run_by_the_same_code(tmp_path):
 
 def test_server_and_page():
     src = (APP / "main.py").read_text(encoding="utf-8")
-    assert 'entry = appupdate.catalog_entry(str(body.get("app") or ""))' in src and "appupdate.resolve_install(session, entry[0], latest)" in src
+    assert 'entry = appupdate.catalog_entry(str(body.get("app") or ""))' in src and "appupdate.resolve_usable(session, entry[0], latest, install=True)" in src
     assert 'app.router.add_get("/api/hosts/{key}/app-catalog", admin_only(host_app_catalog))' in src
     assert 'if a["action"] in actlib.INSTALLS else {}' in src and 'INSTALLS = ("app_update", "app_install", "pkg_install")' in (APP / "actions.py").read_text()
     assert "data-appinstopen" in PAGE and 'action: "app_install", app: b.dataset.appinst' in PAGE

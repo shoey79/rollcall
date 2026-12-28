@@ -11,6 +11,11 @@
 
 - **Email when a new agent is waiting for approval**, with its name, address and system, and whether it's replacing a device's existing agent. It's sent straight away, under **Email about: Agent checks and log events** in Settings. An agent asking again while it waits doesn't send another.
 
+- **Turn off old TLS and weak ciphers from Rollcall** (Windows agent 2.1.21), from a device's **Old TLS and weak ciphers** section or **Actions** on many devices: what IIS Crypto's Best Practices template sets (SSL and TLS 1.0/1.1 off, TLS 1.2 on, the NULL, DES, 3DES, RC2, RC4 and MD5 ciphers off, .NET on Windows' TLS). It takes effect at the next restart, offered until then, and **Undo** puts the old values back.
+  - The Weak TLS check now reads the cipher keys correctly. Their names have a "/" (RC4 128/128), which PowerShell's registry commands read as a path separator.
+
+- **App updates when the newest version can't be installed silently**: PowerShell 7.7 and later only come as an MSIX package, installed per user. Rollcall now updates to the newest earlier version with an installer it can run (PowerShell 7.6, its long-term release), and says so plainly if that's already installed. Deployment groups and Self Service do the same.
+
 ## 1.146.0 - 2026-12-28
 
 - **Mac, pfSense/FreeBSD and router agents join when plain HTTP is off** (Mac agent 1.2.1, FreeBSD agent 2.0.5, OpenWrt agent 2.0.4) ([#30](https://github.com/shoey79/rollcall/issues/30), thanks to [tomvining](https://github.com/tomvining) for the report). Their downloads now carry Rollcall's HTTPS port as well as its certificate, so a new install sends its first report over HTTPS, as the Windows and Linux agents already do. Before, the first report went over plain HTTP, and with plain HTTP turned off it never got through.

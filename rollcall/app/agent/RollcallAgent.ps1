@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.20'
+$AgentVersion = '2.1.21'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -3253,9 +3253,8 @@ function Get-TlsReport {
     }
     $cipherOff = @{}
     foreach ($c in @('RC4 128/128', 'RC4 64/128', 'RC4 56/128', 'RC4 40/128', 'Triple DES 168', 'DES 56/56', 'NULL')) {
-        $k = "$root\Ciphers\$c"
-        $v = $null
-        if (Test-Path $k) { $v = (Get-ItemProperty $k -ErrorAction SilentlyContinue).Enabled }
+        # .NET, not Get-ItemProperty: PowerShell reads the "/" in "RC4 128/128" as a path separator (2.1.21)
+        $v = (Get-TlsRegValue "$TlsSchannel\Ciphers\$c" 'Enabled').value
         $cipherOff[$c] = ($null -ne $v -and [int64]$v -eq 0)
         if ($c -eq 'NULL') { $cipherOff[$c] = -not ($null -ne $v -and [int64]$v -ne 0) }   # NULL: only used when turned on
     }
@@ -3273,7 +3272,14 @@ function Get-TlsReport {
             if ($kind) { $suites += [ordered]@{ kind = $kind; name = $n } }
         }
     }
-    return [ordered]@{ os = 'windows'; build = $build; protocols = $protos; suites = @($suites | Select-Object -First 30) }
+    $r = [ordered]@{ os = 'windows'; build = $build; protocols = $protos; suites = @($suites | Select-Object -First 30) }
+    # Turned off from Rollcall (2.1.21): Undo is offered, and a restart is still needed if it was done since the last one
+    $u = Get-TlsUndo
+    if ($u) {
+        $r.hardened = $true
+        try { $r.restart_pending = (([datetime]$u.at).ToUniversalTime() -gt (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime()) } catch { }
+    }
+    return $r
 }
 
 function Get-MecmReport {
@@ -5405,6 +5411,8 @@ $ActionList = @{
     pkg_install     = @('now', 'idle', 'warn')   # 2.1.15: one of your own installers, from Rollcall (deployment groups)
     wol_on          = @('now')   # 2.1.16: Wake-on-LAN on the wired network cards, and Fast Startup off
     bl_backup       = @('now')   # 2.1.18: BitLocker recovery keys backed up to AD (or Entra ID)
+    tls_harden      = @('now')   # 2.1.21: old TLS and weak ciphers off, as IIS Crypto's Best Practices
+    tls_undo        = @('now')   # 2.1.21: the values from before tls_harden put back
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -6281,6 +6289,117 @@ function Invoke-ActFixUndo($A) {
     return @{ state = 'done'; detail = "Put back: $($back -join ', ')$(if ($FixTable[$key].restart) { '. It needs a restart to take effect' })" }
 }
 
+# Turn off old TLS and weak ciphers (2.1.21, owner 28 Dec: "I used IISCrypto ... the best practice options"): the
+# SCHANNEL and .NET values IIS Crypto's Best Practices template sets. SSL 2.0/3.0, TLS 1.0/1.1, PCT and Unified Hello
+# off (server and client), TLS 1.2 on; NULL, DES, 3DES, RC2 and RC4 ciphers and MD5 off; Diffie-Hellman at least 2048
+# bits; .NET uses the system's TLS. The cipher suite order is left alone: with those ciphers off, the suites that use
+# them can't be chosen. The old values are kept for Undo. Written with .NET: key names like "RC4 128/128" have a "/".
+$TlsSchannel = 'SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL'
+$TlsUndoPath = Join-Path $DataPath 'tls-undo.json'
+
+function Get-TlsHardenSet {
+    $set = @()
+    foreach ($p in 'Multi-Protocol Unified Hello', 'PCT 1.0', 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {
+        foreach ($side in 'Server', 'Client') {
+            $set += , @("$TlsSchannel\Protocols\$p\$side", 'Enabled', 'DWord', 0)
+            $set += , @("$TlsSchannel\Protocols\$p\$side", 'DisabledByDefault', 'DWord', 1)
+        }
+    }
+    foreach ($side in 'Server', 'Client') {
+        $set += , @("$TlsSchannel\Protocols\TLS 1.2\$side", 'Enabled', 'DWord', 1)
+        $set += , @("$TlsSchannel\Protocols\TLS 1.2\$side", 'DisabledByDefault', 'DWord', 0)
+    }
+    foreach ($c in 'NULL', 'DES 56/56', 'RC2 40/128', 'RC2 56/128', 'RC2 128/128', 'RC4 40/128', 'RC4 56/128', 'RC4 64/128', 'RC4 128/128', 'Triple DES 168') {
+        $set += , @("$TlsSchannel\Ciphers\$c", 'Enabled', 'DWord', 0)
+    }
+    foreach ($c in 'AES 128/128', 'AES 256/256') { $set += , @("$TlsSchannel\Ciphers\$c", 'Enabled', 'DWord', -1) }   # 0xFFFFFFFF
+    $set += , @("$TlsSchannel\Hashes\MD5", 'Enabled', 'DWord', 0)
+    $set += , @("$TlsSchannel\KeyExchangeAlgorithms\Diffie-Hellman", 'ServerMinKeyBitLength', 'DWord', 2048)
+    $nets = @('SOFTWARE\Microsoft\.NETFramework\v4.0.30319', 'SOFTWARE\Microsoft\.NETFramework\v2.0.50727')
+    if ([Environment]::Is64BitOperatingSystem) { $nets += 'SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319', 'SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v2.0.50727' }
+    foreach ($n in $nets) {
+        if (-not (Get-TlsRegKeyExists $n)) { continue }   # only a .NET that's installed
+        $set += , @($n, 'SchUseStrongCrypto', 'DWord', 1)
+        $set += , @($n, 'SystemDefaultTlsVersions', 'DWord', 1)
+    }
+    return $set
+}
+
+function Open-TlsRegBase { return [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64) }
+
+function Get-TlsRegKeyExists([string]$Sub) {
+    $b = Open-TlsRegBase
+    try { $k = $b.OpenSubKey($Sub); if ($k) { $k.Close(); return $true }; return $false } finally { $b.Close() }
+}
+
+function Get-TlsRegValue([string]$Sub, [string]$Name) {
+    $b = Open-TlsRegBase
+    try {
+        $k = $b.OpenSubKey($Sub)
+        if (-not $k) { return @{ had = $false; value = $null; kind = '' } }
+        try {
+            if ($k.GetValueNames() -notcontains $Name) { return @{ had = $false; value = $null; kind = '' } }
+            return @{ had = $true; value = $k.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); kind = [string]$k.GetValueKind($Name) }
+        } finally { $k.Close() }
+    } finally { $b.Close() }
+}
+
+function Set-TlsRegValue([string]$Sub, [string]$Name, [string]$Kind, $Value) {
+    $b = Open-TlsRegBase
+    try {
+        if ($null -eq $Value) {
+            $k = $b.OpenSubKey($Sub, $true)
+            if ($k) { try { $k.DeleteValue($Name, $false) } finally { $k.Close() } }
+            return
+        }
+        $k = $b.CreateSubKey($Sub)
+        try {
+            $v = switch ($Kind) { 'DWord' { [int]$Value } 'QWord' { [int64]$Value } 'MultiString' { [string[]]@($Value) } 'Binary' { [byte[]]@($Value) } default { [string]$Value } }
+            $k.SetValue($Name, $v, [Microsoft.Win32.RegistryValueKind]$Kind)
+        } finally { $k.Close() }
+    } finally { $b.Close() }
+}
+
+function Get-TlsUndo {
+    try { if (Test-Path -LiteralPath $TlsUndoPath) { return (Get-Content -LiteralPath $TlsUndoPath -Raw | ConvertFrom-Json) } } catch { }
+    return $null
+}
+
+function Invoke-ActTlsHarden($A) {
+    $set = Get-TlsHardenSet
+    $u = Get-TlsUndo
+    if (-not $u) {
+        # The values from before, the first time only: a second run mustn't overwrite them with its own
+        $was = @(foreach ($v in $set) { $o = Get-TlsRegValue $v[0] $v[1]; [ordered]@{ key = $v[0]; name = $v[1]; had = $o.had; value = $o.value; kind = $o.kind } })
+        $u = [ordered]@{ at = (Get-Date).ToUniversalTime().ToString('o'); values = $was }
+    } else {
+        $u.at = (Get-Date).ToUniversalTime().ToString('o')
+    }
+    $u | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $TlsUndoPath -Encoding UTF8
+    $n = 0
+    foreach ($v in $set) { Set-TlsRegValue $v[0] $v[1] $v[2] $v[3]; $n++ }
+    $net = @($set | Where-Object { $_[1] -eq 'SchUseStrongCrypto' }).Count
+    return @{ state = 'done'; detail = "Turned off SSL 2.0 and 3.0, TLS 1.0 and 1.1 (server and client), and the NULL, DES, 3DES, RC2, RC4 and MD5 ciphers; TLS 1.2 on$(if ($net) { "; .NET set to use Windows' TLS" }) ($n values). It needs a restart to take effect" }
+}
+
+function Invoke-ActTlsUndo($A) {
+    $u = Get-TlsUndo
+    if (-not $u) { return @{ state = 'failed'; detail = 'Nothing to undo: old TLS wasn''t turned off from Rollcall here' } }
+    $ok = @{}; foreach ($v in Get-TlsHardenSet) { $ok["$($v[0])|$($v[1])"] = $true }
+    $n = 0
+    foreach ($v in @($u.values)) {
+        $key = [string]$v.key; $name = [string]$v.name
+        # Only the values this sets: nothing else, whatever the file says (under .NETFramework, an installed .NET's two)
+        $net = ($key -match '^SOFTWARE\\(WOW6432Node\\)?Microsoft\\\.NETFramework\\v(4\.0\.30319|2\.0\.50727)$' -and $name -in 'SchUseStrongCrypto', 'SystemDefaultTlsVersions')
+        if (-not $ok["$key|$name"] -and -not $net) { continue }
+        if ($v.had) { Set-TlsRegValue $key $name $(if ([string]$v.kind) { [string]$v.kind } else { 'DWord' }) $v.value }
+        else { Set-TlsRegValue $key $name 'DWord' $null }
+        $n++
+    }
+    Remove-Item -LiteralPath $TlsUndoPath -Force -ErrorAction SilentlyContinue
+    return @{ state = 'done'; detail = "Put back $n values as they were before. It needs a restart to take effect" }
+}
+
 function Invoke-ActDefenderUpdate($A) {
     $before = ''; try { $before = [string](Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion } catch { }
     Update-MpSignature -ErrorAction Stop
@@ -6514,6 +6633,8 @@ function Invoke-RollcallActions {
                         'pkg_install' { Invoke-ActAppUpdate $next }   # 2.1.15: the same, fetched from Rollcall itself
                         'wol_on' { Invoke-ActWolOn $next }
                         'bl_backup' { Invoke-ActBitLockerBackup $next }
+                        'tls_harden' { Invoke-ActTlsHarden $next }
+                        'tls_undo' { Invoke-ActTlsUndo $next }
                         'wp_update' { Invoke-ActWpUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }
