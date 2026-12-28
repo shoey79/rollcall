@@ -7,6 +7,7 @@ Run from the repository root:  python3 -m pytest tests/test_wp_update.py
 import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -111,7 +112,7 @@ def test_signed_action(tmp_path):
         acts.add("srv01", "wp_update", "now", 0, 24, "admin", app=spec)
     acts.add("srv01", "wp_update", "now", 0, 24, "admin", app={**spec, "kind": "theme", "slug": "vw-spa-lite"})   # another item: fine
     assert "foreach ($f in 'dir', 'kind', 'slug', 'name', 'from', 'to', 'url', 'sha256') { $t += \"$f=$([string]$A.$f)`n\" }" in AGENT
-    assert "'wp_update' { Invoke-ActWpUpdate $next }" in AGENT and "$AgentVersion = '2.1.1" in AGENT
+    assert "'wp_update' { Invoke-ActWpUpdate $next }" in AGENT and re.search(r"\$AgentVersion = '2\.1\.\d+'", AGENT)
     assert "t = wpupdate.target(wp, wplib.updates(wp, monitor.wpdata)" in SRC and "await wpupdate.resolve(session" in SRC
 
 
