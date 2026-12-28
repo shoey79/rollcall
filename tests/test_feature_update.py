@@ -157,7 +157,7 @@ def test_windows_10_and_repeated_reasons():
     c = agentlib.feature_update_check(fu, {"os": "Microsoft Windows 10 Pro (10.0.19045.6456)"}, DEC_2026, Ign())
     assert c["detail"] == ("Windows 10 Pro 22H2 stopped getting security updates on 14 Oct 2025: it needs the feature update to a newer "
                            "version. Holding it back: CO21H2, GE24H2, NI22H2, NI23H2: this computer doesn't meet their requirements (CpuFms Tpm).")
-    assert "$R.build -ge 22000 -and $t.name -like" in AGENT    # Windows 10 22H2 isn't Windows 11 22H2
+    assert "$R.build -ge 22000 -and -not (Test-FuNewer" in AGENT    # Windows 10 22H2 isn't Windows 11 22H2
 
 
 def test_end_of_life_on_purpose_doesnt_alert():
