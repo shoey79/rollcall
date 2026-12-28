@@ -152,14 +152,14 @@ agents (staged rollout as usual). So:
   Cancel (owner: "doesn't work": it waited for a hung piece) aborts the pieces in flight (ML.up.acs) and hides the bar at
   once; checked in Node with a fake server: normal, a flaky piece retried, Cancel during a hung piece.
 - Media library: 12 pieces at once, speed now and on average, retries counted (owner, 28 Dec: 6 gave ~300 Mbit/s, then
-  an average of 100), 1.147.0-test.10 (NOT YET TESTED; Node simulation re-run).
-- Scheduled actions (owner, 28 Dec: "1&2" of the list), same test build (NOT YET TESTED; own tests pass): schedules.py
+  an average of 100), 1.147.0-test.10 (suite + CI passed 28 Dec).
+- Scheduled actions (owner, 28 Dec: "1&2" of the list), same test build (tested): schedules.py
   (clean, next_run in HA's TZ, describe, record); agent_settings["schedules"] (50 max); Monitor.schedule_tick in the
   minute block (due -> schedule_run -> add_many source "Scheduled: <name>"; over LATE=1h late -> "Missed"), action_why_not
   moved onto Monitor (one rule for by hand, many and scheduled); /api/schedules GET/POST, /{id} DELETE, /{id}/run (admin).
   Targets: group (h.group, at run time) or device keys. Actions: schedlib.ACTIONS (no app/WordPress updates yet).
   Page: Manage -> Scheduled actions (schDlg). tests/test_schedules.py.
-- Monthly report (owner, 28 Dec: "1&2"), same test build (NOT YET TESTED; own tests pass): report.py (Store at
+- Monthly report (owner, 28 Dec: "1&2"), same test build (tested): report.py (Store at
   report.json: months {days, hosts {up, down, outages, longest, checks {updates/featureupd/backups: [ok, bad]}}, actions,
   admins}, 13 kept; build(); a small PDF writer, Helvetica WinAnsi, tables carry over pages; email_html). Monitor
   report_day / report_roll (after 00:05 HA time, first time back min(31, history_days)) / report_now (checks not green,
@@ -167,7 +167,7 @@ agents (staged rollout as usual). So:
   once: data["sent"]; turning on sets sent to last month). emailer.send(attach=[(name, bytes, type)]) for SMTP and Graph.
   /api/report, /pdf?month=, /email?month=, /settings (admin). Page: Manage -> Monthly report (repDlg).
   tests/test_monthly_report.py. Sample PDF looked at (2 pages, made-up data).
-- Uploads wait out outages (owner, 28 Dec: "failed again at 7.4GB but it has resumed"), same test build (NOT YET TESTED;
+- Uploads wait out outages (owner, 28 Dec: "failed again at 7.4GB but it has resumed"), same test build (tested;
   Node simulation: ok, flaky, outage of 7 failures, refused piece, cancel): a piece is retried until it goes (pause 2 s
   growing to 60 s, the bar says when), stopping only for 400/401/403/404/413/507 or Cancel. A piece that can't be saved
   (owner: stopped at 7.9 GB) is logged; a full disk answers 507 "Home Assistant's disk is full".
@@ -178,5 +178,5 @@ agents (staged rollout as usual). So:
   (wol_on from nics wol/wake_armed, bl_backup from bitlocker_key_check OK, tls_harden/tls_undo from checks.tls.hardened);
   actions_list "done" per action and PHYSICAL_ONLY hidden on VMs; page disables with the reason. tests/test_action_nothing_to_do.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
-  Windows agent 2.1.27 (NOT YET TESTED): verdicts for the running version or older are skipped (agentlib fu_newer,
+  Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".
