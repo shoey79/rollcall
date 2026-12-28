@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.19'
+$AgentVersion = '2.1.20'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -1057,7 +1057,39 @@ function Get-SecurityReport($State, [DateTime]$Since) {
         $all = @(Get-NewEvents 'Security' $Since $ids $null 'Security-scan' $State)
     } catch { Add-CollectorError 'security' $_; return $report }
     try {
-        $events = @($all | Where-Object { $_.Id -ne 4625 } | Select-Object -First 300)
+        $self = "$($env:COMPUTERNAME)`$"
+        # (2.1.20) Audit policy changes Group Policy makes (4719 by the computer itself, SYSTEM) come in bursts, one event
+        # per subcategory at every refresh while two settings disagree: one line per minute, with how many and which
+        # subcategories, so they don't fill the list and push other events out. A person's change stays its own line.
+        $gpPol = New-Object System.Collections.ArrayList
+        $rest = New-Object System.Collections.ArrayList
+        foreach ($e in $all) {
+            if ($e.Id -eq 4625) { continue }
+            if ($e.Id -eq 4719) {
+                $sf = Get-EventFields $e
+                if ([string]$sf['SubjectUserSid'] -eq 'S-1-5-18' -or [string]$sf['SubjectUserName'] -eq $self) { [void]$gpPol.Add(@($e, $sf)); continue }
+            }
+            if ($rest.Count -lt 300) { [void]$rest.Add($e) }
+        }
+        $events = @($rest)
+        $gpItems = @()
+        if ($gpPol.Count) {
+            $byMin = [ordered]@{}
+            foreach ($p in ($gpPol | Sort-Object { $_[0].TimeCreated } -Descending | Select-Object -First 2000)) {
+                $k = $p[0].TimeCreated.ToString('yyyyMMddHHmm')
+                if (-not $byMin.Contains($k)) { $byMin[$k] = [ordered]@{ e = $p[0]; f = $p[1]; n = 0; subs = New-Object System.Collections.ArrayList } }
+                $g = $byMin[$k]; $g.n++
+                if ($g.subs.Count -lt 8 -and $g.n -le 60) {
+                    $m = [regex]::Match([string](Get-EventMessage $p[0]), '(?m)^\s*Subcategory:\s*(.+?)\s*$')
+                    if ($m.Success -and -not $g.subs.Contains($m.Groups[1].Value)) { [void]$g.subs.Add((Limit-Text $m.Groups[1].Value 80)) }
+                }
+            }
+            foreach ($g in @($byMin.Values | Select-Object -First 20)) {
+                $by = (@($g.f['SubjectDomainName'], $g.f['SubjectUserName']) | Where-Object { $_ -and $_ -ne '-' }) -join '\'
+                $gpItems += [ordered]@{ time = ConvertTo-UtcString $g.e.TimeCreated; id = 4719; what = 'Audit policy re-applied by Group Policy'
+                    account = ''; group = $null; by = "SYSTEM ($by)"; source = $null; gp = $true; count = [int]$g.n; subcats = @($g.subs) }
+            }
+        }
         $items = @()
         $names = @{}
         # Group-membership events name the member only by its SID for local accounts (MemberName is "-"),
@@ -1079,7 +1111,6 @@ function Get-SecurityReport($State, [DateTime]$Since) {
             if ($sid -and $sid -ne '-') { return $sid }
             return ''
         }
-        $self = "$($env:COMPUTERNAME)`$"
         foreach ($e in ($events | Sort-Object TimeCreated -Descending | Select-Object -First 50)) {
             $f = Get-EventFields $e
             $who = @($f['TargetDomainName'], $f['TargetUserName']) | Where-Object { $_ -and $_ -ne '-' }
@@ -1097,6 +1128,7 @@ function Get-SecurityReport($State, [DateTime]$Since) {
         }
         # 4740's TargetDomainName is the caller computer, not a domain
         foreach ($i in $items) { if ($i.id -eq 4740) { $i.account = ($i.account -split '\\')[-1] } }
+        if ($gpItems.Count) { $items = @(@($items) + @($gpItems) | Sort-Object { $_.time } -Descending | Select-Object -First 60) }
         $report.items = $items
     } catch { Add-CollectorError 'security' $_ }
     try {

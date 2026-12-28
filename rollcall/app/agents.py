@@ -488,6 +488,14 @@ def normalize_report(r) -> dict:
     ev["recent"] = [x for x in _as_list(ev.get("recent")) if isinstance(x, dict)]
     sec = r["security"] = _as_dict(r.get("security"))
     sec["items"] = [x for x in _as_list(sec.get("items")) if isinstance(x, dict)]
+    for x in sec["items"]:   # Windows agent 2.1.20: a burst of audit policy changes Group Policy made, as one line
+        if "gp" in x or "subcats" in x or "count" in x:
+            x["gp"] = x.get("gp") is True and x.get("id") == 4719
+            try:
+                x["count"] = max(0, min(int(x.get("count") or 0), 100000))
+            except (TypeError, ValueError):
+                x["count"] = 0
+            x["subcats"] = [str(v)[:80] for v in _as_list(x.get("subcats")) if isinstance(v, str)][:8]
     if "admins" in sec:  # absent from older agents, so the UI can say an update is needed
         sec["admins"] = [{k: (x.get(k) if k in ("disabled", "builtin") else str(x.get(k) or "")[:200])
                           for k in ("account", "name", "domain", "type", "source", "sid", "disabled", "builtin")}
@@ -950,13 +958,21 @@ def priv_covered(item: dict, priv_level) -> bool:
             and not str(item.get("by") or "").startswith("SYSTEM"))
 
 
+def gp_audit_burst(item: dict) -> bool:
+    """A line standing for audit policy changes Group Policy made (4719 by the computer itself), from Windows agent
+    2.1.20: these come at every refresh, one per subcategory, while two settings disagree."""
+    return item.get("gp") is True and int(item.get("id") or 0) == 4719 and str(item.get("by") or "").startswith("SYSTEM")
+
+
 def apply_sec_filters(items: list, filters: list, alert_ids: set, priv_level=None) -> None:
     """Decide which security events alert: those whose ID is in alert_ids, unless a filter matches.
     A filtered event stays in the list, marked with the filter that matched it. With priv_level (the Security
     check's own list), additions Privileged access alerts on are shown, marked, and left to it."""
     for item in items:
         hit = next((f for f in filters or [] if sec_filter_matches(f, item)), None)
-        item["alert"] = int(item.get("id") or 0) in alert_ids and not hit
+        # Group Policy re-applying audit policy (Windows agent 2.1.20, one line per burst): listed, never an alert. A
+        # change made by an account still alerts
+        item["alert"] = int(item.get("id") or 0) in alert_ids and not hit and not gp_audit_burst(item)
         if item["alert"] and priv_covered(item, priv_level):
             item["alert"], item["covered"] = False, "Privileged access"
         else:

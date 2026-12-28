@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Group Policy's audit policy changes are one line** (Windows agent 2.1.20). While two audit settings disagree (old-style Audit Policy and Advanced Audit Policy in the same GPO, say), Group Policy changes the audit policy at every refresh, and Windows logs an "Audit policy changed" (4719) for each subcategory: hundreds every few minutes. Those made by the computer itself now show in Security events as one line a minute, "Audit policy re-applied by Group Policy", with how many changes and which subcategories, and don't alert. An audit policy change made by an account still alerts, as before.
+  - They no longer push other security events out of the list either.
+
 ## 1.146.0 - 2026-12-28
 
 - **Mac, pfSense/FreeBSD and router agents join when plain HTTP is off** (Mac agent 1.2.1, FreeBSD agent 2.0.5, OpenWrt agent 2.0.4) ([#30](https://github.com/shoey79/rollcall/issues/30), thanks to [tomvining](https://github.com/tomvining) for the report). Their downloads now carry Rollcall's HTTPS port as well as its certificate, so a new install sends its first report over HTTPS, as the Windows and Linux agents already do. Before, the first report went over plain HTTP, and with plain HTTP turned off it never got through.
