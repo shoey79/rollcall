@@ -12622,6 +12622,30 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("%s withdrew %s on %d device%s that hadn't started it", user["display"] or "an admin", actlib.ACTIONS[b["action"]][0], n, "" if n == 1 else "s")
         return web.json_response({"ok": True, "withdrawn": n, "batch": _batch_row(b, True)})
 
+    def _action_done(h, k: str) -> str:
+        """Why an action has nothing to do on this device now, from its report (owner, 28 Dec: "when an action has been
+        performed and worked, the button should not be clickable"): '' if there's something to do. Read from how the
+        device is now, not from an earlier action, so the button comes back if the setting is changed again."""
+        r = h.agent_report or {}
+        c = r.get("checks") or {}
+        if k == "wol_on":
+            nics = [x for x in ((c.get("nics") or {}).get("adapters") or []) if not x.get("virtual") and x.get("wol")]
+            if nics and all(x["wol"] == "unsupported" for x in nics):
+                return "its network card can't wake it"
+            if nics and all(x["wol"] in ("on", "unsupported") and x.get("wake_armed") is not False for x in nics):
+                return "already on"
+        elif k == "bl_backup":
+            res = monitor.bitlocker_key_check(h)
+            if res and res.get("level") == agentlib.OK:
+                return "the key is already in AD"
+        elif k in ("tls_harden", "tls_undo"):
+            t = c.get("tls") if isinstance(c.get("tls"), dict) else None
+            if t is not None and k == "tls_harden" and t.get("hardened"):
+                return "already done" + (": restart to finish" if t.get("restart_pending") else "")
+            if t is not None and k == "tls_undo" and not t.get("hardened"):
+                return "nothing to undo"
+        return ""
+
     async def actions_list(req):
         """One device's actions and what it can be asked to do (the device page's Actions menu)."""
         key = req.query.get("key") or ""
@@ -12636,8 +12660,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                    else actlib.needs(a)[0].upper() + actlib.needs(a)[1:]),
             "live": bool(a and agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live"),
             "os": actlib.agent_os(a) if a else None,
-            "list": [{"action": k, "label": v[0], "modes": list(v[1])} for k, v in actlib.ACTIONS.items()
+            "list": [{"action": k, "label": v[0], "modes": list(v[1]), "done": _action_done(h, k)} for k, v in actlib.ACTIONS.items()
                      if (not a or not actlib.agent_os(a) or k in actlib.OS_ACTIONS[actlib.agent_os(a)])
+                     and (k not in actlib.PHYSICAL_ONLY or not (h.agent_report or {}).get("virtual"))   # a VM's host starts it
                      and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))
                      and (k not in actlib.RDWEB_ONLY or actlib.has_rdweb(h.agent_report))
                      and (k not in actlib.LAPS_ONLY or actlib.has_windows_laps(h.agent_report))

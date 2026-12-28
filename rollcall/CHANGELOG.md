@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Actions with nothing to do are greyed out** on a device's Actions: **Turn on Wake-on-LAN** once it's on (or when the
+  network card can't wake it), **Back up BitLocker key to AD** once the key is there, **Turn off old TLS** once done (saying
+  if a restart is still needed) and **Undo** until there's something to undo. It's read from how the device is now, so the
+  button comes back if the setting is changed again. Wake-on-LAN isn't offered on virtual machines, which their host starts.
+
 - **Monthly report** (**Manage → Monthly report**, admins): uptime, patching, feature updates, backups, certificates due,
   vulnerabilities, actions and Administrators changes for a month, as a PDF to download, or emailed with the PDF attached
   on the 1st for the month before (to the Email settings' addresses or ones you give). Rollcall's history is kept for a

@@ -10373,7 +10373,8 @@ function actRender() {
     hintOf[k] = b.staged && b.staged !== b.version ? "update downloaded" : b.running ? "open now" : "";
   }
   const pick = ACT_GROUPS.filter(([g, names]) => names.some(n => byName[n])).map(([g, names]) => `<h4>${g}</h4>` + names.filter(n => byName[n]).map(n =>
-    `<button type="button" data-actpick="${n}" class="${n === actPick ? "on" : ""}"${busy.has(n) ? " disabled" : ""}>${esc(byName[n].label)}<small>${busy.has(n) ? "already on its way" : esc(hintOf[n] || "")}</small></button>`).join("")).join("");
+    `<button type="button" data-actpick="${n}" class="${n === actPick ? "on" : ""}"${busy.has(n) || byName[n].done ? " disabled" : ""}>${esc(byName[n].label)}<small>${busy.has(n) ? "already on its way" : esc(byName[n].done ? byName[n].done[0].toUpperCase() + byName[n].done.slice(1) : hintOf[n] || "")}</small></button>`).join("")).join("");
+  if (actPick && byName[actPick] && byName[actPick].done) actPick = null;   // nothing to do now (owner, 28 Dec)
   let form = `<p class="hint">Choose what ${esc(h.name)} should do.</p>`;
   if (actPick && !byName[actPick]) actPick = null;   // not offered for this device (e.g. not a domain controller)
   if (actPick) {

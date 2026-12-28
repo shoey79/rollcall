@@ -173,6 +173,10 @@ agents (staged rollout as usual). So:
   (owner: stopped at 7.9 GB) is logged; a full disk answers 507 "Home Assistant's disk is full".
   Pieces saved one at a time on Monitor-free media_writer (1-thread executor), not to_thread (owner: HA VM on an HDD froze,
   disk at 100%, ~10 MB/s): kept the shared pool free for the database and pages.
+- Actions with nothing to do greyed out (owner, 28 Dec: "when an action has been performed and worked, the button should
+  not be clickable... or for WoL if it's a virtual"), for test.11 (NOT YET TESTED; own tests pass): build_app _action_done
+  (wol_on from nics wol/wake_armed, bl_backup from bitlocker_key_check OK, tls_harden/tls_undo from checks.tls.hardened);
+  actions_list "done" per action and PHYSICAL_ONLY hidden on VMs; page disables with the reason. tests/test_action_nothing_to_do.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (NOT YET TESTED): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".
