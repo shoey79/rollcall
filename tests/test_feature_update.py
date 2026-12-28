@@ -28,7 +28,7 @@ class Ign:
 
 
 def _fu(**kw):
-    raw = {"edition": "Professional", "version": "24H2", "build": 26100, "free_gb": 80.5, "tpm": "2.0", "secure_boot": True, "mecm": False,
+    raw = {"edition": "Professional", "version": "24H2", "build": 26100, "ubr": 6000, "free_gb": 80.5, "tpm": "2.0", "secure_boot": True, "mecm": False,
            "policy": {"target": "", "product": "", "defer_days": None, "disabled": False, "wsus": "", "no_auto": False, "paused_until": None},
            "targets": [{"name": "GE25H2", "verdict": "Green", "red": "None", "hold": "None", "hold_reason": "None", "dest": "26200", "full": False}]}
     raw.update(kw)
@@ -108,7 +108,7 @@ def test_agent():
 
 def test_page_and_vulns():
     assert 'html += sect("Feature update"' in PAGE and 'actBtn(null, "fu_install", "Start the feature update…")' in PAGE
-    assert '"updates_security", "fu_install", "restart"' in PAGE
+    assert '"updates_security", "fu_install", "fu_iso", "restart"' in PAGE
     assert "these fixes only come with the feature update" in MAIN
     assert '"featureupd")' in MAIN
 
@@ -116,8 +116,8 @@ def test_page_and_vulns():
 def test_dialog_wording_is_its_own():
     """Owner, 28 Dec: the feature update's "when nobody's using it" said "Only when Edge isn't open"."""
     m = re.search(r"function actModes\(action\) \{.*?\n\}", PAGE, re.S).group(0)
-    assert 'action === "fu_install" ? ["When nobody\'s using it", "Waits until nobody is signed in' in m
-    assert 'action === "fu_install" ? ["Straight away", "Starts now. When it\'s ready, Windows restarts the computer by itself' in m
+    assert 'action === "fu_install" || action === "fu_iso" ? ["When nobody\'s using it", "Waits until nobody is signed in' in m
+    assert 'action === "fu_install" || action === "fu_iso" ? ["Straight away", "Starts now. When it\'s ready, Windows restarts the computer by itself' in m
 
 
 def test_unsupported_hardware_uses_the_enablement_package():
