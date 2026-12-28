@@ -91,7 +91,7 @@ agents (staged rollout as usual). So:
   appupdate.resolve_usable falls back to the newest same-major version with a runnable installer (versions from the
   GitHub API, only then, kept 6h); have = installed version (page, deployments, Self Service). tests/test_app_update_fallback.py.
 - Feature updates (owner, 28 Dec: Pro 24H2 PC got nothing; "an action to start the feature update"), 1.147.0-test.3,
-  Windows agent 2.1.22 (NOT YET TESTED, owner: build only): agent Get-FeatureUpdateReport (PCs: edition, version,
+  Windows agent 2.1.22 (suite + CI passed 28 Dec): agent Get-FeatureUpdateReport (PCs: edition, version,
   appraiser TargetVersionUpgradeExperienceIndicators, update policies, free space, TPM, Secure Boot); agentlib
   feature_update_check (oslife end dates) and feature_update_blockers; fu_install action: blockers first, then WUA
   Upgrades category, else (not WSUS/MECM) the Windows 11 Installation Assistant from Microsoft's fwlink, run only when
