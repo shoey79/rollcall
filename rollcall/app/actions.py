@@ -68,6 +68,10 @@ ACTIONS = {
     # 1.147 (owner, 28 Dec: "an action to start the feature update"): Windows Update's feature update, or Microsoft's
     # Windows 11 Installation Assistant (checked as signed by Microsoft); never past a policy or a block Windows recorded
     "fu_install": ("Start the feature update", ("idle", "now")),
+    # 1.147 (owner, 28 Dec: a 21H2 PC on an unsupported CPU, no enablement package: "Opt 1 is good"): a Windows 11 ISO
+    # you upload to Rollcall, fetched over Rollcall's HTTPS and checked by SHA-256, set up as an in-place upgrade with
+    # MoSetup's AllowUpgradesWithUnsupportedTPMOrCPU (which the owner has found reliable)
+    "fu_iso": ("Upgrade Windows from your ISO", ("idle", "now")),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")
@@ -78,7 +82,7 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
                          "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16", "bl_backup": "2.1.18",
-                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22"}
+                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.25"}
 PHYSICAL_ONLY = ("wol_on",)   # not on a virtual machine (its host starts it)
 PROPS_MIN = "2.1.15"     # install options (props) on an install or update (1.146)
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
@@ -94,7 +98,7 @@ MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
-                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install"),
+                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
 
 
@@ -106,7 +110,7 @@ def has_windows_laps(report: dict | None) -> bool:
     laps = ((report or {}).get("checks") or {}).get("laps")
     # Windows LAPS proper, backing up somewhere: not legacy emulation, and not "none" (nobody could read the new one)
     return isinstance(laps, dict) and laps.get("product") == "Windows LAPS" and str(laps.get("backup") or "").lower() != "none"
-ONE_AT_A_TIME = ("app_update", "fu_install", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
+ONE_AT_A_TIME = ("app_update", "fu_install", "fu_iso", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
                  "app_uninstall", "app_install", "wp_update", "pkg_install")
 SOFTWARE_ONLY = ("app_uninstall", "app_install", "wp_update", "pkg_install")   # only from a device's Software list (it names one program there), never on many devices
 SELF_ONLY = ("sc_install",)
@@ -158,6 +162,8 @@ def signed_text(a: dict, device: str, props: str = "") -> bytes:
         t += "".join(f"{k}={a.get(k) or ''}\n" for k in UNINSTALL_FIELDS)
     if a["action"] == "wp_update":   # which site and item, from and to which version, and the zip's SHA-256 (1.144)
         t += "".join(f"{k}={a.get(k) or ''}\n" for k in WP_FIELDS)
+    if a["action"] == "fu_iso":      # which ISO: its SHA-256 and size (1.147)
+        t += f"sha256={a.get('sha256') or ''}\nsize={int(a.get('size') or 0)}\n"
     return t.encode("utf-8")
 
 
@@ -335,6 +341,11 @@ class Actions:
                 raise ValueError("An installer is fetched over https")
             if app.get("props_ref"):   # which install options to add when it's sent (never the options themselves)
                 a["props_ref"] = str(app["props_ref"])[:80]
+        if action == "fu_iso":
+            import re
+            if not app or not re.fullmatch(r"[0-9A-F]{64}", str(app.get("sha256") or "")) or not int(app.get("size") or 0) > 0:
+                raise ValueError("Upload a Windows ISO first")
+            a.update(sha256=str(app["sha256"]), size=int(app["size"]), app=str(app.get("app") or "Windows ISO")[:80])
         if action == "app_uninstall":
             if not app or not app.get("app") or not app.get("code"):
                 raise ValueError("Which program?")

@@ -221,6 +221,7 @@ DEPLOY_PATH = Path(os.environ.get("PM_DEPLOY", str(DB_PATH.parent / "deploy.json
 DEPLOY_SECRETS = Path(os.environ.get("PM_DEPLOY_SECRETS", str(DB_PATH.parent / "deploy_secrets.json")))  # install options: not exported
 PACKAGES_DIR = Path(os.environ.get("PM_PACKAGES", str(DB_PATH.parent / "packages")))   # your own installers: not exported
 PACKAGE_MAX = 2 * 1024 ** 3          # an installer, at most
+ISO_MAX = 12 * 1024 ** 3             # a Windows ISO for in-place upgrades (1.147), at most
 TRANSFORM_MAX = 20 * 1024 ** 2       # a transform
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
 SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
@@ -6280,7 +6281,7 @@ class Monitor:
         out = []
         for a in self.actions.pending(agent["host_key"]):
             try:
-                if a.get("props_ref") or a["action"] == "pkg_install":
+                if a.get("props_ref") or a["action"] in ("pkg_install", "fu_iso"):
                     if via not in ("https", "own_cert"):
                         continue   # not over plain HTTP: it waits for a report over HTTPS
                 props = self.deploy_props(a)
@@ -6294,7 +6295,8 @@ class Monitor:
                             **({k: a.get(k) or "" for k in actlib.UNINSTALL_FIELDS} if a["action"] == "app_uninstall" else {}),
                             **({k: a.get(k) or "" for k in actlib.WP_FIELDS} if a["action"] == "wp_update" else {}),
                             **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {}),
-                            **({"tests": list(a.get("tests") or [])} if a["action"] == "dc_health" else {})})
+                            **({"tests": list(a.get("tests") or [])} if a["action"] == "dc_health" else {}),
+                            **({"sha256": a.get("sha256") or "", "size": int(a.get("size") or 0)} if a["action"] == "fu_iso" else {})})
             except Exception as err:  # noqa: BLE001
                 log.warning("Couldn't sign an action: %s", err)
         res = {"actions": out} if out else {}
@@ -11918,8 +11920,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         """One piece of an installer or transform (1 MB at a time: Home Assistant's ingress refuses large requests).
         The first piece (offset 0, no upload) starts one and says what it is from its first bytes."""
         kind = req.query.get("kind", "")
-        if kind not in ("installer", "transform"):
-            return web.json_response({"error": "an installer or a transform"}, status=400)
+        if kind not in ("installer", "transform", "iso"):
+            return web.json_response({"error": "an installer, a transform or an ISO"}, status=400)
         try:
             offset = int(req.query.get("offset", "-1"))
         except ValueError:
@@ -11934,11 +11936,14 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         size = path.stat().st_size if path.exists() else 0
         if offset != size:
             return web.json_response({"error": f"piece out of order (have {size} bytes, got offset {offset})", "size": size}, status=409)
-        if offset == 0:
+        if offset == 0 and kind == "iso":
+            if data[0x8001:0x8006] not in (b"CD001", b"BEA01"):   # ISO 9660 or UDF: what a Windows ISO starts with
+                return web.json_response({"error": "That isn't an ISO"}, status=400)
+        elif offset == 0:
             fk = deploylib.file_kind(data[:8])
             if not fk or (kind == "transform" and fk != "ole"):
                 return web.json_response({"error": "That isn't an .msi or .exe" if kind == "installer" else "That isn't a transform (.mst)"}, status=400)
-        if size + len(data) > (PACKAGE_MAX if kind == "installer" else TRANSFORM_MAX):
+        if size + len(data) > {"installer": PACKAGE_MAX, "iso": ISO_MAX}.get(kind, TRANSFORM_MAX):
             path.unlink(missing_ok=True)
             return web.json_response({"error": "That's too big"}, status=400)
         if shutil.disk_usage(path.parent).free - len(data) < 1024 ** 3:   # always a gigabyte left for Home Assistant
@@ -11972,6 +11977,56 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         os.replace(src, dest)
         return {"name": re.sub(r"[^A-Za-z0-9._ ()+-]", "_", name or part)[:80], "size": n, "sha256": h.hexdigest().upper(),
                 "kind": "msi" if fk == "ole" else "exe" if fk == "exe" else ""}
+
+    # A Windows ISO for in-place upgrades (1.147, owner 28 Dec): one at a time, kept with your installers (not exported)
+    FU_ISO = PACKAGES_DIR / "windows-iso"
+
+    async def fu_iso_get(req):
+        return web.json_response({"iso": monitor.agent_settings.get("fu_iso") or None})
+
+    async def fu_iso_save(req):
+        body = await _json_body(req)
+        user = await access.who(req)
+        token = str(body.get("upload") or "")
+        if not re.fullmatch(r"[0-9a-f]{24}", token):
+            return web.json_response({"error": "Choose the ISO again"}, status=400)
+
+        def take():
+            src = _incoming(token)
+            if not src.exists():
+                raise ValueError("That upload has gone: choose the file again")
+            import hashlib
+            h, n = hashlib.sha256(), 0
+            with open(src, "rb") as f:
+                head = f.read(0x8006)
+                f.seek(0)
+                for piece in iter(lambda: f.read(4 * 1024 * 1024), b""):
+                    h.update(piece)
+                    n += len(piece)
+            if head[0x8001:0x8006] not in (b"CD001", b"BEA01"):
+                src.unlink(missing_ok=True)
+                raise ValueError("That isn't an ISO")
+            FU_ISO.mkdir(parents=True, exist_ok=True)
+            os.replace(src, FU_ISO / "windows.iso")
+            return n, h.hexdigest().upper()
+        try:
+            n, sha = await asyncio.to_thread(take)
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        meta = {"name": re.sub(r"[^A-Za-z0-9._ ()+-]", "_", str(body.get("name") or "windows.iso"))[:80], "size": n, "sha256": sha,
+                "by": user["display"] or "an admin", "at": int(time.time())}
+        monitor.agent_settings["fu_iso"] = meta
+        monitor._save_agent_settings()
+        log.info("%s uploaded the Windows ISO %s (%.1f GB) for in-place upgrades", meta["by"], meta["name"], n / 1024 ** 3)
+        return web.json_response({"iso": meta})
+
+    async def fu_iso_delete(req):
+        user = await access.who(req)
+        (FU_ISO / "windows.iso").unlink(missing_ok=True)
+        monitor.agent_settings.pop("fu_iso", None)
+        monitor._save_agent_settings()
+        log.info("%s removed the Windows ISO for in-place upgrades", user["display"] or "an admin")
+        return web.json_response({"iso": None})
 
     async def deploy_package_save(req):
         """Save one of your own installers: its details, and any files just uploaded. Install options are kept as a
@@ -12293,6 +12348,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             if body["action"] == "fix_undo" and not any(x["action"] == "fix_on" and x.get("fix") == fix and x["state"] == "done"
                                                         for x in monitor.actions.for_device(key)):
                 return web.json_response({"error": "It wasn't turned on from Rollcall here"}, status=400)
+        if body.get("action") == "fu_iso":   # the ISO uploaded to Rollcall, by its SHA-256 (1.147)
+            iso = monitor.agent_settings.get("fu_iso") or {}
+            if not iso.get("sha256") or not (PACKAGES_DIR / "windows-iso" / "windows.iso").is_file():
+                return web.json_response({"error": "Upload a Windows 11 ISO first (the device's Feature update section)"}, status=400)
+            app = {"app": iso.get("name") or "Windows ISO", "sha256": iso["sha256"], "size": iso["size"]}
         tests = body.get("tests") if body.get("action") == "dc_health" else None
         if tests is not None and not isinstance(tests, list):
             return web.json_response({"error": "Choose checks from the list"}, status=400)
@@ -15379,6 +15439,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/deploy/apps", admin_only(deploy_apps))
     app.router.add_post("/api/deploy", admin_only(deploy_save))
     app.router.add_post("/api/deploy/upload", admin_only(deploy_upload))           # your own installers (1.146)
+    app.router.add_get("/api/featureupdate/iso", admin_only(fu_iso_get))            # the Windows ISO for upgrades (1.147)
+    app.router.add_post("/api/featureupdate/iso", admin_only(fu_iso_save))
+    app.router.add_delete("/api/featureupdate/iso", admin_only(fu_iso_delete))
     app.router.add_post("/api/deploy/packages", admin_only(deploy_package_save))
     app.router.add_delete("/api/deploy/packages/{id}", admin_only(deploy_package_delete))
     app.router.add_post("/api/deploy/{id}", admin_only(deploy_do))
@@ -16320,6 +16383,30 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         log.info("Sending %s the %s of %s", agent.get("hostname"), part, (monitor.deploy.package(pid) or {}).get("name") or pid)
         return web.FileResponse(path, headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
 
+    async def fu_iso_file(req):
+        """The Windows ISO (1.147), for an agent upgrading from it: an approved agent, by its token, over Rollcall's HTTPS,
+        only while its device has that upgrade on its way. Ranges are served, so a broken download carries on."""
+        auth = req.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        state, agent = store.lookup(token)
+        if state != "approved":
+            return web.json_response({"error": "unknown agent"}, status=401)
+        if _arrived_via(req) not in ("https", "own_cert"):
+            return web.json_response({"error": "only over Rollcall's HTTPS"}, status=403)
+        key = agent.get("host_key") or ""
+        sha = (monitor.agent_settings.get("fu_iso") or {}).get("sha256")
+        live = [a for a in monitor.actions.pending(key) + [x for x in monitor.actions.items if x["key"] == key and x["state"] in ("running", "waiting")]
+                if a["action"] == "fu_iso" and a.get("sha256") == sha]
+        if not key or not sha or not live:
+            log.warning("%s asked for the Windows ISO without an upgrade on its way: refused", agent.get("hostname"))
+            return web.json_response({"error": "no upgrade on its way"}, status=403)
+        path = PACKAGES_DIR / "windows-iso" / "windows.iso"
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        if not req.headers.get("Range"):
+            log.info("Sending %s the Windows ISO", agent.get("hostname"))
+        return web.FileResponse(path, headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
+
     async def router_update(req):
         """A newer router agent, for a router agent offered one (1.133). It sends its token in the body (OpenWrt's
         uclient-fetch can't add headers) and asks twice: part=script for the script, part=sig for Rollcall's router
@@ -16448,6 +16535,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     app.router.add_post("/agent/router-update", router_update)
     app.router.add_get("/agent/update", update)
     app.router.add_get("/agent/package/{pid}/{part}", package)   # your own installers (1.146)
+    app.router.add_get("/agent/fu-iso", fu_iso_file)   # the Windows ISO for in-place upgrades (1.147)
     app.router.add_get("/agent/live", live)
     app.router.add_post("/agent/live", live)
 

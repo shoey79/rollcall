@@ -118,3 +118,9 @@ agents (staged rollout as usual). So:
   each KB/arch's catalog.sf.dl.delivery.mp.microsoft.com address; SHA-1 from the file name checked, then Authenticode.
   KB5054156 now needs .5074 (its prerequisite).
   Agent's Get-FuBlockers groups versions by reason (the 21H2 result was cut off).
+- Upgrade from your ISO (owner, 28 Dec: 21H2 VM on the unsupported CPU; "Opt 1 is good", MoSetup key reliable for him),
+  same test build, Windows agent 2.1.25 (NOT YET TESTED): fu_iso action (ONE_AT_A_TIME; signed sha256 + size, agent's
+  Get-ActionText matches byte for byte); ISO uploaded in 1 MB pieces (deploy_upload kind=iso, ISO 9660/UDF magic at
+  0x8001, ISO_MAX 12 GB), kept as packages/windows-iso/windows.iso, meta in agent_settings["fu_iso"]; /agent/fu-iso
+  serves it (approved, HTTPS, fu_iso on its way, Range); agent Save-PinnedFile streams with resume, SHA-256 checked,
+  MoSetup key set, Mount-DiskImage, setup.exe Microsoft-signed, /auto upgrade /quiet; ISO removed after 3 days.

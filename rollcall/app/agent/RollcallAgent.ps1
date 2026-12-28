@@ -3273,6 +3273,12 @@ function Get-FeatureUpdateReport {
     $r = [ordered]@{ edition = Limit-Text ([string]$cv.EditionID) 40; version = Limit-Text ([string]$cv.DisplayVersion) 10
         build = [int]$cv.CurrentBuild; ubr = [int]$cv.UBR; targets = @(); policy = (Get-FuPolicy); free_gb = $null; tpm = $null; secure_boot = $null
         mecm = [bool](Get-MecmClient) }
+    # An ISO left from an upgrade (2.1.25): removed once it's 3 days old (still mounted, it stays until it isn't)
+    $old = Join-Path $DataPath 'featureupdate\windows.iso'
+    if ((Test-Path -LiteralPath $old) -and (Get-Item -LiteralPath $old).LastWriteTime -lt (Get-Date).AddDays(-3)) {
+        $img = Get-DiskImage -ImagePath $old -ErrorAction SilentlyContinue
+        if (-not $img -or -not $img.Attached) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+    }
     $ind = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\TargetVersionUpgradeExperienceIndicators'
     foreach ($k in @(Get-ChildItem -Path $ind -ErrorAction SilentlyContinue | Select-Object -First 12)) {
         $i = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
@@ -5170,6 +5176,63 @@ function Invoke-PinnedRequest([string]$Uri, [string]$Method, [byte[]]$Body, [str
     } finally { $resp.Close() }
 }
 
+function Save-PinnedFile([string]$Uri, [string]$Token, [string]$Dest, [int]$TimeoutSec = 600) {
+    # Invoke-PinnedRequest for a large file (2.1.25: a Windows ISO): streamed to $Dest, not held in memory, and carried
+    # on from where a broken download stopped (Range). Returns the HTTP status.
+    Initialize-PinCheck
+    [Rollcall.Pin]::Expected = $script:TlsPinNow
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $have = $(if (Test-Path -LiteralPath $Dest) { (Get-Item -LiteralPath $Dest).Length } else { 0 })
+    $req = [Net.HttpWebRequest][Net.WebRequest]::Create($Uri)
+    $req.Method = 'GET'; $req.Timeout = $TimeoutSec * 1000; $req.ReadWriteTimeout = $TimeoutSec * 1000
+    $req.ServerCertificateValidationCallback = [Rollcall.Pin]::Callback
+    $req.Headers['Authorization'] = "Bearer $Token"
+    if ($have -gt 0) { $req.AddRange([long]$have) }
+    $resp = $null
+    try { $resp = $req.GetResponse() } catch {
+        $e = $_.Exception
+        while ($e -and -not ($e -is [Net.WebException])) { $e = $e.InnerException }
+        if ($e -and $e.Response) { $resp = $e.Response }
+        elseif ([Rollcall.Pin]::Seen -and [Rollcall.Pin]::Seen -ne [Rollcall.Pin]::Expected) { throw "the server at $Uri doesn't have Rollcall's key, so nothing was fetched" }
+        else { throw }
+    }
+    try {
+        $code = [int]$resp.StatusCode
+        if ($code -ne 200 -and $code -ne 206) { return $code }
+        $mode = $(if ($code -eq 206) { [IO.FileMode]::Append } else { [IO.FileMode]::Create })   # 200: the whole file again
+        $out = New-Object IO.FileStream($Dest, $mode, [IO.FileAccess]::Write)
+        try { $resp.GetResponseStream().CopyTo($out, 1048576) } finally { $out.Close() }
+        return $code
+    } finally { $resp.Close() }
+}
+
+function Get-RollcallIso([string]$Dest) {
+    # The Windows ISO uploaded to Rollcall (2.1.25), as Get-RollcallPackage fetches your installers: only over
+    # Rollcall's HTTPS, with this agent's token. The caller checks its SHA-256. Returns '' or why not.
+    $st = Read-State
+    if (-not $st.token) { return 'this agent has no token' }
+    $script:PushedServers = @($st.servers | Where-Object { $_ -match '^https?://[^\s,;]+$' })
+    $script:PreferredServer = [string]$st.last_server
+    if (-not $script:TlsPinNow -and $st.tls -and -not $st.tls.off -and $st.tls.pin -and $st.tls.port -gt 0) { $script:TlsPinNow = [string]$st.tls.pin; $script:TlsPortNow = [int]$st.tls.port }
+    $last = 'no address of Rollcall over HTTPS'
+    foreach ($base in @(Get-ServerList | Where-Object { $_ -like 'https://*' })) {
+        $uri = "$base/agent/fu-iso"
+        try {
+            if (Test-PinnedUrl $uri) {
+                $code = Save-PinnedFile $uri ([string]$st.token) $Dest
+                if ($code -ne 200 -and $code -ne 206) { $last = "HTTP $code"; continue }
+            } else {
+                if ($IgnoreCertificate) { $last = 'only with a certificate that checks out'; continue }
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -Uri $uri -Headers @{ Authorization = "Bearer $([string]$st.token)" } -OutFile $Dest -UseBasicParsing -TimeoutSec 7200
+            }
+            return ''
+        } catch { $last = Limit-Text $_.Exception.Message 120 }
+    }
+    return $last
+}
+
 function Get-ServerListPlain {
     # -Server can list several addresses, e.g. internal then external:
     # 'http://10.0.0.5:8100,https://rollcall.example.com:8100'. The one that worked last is tried first.
@@ -5471,6 +5534,7 @@ $ActionList = @{
     tls_harden      = @('now')   # 2.1.21: old TLS and weak ciphers off, as IIS Crypto's Best Practices
     tls_undo        = @('now')   # 2.1.21: the values from before tls_harden put back
     fu_install      = @('idle', 'now')   # 2.1.22: the feature update, from Windows Update or Microsoft's Installation Assistant
+    fu_iso          = @('idle', 'now')   # 2.1.25: an in-place upgrade from the Windows ISO uploaded to Rollcall
 }
 $ActionWarnMinutes = @(0, 5, 10, 15, 30, 60)
 $ActionTaskName = "$TaskName (actions)"
@@ -5497,6 +5561,7 @@ function Get-ActionText($A, [string]$Device) {
     if ([string]$A.action -eq 'sc_install') { $t += "sc=$([string]$A.sc)`n" }
     if ([string]$A.action -eq 'app_uninstall') { $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`ncode=$([string]$A.code)`narch=$([string]$A.arch)`n" }
     if ([string]$A.action -eq 'wp_update') { foreach ($f in 'dir', 'kind', 'slug', 'name', 'from', 'to', 'url', 'sha256') { $t += "$f=$([string]$A.$f)`n" } }
+    if ([string]$A.action -eq 'fu_iso') { $t += "sha256=$([string]$A.sha256)`nsize=$([long]$A.size)`n" }   # 2.1.25: which ISO
     return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
@@ -5860,6 +5925,58 @@ function Invoke-ActFeatureUpdate($A) {
     $null = New-Item -ItemType Directory -Path $logs -Force
     $null = Start-Process -FilePath $exe -ArgumentList @('/QuietInstall', '/SkipEULA', '/Auto', 'Upgrade', '/NoRestartUI', '/CopyLogs', "`"$logs`"") -PassThru -ErrorAction Stop
     return @{ state = 'done'; detail = "Started the Windows 11 Installation Assistant (signed by Microsoft). It downloads and installs the newest Windows 11 in the background, usually in an hour or two, then restarts the computer by itself" }
+}
+
+# Upgrade from your ISO (2.1.25, owner 28 Dec: a 21H2 PC on an unsupported CPU, with no enablement package to take it on;
+# "the registry key has worked reliably for the ones I've upgraded"). The ISO uploaded to Rollcall, fetched over its
+# HTTPS and checked against the SHA-256 Rollcall signed; MoSetup's AllowUpgradesWithUnsupportedTPMOrCPU set, as
+# Microsoft documents for upgrading a PC that doesn't meet the requirements; Windows setup from the ISO, signed by
+# Microsoft, run as an upgrade that keeps apps and files. Setup restarts the PC itself when it's ready.
+function Invoke-ActFeatureIso($A) {
+    $R = Get-FeatureUpdateReport
+    if (-not $R) { return @{ state = 'failed'; detail = 'Not done: upgrading from an ISO is for Windows 10 and 11 PCs, not servers' } }
+    $sha = [string]$A.sha256; $size = [int64]$A.size
+    if ($sha -notmatch '^[0-9A-F]{64}$' -or $size -le 0) { return @{ state = 'failed'; detail = 'Not started: no ISO named' } }
+    if ($A.mode -eq 'idle') {
+        $n = Get-InUseSessions
+        if ($n) { return @{ state = 'waiting'; detail = "Waiting for nobody to be signed in ($n signed in)" } }
+    }
+    $dir = Join-Path $DataPath 'featureupdate'
+    $null = New-Item -ItemType Directory -Path $dir -Force
+    $iso = Join-Path $dir 'windows.iso'
+    $have = $(if (Test-Path -LiteralPath $iso) { (Get-Item -LiteralPath $iso).Length } else { 0 })
+    $needGb = [math]::Ceiling(($size - $have) / 1GB) + 20
+    if ($R.free_gb -ne $null -and $R.free_gb -lt $needGb) { return @{ state = 'failed'; detail = "Not started: only $($R.free_gb) GB free on $($env:SystemDrive); the ISO and the upgrade need about $needGb GB" } }
+    if ($have -gt $size) { Remove-Item -LiteralPath $iso -Force -ErrorAction SilentlyContinue; $have = 0 }
+    if ($have -lt $size) {
+        Set-ActionProgress $A "Downloading the Windows ISO from Rollcall ($([math]::Round($size / 1GB, 1)) GB)"
+        $why = Get-RollcallIso $iso
+        if ($why) { return @{ state = 'failed'; detail = "Couldn't get the ISO from Rollcall: $why (run it again to carry on)" } }
+    }
+    Set-ActionProgress $A 'Checking the ISO'
+    if ((Get-FileHash -LiteralPath $iso -Algorithm SHA256).Hash -ne $sha) {
+        Remove-Item -LiteralPath $iso -Force -ErrorAction SilentlyContinue
+        return @{ state = 'failed'; detail = "Not started: the download isn't the ISO uploaded to Rollcall (SHA-256 differs)" }
+    }
+    $null = New-Item -Path 'HKLM:\SYSTEM\Setup\MoSetup' -Force
+    $null = New-ItemProperty -Path 'HKLM:\SYSTEM\Setup\MoSetup' -Name 'AllowUpgradesWithUnsupportedTPMOrCPU' -PropertyType DWord -Value 1 -Force
+    $img = Get-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+    if (-not $img -or -not $img.Attached) { $img = Mount-DiskImage -ImagePath $iso -StorageType ISO -PassThru -ErrorAction Stop }
+    $letter = ($img | Get-Volume | Select-Object -First 1).DriveLetter
+    $setup = "$($letter):\setup.exe"
+    if (-not $letter -or -not (Test-Path -LiteralPath $setup)) {
+        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+        return @{ state = 'failed'; detail = 'Not started: the ISO has no setup.exe (is it a Windows installation ISO?)' }
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $setup
+    if ($sig.Status -ne 'Valid' -or [string]$sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+        return @{ state = 'failed'; detail = "Not started: the ISO's setup.exe isn't signed by Microsoft ($($sig.Status))" }
+    }
+    $ver = ''; try { $ver = [string](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion } catch { }
+    Set-ActionProgress $A 'Starting Windows setup'
+    $null = Start-Process -FilePath $setup -ArgumentList @('/auto', 'upgrade', '/quiet', '/eula', 'accept', '/dynamicupdate', 'disable', '/compat', 'ignorewarning', '/showoobe', 'none', '/telemetry', 'disable') -PassThru -ErrorAction Stop
+    return @{ state = 'done'; detail = "Windows setup$(if ($ver) { " $ver" }) started from the ISO, as an upgrade that keeps apps and files. It takes about an hour and restarts the computer by itself; setup's logs are in C:\`$WINDOWS.~BT\Sources\Panther" }
 }
 
 function Invoke-ActRestart($A) {
@@ -6836,6 +6953,7 @@ function Invoke-RollcallActions {
                         'tls_harden' { Invoke-ActTlsHarden $next }
                         'tls_undo' { Invoke-ActTlsUndo $next }
                         'fu_install' { Invoke-ActFeatureUpdate $next }
+                        'fu_iso' { Invoke-ActFeatureIso $next }
                         'wp_update' { Invoke-ActWpUpdate $next }
                     }) | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
                     if (-not $res) { $res = @{ state = 'failed'; detail = 'It gave no result' } }

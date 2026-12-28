@@ -183,3 +183,41 @@ def test_agent_groups_reasons_too():
     """Owner, 28 Dec: on 21H2 the action's "Not started: ..." listed each version and was cut off."""
     fn = re.search(r"^function Get-FuBlockers\b.*?^\}", AGENT, re.M | re.S).group(0)
     assert "$hw[[string]$t.red]" in fn and "requirements ($k)" in fn
+
+
+def test_upgrade_from_your_iso():
+    """Owner, 28 Dec: a 21H2 PC on an unsupported CPU has no enablement package; "Opt 1 is good" (an ISO uploaded to
+    Rollcall, MoSetup's AllowUpgradesWithUnsupportedTPMOrCPU, setup as an upgrade)."""
+    assert A.ACTIONS["fu_iso"] == ("Upgrade Windows from your ISO", ("idle", "now")) and A.ACTION_MIN["fu_iso"] == "2.1.25"
+    assert "fu_iso" in A.OS_ACTIONS["windows"] and "fu_iso" in A.ONE_AT_A_TIME
+    sig = A.signed_text({"id": "0123456789abcdef", "action": "fu_iso", "mode": "now", "warn": 0, "expires": 1, "sha256": "A" * 64, "size": 5}, "dev").decode()
+    assert sig.endswith("sha256=" + "A" * 64 + "\nsize=5\n")
+    assert "if ([string]$A.action -eq 'fu_iso') { $t += \"sha256=$([string]$A.sha256)`nsize=$([long]$A.size)`n\" }" in AGENT
+    fn = re.search(r"^function Invoke-ActFeatureIso\b.*?^\}", AGENT, re.M | re.S).group(0)
+    # the ISO checked before anything is changed; setup checked before it runs
+    assert fn.index("Get-FileHash -LiteralPath $iso -Algorithm SHA256") < fn.index("AllowUpgradesWithUnsupportedTPMOrCPU") < fn.index("Start-Process")
+    assert fn.index("Get-AuthenticodeSignature -LiteralPath $setup") < fn.index("Start-Process") and "O=Microsoft Corporation" in fn
+    assert "'/auto', 'upgrade', '/quiet', '/eula', 'accept'" in fn and "HKLM:\\SYSTEM\\Setup\\MoSetup" in fn
+    assert "fu_iso          = @('idle', 'now')" in AGENT and "'fu_iso' { Invoke-ActFeatureIso $next }" in AGENT
+    # a large file: streamed, and carried on with Range
+    pf = re.search(r"^function Save-PinnedFile\b.*?^\}", AGENT, re.M | re.S).group(0)
+    assert "AddRange" in pf and "CopyTo($out" in pf and "MemoryStream" not in pf
+    # Rollcall sends it only to an approved agent, over HTTPS, while that device has the upgrade on its way
+    i = MAIN.index("    async def fu_iso_file(req):")
+    route = MAIN[i:MAIN.index("    async def router_update(req):", i)]
+    assert 'state != "approved"' in route and '_arrived_via(req) not in ("https", "own_cert")' in route and 'a["action"] == "fu_iso" and a.get("sha256") == sha' in route
+    assert 'app.router.add_get("/agent/fu-iso", fu_iso_file)' in MAIN
+    for r in ('add_get("/api/featureupdate/iso", admin_only(fu_iso_get))', 'add_post("/api/featureupdate/iso", admin_only(fu_iso_save))',
+              'add_delete("/api/featureupdate/iso", admin_only(fu_iso_delete))'):
+        assert r in MAIN
+    assert 'data[0x8001:0x8006] not in (b"CD001", b"BEA01")' in MAIN and "ISO_MAX = 12 * 1024 ** 3" in MAIN
+    assert 'actBtn(null, "fu_iso", "Upgrade from the ISO…")' in PAGE and '"fu_install", "fu_iso", "restart"' in PAGE
+
+
+def test_fu_iso_needs_an_iso(tmp_path):
+    import pytest
+    acts = A.Actions(tmp_path / "actions.json")
+    with pytest.raises(ValueError, match="Upload a Windows ISO first"):
+        acts.add("pc01", "fu_iso", "now", 0, 24, "admin", app={"sha256": "nope", "size": 1}, save=False)
+    a = acts.add("pc01", "fu_iso", "now", 0, 24, "admin", app={"app": "Win11_26H2.iso", "sha256": "B" * 64, "size": 7}, save=False)
+    assert a["sha256"] == "B" * 64 and a["size"] == 7 and a["app"] == "Win11_26H2.iso"

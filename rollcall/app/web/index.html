@@ -4937,7 +4937,8 @@ function renderDetails(d) {
       + `<div><span>Free space</span>${FU.free_gb != null ? `${FU.free_gb} GB` : "—"}</div><div><span>TPM</span>${esc(FU.tpm || "—")}</div><div><span>Secure Boot</span>${FU.secure_boot == null ? "—" : FU.secure_boot ? "On" : "<b>Off</b>"}</div>`
       + `<div style="grid-column:1/-1"><span>Update policies</span>${polRows.length ? polRows.join("<br>") : "None that hold it back"}</div></div>`
       + (tgt.length ? tbl(["Newer version", "Windows' verdict", "In the way"], tgt) : `<p class="hint">Windows hasn't assessed this PC for a newer version yet.</p>`)
-      + `<p class="hint" style="margin:6px 0 0">${actBtn(null, "fu_install", "Start the feature update…")}${fuTip}</p>`);
+      + `<p class="hint" style="margin:6px 0 0">${actBtn(null, "fu_install", "Start the feature update…")}${fuTip}</p>`
+      + `<div id="fuIso" class="hint" style="margin:6px 0 0">${fuIsoHtml()}</div>`);
   }
   // The Configuration Manager client (Windows agent 1.0.69): updates deployed to it, and its maintenance windows
   const MC = (r.checks || {}).mecm;
@@ -9404,8 +9405,8 @@ function dpRenderPkgKeep() {
   const note = (k, file) => { const i = document.querySelector(`[data-pkgfile="${k}"]`); if (i && file) i.insertAdjacentHTML("afterend", `<small class="muted" style="display:block">Chosen: ${esc(file.name)}, ${dpSize(file.size)}</small>`); };
   note("installer", f.installer); note("transform", f.transform);
 }
-async function dpUpload(file, kind) {
-  const CHUNK = 1024 * 1024, prog = document.getElementById("pkgProg");   // Home Assistant's ingress refuses large requests
+async function dpUpload(file, kind, progId) {
+  const CHUNK = 1024 * 1024, prog = document.getElementById(progId || "pkgProg");   // Home Assistant's ingress refuses large requests
   let id = "", off = 0;
   while (off < file.size || off === 0) {
     const r = await fetch(`api/deploy/upload?kind=${kind}&offset=${off}${id ? "&upload=" + id : ""}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file.slice(off, off + CHUNK)});
@@ -9924,12 +9925,44 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 });
 // Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
-const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "fu_install", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]], ["Power", ["wol_on"]], ["BitLocker", ["bl_backup"]], ["TLS", ["tls_harden", "tls_undo"]]];
+const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "fu_install", "fu_iso", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]], ["Power", ["wol_on"]], ["BitLocker", ["bl_backup"]], ["TLS", ["tls_harden", "tls_undo"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
 let actHost = null, actInfo = null, actPick = null, actLast = "", actTimer = null;
 function actAllowed(h) {
   return !!(h && data && data.can_admin && data.actions_on && h.agent && (h.agent.os_family === "windows" || h.agent.os_family === "linux"));
 }
+// Upgrade from your ISO (1.147, owner 28 Dec): one Windows 11 ISO kept on Rollcall, for PCs no enablement package can take on
+let fuIsoMeta, fuIsoAsked = false;
+function fuIsoHtml() {
+  if (!fuIsoAsked) { fuIsoAsked = true; fetch("api/featureupdate/iso").then(r => r.ok ? r.json() : {}).then(j => { fuIsoMeta = j.iso || null; const el = document.getElementById("fuIso"); if (el) el.innerHTML = fuIsoHtml(); }).catch(() => {}); }
+  const tip = `<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">For a PC no enablement package can take on (21H2, say) on a processor Windows 11 doesn't support. Upload a Windows 11 ISO here once. The agent fetches it from Rollcall over its HTTPS and checks it's the file you uploaded, sets <code>AllowUpgradesWithUnsupportedTPMOrCPU</code> under <code>HKLM\\SYSTEM\\Setup\\MoSetup</code>, and runs Windows setup from it (only if it's signed by Microsoft) as an upgrade that keeps apps and files. It takes about an hour, then setup restarts the computer itself. The PC needs the ISO's size plus about 20 GB free; the ISO is removed from it after three days.</span></button>`;
+  const m = fuIsoMeta;
+  return m ? `Upgrade from your ISO: <b>${esc(m.name)}</b> <small class="muted">${(m.size / 1073741824).toFixed(1)} GB, uploaded by ${esc(m.by || "")}</small> ${actBtn(null, "fu_iso", "Upgrade from the ISO…")}<button type="button" class="mini edit-only" data-fuisoup>Replace</button> <button type="button" class="mini edit-only" data-fuisodel>Remove</button>${tip}<span id="fuIsoProg" class="muted"></span>`
+    : `<button type="button" class="mini edit-only" data-fuisoup>Upload a Windows 11 ISO…</button>${tip}<span id="fuIsoProg" class="muted"></span>`;
+}
+document.addEventListener("click", async e => {
+  if (e.target.closest("[data-fuisodel]")) {
+    if (!confirm("Remove the Windows ISO from Rollcall? Upgrades already on their way won't be able to fetch it.")) return;
+    const r = await fetch("api/featureupdate/iso", {method: "DELETE"}); const j = await r.json().catch(() => ({}));
+    fuIsoMeta = j.iso || null; const el = document.getElementById("fuIso"); if (el) el.innerHTML = fuIsoHtml(); return;
+  }
+  if (!e.target.closest("[data-fuisoup]")) return;
+  const pick = document.createElement("input"); pick.type = "file"; pick.accept = ".iso";
+  pick.onchange = async () => {
+    const f = pick.files && pick.files[0]; if (!f) return;
+    const prog = document.getElementById("fuIsoProg");
+    try {
+      const up = await dpUpload(f, "iso", "fuIsoProg");
+      if (prog) prog.textContent = " Checking it (a minute or two for a large ISO)…";
+      const r = await fetch("api/featureupdate/iso", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({upload: up, name: f.name})});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `That didn't work (${r.status})`);
+      fuIsoMeta = j.iso;
+    } catch (err) { alert(err.message); }
+    const el = document.getElementById("fuIso"); if (el) el.innerHTML = fuIsoHtml();
+  };
+  pick.click();
+});
 function actBtn(h, action, label) {
   h = h || (detKey && data && data.hosts.find(x => x.key === detKey));
   return actAllowed(h) ? `<button type="button" class="mini" data-act="${action}">${esc(label)}</button> ` : "";
@@ -9972,10 +10005,10 @@ function actModes(action) {
   const h = actHost, who = h.agent && (h.agent.users || []).length ? h.agent.users.join(", ") : "", short = action === "chrome_update" ? "Chrome" : "Edge";
   const full = action === "chrome_update" ? "Google Chrome" : "Microsoft Edge";
   const M = {
-    now: action === "fu_install" ? ["Straight away", "Starts now. When it's ready, Windows restarts the computer by itself, whoever's using it."]
+    now: action === "fu_install" || action === "fu_iso" ? ["Straight away", "Starts now. When it's ready, Windows restarts the computer by itself, whoever's using it."]
       : ["Straight away", "Nothing anyone has open is closed."],
     idle: action === "restart" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then restarts. Rollcall keeps checking until it stops waiting."]
-      : action === "fu_install" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then starts. Windows restarts the computer by itself when it's ready."]
+      : action === "fu_install" || action === "fu_iso" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then starts. Windows restarts the computer by itself when it's ready."]
       : [`Only when ${short} isn't open`, `Waits until nobody has ${short} open, then updates it.`],
     warn: action === "restart" ? [`Tell ${who || "whoever's signed in"}, then restart`, h.agent && h.agent.os_family === "linux" ? "A message to everyone signed in (wall), then a restart once the time's up." : "A message on their screen first, then Windows' own countdown."]
       : [`Close and reopen ${short}, telling ${who || "whoever has it open"} first`, "Their tabs come back after."],
