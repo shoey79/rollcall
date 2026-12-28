@@ -1108,6 +1108,7 @@ body.home-on #qf{display:none!important}
         <button type="button" id="exBtn" role="menuitem" class="edit-only" title="Everything switched off, ignored or acknowledged, on every device: check nothing stays that way by accident"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M4 12l8-8"/></svg>Ignores and exceptions</button>
         <div class="menuhead" role="presentation">Activity</div>
         <button type="button" id="manyBtn" role="menuitem" hidden title="Ask many devices at once to install updates, restart, update their browsers… (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="4" rx="1"/><rect x="9" y="2.5" width="5" height="4" rx="1"/><rect x="2" y="9.5" width="5" height="4" rx="1"/><rect x="9" y="9.5" width="5" height="4" rx="1"/></svg>Actions on many devices</button>
+        <button type="button" id="repBtn" role="menuitem" hidden title="Uptime, patching, backups, certificates, vulnerabilities and changes for a month, as a PDF, emailed on the 1st if you like (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.8h5.5L12.5 5v9.2H4z"/><path d="M9.5 1.8V5h3M6 11.5V9.5M8.2 11.5V7.5M10.4 11.5V8.8"/></svg>Monthly report</button>
         <button type="button" id="schBtn" role="menuitem" hidden title="An action on a group or chosen devices, again and again at a time you set: updates on Patch Tuesday, restarts at night… (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>Scheduled actions</button>
         <button type="button" id="dpBtn" role="menuitem" hidden title="Groups of Windows agent devices that get the software you choose for each, and keep it (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13.5 4.5v5.5L8 12.7 2.5 10V4.5z"/><path d="M8 7v7M5.2 11.4 8 14.2l2.8-2.8"/></svg>Deployment groups</button>
         <button type="button" id="mlBtn" role="menuitem" hidden title="Windows ISOs kept on Rollcall for in-place upgrades (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.6"/></svg>Media library</button>
@@ -1239,6 +1240,13 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 <div id="mlBar" class="mlbar" hidden></div>
+<dialog id="repDlg">
+  <form method="dialog" novalidate>
+    <div class="dlg-head"><h2>Monthly report</h2><div class="sub">Uptime, patching, backups, certificates, vulnerabilities and changes for a month, as a PDF.</div></div>
+    <div class="dlg-body" id="repBody"><p class="empty-note">Loading…</p></div>
+    <div class="dlg-foot"><div></div><div><button class="primary">Close</button></div></div>
+  </form>
+</dialog>
 <dialog id="schDlg" class="wide">
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="schTitle">Scheduled actions</h2><div class="sub">An action on a group or chosen devices, again and again at the time you set. Each run is sent like <b>Actions on many devices</b>: each device its own, signed for it alone, and in its Actions list.</div></div>
@@ -3945,6 +3953,7 @@ function applyStatus(fresh) {
     document.getElementById("dpBtn").hidden = !(data.can_admin && data.actions_on);
     document.getElementById("mlBtn").hidden = !data.can_admin;
     document.getElementById("schBtn").hidden = !data.can_admin;
+    document.getElementById("repBtn").hidden = !data.can_admin;
     document.getElementById("ckBtn").hidden = !data.can_admin;
     const ckn = data.can_admin ? data.checklist_todo || 0 : 0;
     document.getElementById("ckChip").hidden = !ckn;
@@ -9693,6 +9702,47 @@ async function manyHistory() {
       <td>${b.devices}${b.skipped_n ? ` <small class="muted">(+${b.skipped_n} not sent)</small>` : ""}</td><td>${esc(b.by || "")}</td><td><small>${["done", "running", "waiting", "sent", "failed", "expired", "cancelled"].filter(k => c[k]).map(k => `${c[k]} ${ACT_STATE[k][0].toLowerCase()}`).join(", ")}</small></td></tr>`;
   })) + `<p><button type="button" class="mini" data-manynew>New request</button></p>` : `<p class="empty-note">Nothing asked of many devices yet.</p><p><button type="button" class="mini" data-manynew>New request</button></p>`;
 }
+// ---- Monthly report (1.147) ----
+let REP = null;
+async function repOpen() {
+  document.getElementById("mainMenu").hidden = true;
+  const dlg = document.getElementById("repDlg"); if (!dlg.open) dlg.showModal();
+  try { const r = await fetch("api/report", {cache: "no-store"}); REP = await r.json(); if (!r.ok) throw new Error(REP.error || r.status); }
+  catch (e) { document.getElementById("repBody").innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
+  repRender();
+}
+function repRender() {
+  const a = REP;
+  document.getElementById("repBody").innerHTML = (a.months.length ? `
+    <div class="fields"><label class="field">Month<select id="repMonth">${a.months.map(m => `<option value="${esc(m.month)}">${esc(m.name)} (${m.days} day${m.days === 1 ? "" : "s"})</option>`).join("")}</select></label></div>
+    <p style="display:flex;gap:8px"><button type="button" class="primary" id="repPdf">Download PDF</button><button type="button" id="repSend"${a.email ? "" : " disabled title=\"Set up email first: Manage → Settings → Email\""}>Email it now</button></p>
+    <p class="hint">This month's report has the days finished so far. What's waiting, certificates due and vulnerabilities are as they are when the report is made.</p>` :
+    `<p class="empty-note">No days rolled up yet: the first is added a few minutes after midnight (Home Assistant's time), with as many earlier days as Rollcall's history still has.</p>`) + `
+    <h4 style="margin:14px 0 4px">Email it each month</h4>
+    <label class="actmode"><input type="checkbox" id="repOn"${a.on ? " checked" : ""}${a.email ? "" : " disabled"}> <b>On the 1st, the month before</b><small>${a.email ? "If Rollcall isn't running then, it's sent when it next is." : "Set up email first: Manage → Settings → Email."}</small></label>
+    <div class="fields"><label class="field">At<input type="time" id="repTime" value="${esc(a.time)}"></label>
+      <label class="field">To<input id="repTo" value="${esc(a.to.join(", "))}" placeholder="${esc(a.email_to.join(", ") || "the Email settings' addresses")}"></label></div>
+    <p class="hint">Blank sends it to the addresses in Email settings. Times are Home Assistant's (${esc(a.tz)}).${a.sent ? ` Last emailed: the report for ${esc(a.sent)}.` : ""}</p>
+    <p style="text-align:right"><button type="button" id="repSave">Save</button></p>`;
+}
+document.getElementById("repBtn").addEventListener("click", repOpen);
+document.getElementById("repDlg").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const month = (document.getElementById("repMonth") || {}).value;
+  try {
+    if (b.id === "repPdf") { location.href = `api/report/pdf?month=${encodeURIComponent(month)}`; }
+    else if (b.id === "repSend") {
+      b.disabled = true;
+      await schPost(`api/report/email?month=${encodeURIComponent(month)}`, {}).finally(() => { b.disabled = false; });
+      alert("Sent.");
+    } else if (b.id === "repSave") {
+      REP = await schPost("api/report/settings", {on: document.getElementById("repOn").checked, time: document.getElementById("repTime").value,
+        to: document.getElementById("repTo").value.split(/[,;\s]+/).filter(Boolean)});
+      repRender();
+    }
+  } catch (err) { alert(err.message); }
+});
+
 // ---- Scheduled actions (1.147) ----
 const SCH = {info: null, devs: null, edit: null, sel: new Set()};
 const SCH_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -10119,7 +10169,7 @@ function mlBar() {
   const avg = u && Date.now() - u.t0 > 3000 ? ((u.off - u.off0) * 8 / 1e6) / ((Date.now() - u.t0) / 1000) : 0;
   const m0 = u && u.marks.length > 1 ? u.marks[0] : null, m1 = m0 ? u.marks[u.marks.length - 1] : null;
   const cur = m0 && m1[0] - m0[0] > 2000 ? ((m1[1] - m0[1]) * 8 / 1e6) / ((m1[0] - m0[0]) / 1000) : 0;
-  if (u) bar.innerHTML = `<span>Uploading <b>${esc(u.file.name)}</b>: ${Math.floor(u.off / Math.max(1, u.file.size) * 100)}% (${mlGb(u.off)} of ${mlGb(u.file.size)})${cur || avg ? `, ${cur.toFixed(0)} Mbit/s now, ${avg.toFixed(0)} on average` : ""}${u.retries ? `, ${u.retries} piece${u.retries === 1 ? "" : "s"} tried again` : ""}${u.finishing ? ", checking it…" : ""}</span><progress max="${u.file.size}" value="${u.off}"></progress>${u.finishing ? "" : `<button type="button" class="mini" data-mlcancel>Cancel</button>`}`;
+  if (u) bar.innerHTML = `<span>Uploading <b>${esc(u.file.name)}</b>: ${Math.floor(u.off / Math.max(1, u.file.size) * 100)}% (${mlGb(u.off)} of ${mlGb(u.file.size)})${cur || avg ? `, ${cur.toFixed(0)} Mbit/s now, ${avg.toFixed(0)} on average` : ""}${u.retries ? `, ${u.retries} piece${u.retries === 1 ? "" : "s"} tried again` : ""}${u.waiting && u.waiting > Date.now() ? `; no answer from Rollcall, trying again in ${Math.ceil((u.waiting - Date.now()) / 1000)}s` : ""}${u.finishing ? ", checking it…" : ""}</span><progress max="${u.file.size}" value="${u.off}"></progress>${u.finishing ? "" : `<button type="button" class="mini" data-mlcancel>Cancel</button>`}`;
 }
 async function mlUpload(file, token) {
   // Six pieces at once (owner, 28 Dec: "only getting 50mbps on a 10gbps link": one at a time waits a round trip through
@@ -10146,13 +10196,17 @@ async function mlUpload(file, token) {
           ML.up.acs.add(ac);
           try {
             const r = await fetch(`api/media/uploads/${encodeURIComponent(token)}/piece?n=${n}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: part, signal: ac.signal});
-            if (r.ok) break;
+            if (r.ok) { ML.up.waiting = 0; break; }
             const j = await r.json().catch(() => ({}));
-            if (r.status === 400 || tries >= 4) { fail = j.error || `upload failed (${r.status})`; return; }
-          } catch (e) { if (ML.up.stop) return; if (tries >= 4) { fail = e.message; return; } }
+            // Refused (a wrong piece, the upload gone, signed out): stop. Anything else, Home Assistant restarting or the
+            // network dropping, is waited out (owner, 28 Dec: stopped at 7.4 GB after 5 tries, then carried on fine)
+            if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404 || r.status === 413) { fail = j.error || `upload failed (${r.status})`; return; }
+          } catch (e) { if (ML.up.stop) return; }
           finally { clearTimeout(t); ML.up.acs.delete(ac); }
-          ML.up.retries++; mlBar();
-          await new Promise(res => setTimeout(res, 1000 * (tries + 1)));
+          ML.up.retries++;
+          const pause = Math.min(60, 2 * (tries + 1));
+          ML.up.waiting = Date.now() + pause * 1000; mlBar();
+          await new Promise(res => setTimeout(res, pause * 1000));
         }
         ML.up.off += part.size; mlBar();
       }

@@ -102,6 +102,7 @@ import backupwin as bwlib
 import agentlive
 import sfcqueue
 import schedules as schedlib
+import report as replib
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
@@ -225,6 +226,7 @@ PACKAGE_MAX = 2 * 1024 ** 3          # an installer, at most
 ISO_MAX = 12 * 1024 ** 3             # a Windows ISO for in-place upgrades (1.147), at most
 TRANSFORM_MAX = 20 * 1024 ** 2       # a transform
 ACTIONS_PATH = Path(os.environ.get("PM_ACTIONS", str(DB_PATH.parent / "actions.json")))  # actions from Rollcall (1.130)
+REPORT_PATH = Path(os.environ.get("PM_REPORT", str(DB_PATH.parent / "report.json")))  # the monthly report's days (1.147)
 SS_PATH = Path(os.environ.get("PM_SELFSERVICE", str(DB_PATH.parent / "selfservice.json")))  # Self Service (1.141)
 ESCALATE_PATH = Path(os.environ.get("PM_ESCALATE", str(DB_PATH.parent / "escalate.json")))  # open alerts, acknowledged or not (1.144)
 MEDIA_AGENT_PATH = Path(os.environ.get("PM_MEDIA_AGENT", str(DB_PATH.parent / "media_agent.json")))  # agents' media answers (1.145)
@@ -2445,6 +2447,7 @@ class Monitor:
         self.agents: AgentStore | None = None  # set by attach_agents()
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
+        self.report = replib.Store(REPORT_PATH)    # the monthly report: each finished day, rolled up (1.147)
         self.deploy = deploylib.Groups(DEPLOY_PATH)   # deployment groups (1.146): the admins' own, none built in
         self.deploy_secrets = deploylib.Secrets(DEPLOY_SECRETS)   # their install options (Duo's keys): never shown again
         self._deploy_inst: dict = {}                  # (package, version, arch) -> (when, installer or the reason not)
@@ -3652,6 +3655,10 @@ class Monitor:
                     await self.schedule_tick(now)
                 except Exception:  # noqa: BLE001
                     log.exception("Scheduled actions: carrying on")
+                try:
+                    await self.report_tick(now)
+                except Exception:  # noqa: BLE001
+                    log.exception("Monthly report: carrying on")
                 if self.settled():   # the daily database check reads the whole file: only once Rollcall has settled
                     await self.db_health_tick(now)
                 await self.backup_retry_tick(now)
@@ -9256,6 +9263,130 @@ class Monitor:
         if changed:
             self._save_agent_settings()
 
+    # -- Monthly report (1.147, owner 26 Dec list item 5) ------------------------------------------------------------------
+    REPORT_CHECK_GAP = 3 * 3600   # an agent check's result holds this long (agents report every few minutes)
+
+    def report_day(self, start: float, end: float) -> tuple[dict, dict, list]:
+        """One finished day for the monthly report: each device's uptime and outages, how long the report's checks
+        weren't red, the actions finished, and Administrators changes."""
+        hosts = {}
+        for h in list(self.hosts.values()):
+            if h.removed:
+                continue
+            try:
+                rows = [r for r in self.store.rows(h.key, start) if r[0] < end]
+                (u, d), = bucket_coverage(rows, [(start, end)], self.max_gap)
+                outs = ovlib.outages(rows, end, start)
+                checks = {}
+                for sv in list(h.agent_checks):
+                    if sv.key in replib.CHECKS:
+                        cr = [r for r in self.store.rows(svc_key(h, sv), start) if r[0] < end]
+                        (ok, bad), = bucket_coverage(cr, [(start, end)], self.REPORT_CHECK_GAP)
+                        if ok + bad > 0:
+                            checks[sv.key] = [ok, bad]
+            except sqlite3.Error:
+                continue
+            if u + d <= 0 and not checks:
+                continue
+            hosts[h.key] = {"name": h.name, "up": u, "down": d, "outages": len(outs), "checks": checks,
+                            "longest": max([min(b or end, end) - max(a, start) for a, b in outs], default=0.0)}
+        acts = {}
+        for a in list(self.actions.items):
+            t = a.get("updated") or a.get("at") or 0
+            if a.get("state") in actlib.FINAL and start <= t < end:
+                label = (actlib.ACTIONS.get(a.get("action")) or [a.get("action") or "?"])[0]
+                acts.setdefault(label, {})
+                acts[label][a["state"]] = acts[label].get(a["state"], 0) + 1
+        admins = []
+        for key, hs in list(self.agent_settings.get("hosts", {}).items()):
+            h = self.hosts.get(key)
+            for c in (hs or {}).get("admins_changes") or []:
+                if h and isinstance(c.get("time"), (int, float)) and start <= c["time"] < end:
+                    admins.append({"when": datetime.fromtimestamp(c["time"], TZ).strftime("%d %b %H:%M"), "time": c["time"], "host": h.name,
+                                   "change": c.get("change") or "", "account": c.get("account") or ""})
+        return hosts, acts, sorted(admins, key=lambda x: x["time"])
+
+    def report_roll(self, now: float) -> int:
+        """Roll up each day that's finished and not yet rolled (from up to a month back, as far as history goes, the
+        first time). Returns how many days were rolled."""
+        tz = TZ or ZoneInfo("UTC")
+        local = datetime.fromtimestamp(now, tz)
+        if local.hour == 0 and local.minute < 5:   # a few minutes for the day's last checks to be saved
+            return 0
+        today = local.date()
+        rolled = self.report.data.get("rolled")
+        if rolled:
+            day = datetime.strptime(rolled, "%Y-%m-%d").date() + timedelta(days=1)
+        else:
+            day = today - timedelta(days=min(31, int(self.opts.get("history_days") or 7)))
+        n = 0
+        while day < today and n < 40:
+            a = datetime(day.year, day.month, day.day, tzinfo=tz).timestamp()
+            nxt = day + timedelta(days=1)
+            b = datetime(nxt.year, nxt.month, nxt.day, tzinfo=tz).timestamp()
+            self.report.add_day(day.isoformat(), *self.report_day(a, b))
+            day, n = nxt, n + 1
+        if n:
+            self.report.save()
+        return n
+
+    def report_now(self, now: float) -> dict:
+        """How things stand now, for the report: the followed checks not green, certificates due, vulnerabilities."""
+        tone = {GREEN: "green", AMBER: "amber", RED: "red"}
+        checks, certs = {}, []
+        for h in list(self.hosts.values()):
+            if h.removed:
+                continue
+            for sv in list(h.agent_checks):
+                if sv.key in replib.CHECKS and sv.status in tone:
+                    checks.setdefault(sv.key, {})[h.key] = {"name": h.name, "tone": tone[sv.status],
+                                                             "state": "Acknowledged" if sv.acked else {GREEN: "OK", AMBER: "Amber", RED: "Red"}[sv.status],
+                                                             "detail": sv.detail or ""}
+            for sv in list(h.services):
+                if sv.kind == "cert" and sv.cert_until and sv.cert_until - now <= replib.CERT_DAYS * DAY:
+                    certs.append({"name": h.name, "cert": sv.cert_name or sv.label, "days": int((sv.cert_until - now) // DAY),
+                                  "until": datetime.fromtimestamp(sv.cert_until, TZ).strftime("%d %b %Y")})
+        vulns = [{"what": what, "devices": len(v["devices"]), "keys": sorted(v["devices"]), "score": float(v.get("worst") or 0),
+                  "exploited": bool(v.get("exploited")), "fixed": str(v.get("fixed") or "")}
+                 for what, v in (self._slow_cards(now).get("vulns") or {}).items()]
+        return {"checks": checks, "certs": certs, "vulns": vulns}
+
+    def report_make(self, month: str, now: float | None = None) -> tuple[dict, bytes]:
+        """The report for a month ("YYYY-MM"): its content and the PDF. Blocking: run in a thread."""
+        now = now or time.time()
+        rep = replib.build(month, self.report.data["months"].get(month), self.report_now(now), datetime.fromtimestamp(now, TZ))
+        return rep, replib.pdf(rep)
+
+    async def report_send(self, month: str, to: list | None = None) -> None:
+        rep, data = await asyncio.to_thread(self.report_make, month)
+        text, body = replib.email_html(rep)
+        opts = dict(self.opts)
+        if to:
+            opts["email_to"] = list(to)
+        await self.email.send(rep["title"], text, body, opts, [(f"rollcall-report-{month}.pdf", data, "application/pdf")])
+
+    async def report_tick(self, now: float) -> None:
+        """Each minute: roll up a finished day; on the 1st (or later, if Rollcall wasn't running), at the time set,
+        email the report for the month before, once."""
+        if await asyncio.to_thread(self.report_roll, now):
+            pass
+        st = self.report.data["settings"]
+        if not st.get("on") or not emaillib.configured({**self.opts, **({"email_to": st["to"]} if st.get("to") else {})}):
+            return
+        local = datetime.fromtimestamp(now, TZ or ZoneInfo("UTC"))
+        prev = (local.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+        hh, mm = (int(x) for x in str(st.get("time") or "07:00").split(":"))
+        if self.report.data.get("sent") == prev or (local.day == 1 and (local.hour, local.minute) < (hh, mm)):
+            return
+        if prev not in self.report.data["months"]:
+            return
+        self.report.data["sent"] = prev       # once, even if it fails: it's logged, and can be sent again from the page
+        self.report.save()
+        try:
+            await self.report_send(prev, st.get("to"))
+        except emaillib.EmailError as e:
+            log.warning("Couldn't email the monthly report: %s", e)
+
     def media_lookup(self, sha: str | None) -> dict | None:
         """The media library's ISO with this SHA-256, if its file is there (1.147)."""
         return next((x for x in self.agent_settings.get("media") or [] if sha and x.get("sha256") == sha
@@ -12259,6 +12390,60 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         monitor._save_agent_settings()
         log.info("%s removed %s from the media library", user["display"] or "an admin", it.get("name"))
         return web.json_response({"ok": True})
+
+    # Monthly report (1.147): admins only
+    def _report_info() -> dict:
+        st = monitor.report.data["settings"]
+        months = sorted(monitor.report.data["months"], reverse=True)
+        return {"months": [{"month": m, "name": replib.month_name(m), "days": len(monitor.report.data["months"][m]["days"])} for m in months],
+                "on": bool(st.get("on")), "to": st.get("to") or [], "time": st.get("time") or "07:00", "sent": monitor.report.data.get("sent"),
+                "email": emaillib.configured(monitor.opts), "email_to": monitor.opts.get("email_to") or [], "tz": str(TZ) if TZ else "UTC"}
+
+    async def report_info(req):
+        return web.json_response(_report_info())
+
+    def _report_month(req) -> str:
+        m = str(req.query.get("month") or "")
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", m) or m not in monitor.report.data["months"]:
+            raise web.HTTPBadRequest(text="Choose a month the report has days for")
+        return m
+
+    async def report_pdf(req):
+        m = _report_month(req)
+        _rep, data = await asyncio.to_thread(monitor.report_make, m)
+        return web.Response(body=data, content_type="application/pdf",
+                            headers={"Content-Disposition": f'attachment; filename="rollcall-report-{m}.pdf"', "Cache-Control": "no-store"})
+
+    async def report_email(req):
+        m = _report_month(req)
+        user = await access.who(req)
+        st = monitor.report.data["settings"]
+        try:
+            await monitor.report_send(m, st.get("to"))
+        except emaillib.EmailError as e:
+            return web.json_response({"error": f"Not sent: {e}"}, status=400)
+        log.info("%s emailed the monthly report for %s", user["display"] or "an admin", replib.month_name(m))
+        return web.json_response({"ok": True})
+
+    async def report_settings(req):
+        body = await _json_body(req)
+        user = await access.who(req)
+        st = monitor.report.data["settings"]
+        to = [str(x).strip() for x in (body.get("to") or []) if str(x).strip()][:20]
+        if any(not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+", x) for x in to):
+            return web.json_response({"error": "An address doesn't look like an email address"}, status=400)
+        at = str(body.get("time") or "07:00")
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+            return web.json_response({"error": "Choose a time, e.g. 07:00"}, status=400)
+        on = bool(body.get("on"))
+        if on and not st.get("on"):   # turned on now: from next month's 1st, not the month just gone straight away
+            local = datetime.fromtimestamp(time.time(), TZ or ZoneInfo("UTC"))
+            monitor.report.data["sent"] = (local.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+        st.update({"on": on, "to": to, "time": at})
+        monitor.report.save()
+        log.info("%s %s the monthly report email%s", user["display"] or "an admin", "turned on" if on else "turned off",
+                 f" (to {len(to)} address{'es' if len(to) != 1 else ''})" if on and to else "")
+        return web.json_response(_report_info())
 
     # Scheduled actions (1.147): admins only, like actions on many devices
     def _sched_row(sc: dict) -> dict:
@@ -15736,6 +15921,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/deploy/apps", admin_only(deploy_apps))
     app.router.add_post("/api/deploy", admin_only(deploy_save))
     app.router.add_post("/api/deploy/upload", admin_only(deploy_upload))           # your own installers (1.146)
+    app.router.add_get("/api/report", admin_only(report_info))                       # the monthly report (1.147)
+    app.router.add_get("/api/report/pdf", admin_only(report_pdf))
+    app.router.add_post("/api/report/email", admin_only(report_email))
+    app.router.add_post("/api/report/settings", admin_only(report_settings))
     app.router.add_get("/api/schedules", admin_only(schedules_list))                 # scheduled actions (1.147)
     app.router.add_post("/api/schedules", admin_only(schedule_save))
     app.router.add_delete("/api/schedules/{id}", admin_only(schedule_delete))

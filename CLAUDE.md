@@ -50,7 +50,7 @@ Remove each line once it's released.
 
 Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 and 6 built, see below). Owner, 28 Dec: "1&2, bin off 3
 and 4 for now" (scheduled actions and the monthly report next; webhooks and the status page dropped for now).
-5. Monthly report: uptime, patching, backups, certificates, vulnerabilities, changes; emailed PDF on the 1st.
+(both built, see below)
 Dropped for now: 7. outbound webhooks; 8. read-only status page for staff.
 
 ## Built, waiting for release
@@ -159,6 +159,17 @@ agents (staged rollout as usual). So:
   moved onto Monitor (one rule for by hand, many and scheduled); /api/schedules GET/POST, /{id} DELETE, /{id}/run (admin).
   Targets: group (h.group, at run time) or device keys. Actions: schedlib.ACTIONS (no app/WordPress updates yet).
   Page: Manage -> Scheduled actions (schDlg). tests/test_schedules.py.
+- Monthly report (owner, 28 Dec: "1&2"), same test build (NOT YET TESTED; own tests pass): report.py (Store at
+  report.json: months {days, hosts {up, down, outages, longest, checks {updates/featureupd/backups: [ok, bad]}}, actions,
+  admins}, 13 kept; build(); a small PDF writer, Helvetica WinAnsi, tables carry over pages; email_html). Monitor
+  report_day / report_roll (after 00:05 HA time, first time back min(31, history_days)) / report_now (checks not green,
+  cert services due in 60 days, _slow_cards vulns) / report_make / report_send / report_tick (on the 1st at settings.time,
+  once: data["sent"]; turning on sets sent to last month). emailer.send(attach=[(name, bytes, type)]) for SMTP and Graph.
+  /api/report, /pdf?month=, /email?month=, /settings (admin). Page: Manage -> Monthly report (repDlg).
+  tests/test_monthly_report.py. Sample PDF looked at (2 pages, made-up data).
+- Uploads wait out outages (owner, 28 Dec: "failed again at 7.4GB but it has resumed"), same test build (NOT YET TESTED;
+  Node simulation: ok, flaky, outage of 7 failures, refused piece, cancel): a piece is retried until it goes (pause 2 s
+  growing to 60 s, the bar says when), stopping only for 400/401/403/404/413 or Cancel.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (NOT YET TESTED): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

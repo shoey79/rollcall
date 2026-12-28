@@ -8,6 +8,7 @@ with the Mail.Send application permission), so no mailbox password is needed.
 from __future__ import annotations
 
 import asyncio
+import base64
 import html
 import ipaddress
 import logging
@@ -213,15 +214,16 @@ class Emailer:
         return f"\n\n{'Open Rollcall: ' + link if link else ''}\nSent by Rollcall. Change what's emailed under Manage > Settings > Email."
 
     # -- sending --------------------------------------------------------------------------
-    async def send(self, subject: str, text: str, html_body: str, opts: dict | None = None) -> None:
+    async def send(self, subject: str, text: str, html_body: str, opts: dict | None = None, attach: list | None = None) -> None:
+        """attach: [(file name, bytes, "type/subtype")], e.g. the monthly report's PDF (1.147)."""
         opts = opts or self._opts()
         _check(opts)
         try:
             if opts["email_send"] == "microsoft365":
-                await self._graph(opts, subject, html_body)
+                await self._graph(opts, subject, html_body, attach)
             else:
                 try:
-                    await asyncio.wait_for(asyncio.to_thread(self._smtp, opts, subject, text, html_body), SMTP_TOTAL + 5)
+                    await asyncio.wait_for(asyncio.to_thread(self._smtp, opts, subject, text, html_body, attach), SMTP_TOTAL + 5)
                 except asyncio.TimeoutError:
                     raise EmailError(f"no answer from {opts['smtp_host']} within {SMTP_TOTAL} seconds") from None
         except EmailError as e:
@@ -232,12 +234,15 @@ class Emailer:
         log.info("Emailed %s: %s", ", ".join(opts["email_to"]), subject)
 
     @staticmethod
-    def _smtp(opts: dict, subject: str, text: str, html_body: str) -> None:
+    def _smtp(opts: dict, subject: str, text: str, html_body: str, attach: list | None = None) -> None:
         msg = EmailMessage()
         msg["Subject"], msg["From"], msg["To"] = subject, opts["email_from"], ", ".join(opts["email_to"])
         msg["Date"], msg["Message-ID"] = formatdate(localtime=True), make_msgid(domain=opts["email_from"].split("@")[-1] or None)
         msg.set_content(text)
         msg.add_alternative(html_body, subtype="html")
+        for name, data, ctype in attach or []:
+            main, sub = ctype.split("/", 1)
+            msg.add_attachment(data, maintype=main, subtype=sub, filename=name)
         host, port, sec = opts["smtp_host"], int(opts.get("smtp_port") or 25), opts.get("smtp_security", "starttls")
         ctx = ssl.create_default_context()
         if not opts.get("smtp_check_certificate", True):
@@ -273,7 +278,7 @@ class Emailer:
         except (OSError, smtplib.SMTPException) as e:
             raise EmailError(f"{host}:{port} stopped answering ({e})") from None
 
-    async def _graph(self, opts: dict, subject: str, html_body: str) -> None:
+    async def _graph(self, opts: dict, subject: str, html_body: str, attach: list | None = None) -> None:
         timeout = aiohttp.ClientTimeout(total=30)
         async with aiohttp.ClientSession(timeout=timeout) as s:
             if not self._token or self._token[1] < time.time() + 60:
@@ -290,6 +295,9 @@ class Emailer:
             body = {"message": {"subject": subject, "body": {"contentType": "HTML", "content": html_body},
                                 "toRecipients": [{"emailAddress": {"address": a}} for a in opts["email_to"]]},
                     "saveToSentItems": False}
+            if attach:
+                body["message"]["attachments"] = [{"@odata.type": "#microsoft.graph.fileAttachment", "name": n, "contentType": t,
+                                                   "contentBytes": base64.b64encode(d).decode()} for n, d, t in attach]
             try:
                 async with s.post(f"{GRAPH}/v1.0/users/{quote(opts['email_from'])}/sendMail", json=body,
                                   headers={"Authorization": f"Bearer {self._token[0]}"}) as r:

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Monthly report** (**Manage → Monthly report**, admins): uptime, patching, feature updates, backups, certificates due,
+  vulnerabilities, actions and Administrators changes for a month, as a PDF to download, or emailed with the PDF attached
+  on the 1st for the month before (to the Email settings' addresses or ones you give). Rollcall's history is kept for a
+  week by default, so each finished day is now rolled up for the report as it ends; the first report covers the days
+  from when you updated (and as far back as history still went).
+
 - **Scheduled actions** (**Manage → Scheduled actions**, admins): an action on a group or on chosen devices, again and
   again at the time you set: weekly on chosen days, monthly on a day of the month, or on the nth weekday of the month with
   up to 14 days after it (for example 2 days after Patch Tuesday). Check for or install updates, restart, update the
@@ -33,7 +39,7 @@
 
 - **No short-lived "Reboot pending" for Edge's own update**: when Windows Update installs Microsoft Edge (or Defender's definitions, WebView2 or the Malicious Software Removal Tool), which never need a restart, Windows' brief "restart pending" while it finishes no longer counts as a reboot needed. As before, it only counts if it's still there an hour later; until then the device's page says "Not yet: Windows is finishing an update".
 
-- **Media library** (**Manage → Media library**): Windows ISOs kept on Rollcall, for agents to upgrade PCs from. Uploads send twelve pieces at once, retrying any that fail, and show a bar with the speed now and on average, how many pieces were tried again, and **Cancel** while you carry on using Rollcall; if the page is closed, the upload is listed as unfinished and can be carried on, sending just the pieces still missing, or discarded.
+- **Media library** (**Manage → Media library**): Windows ISOs kept on Rollcall, for agents to upgrade PCs from. Uploads send twelve pieces at once, retrying any that fail (a dropped connection or Home Assistant restarting is waited out, trying again for as long as it takes), and show a bar with the speed now and on average, how many pieces were tried again, and **Cancel** while you carry on using Rollcall; if the page is closed, the upload is listed as unfinished and can be carried on, sending just the pieces still missing, or discarded.
 
 ## 1.146.0 - 2026-12-28
 
