@@ -291,4 +291,4 @@ foreach ($x in $r.items) { "$($x.what)|$($x.guid)|$($x.target)|$($x.by)" }
     assert lines[1:] == ["deleted|{11111111-2222-3333-4444-555555555555}||CONTOSO\\admin",
                          "links changed||OU=Laptops,DC=contoso,DC=local|CONTOSO\\admin",
                          "edited|{31B2F340-016D-11D2-945F-00C04FB984F9}||CONTOSO\\admin"], lines   # one edit, not three events
-    assert "if ($discovery.roles -contains 'Domain controller') {" in AGENT and "$AgentVersion = '2.1.26'" in AGENT
+    assert "if ($discovery.roles -contains 'Domain controller') {" in AGENT and "$AgentVersion = '2.1.27'" in AGENT

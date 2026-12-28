@@ -92,7 +92,7 @@ def test_action():
 
 
 def test_agent():
-    assert "$AgentVersion = '2.1.26'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.27'" in AGENT and AGENT.isascii()
     assert "fu_install      = @('idle', 'now')" in AGENT and "'fu_install' { Invoke-ActFeatureUpdate $next }" in AGENT
     assert "Measure-Step 'featureupd'" in AGENT and "TargetVersionUpgradeExperienceIndicators" in AGENT
     act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
@@ -236,3 +236,13 @@ def test_iso_must_keep_apps_and_files():
     fits = re.search(r"^function Test-FuIsoFits\b.*?^\}", AGENT, re.M | re.S).group(0)
     assert "Nls\\Language' -ErrorAction Stop).InstallLanguage" in fits and "Available UI Languages" in fits
     assert "if (-not $read) { return '' }" in fits and "but not this PC's edition" in fits
+
+
+def test_older_versions_arent_in_the_way():
+    """Owner, 28 Dec: after KB5121794 took a PC to 26H2, Start the feature update said "GE24H2, GE25H2: this computer
+    doesn't meet their requirements": Windows' old verdicts on versions now older than the one running."""
+    fu = _fu(version="26H2", build=26300, ubr=9974, targets=[{"name": n, "red": "CpuFms"} for n in ("GE24H2", "GE25H2")])
+    assert agentlib.feature_update_blockers(fu) == []
+    assert agentlib.fu_newer("GE26H2", "25H2") and not agentlib.fu_newer("NI22H2", "24H2") and agentlib.fu_newer("odd", "24H2")
+    act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
+    assert "is the newest version Windows knows of for this PC" in act and "Test-FuNewer $t.name $R.version" in AGENT

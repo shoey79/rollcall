@@ -396,6 +396,18 @@ def fu_ekb(fu: dict):
     return None
 
 
+def _fu_ver(v) -> tuple | None:
+    """(year, half) from "26H2" or a verdict's name ("GE26H2", "NI23H2", "CO21H2"), else None."""
+    m = re.search(r"(\d\d)H([12])$", str(v or ""), re.I)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def fu_newer(target, version) -> bool:
+    """Whether a verdict is about a version newer than the one running (unknown either way: yes, it's listed)."""
+    a, b = _fu_ver(target), _fu_ver(version)
+    return a is None or b is None or a > b
+
+
 def _set(x: str) -> bool:
     return bool(x) and x.strip().lower() not in ("none", "")
 
@@ -414,8 +426,8 @@ def feature_update_blockers(fu: dict) -> list[str]:
     ekb = fu_ekb(fu)
     hw = []
     for t in fu.get("targets") or []:
-        if fu.get("version") and (fu.get("build") or 0) >= 22000 and str(t.get("name") or "").endswith(fu["version"]):
-            continue   # its own version (GE24H2 on Windows 11 24H2): not in the way. Windows 10 22H2 isn't Windows 11's.
+        if (fu.get("build") or 0) >= 22000 and not fu_newer(t.get("name"), fu.get("version")):
+            continue   # its own version or an older one (GE24H2 on 26H2, owner 28 Dec): not in the way. Windows 10 22H2 isn't Windows 11's.
         if _set(t.get("hold")):
             out.append(f"Microsoft safeguard hold {t['hold']}" + (f" ({t['hold_reason']})" if _set(t.get("hold_reason")) else "") + f" for {t['name']}")
         if _set(t.get("red")):

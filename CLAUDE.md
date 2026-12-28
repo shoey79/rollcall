@@ -48,11 +48,11 @@ Remove each line once it's released.
 
 ## Requested features (not started)
 
-Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 and 6 built, see below). Still to do:
+Owner, 26 Dec ("I quite like them all"), from Claude's list (1-3 and 6 built, see below). Owner, 28 Dec: "1&2, bin off 3
+and 4 for now" (scheduled actions and the monthly report next; webhooks and the status page dropped for now).
 4. Scheduled actions: recurring actions on a tab/group at a time (browsers, WordPress, winget apps, restart in window).
 5. Monthly report: uptime, patching, backups, certificates, vulnerabilities, changes; emailed PDF on the 1st.
-7. Outbound webhooks (Teams, ntfy, Slack, generic) as another alert channel, for when Home Assistant itself is down.
-8. Read-only status page for staff (Email, RD servers, site links), with Self Service's access model.
+Dropped for now: 7. outbound webhooks; 8. read-only status page for staff.
 
 ## Built, waiting for release
 
@@ -154,3 +154,6 @@ agents (staged rollout as usual). So:
   once; checked in Node with a fake server: normal, a flaky piece retried, Cancel during a hung piece.
 - Media library: 12 pieces at once, speed now and on average, retries counted (owner, 28 Dec: 6 gave ~300 Mbit/s, then
   an average of 100), 1.147.0-test.10 (NOT YET TESTED; Node simulation re-run).
+- Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
+  Windows agent 2.1.27 (NOT YET TESTED): verdicts for the running version or older are skipped (agentlib fu_newer,
+  agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

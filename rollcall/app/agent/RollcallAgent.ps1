@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.26'
+$AgentVersion = '2.1.27'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5815,6 +5815,13 @@ function Get-FuEkb($R) {
     return $null
 }
 
+function Test-FuNewer([string]$Target, [string]$Version) {
+    # Whether a verdict ("GE26H2") is about a version newer than the one running ("24H2"); unknown either way: yes
+    $a = [regex]::Match($Target, '(\d\d)H([12])$'); $b = [regex]::Match($Version, '(\d\d)H([12])$')
+    if (-not $a.Success -or -not $b.Success) { return $true }
+    return ([int]$a.Groups[1].Value * 10 + [int]$a.Groups[2].Value) -gt ([int]$b.Groups[1].Value * 10 + [int]$b.Groups[2].Value)
+}
+
 function Get-FuBlockers($R, [switch]$HardwareOk) {
     $why = @()
     $p = $R.policy
@@ -5823,7 +5830,7 @@ function Get-FuBlockers($R, [switch]$HardwareOk) {
     if ($p.paused_until) { $why += "Updates are paused until $($p.paused_until.Substring(0, 10))" }
     $hw = [ordered]@{}
     foreach ($t in @($R.targets)) {
-        if ($R.version -and $R.build -ge 22000 -and $t.name -like "*$($R.version)") { continue }   # its own version (GE24H2 on Windows 11 24H2); Windows 10 22H2 isn't Windows 11's
+        if ($R.build -ge 22000 -and -not (Test-FuNewer $t.name $R.version)) { continue }   # its own version or an older one (GE24H2 on 26H2); Windows 10 22H2 isn't Windows 11's
         if ($t.hold -and $t.hold -notmatch '^(None)?$') { $why += "Microsoft safeguard hold $($t.hold)$(if ($t.hold_reason -and $t.hold_reason -ne 'None') { " ($($t.hold_reason))" }) for $($t.name)" }
         if (-not $HardwareOk -and $t.red -and $t.red -notmatch '^(None)?$') { $hw[[string]$t.red] = @($hw[[string]$t.red]) + @($t.name) | Where-Object { $_ } }
     }
@@ -5873,6 +5880,10 @@ function Invoke-ActFeatureUpdate($A) {
     $R = Get-FeatureUpdateReport
     if (-not $R) { return @{ state = 'failed'; detail = 'Not done: feature updates are for Windows 10 and 11 PCs, not servers' } }
     $ekb = Get-FuEkb $R
+    $newer = @($R.targets | Where-Object { Test-FuNewer $_.name $R.version })
+    if ($R.build -ge 22000 -and $R.targets.Count -and -not $newer.Count -and -not $ekb) {
+        return @{ state = 'done'; detail = "Nothing to do: Windows 11 $($R.version) is the newest version Windows knows of for this PC" }
+    }
     $why = @(Get-FuBlockers $R -HardwareOk:([bool]$ekb))   # an enablement package has no hardware check
     if ($why.Count) { return @{ state = 'failed'; detail = 'Not started: ' + ($why -join '; ') } }
     $unsupported = @(Get-FuBlockers $R).Count -gt 0
