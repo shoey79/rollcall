@@ -674,6 +674,8 @@ remote_spawn() {   # each session named in the reply: checked, then run in the b
         [ "${exp:-0}" -ge "$(date +%s)" ] 2>/dev/null || { log "WARN A remote session wasn't opened: it had expired"; continue; }
         mkdir -p "$DIR/remote" && chmod 700 "$DIR/remote"
         [ -e "$DIR/remote/$sid" ] && continue
+        grep -qx "$sid" "$DIR/remote/seen" 2>/dev/null && { log "WARN A remote session wasn't opened: it had been opened before"; continue; }
+        echo "$sid" >> "$DIR/remote/seen"; tail -200 "$DIR/remote/seen" > "$DIR/remote/seen.new" && mv "$DIR/remote/seen.new" "$DIR/remote/seen"
         [ "$(ls "$DIR/remote" | grep -c '^[0-9a-f]*$')" -lt 3 ] || continue
         : > "$DIR/remote/$sid"
         log "Remote $( [ "$kind" = shell ] && echo command line || echo screen session ) opened by $by"

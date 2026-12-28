@@ -79,6 +79,9 @@ def test_linux_agent_shell(tmp_path, monkeypatch):
     lv.handle(json.dumps({"type": "remote_in", "sid": "f" * 32, "text": "echo nope\n"}))   # another session's id: ignored
     lv.handle(json.dumps({"type": "remote_close", "sid": sid}))
     assert sid not in lv.remote
+    sent.clear()
+    lv.handle(json.dumps(opener()))                                            # the same signed session again: not opened
+    assert sid not in lv.remote and not sent
     # The screen with no desktop says why
     sent.clear()
     sid2 = secrets.token_hex(16)

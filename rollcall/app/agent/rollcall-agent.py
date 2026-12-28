@@ -4282,6 +4282,13 @@ class Live:
                     except (ValueError, AttributeError):
                         pass
                 return
+            seen = self.__dict__.setdefault("remote_seen", {})
+            for k in [k for k, t in seen.items() if t < time.time()]:
+                del seen[k]
+            if pm["sid"] in seen:   # each signed session opens once: one captured on the way can't be sent again
+                log("WARN A remote session wasn't opened: it had been opened before")
+                return
+            seen[pm["sid"]] = int(pm.get("expires") or 0) + 60
             if len(self.remote) >= 3 or pm["sid"] in self.remote:
                 self.send({"type": "remote_end", "sid": pm["sid"], "why": "This computer already has 3 sessions open"})
                 return

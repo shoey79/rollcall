@@ -9611,6 +9611,7 @@ namespace Rollcall
         // this computer, with an expiry. Whoever is signed in is told when it starts and ends, and sees a banner on
         // the screen for as long as a screen session is on.
         readonly Dictionary<string, RemoteSession> remote = new Dictionary<string, RemoteSession>();
+        readonly HashSet<string> remoteSeen = new HashSet<string>();
 
         void RemoteSend(string sid, string type, string k, object v)
         {
@@ -9641,6 +9642,9 @@ namespace Rollcall
             if (rs.By.Length == 0) rs.By = "IT";
             lock (remote)
             {
+                // Each signed session opens once: one captured on the way can't be sent again
+                if (remoteSeen.Count > 200) remoteSeen.Clear();
+                if (!remoteSeen.Add(sid)) { Problem("A remote session wasn't opened: it had been opened before"); return; }
                 if (remote.Count >= 3 || remote.ContainsKey(sid)) { RemoteSend(sid, "remote_end", "why", "This computer already has 3 sessions open"); return; }
                 remote[sid] = rs;
             }
