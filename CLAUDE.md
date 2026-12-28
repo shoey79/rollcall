@@ -114,12 +114,12 @@ agents (staged rollout as usual). So:
   KB5124010 (Sept 22, 2026, .9546) or later; agent reports ubr; $FuEkb / FU_EKB lists per version, first that fits
   (24H2: KB5121794 -> 26H2 at .9546+, else KB5054156 -> 25H2; 25H2: KB5121794).
 - Enablement packages from fixed CDN addresses (owner, 28 Dec: "KB5121794 (x64) wasn't found in the Microsoft Update
-  Catalog": Microsoft doesn't list eKBs there), 1.147.0-test.5, Windows agent 2.1.25 (NOT YET TESTED): $FuEkbFiles has
+  Catalog": Microsoft doesn't list eKBs there), 1.147.0-test.5, Windows agent 2.1.25 (suite + CI passed 28 Dec): $FuEkbFiles has
   each KB/arch's catalog.sf.dl.delivery.mp.microsoft.com address; SHA-1 from the file name checked, then Authenticode.
   KB5054156 now needs .5074 (its prerequisite).
   Agent's Get-FuBlockers groups versions by reason (the 21H2 result was cut off).
 - Upgrade from your ISO (owner, 28 Dec: 21H2 VM on the unsupported CPU; "Opt 1 is good", MoSetup key reliable for him),
-  same test build, Windows agent 2.1.25 (NOT YET TESTED): fu_iso action (ONE_AT_A_TIME; signed sha256 + size, agent's
+  same test build, Windows agent 2.1.25 (tested): fu_iso action (ONE_AT_A_TIME; signed sha256 + size, agent's
   Get-ActionText matches byte for byte); ISO uploaded in 1 MB pieces (deploy_upload kind=iso, ISO 9660/UDF magic at
   0x8001, ISO_MAX 12 GB), kept as packages/windows-iso/windows.iso, meta in agent_settings["fu_iso"]; /agent/fu-iso
   serves it (approved, HTTPS, fu_iso on its way, Range); agent Save-PinnedFile streams with resume, SHA-256 checked,
