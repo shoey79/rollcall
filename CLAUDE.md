@@ -75,41 +75,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Privileged additions alert once (owner, 27 Dec), 1.146.0-test.1: agentlib.priv_covered / apply_sec_filters(priv_level)
-  leaves 4728/4732/4756 to privileged groups (not by SYSTEM) to Privileged access, marked "covered"; Monitor.
-  _domain_changes_covered marks Domain security additions any host's priv_events already have (priv_key). Off: as
-  before. tests/test_privileged.py::test_alerts_once_not_on_security_too, test_domain_changes_marked_from_any_dc.
-  Also: acknowledging on the dashboard (acknowledge / acknowledge_check) calls _ack_phone -> ack_alerts for that check's
-  tag; on_agent_check_change sends no recovery for a TIME_ACK kind acknowledged in the last 5 min; privileged_state's
-  green says "N addition(s) ..., acknowledged". test_privileged.py::test_acknowledged_is_not_a_recovery.
-- Known vulnerabilities card lines clickable (owner, 27 Dec): _slow_cards keeps "per" device detail; rows carry "prog";
-  Monitor.vuln_program_devices, /api/overview/list?card=vulns&prog=; ovGenRow data-ovprog -> ovOpen(card, state, prog).
-  Shot vulns-program. tests/test_overview_more.py::test_a_programs_line_opens_its_devices.
-- Deployment groups (owner, 27 Dec: "admins create their own groups and select the software and pcs"; **nothing hard
-  coded: no built-in groups, suggested apps, rules or defaults**): deploy.py (Groups, clean_group, copies, need, status,
-  pilot_ok), DEPLOY_PATH deploy.json (exported). Monitor.deploy_grid / deploy_tick (deploy_loop every 120 s, one step per
-  device at a time, as app_install / app_update / app_uninstall actions tagged deploy/pkg/op/version), deploy_note
-  (can't send: a failed step), _deploy_alerts. API /api/deploy (admins). Page: dpDlg, Manage → Deployment groups.
-  Demo: new_in_1146 (PC01, LAPTOP01, two groups), shots deploy-groups/-group/-edit. tests/test_deploy.py.
-  test.4 (owner, 27 Dec, Duo): want "update" (never installs); install options = props (deploylib.clean_props, PROP regex,
-  no TRANSFORMS/PATCH) kept in deploy_secrets.json (Secrets, not exported), referenced by props_ref on the action and
-  added only in actions_for(agent, via) over https/own_cert, signed as "props=" (agent 2.1.15, PROPS_MIN); your installers
-  = deploy.packages (clean_package) + PACKAGES_DIR files (not exported), uploaded in 1 MB chunks (/api/deploy/upload),
-  action pkg_install (GROUP_ONLY) with url rollcall:<pid> and mst=<sha>, served by /agent/package/{pid}/{part} (token,
-  HTTPS, live step only). Agent: Get-RollcallPackage, TRANSFORMS, props checked again, cleared when done.
-- Wake-on-LAN (owner, 27 Dec), 1.146.0-test.5, Windows agent 2.1.16: action wol_on
-  (Invoke-ActWolOn: wired physical cards' *WakeOnMagicPacket / S5WakeOnLan / EnablePME with -NoRestart,
-  Set-NetAdapterPowerManagement, powercfg /deviceenablewake, HiberbootEnabled 0); Get-NetworkReport adds wol, wake_armed per
-  physical card and fast_startup (normalize_report keeps them). Network tab line + button; ACT_GROUPS "Power".
-  tests/test_wol_on.py. test.6, Windows agent 2.1.17: not on virtual machines (agent skips wol when Get-VirtualKind,
-  action refuses; PHYSICAL_ONLY in _action_why_not / actions_send; page hides when r.virtual). test.8: the button only while a card is off or Fast Startup on, else "✓ Wake-on-LAN is on".
-- BitLocker key in AD (owner, 27 Dec), 1.146.0-test.7, Windows agent 2.1.18: bitlocker volumes carry rp_ids (recovery
-  password protector IDs); PDC's Get-DomainSecurity adds bitlocker_keys [{c, id, at}] from msFVE-RecoveryInformation cn
-  and DN only; agentlib.bitlocker_key_state, Monitor.bitlocker_keys_in_ad / bitlocker_key_check (check "blkey", amber).
-  Action bl_backup (Invoke-ActBitLockerBackup: WMI BackupRecoveryInformationToActiveDirectory / ...ToCloudDomain, adds a
-  recovery password if none). tests/test_bitlocker_ad.py.
-  test.10, Windows agent 2.1.19: return 1 (S_FALSE, Group Policy refuses) names the OS or fixed drive recovery policy;
-  agentlib.bitlocker_skip checks VMs that use BitLocker (only VMs without it are skipped).
-- Shell agents' HTTPS port built in (issue 30), 1.146.0-test.9: build_agent_script(..., https_port) fills TLS_PORT in
-  the Mac (1.2.1), FreeBSD (2.0.5) and OpenWrt (2.0.4) agents; tls_builtin seeds $TLSPORT once per install (tls_seeded).
-  Mac --install waits for launchd's RunAtLoad run and shows its log lines. tests/test_sh_https_port.py.
+(none)
