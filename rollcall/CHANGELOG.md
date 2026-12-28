@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A tidier Manage menu**: two columns, in groups (Devices, Find, Reports and data, On devices, Rollcall), so
+  everything is still one click away; on a phone the columns stack. A group with nothing in it for you isn't shown.
+
 - **Remote control** (turn on **Remote control** in Settings, Agents; admins only): a device's **Remote** button opens a
   command line (PowerShell on Windows, a shell on Linux and macOS) or its screen, with the mouse and keyboard, through the
   agent's own connection to Rollcall. Nothing is opened on the device's network. Each session is signed by Rollcall for
