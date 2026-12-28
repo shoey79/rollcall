@@ -2176,7 +2176,7 @@ Set up under **Manage → Settings → Alerts → Email**. One list of addresses
 | Devices not responding | A device that stops replying, and when it's back |
 | Service checks | Ports, websites, certificates, SIP and Home Assistant sensors |
 | SNMP and syslog | Firewalls, VPNs and REDs, switches, iDRACs and syslog alerts |
-| Agent checks and log events | Disks, services, Windows updates and the other agent checks, and Windows or Linux log events |
+| Agent checks and log events | Disks, services, Windows updates and the other agent checks, Windows or Linux log events, and new agents waiting for approval |
 | Backups | Backup jobs that failed, were missed or are overdue |
 | Security | Security events, Defender, passwords found in files, privileged group changes and agent file changes |
 | Updates | A new app version (e.g. Immich), or an agent update rollout that stopped |
@@ -2451,7 +2451,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `email_about_devices` | on | **Devices not responding** (Email). A device that stops replying, and when it's back. |
 | `email_about_services` | on | **Service checks** (Email). Ports, websites, certificates, SIP and Home Assistant sensors. |
 | `email_about_network` | on | **SNMP and syslog** (Email). Firewalls, VPNs, switches, iDRACs and syslog alerts. |
-| `email_about_agents` | on | **Agent checks and log events** (Email). Disks, services, Windows updates and the other agent checks, and Windows or Linux log events. |
+| `email_about_agents` | on | **Agent checks and log events** (Email). Disks, services, Windows updates and the other agent checks, Windows or Linux log events, and new agents waiting for approval. |
 | `email_about_backups` | on | **Backups** (Email). Backup jobs that failed, were missed or are overdue. |
 | `email_about_security` | on | **Security** (Email). Security events, Defender, passwords found in files, privileged group changes and agent file changes. |
 | `email_about_updates` | on | **Updates** (Email). A new app version, or an agent update rollout that stopped. |

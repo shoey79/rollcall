@@ -6584,9 +6584,16 @@ class Monitor:
         return h
 
     async def agent_pending_notice(self, rec: dict) -> None:
-        log.info("Agent on %s (%s) is asking to join; approve it under Agents",
-                 rec["hostname"], ", ".join(rec.get("ips") or []) or rec.get("source_ip"))
+        where = ", ".join(rec.get("ips") or []) or rec.get("source_ip") or ""
+        log.info("Agent on %s (%s) is asking to join; approve it under Agents", rec["hostname"], where)
         await self.pending_notice()
+        # An email for each new request (a repeat ask from the same agent isn't new), under "Email about: agents"
+        name = re.sub(r"[\x00-\x1f\x7f]", "", str(rec.get("hostname") or "?"))[:80]
+        what = [f"Address: {where}" if where else "", f"System: {rec['os']}" if rec.get("os") else "",
+                "It's replacing this device's existing agent." if rec.get("replaces") else ""]
+        self.email.alert(f"New agent waiting for approval: {name}",
+                         " ".join(x + ("" if x.endswith(".") else ".") for x in what if x)
+                         + " Approve or reject it in Rollcall, under Agents.", "info", "agents", "agent_pending")
 
     async def pending_notice(self) -> None:
         """One notification for everything waiting, not one each (a flood of requests was a flood of them: review F6)."""

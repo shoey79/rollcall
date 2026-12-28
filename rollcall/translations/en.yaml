@@ -88,7 +88,7 @@ configuration:
     description: "Firewalls, VPNs, switches, iDRACs and syslog alerts."
   email_about_agents:
     name: "Agent checks and log events"
-    description: "Disks, services, Windows updates and the other agent checks, and Windows or Linux log events."
+    description: "Disks, services, Windows updates and the other agent checks, Windows or Linux log events, and new agents waiting for approval."
   email_about_backups:
     name: "Backups"
     description: "Backup jobs that failed, were missed or are overdue."

@@ -236,7 +236,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "email_about_devices": ("Devices not responding", "A device that stops replying, and when it's back."),
     "email_about_services": ("Service checks", "Ports, websites, certificates, SIP and Home Assistant sensors."),
     "email_about_network": ("SNMP and syslog", "Firewalls, VPNs, switches, iDRACs and syslog alerts."),
-    "email_about_agents": ("Agent checks and log events", "Disks, services, Windows updates and the other agent checks, and Windows or Linux log events."),
+    "email_about_agents": ("Agent checks and log events", "Disks, services, Windows updates and the other agent checks, Windows or Linux log events, and new agents waiting for approval."),
     "email_about_backups": ("Backups", "Backup jobs that failed, were missed or are overdue."),
     "email_about_security": ("Security", "Security events, Defender, passwords found in files, privileged group changes and agent file changes."),
     "email_about_updates": ("Updates", "A new app version, or an agent update rollout that stopped."),

@@ -82,3 +82,5 @@ agents (staged rollout as usual). So:
   tests/test_sh_js_portable.py (no \r or \t in sed patterns).
 - Schedule and alerts tab tidied (owner, 28 Dec), 1.147.0-test.2 (NOT YET TESTED, owner: build only, more to come):
   each option's explanation moved into an "i" tip; the Port/web hint is the tip on "Tell it's up by".
+- Email for new pending agents (owner, 28 Dec), same test build (NOT YET TESTED): agent_pending_notice calls
+  email.alert(level info, cat agents) for each new request. tests/test_pending_agent_email.py.
