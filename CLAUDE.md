@@ -20,6 +20,11 @@ docs, changelogs, commit messages or test data:
   and that the key is there. If it isn't, ask the owner before committing: he can attach his copy, or a new key is made
   and he adds it to GitHub. Never fall back to the workspace's default identity without telling him.
 
+## Building and testing (owner, 28 Dec)
+
+- Issues found and requests made are built and committed straight away, but not tested (no full suite, no CI) and not
+  pushed to pending until the owner says so ("test and push"). Then test everything waiting together, as one test build.
+
 ## Changelog entries for GitHub issues
 
 - When a change comes from a GitHub issue or request, link the issue in its changelog entry and thank
