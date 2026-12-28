@@ -188,7 +188,7 @@ def test_agent_groups_reasons_too():
 def test_upgrade_from_your_iso():
     """Owner, 28 Dec: a 21H2 PC on an unsupported CPU has no enablement package; "Opt 1 is good" (an ISO uploaded to
     Rollcall, MoSetup's AllowUpgradesWithUnsupportedTPMOrCPU, setup as an upgrade)."""
-    assert A.ACTIONS["fu_iso"] == ("Upgrade Windows from your ISO", ("idle", "now")) and A.ACTION_MIN["fu_iso"] == "2.1.25"
+    assert A.ACTIONS["fu_iso"] == ("Upgrade Windows from your ISO", ("idle", "now")) and A.ACTION_MIN["fu_iso"] == "2.1.26"
     assert "fu_iso" in A.OS_ACTIONS["windows"] and "fu_iso" in A.ONE_AT_A_TIME
     sig = A.signed_text({"id": "0123456789abcdef", "action": "fu_iso", "mode": "now", "warn": 0, "expires": 1, "sha256": "A" * 64, "size": 5}, "dev").decode()
     assert sig.endswith("sha256=" + "A" * 64 + "\nsize=5\n")
