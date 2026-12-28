@@ -70,7 +70,7 @@ def test_what_holds_it_back():
     assert "Group Policy keeps it on 24H2 (Select the target Feature Update version)" in b
     assert "updates are paused until 2027-01-05" in b
     assert "Microsoft safeguard hold 56318982 (Display) for GE25H2" in b
-    assert "GE25H2: this computer doesn't meet its requirements (TPM UEFISecureBoot)" in b
+    assert any(x.startswith("GE25H2: this computer doesn't meet its requirements (TPM UEFISecureBoot), so Windows Update won't offer it") for x in b)
     assert "only 12 GB free (about 20 GB needed)" in b and "TPM 1.2 (Windows 11 needs 2.0)" in b and "Secure Boot is off" in b
     c = agentlib.feature_update_check(fu, PRO, DEC_2026, Ign())
     assert "(from WSUS)" in c["detail"] and "Holding it back:" in c["detail"]
