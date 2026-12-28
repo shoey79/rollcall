@@ -10030,7 +10030,8 @@ document.addEventListener("click", async e => {
     if (ML.up) return alert("An upload is already going: one at a time.");
     const u = (ML.uploads || []).find(x => x.token === res.dataset.mlresume); if (!u) return;
     return mlPick(f => {
-      if (f.name.replace(/[^A-Za-z0-9._ ()+-]/g, "_").slice(0, 80) !== u.name || f.size !== u.size) return alert(`That isn't the same file: ${u.name}, ${u.size.toLocaleString()} bytes, was being uploaded.`);
+      const nm = f.name.replace(/[^A-Za-z0-9._ ()+-]/g, "_"), short = nm.length <= 80 ? nm : nm.slice(0, 76) + nm.slice(-4);   // as Rollcall shortens it
+      if (short !== u.name || f.size !== u.size) return alert(`That isn't the same file: ${u.name}, ${u.size.toLocaleString()} bytes, was being uploaded.`);
       mlUpload(f, u.token, u.have);
     });
   }

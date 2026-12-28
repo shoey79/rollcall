@@ -141,3 +141,6 @@ agents (staged rollout as usual). So:
   ISO); /agent/fu-iso serves the item whose sha256 its live fu_iso names (Monitor.media_lookup). Page: Manage → Media
   library, a bar at the bottom with Cancel that survives views, beforeunload warning, Carry on (same name + size).
   tests/test_media_library.py.
+- Media library: long ISO names (owner, 28 Dec: a 9 GB Windows 11 ISO refused as "Choose an .iso file"), 1.147.0-test.8
+  (NOT YET TESTED): the name was cut to 80 characters before the ".iso" check; now checked first and shortened keeping
+  ".iso" (76 + 4), the page's Carry on compares the same way; the size error says the size.

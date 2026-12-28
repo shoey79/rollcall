@@ -12039,13 +12039,18 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def media_upload_start(req):
         body = await _json_body(req)
         user = await access.who(req)
-        name = re.sub(r"[^A-Za-z0-9._ ()+-]", "_", str(body.get("name") or ""))[:80]
+        raw = re.sub(r"[^A-Za-z0-9._ ()+-]", "_", str(body.get("name") or ""))
+        # Shortened keeping its ".iso" (owner, 28 Dec: Microsoft's ISO names run past 80 characters, and cutting them first
+        # lost the ending, so a 9 GB Windows ISO was refused as "not an .iso file")
+        name = raw if len(raw) <= 80 else raw[:76] + raw[-4:]
         try:
             size = int(body.get("size") or 0)
         except (TypeError, ValueError):
             size = 0
-        if not name.lower().endswith(".iso") or not 0 < size <= ISO_MAX:
-            return web.json_response({"error": f"Choose an .iso file (up to {ISO_MAX // 1024 ** 3} GB)"}, status=400)
+        if not raw.lower().endswith(".iso"):
+            return web.json_response({"error": "Choose an .iso file"}, status=400)
+        if not 0 < size <= ISO_MAX:
+            return web.json_response({"error": f"That's {size / 1024 ** 3:.1f} GB: the library takes ISOs up to {ISO_MAX // 1024 ** 3} GB"}, status=400)
         if len(_media()) >= MEDIA_MAX_ITEMS:
             return web.json_response({"error": f"The library holds up to {MEDIA_MAX_ITEMS} ISOs: remove one first"}, status=400)
         PACKAGES_DIR.mkdir(parents=True, exist_ok=True)

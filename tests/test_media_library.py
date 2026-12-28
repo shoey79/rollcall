@@ -121,3 +121,21 @@ def test_agent_download_and_page():
     assert 'old.name not in keep' in src   # unfinished library uploads aren't cleared after 6 hours
     assert 'id="mlDlg"' in PAGE and 'id="mlBtn"' in PAGE and "data-mlcancel" in PAGE and "data-mlresume" in PAGE
     assert 'window.addEventListener("beforeunload"' in PAGE and '{media: (document.getElementById("actMedia") || {}).value || fuIsoPick || ""}' in PAGE
+
+
+def test_long_microsoft_iso_names(app, pk):  # noqa: F811
+    """Owner, 28 Dec: a 9 GB Windows 11 ISO was refused as "not an .iso file": its name ran past 80 characters and
+    shortening it first cut off ".iso"."""
+    long = "en-gb_windows_11_business_editions_version_26h2_updated_dec_2026_x64_dvd_0a1b2c3d.iso"
+    assert len(long) > 80
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/media/uploads", json={"name": long, "size": 9 * 1024 ** 3}, headers=ADMIN)
+            assert r.status == 200
+            u = (await (await c.get("/api/media", headers=ADMIN)).json())["uploads"][0]
+            assert u["name"] == long[:76] + ".iso" and len(u["name"]) == 80
+            r = await c.post("/api/media/uploads", json={"name": "big.iso", "size": 13 * 1024 ** 3}, headers=ADMIN)
+            assert r.status == 400 and "13.0 GB" in (await r.json())["error"]
+    asyncio.run(go())
+    assert "nm.slice(0, 76) + nm.slice(-4)" in PAGE
