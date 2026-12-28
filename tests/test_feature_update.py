@@ -92,7 +92,7 @@ def test_action():
 
 
 def test_agent():
-    assert "$AgentVersion = '2.1.27'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.28'" in AGENT and AGENT.isascii()
     assert "fu_install      = @('idle', 'now')" in AGENT and "'fu_install' { Invoke-ActFeatureUpdate $next }" in AGENT
     assert "Measure-Step 'featureupd'" in AGENT and "TargetVersionUpgradeExperienceIndicators" in AGENT
     act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)

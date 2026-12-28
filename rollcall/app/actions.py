@@ -26,6 +26,7 @@ ACTIONS = {
     "updates_install": ("Install updates", ("now",)),
     "updates_security": ("Install security updates only", ("now",)),
     "restart": ("Restart", ("idle", "warn")),
+    "shutdown": ("Shut down", ("idle", "warn")),   # 1.147: confirmed with a code Rollcall gives (CODE_ACTIONS)
     "chrome_update": ("Update Google Chrome", ("later", "warn", "idle")),
     "edge_update": ("Update Microsoft Edge", ("later", "warn", "idle")),
     "defender_update": ("Update Defender definitions", ("now",)),
@@ -82,7 +83,8 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
                          "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16", "bl_backup": "2.1.18",
-                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.26"}   # fu_iso: 2.1.26 checks the ISO keeps apps and files first
+                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.26", "shutdown": "2.1.28"}
+ACTION_MIN_LINUX: dict = {"shutdown": "2.0.8"}   # the Linux agent's own version numbers   # fu_iso: 2.1.26 checks the ISO keeps apps and files first
 PHYSICAL_ONLY = ("wol_on",)   # not on a virtual machine (its host starts it)
 PROPS_MIN = "2.1.15"     # install options (props) on an install or update (1.146)
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
@@ -98,8 +100,8 @@ MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
-                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso"),
-              "linux": ("updates_scan", "updates_install", "updates_security", "restart")}
+                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown"),
+              "linux": ("updates_scan", "updates_install", "updates_security", "restart", "shutdown")}
 
 
 DC_ONLY = ("ad_sync", "dc_health")    # only offered on (and only run by the agent on) a domain controller
@@ -224,9 +226,46 @@ def why_not(agent: dict | None, action: str = "") -> str:
         return needs(agent)
     if action and action not in OS_ACTIONS[os_]:
         return "not on Windows" if os_ == "windows" else "not on Linux"
-    if action in ACTION_MIN and _ver(agent.get("agent_version")) < _ver(ACTION_MIN[action]):
-        return f"its agent needs {ACTION_MIN[action]} or later for this"
+    need = (ACTION_MIN_LINUX if os_ == "linux" else ACTION_MIN).get(action)
+    if os_ == "linux" and action not in ACTION_MIN_LINUX:
+        need = None   # Windows' version numbers don't apply to the Linux agent
+    if need and _ver(agent.get("agent_version")) < _ver(need):
+        return f"its agent needs {need} or later for this"
     return ""
+
+
+# Shutting down (1.147, owner 28 Dec: "Rollcall will require a code generated in the same way as a stats reset, to confirm
+# the administrator is performing an action they want"): Rollcall gives a code for this admin, this action and these
+# devices, good for CONFIRM_SECS and once; the request must carry it back. Unlike a restart, a shut-down computer
+# stays off until someone or Wake-on-LAN starts it.
+CODE_ACTIONS = ("shutdown",)
+CONFIRM_SECS = 180
+
+
+class Confirm:
+    def __init__(self):
+        self.open: dict[str, tuple] = {}
+
+    def issue(self, user: str, action: str, keys: list, now: float | None = None) -> tuple[str, str]:
+        import secrets
+        now = time.time() if now is None else now
+        self.open = {t: v for t, v in self.open.items() if v[4] > now}
+        ticket, code = secrets.token_hex(12), f"{secrets.randbelow(900000) + 100000}"
+        self.open[ticket] = (code, user, action, tuple(sorted(set(keys))), now + CONFIRM_SECS)
+        return ticket, code
+
+    def take(self, ticket, code, user: str, action: str, keys: list, now: float | None = None) -> str:
+        """'' when the code is right for this admin, action and devices (and it's used up); else why not."""
+        import hmac
+        now = time.time() if now is None else now
+        v = self.open.pop(str(ticket or ""), None)   # once only, right or wrong
+        if not v or v[4] <= now:
+            return "That code has run out: ask for a new one"
+        if v[1] != user or v[2] != action or v[3] != tuple(sorted(set(keys))):
+            return "That code was for something else: ask for a new one"
+        if not hmac.compare_digest(v[0], str(code or "").strip()):
+            return "That number didn't match, so nothing was sent"
+        return ""
 
 
 class Actions:

@@ -177,6 +177,12 @@ agents (staged rollout as usual). So:
   not be clickable... or for WoL if it's a virtual"), for test.11 (NOT YET TESTED; own tests pass): build_app _action_done
   (wol_on from nics wol/wake_armed, bl_backup from bitlocker_key_check OK, tls_harden/tls_undo from checks.tls.hardened);
   actions_list "done" per action and PHYSICAL_ONLY hidden on VMs; page disables with the reason. tests/test_action_nothing_to_do.py.
+- Shut down (owner, 28 Dec: "require a code generated in the same way as a stats reset"), for test.11 (NOT YET TESTED;
+  own tests pass), Windows agent 2.1.28, Linux 2.0.8: actlib "shutdown" (idle, warn), CODE_ACTIONS, Confirm (6 digits,
+  per admin id + action + sorted keys, once, CONFIRM_SECS 180); POST /api/actions/confirm (admin); actions_send and
+  actions_many need ticket + code; ACTION_MIN_LINUX (why_not no longer applies Windows minimums to Linux); done ->
+  start_maintenance(30 days, until back, "Shut down from Rollcall"). Agents: Invoke-ActRestart -Shutdown (/s),
+  act_restart(off=True) (-h). Page: actCode() prompt. Not in schedules. tests/test_shutdown.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

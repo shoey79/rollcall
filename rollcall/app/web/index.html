@@ -9662,11 +9662,13 @@ async function manySend() {
   const act = MANY.action, label = MANY.info.list.find(x => x.action === act).label, keys = [...MANY.sel];
   const mode = (document.querySelector('input[name="manyMode"]:checked') || {}).value || MANY.info.list.find(x => x.action === act).modes[0];
   const names = keys.map(k => (data.hosts.find(h => h.key === k) || {}).name || k);
-  if (!confirm(`${label} on ${keys.length} device${keys.length === 1 ? "" : "s"}?\n\n${names.slice(0, 15).join(", ")}${names.length > 15 ? ` and ${names.length - 15} more` : ""}` +
-      (act === "restart" ? "\n\nThey will restart." : ""))) return;
+  const list = `${names.slice(0, 15).join(", ")}${names.length > 15 ? ` and ${names.length - 15} more` : ""}`;
+  let conf = {};
+  if (act === "shutdown") { conf = await actCode("shutdown", keys, `This shuts down ${keys.length} device${keys.length === 1 ? "" : "s"}: ${list}. They stay off until someone starts them (or Wake-on-LAN does).`); if (!conf) return; }
+  else if (!confirm(`${label} on ${keys.length} device${keys.length === 1 ? "" : "s"}?\n\n${list}` + (act === "restart" ? "\n\nThey will restart." : ""))) return;
   const btn = document.getElementById("manySend"); btn.disabled = true;
   const r = await fetch("api/actions/many", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({keys, action: act, mode,
-    warn: +((document.getElementById("manyWarn") || {}).value || 0), hours: +document.getElementById("manyHours").value, source: MANY.source})});
+    warn: +((document.getElementById("manyWarn") || {}).value || 0), hours: +document.getElementById("manyHours").value, source: MANY.source, ...conf})});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { btn.disabled = false; return alert(j.error || noAnswer(r)); }
   MANY.sel.clear(); manyShow(j.batch);
@@ -10126,7 +10128,7 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 });
 // Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
-const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "fu_install", "fu_iso", "restart"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]], ["Power", ["wol_on"]], ["BitLocker", ["bl_backup"]], ["TLS", ["tls_harden", "tls_undo"]]];
+const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "fu_install", "fu_iso", "restart", "shutdown"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]], ["Power", ["wol_on"]], ["BitLocker", ["bl_backup"]], ["TLS", ["tls_harden", "tls_undo"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
 let actHost = null, actInfo = null, actPick = null, actLast = "", actTimer = null;
 function actAllowed(h) {
@@ -10333,13 +10335,13 @@ function actModes(action) {
   const M = {
     now: action === "fu_install" || action === "fu_iso" ? ["Straight away", "Starts now. When it's ready, Windows restarts the computer by itself, whoever's using it."]
       : ["Straight away", "Nothing anyone has open is closed."],
-    idle: action === "restart" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then restarts. Rollcall keeps checking until it stops waiting."]
+    idle: action === "restart" || action === "shutdown" ? ["When nobody's using it", `Waits until nobody is signed in (a disconnected session counts as in use), then ${action === "shutdown" ? "shuts down" : "restarts"}. Rollcall keeps checking until it stops waiting.`]
       : action === "fu_install" || action === "fu_iso" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then starts. Windows restarts the computer by itself when it's ready."]
       : [`Only when ${short} isn't open`, `Waits until nobody has ${short} open, then updates it.`],
-    warn: action === "restart" ? [`Tell ${who || "whoever's signed in"}, then restart`, h.agent && h.agent.os_family === "linux" ? "A message to everyone signed in (wall), then a restart once the time's up." : "A message on their screen first, then Windows' own countdown."]
+    warn: action === "restart" || action === "shutdown" ? [`Tell ${who || "whoever's signed in"}, then ${action === "shutdown" ? "shut down" : "restart"}`, h.agent && h.agent.os_family === "linux" ? "A message to everyone signed in (wall), then a restart once the time's up." : "A message on their screen first, then Windows' own countdown."]
       : [`Close and reopen ${short}, telling ${who || "whoever has it open"} first`, "Their tabs come back after."],
     later: [`Download now, finish the next time ${short} is closed`, `Nothing interrupts anyone: ${short} offers to relaunch in its menu. If it isn't open, it's finished straight away.`]};
-  const say = action === "restart" ? m => `IT will restart this computer at (time)${m ? ` (in ${m} minutes)` : ""}.\n\nPlease save your work and close your programs before then.`
+  const say = action === "restart" || action === "shutdown" ? m => `IT will ${action === "shutdown" ? "shut down" : "restart"} this computer at (time)${m ? ` (in ${m} minutes)` : ""}.\n\nPlease save your work and close your programs before then.`
     : m => `IT will close ${full} ${m ? `in ${m} minutes` : "in a minute"} to finish an update. It will open again with your tabs.\n\nPlease finish anything you're typing in it before then.`;
   return {M, say};
 }
@@ -10393,6 +10395,17 @@ function actRender() {
 document.getElementById("actBody").addEventListener("change", e => {
   if (e.target.id === "actWarn" && actPick) { const say = document.getElementById("actSay"); if (say) say.textContent = actModes(actPick).say(+e.target.value); }
 });
+// Shutting down (1.147, owner 28 Dec: "a code generated in the same way as a stats reset"): Rollcall gives a code for
+// this admin, this action and these devices, used once within a few minutes; it's typed back, and checked by Rollcall.
+async function actCode(action, keys, what) {
+  const r = await fetch("api/actions/confirm", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, keys})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || noAnswer(r)); return null; }
+  const typed = prompt(`${what}\n\nTo confirm, type this number: ${j.code}`);
+  if (typed === null) return null;
+  if (typed.trim() !== j.code) { alert("That number didn't match, so nothing was sent."); return null; }
+  return {ticket: j.ticket, code: typed.trim()};
+}
 document.getElementById("actBody").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   const post = async (url, body) => {
@@ -10410,9 +10423,11 @@ document.getElementById("actBody").addEventListener("click", async e => {
     const mode = (document.querySelector("#actBody input[name=actMode]:checked") || {}).value || "now", w = document.getElementById("actWarn");
     const warn = mode === "warn" && w ? +w.value : 0, it = actInfo.list.find(x => x.action === actPick);
     const how = mode === "warn" ? `, warning whoever is signed in ${warn ? warn + " minutes" : "a minute"} first` : mode === "idle" ? ", when nobody's using it" : mode === "later" ? ", finishing the next time it's closed" : "";
-    if (!confirm(`${it.label} on ${actHost.name}${how}?`)) return;
+    let conf = {};
+    if (actPick === "shutdown") { conf = await actCode("shutdown", [actHost.key], `This shuts ${actHost.name} down${how}. It stays off until someone starts it (or Wake-on-LAN does).`); if (!conf) return; }
+    else if (!confirm(`${it.label} on ${actHost.name}${how}?`)) return;
     b.disabled = true;
-    const d = await post("api/actions", {key: actHost.key, action: actPick, mode, warn, hours: +document.getElementById("actHours").value,
+    const d = await post("api/actions", {key: actHost.key, action: actPick, mode, warn, hours: +document.getElementById("actHours").value, ...conf,
       ...(actPick === "fu_iso" ? {media: (document.getElementById("actMedia") || {}).value || fuIsoPick || ""} : {})});
     b.disabled = false;
     if (d) { actLast = d.now ? "Sent: its agent service is starting it now." : "Sent: it starts at the device's next report."; actPick = null; actLoad(); }

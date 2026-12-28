@@ -27,7 +27,7 @@ def test_through_the_add_on(tmp_path):
         addon.approve_all()
 
         def report(checks, virtual=False):
-            call(addon.agent_url + "/agent/report", {"hostname": "PC01", "os_family": "windows", "agent_version": "2.1.27", "virtual": virtual, "checks": checks},
+            call(addon.agent_url + "/agent/report", {"hostname": "PC01", "os_family": "windows", "agent_version": "2.1.28", "virtual": virtual, "checks": checks},
                  {"Authorization": "Bearer " + tok})
             k = addon.api("/api/actions/devices")["devices"][0]["key"]
             return {x["action"]: x for x in addon.api(f"/api/actions?key={k}")["list"]}

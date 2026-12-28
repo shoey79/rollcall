@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.27'
+$AgentVersion = '2.1.28'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5509,6 +5509,7 @@ $ActionList = @{
     updates_scan    = @('now')
     updates_install = @('now')
     restart         = @('idle', 'warn')
+    shutdown        = @('idle', 'warn')
     chrome_update   = @('later', 'warn', 'idle')
     edge_update     = @('later', 'warn', 'idle')
     defender_update = @('now')
@@ -6041,23 +6042,27 @@ function Invoke-ActFeatureIso($A) {
     return @{ state = 'done'; detail = "Windows setup$(if ($ver) { " $ver" }) started from the ISO, as an upgrade that keeps apps and files. It takes about an hour and restarts the computer by itself; setup's logs are in C:\`$WINDOWS.~BT\Sources\Panther" }
 }
 
-function Invoke-ActRestart($A) {
+function Invoke-ActRestart($A, [switch]$Shutdown) {
+    # -Shutdown (2.1.28): the same, turning the computer off instead. Rollcall only sends it after the admin has typed
+    # back a code it gave them; it stays off until someone or Wake-on-LAN starts it.
+    $sw = $(if ($Shutdown) { '/s' } else { '/r' })
+    $verb = $(if ($Shutdown) { 'shut down' } else { 'restart' })
     $n = Get-InUseSessions
     if ($A.mode -eq 'idle') {
         if ($n) { return @{ state = 'waiting'; detail = "Waiting for nobody to be signed in ($n signed in)" } }
-        $null = & shutdown.exe /r /t 60 /d p:0:0 /c 'Restart asked for by IT (Rollcall)' 2>&1
+        $null = & shutdown.exe $sw /t 60 /d p:0:0 /c "$((Get-Culture).TextInfo.ToTitleCase($verb)) asked for by IT (Rollcall)" 2>&1
         if ($LASTEXITCODE -ne 0) { return @{ state = 'failed'; detail = "shutdown.exe exit code $LASTEXITCODE" } }
-        return @{ state = 'done'; detail = 'Nobody was signed in: restarting' }
+        return @{ state = 'done'; detail = $(if ($Shutdown) { 'Nobody was signed in: shutting down' } else { 'Nobody was signed in: restarting' }) }
     }
     $mins = [int]$A.warn
     $secs = [Math]::Max(60, $mins * 60)
     $when = (Get-Date).AddSeconds($secs).ToString('HH:mm')
     $sent = 0
-    $who = $(if ($A.source -eq 'self') { 'As asked for in Rollcall Self Service, this computer restarts' } else { 'IT will restart this computer' })
+    $who = $(if ($A.source -eq 'self') { "As asked for in Rollcall Self Service, this computer will $verb" } else { "IT will $verb this computer" })
     if ($n) { $sent = Send-ActionNotice "$who at $when$(if ($mins) { " (in $mins minutes)" } else { '' }).`r`n`r`nPlease save your work and close your programs before then." }
-    $null = & shutdown.exe /r /t $secs /d p:0:0 /c "$who at $when. Please save your work." 2>&1
+    $null = & shutdown.exe $sw /t $secs /d p:0:0 /c "$who at $when. Please save your work." 2>&1
     if ($LASTEXITCODE -ne 0) { return @{ state = 'failed'; detail = "shutdown.exe exit code $LASTEXITCODE" } }
-    return @{ state = 'done'; detail = "Restarting at $when" + $(if ($n) { "; told $sent session(s)" } else { '; nobody was signed in' }) }
+    return @{ state = 'done'; detail = "$(if ($Shutdown) { 'Shutting down' } else { 'Restarting' }) at $when" + $(if ($n) { "; told $sent session(s)" } else { '; nobody was signed in' }) }
 }
 
 function Get-BrowserUpdater($B) {
@@ -6991,6 +6996,7 @@ function Invoke-RollcallActions {
                         'updates_scan' { Invoke-ActUpdatesScan $next }
                         'updates_install' { Invoke-ActUpdatesInstall $next }
                         'restart' { Invoke-ActRestart $next }
+                        'shutdown' { Invoke-ActRestart $next -Shutdown }
                         'chrome_update' { Invoke-ActBrowserUpdate $next 'Google Chrome' }
                         'edge_update' { Invoke-ActBrowserUpdate $next 'Microsoft Edge' }
                         'defender_update' { Invoke-ActDefenderUpdate $next }

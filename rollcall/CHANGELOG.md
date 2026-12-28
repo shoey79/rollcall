@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Shut down** (Windows agent 2.1.28, Linux agent 2.0.8), on one device or many: like **Restart**, when nobody's using
+  it or after warning whoever is, but Rollcall first shows a number to type back. The number is made by Rollcall for that
+  admin, that action and those devices, works once and runs out after three minutes, and Rollcall checks it before
+  anything is sent. A computer shut down from Rollcall is paused until it's back, so it doesn't alert as down.
+
 - **Actions with nothing to do are greyed out** on a device's Actions: **Turn on Wake-on-LAN** once it's on (or when the
   network card can't wake it), **Back up BitLocker key to AD** once the key is there, **Turn off old TLS** once done (saying
   if a restart is still needed) and **Undo** until there's something to undo. It's read from how the device is now, so the

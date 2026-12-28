@@ -57,7 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.7"
+AGENT_VERSION = "2.0.8"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -2782,7 +2782,7 @@ def show_messages(state, messages):
 # --------------------------------------------------------------------------
 ACTIONS_PATH = os.path.join(DATA_DIR, "actions.json")
 ACTION_LOCK = os.path.join(DATA_DIR, "actions.lock")
-LINUX_ACTIONS = {"updates_scan": ("now",), "updates_install": ("now",), "updates_security": ("now",), "restart": ("idle", "warn")}
+LINUX_ACTIONS = {"updates_scan": ("now",), "updates_install": ("now",), "updates_security": ("now",), "restart": ("idle", "warn"), "shutdown": ("idle", "warn")}
 ACTION_WARN = (0, 5, 10, 15, 30, 60)
 
 
@@ -2957,22 +2957,24 @@ def act_updates_install(a, security=False):
     return "done", ("Security updates installed" if security else "Updates installed") + ("; a restart is waiting" if restart else "")
 
 
-def act_restart(a):
+def act_restart(a, off=False):
+    """off (2.0.8): shut down instead (-h), which Rollcall only sends after the admin typed back a code it gave them."""
+    flag, verb, ing = ("-h", "shut down", "Shutting down") if off else ("-r", "restart", "Restarting")
     who = subprocess.run(["who"], capture_output=True, text=True, timeout=10).stdout
     users = sorted({ln.split()[0] for ln in who.splitlines() if ln.strip()})
     if a.get("mode") == "idle":
         if users:
             return "waiting", "Waiting until nobody is signed in (now: %s)" % ", ".join(users[:5])
-        rc, out = _pm(["shutdown", "-r", "+1", "Rollcall: restart asked for by IT"], 30)
-        return ("done", "Restarting in a minute (nobody was signed in)") if rc == 0 else ("failed", "shutdown: " + _tail(out))
+        rc, out = _pm(["shutdown", flag, "+1", "Rollcall: %s asked for by IT" % verb], 30)
+        return ("done", "%s in a minute (nobody was signed in)" % ing) if rc == 0 else ("failed", "shutdown: " + _tail(out))
     mins = max(1, int(a.get("warn") or 0))
-    msg = "IT will restart this computer in %d minute%s. Please save your work." % (mins, "" if mins == 1 else "s")
+    msg = "IT will %s this computer in %d minute%s. Please save your work." % (verb, mins, "" if mins == 1 else "s")
     try:
         send_to_terminals(msg)
     except Exception:  # noqa: BLE001
         pass
-    rc, out = _pm(["shutdown", "-r", "+%d" % mins, msg], 30)
-    return ("done", "Restarting in %d minute%s%s" % (mins, "" if mins == 1 else "s", ", warned %s" % ", ".join(users[:5]) if users else "")) if rc == 0 \
+    rc, out = _pm(["shutdown", flag, "+%d" % mins, msg], 30)
+    return ("done", "%s in %d minute%s%s" % (ing, mins, "" if mins == 1 else "s", ", warned %s" % ", ".join(users[:5]) if users else "")) if rc == 0 \
         else ("failed", "shutdown: " + _tail(out))
 
 
@@ -3003,7 +3005,8 @@ def run_actions():
         log("Action from Rollcall: %s (%s)" % (r["action"], r["mode"]))
         try:
             st, detail = {"updates_scan": act_updates_scan, "updates_install": act_updates_install,
-                          "updates_security": lambda a: act_updates_install(a, True), "restart": act_restart}[r["action"]](r)
+                          "updates_security": lambda a: act_updates_install(a, True), "restart": act_restart,
+                          "shutdown": lambda a: act_restart(a, True)}[r["action"]](r)
         except Exception as err:  # noqa: BLE001
             st, detail = "failed", limit(str(err), 250)
         r.update(state=st, detail=limit(detail, 300))

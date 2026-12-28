@@ -2083,6 +2083,15 @@ Admins can ask a Windows agent device to do one of a fixed list of things from i
 
 Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Install security updates only** and **Restart**, with apt, dnf, yum or zypper, whichever the computer has. Security only uses `dnf upgrade --security`, `zypper patch --category security`, or on Debian and Ubuntu `unattended-upgrade` (which needs the unattended-upgrades package). Updates keep your changed configuration files. **Restart** waits until nobody is signed in, or tells everyone signed in (wall) and restarts after the minutes chosen. The same rules as Windows: each action is signed for that one computer, runs in its own process, and the next report says how far it got.
 
+#### Shutting down
+
+**Shut down** (Windows agent 2.1.28, Linux agent 2.0.8) works like **Restart**, when nobody's using it or after warning
+whoever is, but turns the computer off: it stays off until someone starts it, Wake-on-LAN does, or (for a virtual
+machine) its host does. So before it's sent, Rollcall shows a number to type back, as for resetting all uptime. Rollcall
+makes the number for you, that action and those devices; it works once, runs out after three minutes, and Rollcall checks
+it itself, so nothing is sent without it. The device is then paused until it's back (up to 30 days), so it doesn't
+alert as down. It isn't offered for scheduled actions or Self Service.
+
 #### On many devices at once
 
 **Manage → Actions on many devices** (admins, with actions on) asks the same thing of many Windows agent devices together, such as *Update Google Chrome* on every workstation whose Chrome is behind.

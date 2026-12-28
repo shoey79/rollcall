@@ -34,7 +34,7 @@ def test_the_readings_are_kept():
 
 
 def test_agent_side():
-    assert "$AgentVersion = '2.1.27'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.28'" in AGENT and AGENT.isascii()
     assert "wol_on          = @('now')" in AGENT and "'wol_on' { Invoke-ActWolOn $next }" in AGENT
     body = AGENT[AGENT.index("function Invoke-ActWolOn($A) {"):AGENT.index("function Invoke-ActNetFix($A) {")]
     for part in ("Get-NetAdapter -Physical", "[string]$_.MediaType -eq '802.3'", "'*WakeOnMagicPacket', 'S5WakeOnLan', 'EnablePME'",

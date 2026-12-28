@@ -2449,6 +2449,7 @@ class Monitor:
         self.agents: AgentStore | None = None  # set by attach_agents()
         self.messages = msglib.Messages(MESSAGES_PATH)  # messages to users' screens
         self.actions = actlib.Actions(ACTIONS_PATH)  # actions from Rollcall: updates, restarts, browsers
+        self.confirm = actlib.Confirm()            # codes for actions that need one typed back: shutting down (1.147)
         self.report = replib.Store(REPORT_PATH)    # the monthly report: each finished day, rolled up (1.147)
         self.deploy = deploylib.Groups(DEPLOY_PATH)   # deployment groups (1.146): the admins' own, none built in
         self.deploy_secrets = deploylib.Secrets(DEPLOY_SECRETS)   # their install options (Duo's keys): never shown again
@@ -6728,6 +6729,10 @@ class Monitor:
             for a in self.actions.record(agent["host_key"], done, now):
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
+                if a["action"] == "shutdown" and a["state"] == "done":
+                    h = self.hosts.get(agent["host_key"])
+                    if h and not h.maint_until:   # shut down on purpose: paused until it's back, so it doesn't alert as down
+                        await self.start_maintenance(h, 30 * 24 * 60, False, a.get("by") or "an admin", "Shut down from Rollcall")
         media_in = report.pop("media", None) if isinstance(report, dict) else None   # apps read on localhost (1.143)
         if media_in is not None and agent.get("host_key"):
             self.media_in(agent, media_in, now)
@@ -12577,6 +12582,21 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         log.info("%s deleted the installer %s", user["display"] or "an admin", p["name"])
         return web.json_response({"ok": True})
 
+    def _who_id(user: dict) -> str:
+        return str(user.get("id") or user.get("name") or user.get("display") or "")
+
+    async def actions_confirm(req):
+        """A code to type back before an action that needs one (shutting down, 1.147): for this admin, this action and
+        these devices, once, for a few minutes."""
+        body = await _json_body(req)
+        action = str(body.get("action") or "")
+        keys = [str(k) for k in (body.get("keys") or []) if isinstance(k, str)][:actlib.BATCH_MAX]
+        if action not in actlib.CODE_ACTIONS or not keys:
+            return web.json_response({"error": "Nothing to confirm"}, status=400)
+        user = await access.who(req)
+        ticket, code = monitor.confirm.issue(_who_id(user), action, keys)
+        return web.json_response({"ticket": ticket, "code": code, "secs": actlib.CONFIRM_SECS})
+
     async def actions_many(req):
         """One action for many devices at once (owner, 11 Dec): each signed for its own device, as one at a time."""
         if not monitor.opts.get("agent_actions"):
@@ -12590,6 +12610,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             h, a = _action_device(k)
             why[k] = "not a device" if not h else _action_why_not(h, a, str(body.get("action") or ""))
         user = await access.who(req)
+        if body.get("action") in actlib.CODE_ACTIONS:
+            bad = monitor.confirm.take(body.get("ticket"), body.get("code"), _who_id(user), str(body["action"]), keys)
+            if bad:
+                return web.json_response({"error": bad}, status=400)
         try:
             b = monitor.actions.add_many(keys, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
                                          int(body.get("hours") or 24), user["display"] or "an admin", why, str(body.get("source") or ""))
@@ -12803,6 +12827,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         if why:
             return web.json_response({"error": f"This device can't do that: {why}"}, status=400)
         user = await access.who(req)
+        if body.get("action") in actlib.CODE_ACTIONS:
+            bad = monitor.confirm.take(body.get("ticket"), body.get("code"), _who_id(user), str(body["action"]), [key])
+            if bad:
+                return web.json_response({"error": bad}, status=400)
         app = None
         if body.get("action") == "app_update":
             # An out-of-date app's newest version, from its winget manifest (1.135, owner 15 Dec)
@@ -15951,6 +15979,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/hosts/{key}/multiboot", editor_only(multiboot_set))
     app.router.add_get("/api/actions", admin_only(actions_list))  # actions from Rollcall (1.130): admins only
     app.router.add_post("/api/actions", admin_only(actions_send))
+    app.router.add_post("/api/actions/confirm", admin_only(actions_confirm))   # a code for shutting down (1.147)
     app.router.add_post("/api/actions/{id}/cancel", admin_only(actions_cancel))
     app.router.add_get("/api/actions/devices", admin_only(actions_devices))   # on many devices at once (1.131)
     app.router.add_get("/api/deploy", admin_only(deploy_get))                  # deployment groups (1.146)

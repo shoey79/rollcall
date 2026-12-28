@@ -99,7 +99,7 @@ def test_through_the_add_on(tmp_path):
             toks[name] = tok
         addon.approve_all()
         for name, tok in toks.items():
-            call(addon.agent_url + "/agent/report", {"hostname": name, "os_family": "windows", "agent_version": "2.1.27", "checks": {}}, {"Authorization": "Bearer " + tok})
+            call(addon.agent_url + "/agent/report", {"hostname": name, "os_family": "windows", "agent_version": "2.1.28", "checks": {}}, {"Authorization": "Bearer " + tok})
         keys = [d["key"] for d in addon.api("/api/actions/devices")["devices"]]
         r = addon.api("/api/schedules", {"name": "Defender nightly", "action": "defender_update", "mode": "now", "hours": 4,
                                          "target": {"kind": "devices", "keys": keys}, "when": {"repeat": "weekly", "days": [0, 1, 2, 3, 4, 5, 6], "time": "02:00"}}, "POST")
