@@ -110,3 +110,7 @@ agents (staged rollout as usual). So:
 - Feature update tied to end of life (owner, 28 Dec: Windows 10 kept on purpose still alerted), same test build (NOT YET
   TESTED): main sets featureupd OK with "Not alerted: <why>" when vuln_skipped(h); reasons grouped by verdict; own-version
   skip only on Windows 11 (build 22000+); "Windows 10/11 <edition> <version>" in the detail.
+- 26H2 enablement package (owner, 28 Dec: "confirm the required information and build it"), same test build, Windows
+  agent 2.1.24 (NOT YET TESTED): KB5121794 (support.microsoft.com/help/5121794) applies to 24H2 and 25H2, needs
+  KB5124010 (Sept 22, 2026, .9546) or later; agent reports ubr; $FuEkb / FU_EKB lists per version, first that fits
+  (24H2: KB5121794 -> 26H2 at .9546+, else KB5054156 -> 25H2; 25H2: KB5121794).

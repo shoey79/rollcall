@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.23'
+$AgentVersion = '2.1.24'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -3271,7 +3271,7 @@ function Get-FeatureUpdateReport {
     if ([int]$os.ProductType -ne 1) { return $null }   # servers move by in-place upgrade, not feature updates
     $cv = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
     $r = [ordered]@{ edition = Limit-Text ([string]$cv.EditionID) 40; version = Limit-Text ([string]$cv.DisplayVersion) 10
-        build = [int]$cv.CurrentBuild; targets = @(); policy = (Get-FuPolicy); free_gb = $null; tpm = $null; secure_boot = $null
+        build = [int]$cv.CurrentBuild; ubr = [int]$cv.UBR; targets = @(); policy = (Get-FuPolicy); free_gb = $null; tpm = $null; secure_boot = $null
         mecm = [bool](Get-MecmClient) }
     $ind = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\TargetVersionUpgradeExperienceIndicators'
     foreach ($k in @(Get-ChildItem -Path $ind -ErrorAction SilentlyContinue | Select-Object -First 12)) {
@@ -5732,7 +5732,15 @@ $FuUpgradesCategory = '3689BDC8-B205-4AF4-8D4A-A63924C5E9D5'   # Windows Update'
 # its system files with the next only needs Microsoft's small "master switch" update, which has no hardware check.
 # Windows Update won't offer it to a PC that doesn't meet the requirements, so the agent fetches it from the Microsoft
 # Update Catalog itself. (The MoSetup AllowUpgradesWithUnsupportedTPMOrCPU value only helps setup run from install media.)
-$FuEkb = @{ '24H2' = @{ kb = 'KB5054156'; to = '25H2' } }
+# 26H2's (KB5121794) works from 24H2 and 25H2 once the September 22, 2026 update (build .9546) or later is in; 24H2
+# without it gets 25H2's (KB5054156). The first that fits; agentlib.FU_EKB must match.
+$FuEkb = @{ '24H2' = @(@{ kb = 'KB5121794'; to = '26H2'; ubr = 9546 }, @{ kb = 'KB5054156'; to = '25H2'; ubr = 0 })
+    '25H2' = @(, @{ kb = 'KB5121794'; to = '26H2'; ubr = 9546 }) }
+
+function Get-FuEkb($R) {
+    foreach ($e in @($FuEkb[[string]$R.version])) { if ($e -and [int]$R.ubr -ge $e.ubr) { return $e } }
+    return $null
+}
 
 function Get-FuBlockers($R, [switch]$HardwareOk) {
     $why = @()
@@ -5794,7 +5802,7 @@ function Install-FuEnablement($A, $E) {
 function Invoke-ActFeatureUpdate($A) {
     $R = Get-FeatureUpdateReport
     if (-not $R) { return @{ state = 'failed'; detail = 'Not done: feature updates are for Windows 10 and 11 PCs, not servers' } }
-    $ekb = $FuEkb[[string]$R.version]
+    $ekb = Get-FuEkb $R
     $why = @(Get-FuBlockers $R -HardwareOk:([bool]$ekb))   # an enablement package has no hardware check
     if ($why.Count) { return @{ state = 'failed'; detail = 'Not started: ' + ($why -join '; ') } }
     $unsupported = @(Get-FuBlockers $R).Count -gt 0

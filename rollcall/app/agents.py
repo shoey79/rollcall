@@ -370,6 +370,7 @@ def clean_feature_update(v) -> dict:
     free = d.get("free_gb")
     return {"edition": s(d.get("edition"), 40), "version": s(d.get("version"), 10),
             "build": d["build"] if isinstance(d.get("build"), int) and not isinstance(d.get("build"), bool) else None,
+            "ubr": d["ubr"] if isinstance(d.get("ubr"), int) and not isinstance(d.get("ubr"), bool) and 0 <= d["ubr"] < 1000000 else 0,
             "targets": [{"name": s(t.get("name"), 20), "verdict": s(t.get("verdict"), 20), "red": s(t.get("red"), 200),
                          "hold": s(t.get("hold"), 120), "hold_reason": s(t.get("hold_reason"), 200), "dest": s(t.get("dest"), 20),
                          "full": t.get("full") is True} for t in _as_list(d.get("targets")) if isinstance(t, dict)][:12],
@@ -382,8 +383,17 @@ def clean_feature_update(v) -> dict:
             "mecm": d.get("mecm") is True}
 
 
-# Versions whose next one comes as an enablement package (no hardware check): the agent's $FuEkb, which must match
-FU_EKB = {"24H2": ("KB5054156", "25H2")}
+# Versions whose next one comes as an enablement package (no hardware check): the agent's $FuEkb, which must match.
+# (KB, version it becomes, the update revision it needs at least); the first that fits. 26H2's KB5121794 works from 24H2
+# and 25H2 with the September 22, 2026 update (.9546) or later (support.microsoft.com/help/5121794).
+FU_EKB = {"24H2": [("KB5121794", "26H2", 9546), ("KB5054156", "25H2", 0)], "25H2": [("KB5121794", "26H2", 9546)]}
+
+
+def fu_ekb(fu: dict):
+    for kb, to, ubr in FU_EKB.get(str(fu.get("version") or ""), []):
+        if (fu.get("ubr") or 0) >= ubr:
+            return kb, to
+    return None
 
 
 def _set(x: str) -> bool:
@@ -401,7 +411,7 @@ def feature_update_blockers(fu: dict) -> list[str]:
         out.append(f"Group Policy keeps it on {p['target']} (Select the target Feature Update version)")
     if p.get("paused_until"):
         out.append(f"updates are paused until {p['paused_until'][:10]}")
-    ekb = FU_EKB.get(str(fu.get("version") or ""))
+    ekb = fu_ekb(fu)
     hw = []
     for t in fu.get("targets") or []:
         if fu.get("version") and (fu.get("build") or 0) >= 22000 and str(t.get("name") or "").endswith(fu["version"]):
