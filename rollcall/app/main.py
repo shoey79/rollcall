@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import signal
+import errno
 import re
 import secrets
 import base64
@@ -12314,7 +12315,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 os.pwrite(g, b"\x01", i)   # only once the piece is written
             finally:
                 os.close(g)
-        await asyncio.to_thread(put)
+        try:
+            await asyncio.to_thread(put)
+        except OSError as e:   # said in words, not a bare 500 the page would keep trying (owner, 28 Dec: stopped at 7.9 GB)
+            full = e.errno in (errno.ENOSPC, errno.EDQUOT)
+            log.warning("Media library: couldn't save piece %d of %s: %s", i, up.get("name"), e)
+            return web.json_response({"error": "Home Assistant's disk is full: make room, then Carry on" if full else f"Couldn't save it ({e.strerror or e})"},
+                                     status=507 if full else 500)
         return web.json_response({"ok": True})
 
     async def media_upload_state(req):

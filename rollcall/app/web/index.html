@@ -10200,7 +10200,7 @@ async function mlUpload(file, token) {
             const j = await r.json().catch(() => ({}));
             // Refused (a wrong piece, the upload gone, signed out): stop. Anything else, Home Assistant restarting or the
             // network dropping, is waited out (owner, 28 Dec: stopped at 7.4 GB after 5 tries, then carried on fine)
-            if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404 || r.status === 413) { fail = j.error || `upload failed (${r.status})`; return; }
+            if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404 || r.status === 413 || r.status === 507) { fail = j.error || `upload failed (${r.status})`; return; }
           } catch (e) { if (ML.up.stop) return; }
           finally { clearTimeout(t); ML.up.acs.delete(ac); }
           ML.up.retries++;

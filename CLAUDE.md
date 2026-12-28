@@ -169,7 +169,8 @@ agents (staged rollout as usual). So:
   tests/test_monthly_report.py. Sample PDF looked at (2 pages, made-up data).
 - Uploads wait out outages (owner, 28 Dec: "failed again at 7.4GB but it has resumed"), same test build (NOT YET TESTED;
   Node simulation: ok, flaky, outage of 7 failures, refused piece, cancel): a piece is retried until it goes (pause 2 s
-  growing to 60 s, the bar says when), stopping only for 400/401/403/404/413 or Cancel.
+  growing to 60 s, the bar says when), stopping only for 400/401/403/404/413/507 or Cancel. A piece that can't be saved
+  (owner: stopped at 7.9 GB) is logged; a full disk answers 507 "Home Assistant's disk is full".
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (NOT YET TESTED): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".
