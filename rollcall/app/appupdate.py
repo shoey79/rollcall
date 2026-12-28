@@ -217,7 +217,7 @@ async def versions(session, package_id: str) -> list[str]:
 
 
 def _major(v: str) -> str:
-    return re.split(r"[.\-+_]", v, 1)[0]
+    return re.split(r"[.\-+_]", v, maxsplit=1)[0]
 
 
 async def resolve_usable(session, package_id: str, version: str, arch: str = "x64", have: str = "", install: bool = False) -> dict:

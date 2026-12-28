@@ -173,6 +173,9 @@ $reg = @{
 }
 function Test-Path($p) { $reg.ContainsKey($p) }
 function Get-ItemProperty($p, $ErrorAction) { [pscustomobject]$reg[$p] }
+$TlsSchannel = 'SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL'
+function Get-TlsRegValue($Sub, $Name) { $k = "HKLM:\$Sub"; if ($reg.ContainsKey($k) -and $reg[$k].ContainsKey($Name)) { @{ had = $true; value = $reg[$k][$Name] } } else { @{ had = $false; value = $null } } }
+function Get-TlsUndo { $null }
 function Get-TlsCipherSuite { @([pscustomobject]@{Name='TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384'}, [pscustomobject]@{Name='TLS_RSA_WITH_3DES_EDE_CBC_SHA'},
   [pscustomobject]@{Name='TLS_RSA_WITH_NULL_SHA256'}, [pscustomobject]@{Name='TLS_RSA_WITH_RC4_128_SHA'}) }
 """ + fn + "\nGet-TlsReport | ConvertTo-Json -Depth 5 -Compress\n"
