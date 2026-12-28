@@ -2096,6 +2096,26 @@ Linux agents (1.0.35 on) take **Check for updates**, **Install updates**, **Inst
 
 ---
 
+#### Scheduled actions
+
+**Manage → Scheduled actions** (admins) sends one of these actions again and again at a time you set: check for updates,
+install updates (all or security only), restart, update Chrome or Edge, update Defender's definitions or run a Defender
+scan, refresh Group Policy, or change the Windows LAPS password.
+
+- **Which devices:** a group (the **Group** set in a device's Edit), looked up at each run so devices added to it later
+  are included; or chosen devices, which you can tick one by one or add a tab's devices to (as they are then).
+- **When:** every week on chosen days; every month on a day from 1 to 28; or every month on the 1st to 4th or last
+  weekday, up to 14 days after it (the 2nd Tuesday is Patch Tuesday). At a time in Home Assistant's time zone.
+- **On each device:** the same choices as asking one device (now, when nobody's using it, or warning whoever is), and how
+  long a device may take to pick it up before it's given up.
+
+Each run is sent as **On many devices at once** is, under the schedule's name: each device its own action, signed for it
+alone, in its Actions list, and devices that can't (no agent, an older agent, a virtual machine for a physical-only
+action) are listed as skipped. The list shows each schedule's next run and its last, which opens how far that run got.
+**Run now** sends it straight away, **Pause** stops it running until resumed. Nothing is sent while actions are turned
+off. If Rollcall wasn't running at the time, a run up to an hour late still goes; later than that it's noted as missed
+and the next one waited for.
+
 ### Deployment groups
 
 **Manage → Deployment groups** (admins, with Actions on; 1.146) keeps chosen software on chosen Windows agent devices. Rollcall comes with no groups, apps or rules of its own: you make each group, tick its devices and tick its software.

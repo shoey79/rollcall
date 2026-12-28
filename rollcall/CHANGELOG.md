@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Scheduled actions** (**Manage → Scheduled actions**, admins): an action on a group or on chosen devices, again and
+  again at the time you set: weekly on chosen days, monthly on a day of the month, or on the nth weekday of the month with
+  up to 14 days after it (for example 2 days after Patch Tuesday). Check for or install updates, restart, update the
+  browsers or Defender, run a Defender scan, refresh Group Policy or change the LAPS password; each run is sent as an
+  action on many devices, so each device's is signed for it alone and is in its Actions list. A group's devices are looked
+  up at each run. **Run now**, **Pause**, and the last run's progress from the list.
+
 - **Group Policy's audit policy changes are one line** (Windows agent 2.1.20). While two audit settings disagree (old-style Audit Policy and Advanced Audit Policy in the same GPO, say), Group Policy changes the audit policy at every refresh, and Windows logs an "Audit policy changed" (4719) for each subcategory: hundreds every few minutes. Those made by the computer itself now show in Security events as one line a minute, "Audit policy re-applied by Group Policy", with how many changes and which subcategories, and don't alert. An audit policy change made by an account still alerts, as before.
   - They no longer push other security events out of the list either.
 

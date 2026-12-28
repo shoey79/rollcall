@@ -101,6 +101,7 @@ import voice as voicelib
 import backupwin as bwlib
 import agentlive
 import sfcqueue
+import schedules as schedlib
 import thirdparty as tplib
 import plex as pxlib
 import starlink as sllib
@@ -3647,6 +3648,10 @@ class Monitor:
                 except Exception:  # noqa: BLE001
                     log.exception("System file check turns: carrying on")
                 await self.email_summary_tick(now)
+                try:
+                    await self.schedule_tick(now)
+                except Exception:  # noqa: BLE001
+                    log.exception("Scheduled actions: carrying on")
                 if self.settled():   # the daily database check reads the whole file: only once Rollcall has settled
                     await self.db_health_tick(now)
                 await self.backup_retry_tick(now)
@@ -9179,6 +9184,78 @@ class Monitor:
         return {"key": "vulns", "label": "Vulnerabilities", "detail": detail, "ids": sorted({x["cve"] for x in alerting}),
                 "level": {"ok": agentlib.OK, "warn": agentlib.WARN, "crit": agentlib.CRIT}[level]}
 
+    # -- Scheduled actions (1.147, owner 26 Dec list item 4) --------------------------------------------------------------
+    def action_why_not(self, h, a, action: str = "") -> str:
+        """Why an action can't be asked of this device's agent ('' if it can): the one rule for asking by hand, on many
+        devices, and on a schedule."""
+        why = actlib.why_not(a, action)
+        if not why and action in actlib.LAPS_ONLY and not actlib.has_windows_laps(h.agent_report):
+            why = "Windows LAPS doesn't manage its password"
+        if not why and action in actlib.PHYSICAL_ONLY and (h.agent_report or {}).get("virtual"):
+            why = "it's a virtual machine"
+        return why
+
+    def schedules(self) -> list:
+        return self.agent_settings.setdefault("schedules", [])
+
+    def schedule_keys(self, sc: dict) -> list[str]:
+        """The devices a schedule is for, now: a group's are looked up at each run, so ones added to it later are in."""
+        t = sc.get("target") or {}
+        if t.get("kind") == "group":
+            g = str(t.get("group") or "").lower()
+            return [h.key for h in self.hosts.values() if not h.removed and (h.group or "").lower() == g]
+        return [k for k in t.get("keys") or [] if k in self.hosts and not self.hosts[k].removed]
+
+    async def schedule_run(self, sc: dict, now: float, by: str) -> dict | None:
+        """Send one run of a schedule: an "on many devices" batch, each device's action signed for it as usual."""
+        agents = {a.get("host_key"): a for a in (self.agents.agents.values() if self.agents else []) if a.get("host_key")}
+        keys = self.schedule_keys(sc)
+        why = {}
+        for k in keys:
+            a = agents.get(k)
+            why[k] = "no agent" if not a else self.action_why_not(self.hosts[k], a, sc["action"])
+        if not self.opts.get("agent_actions"):
+            schedlib.record(sc, now, None, "Actions are turned off (Settings, Agents, Actions from Rollcall)")
+            return None
+        if not keys:
+            schedlib.record(sc, now, None, "No devices in it now")
+            return None
+        b = self.actions.add_many(keys, sc["action"], sc["mode"], sc.get("warn") or 0, sc.get("hours") or 4, by, why,
+                                  f"Scheduled: {sc['name']}"[:120], now)
+        schedlib.record(sc, now, b)
+        sent = [a["key"] for a in self.actions.batch_items(b)]
+        log.info("Scheduled action %s: %s on %d device%s%s", sc["name"], actlib.ACTIONS[sc["action"]][0], len(sent),
+                 "" if len(sent) == 1 else "s", f"; {len(b['skipped'])} skipped" if b.get("skipped") else "")
+        if sent:
+            await self.messages_now(sent)
+        return b
+
+    async def schedule_tick(self, now: float) -> None:
+        """Each minute: any schedule now due is sent; one missed by more than LATE (Rollcall wasn't running) is noted."""
+        changed = False
+        for sc in self.schedules():
+            if not sc.get("on"):
+                continue
+            due = sc.get("next")
+            if not isinstance(due, (int, float)):
+                sc["next"] = schedlib.next_run(sc, now, TZ)
+                changed = True
+                continue
+            if due > now:
+                continue
+            try:
+                if now - due > schedlib.LATE:
+                    schedlib.record(sc, due, None, "Missed: Rollcall wasn't running at the time")
+                else:
+                    await self.schedule_run(sc, now, f"Schedule: {sc['name']}"[:80])
+            except Exception as err:  # noqa: BLE001
+                log.exception("Scheduled action %s: couldn't send it", sc.get("name"))
+                schedlib.record(sc, now, None, f"Couldn't send it: {err}")
+            sc["next"] = schedlib.next_run(sc, now, TZ)
+            changed = True
+        if changed:
+            self._save_agent_settings()
+
     def media_lookup(self, sha: str | None) -> dict | None:
         """The media library's ISO with this SHA-256, if its file is there (1.147)."""
         return next((x for x in self.agent_settings.get("media") or [] if sha and x.get("sha256") == sha
@@ -11799,12 +11876,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 **({"fix": a["fix"]} if a.get("fix") else {})}
 
     def _action_why_not(h, a, action: str = "") -> str:
-        why = actlib.why_not(a, action)
-        if not why and action in actlib.LAPS_ONLY and not actlib.has_windows_laps(h.agent_report):
-            why = "Windows LAPS doesn't manage its password"
-        if not why and action in actlib.PHYSICAL_ONLY and (h.agent_report or {}).get("virtual"):
-            why = "it's a virtual machine"
-        return why
+        return monitor.action_why_not(h, a, action)
 
     def _batch_row(b: dict, detail: bool = False) -> dict:
         names = {k: h.name for k, h in monitor.hosts.items()}
@@ -12187,6 +12259,69 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         monitor._save_agent_settings()
         log.info("%s removed %s from the media library", user["display"] or "an admin", it.get("name"))
         return web.json_response({"ok": True})
+
+    # Scheduled actions (1.147): admins only, like actions on many devices
+    def _sched_row(sc: dict) -> dict:
+        keys = monitor.schedule_keys(sc)
+        return {**{k: sc.get(k) for k in ("id", "name", "action", "mode", "warn", "hours", "target", "when", "on", "by", "created", "last", "runs", "next")},
+                "label": actlib.ACTIONS[sc["action"]][0], "when_text": schedlib.describe(sc), "devices": len(keys),
+                "names": [monitor.hosts[k].name for k in keys[:12]]}
+
+    async def schedules_list(req):
+        groups = sorted({h.group for h in monitor.hosts.values() if h.group and not h.removed}, key=str.lower)
+        return web.json_response({"schedules": [_sched_row(x) for x in monitor.schedules()], "groups": groups,
+                                  "actions": [{"action": a, "label": actlib.ACTIONS[a][0], "modes": list(actlib.ACTIONS[a][1])} for a in schedlib.ACTIONS],
+                                  "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "enabled": bool(monitor.opts.get("agent_actions")),
+                                  "tz": str(TZ) if TZ else "UTC"})
+
+    async def schedule_save(req):
+        body = await _json_body(req)
+        user = await access.who(req)
+        items = monitor.schedules()
+        old = next((x for x in items if x.get("id") == body.get("id")), None) if body.get("id") else None
+        if not old and len(items) >= schedlib.MAX_SCHEDULES:
+            return web.json_response({"error": f"Up to {schedlib.MAX_SCHEDULES} schedules"}, status=400)
+        groups = {h.group for h in monitor.hosts.values() if h.group and not h.removed}
+        try:
+            sc = schedlib.clean(body, groups, {k for k, h in monitor.hosts.items() if not h.removed}, old)
+        except (ValueError, TypeError) as err:
+            return web.json_response({"error": str(err)}, status=400)
+        sc["by"] = sc.get("by") or user["display"] or "an admin"
+        sc["created"] = sc.get("created") or int(time.time())
+        sc["next"] = schedlib.next_run(sc, time.time(), TZ) if sc["on"] else None
+        if old:
+            items[items.index(old)] = sc
+        else:
+            items.append(sc)
+        monitor._save_agent_settings()
+        log.info("%s %s the scheduled action %s: %s, %s", user["display"] or "an admin", "changed" if old else "added", sc["name"],
+                 actlib.ACTIONS[sc["action"]][0], schedlib.describe(sc))
+        return web.json_response({"ok": True, "schedule": _sched_row(sc)})
+
+    async def schedule_delete(req):
+        user = await access.who(req)
+        items = monitor.schedules()
+        sc = next((x for x in items if x.get("id") == req.match_info["id"]), None)
+        if not sc:
+            raise web.HTTPNotFound()
+        items.remove(sc)
+        monitor._save_agent_settings()
+        log.info("%s removed the scheduled action %s", user["display"] or "an admin", sc["name"])
+        return web.json_response({"ok": True})
+
+    async def schedule_run_now(req):
+        user = await access.who(req)
+        sc = next((x for x in monitor.schedules() if x.get("id") == req.match_info["id"]), None)
+        if not sc:
+            raise web.HTTPNotFound()
+        if not monitor.opts.get("agent_actions"):
+            return web.json_response({"error": "Actions are turned off (Settings, Agents, Actions from Rollcall)"}, status=400)
+        try:
+            b = await monitor.schedule_run(sc, time.time(), (user["display"] or "an admin")[:80])
+        except (ValueError, TypeError) as err:
+            return web.json_response({"error": str(err)}, status=400)
+        monitor._save_agent_settings()
+        return web.json_response({"ok": True, "schedule": _sched_row(sc), "batch": _batch_row(b, True) if b else None})
 
     async def deploy_package_save(req):
         """Save one of your own installers: its details, and any files just uploaded. Install options are kept as a
@@ -15601,6 +15736,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/deploy/apps", admin_only(deploy_apps))
     app.router.add_post("/api/deploy", admin_only(deploy_save))
     app.router.add_post("/api/deploy/upload", admin_only(deploy_upload))           # your own installers (1.146)
+    app.router.add_get("/api/schedules", admin_only(schedules_list))                 # scheduled actions (1.147)
+    app.router.add_post("/api/schedules", admin_only(schedule_save))
+    app.router.add_delete("/api/schedules/{id}", admin_only(schedule_delete))
+    app.router.add_post("/api/schedules/{id}/run", admin_only(schedule_run_now))
     app.router.add_get("/api/media", admin_only(media_list))                         # the media library (1.147)
     app.router.add_post("/api/media", admin_only(media_finish))
     app.router.add_delete("/api/media/{id}", admin_only(media_delete))
