@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import signal
+import concurrent.futures
 import errno
 import re
 import secrets
@@ -12264,6 +12265,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     # the file, and a sidecar ("<token>.got", one byte a piece) records which have arrived, so a closed page carries on
     # with just the missing ones.
     MEDIA_PIECE = 1024 * 1024
+    # Pieces are saved one at a time, by a thread of their own (owner, 28 Dec: on a VM on a hard disk, Rollcall froze with
+    # the disk at 100%): twelve writes at once kept the disk seeking and took every thread Rollcall shares for its
+    # database and pages. One at a time, in the order they come, the disk writes nearly in a line and the rest goes on.
+    media_writer = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="media-write")
 
     def _media_got(tok: str, size: int) -> bytearray:
         f = PACKAGES_DIR / "incoming" / f"{tok}.got"
@@ -12316,7 +12321,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             finally:
                 os.close(g)
         try:
-            await asyncio.to_thread(put)
+            await asyncio.get_running_loop().run_in_executor(media_writer, put)
         except OSError as e:   # said in words, not a bare 500 the page would keep trying (owner, 28 Dec: stopped at 7.9 GB)
             full = e.errno in (errno.ENOSPC, errno.EDQUOT)
             log.warning("Media library: couldn't save piece %d of %s: %s", i, up.get("name"), e)

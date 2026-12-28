@@ -10175,7 +10175,8 @@ async function mlUpload(file, token) {
   // Six pieces at once (owner, 28 Dec: "only getting 50mbps on a 10gbps link": one at a time waits a round trip through
   // Home Assistant's ingress for each). The server records which have arrived, so carrying on sends just the missing ones;
   // Cancel stops it and discards what's there.
-  const PIECE = 1024 * 1024, WORKERS = 12, count = Math.ceil(file.size / PIECE);   // 12 at once (owner, 28 Dec: 6 gave about 300 Mbit/s)
+  // 12 at once (owner, 28 Dec: 6 gave about 300 Mbit/s); Rollcall saves them one at a time, so a hard disk isn't swamped
+  const PIECE = 1024 * 1024, WORKERS = 12, count = Math.ceil(file.size / PIECE);
   ML.up = {file, token, off: 0, stop: false, finishing: false, acs: new Set(), retries: 0, marks: []};   // acs: the pieces in flight, for Cancel
   mlBar(); mlRender();
   try {

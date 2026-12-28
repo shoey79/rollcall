@@ -171,6 +171,8 @@ agents (staged rollout as usual). So:
   Node simulation: ok, flaky, outage of 7 failures, refused piece, cancel): a piece is retried until it goes (pause 2 s
   growing to 60 s, the bar says when), stopping only for 400/401/403/404/413/507 or Cancel. A piece that can't be saved
   (owner: stopped at 7.9 GB) is logged; a full disk answers 507 "Home Assistant's disk is full".
+  Pieces saved one at a time on Monitor-free media_writer (1-thread executor), not to_thread (owner: HA VM on an HDD froze,
+  disk at 100%, ~10 MB/s): kept the shared pool free for the database and pages.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (NOT YET TESTED): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".
