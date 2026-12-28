@@ -382,6 +382,10 @@ def clean_feature_update(v) -> dict:
             "mecm": d.get("mecm") is True}
 
 
+# Versions whose next one comes as an enablement package (no hardware check): the agent's $FuEkb, which must match
+FU_EKB = {"24H2": ("KB5054156", "25H2")}
+
+
 def _set(x: str) -> bool:
     return bool(x) and x.strip().lower() not in ("none", "")
 
@@ -397,13 +401,22 @@ def feature_update_blockers(fu: dict) -> list[str]:
         out.append(f"Group Policy keeps it on {p['target']} (Select the target Feature Update version)")
     if p.get("paused_until"):
         out.append(f"updates are paused until {p['paused_until'][:10]}")
+    ekb = FU_EKB.get(str(fu.get("version") or ""))
+    hw = []
     for t in fu.get("targets") or []:
+        if fu.get("version") and str(t.get("name") or "").endswith(fu["version"]):
+            continue   # its own version (GE24H2 on 24H2): not in the way
         if _set(t.get("hold")):
             out.append(f"Microsoft safeguard hold {t['hold']}" + (f" ({t['hold_reason']})" if _set(t.get("hold_reason")) else "") + f" for {t['name']}")
         if _set(t.get("red")):
-            out.append(f"{t['name']}: this computer doesn't meet its requirements ({t['red']})")
+            hw.append(f"{t['name']}: this computer doesn't meet its requirements ({t['red']})")
         if t.get("full"):
             out.append(f"{t['name']}: not enough free space")
+    if hw and ekb:   # (owner, 28 Dec: an unsupported CPU) Windows Update won't offer it, but the enablement package has no check
+        out.append("; ".join(hw) + f", so Windows Update won't offer it; Start the feature update installs {ekb[0]} (the {ekb[1]} "
+                   "enablement package), which doesn't check")
+    else:
+        out += hw
     if fu.get("free_gb") is not None and fu["free_gb"] < 20:
         out.append(f"only {fu['free_gb']:g} GB free (about 20 GB needed)")
     if fu.get("tpm") == "none":

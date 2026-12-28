@@ -92,7 +92,7 @@ def test_action():
 
 
 def test_agent():
-    assert "$AgentVersion = '2.1.22'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.23'" in AGENT and AGENT.isascii()
     assert "fu_install      = @('idle', 'now')" in AGENT and "'fu_install' { Invoke-ActFeatureUpdate $next }" in AGENT
     assert "Measure-Step 'featureupd'" in AGENT and "TargetVersionUpgradeExperienceIndicators" in AGENT
     act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
@@ -118,3 +118,27 @@ def test_dialog_wording_is_its_own():
     m = re.search(r"function actModes\(action\) \{.*?\n\}", PAGE, re.S).group(0)
     assert 'action === "fu_install" ? ["When nobody\'s using it", "Waits until nobody is signed in' in m
     assert 'action === "fu_install" ? ["Straight away", "Starts now. When it\'s ready, Windows restarts the computer by itself' in m
+
+
+def test_unsupported_hardware_uses_the_enablement_package():
+    """Owner, 28 Dec: Pro 24H2 on an E5-2690 v2 (CpuFms). Windows Update won't offer it; KB5054156 has no hardware check."""
+    fu = _fu(targets=[{"name": n, "verdict": "Red", "red": "CpuFms", "hold": "None"} for n in ("GE24H2", "GE25H2", "GE26H2")])
+    b = agentlib.feature_update_blockers(fu)
+    assert not any("GE24H2" in x for x in b)                     # its own version isn't in the way
+    assert len(b) == 1 and b[0].endswith("Start the feature update installs KB5054156 (the 25H2 enablement package), which doesn't check")
+    assert agentlib.FU_EKB == {"24H2": ("KB5054156", "25H2")} and "$FuEkb = @{ '24H2' = @{ kb = 'KB5054156'; to = '25H2' } }" in AGENT
+    # on 25H2, no package: the hardware still blocks
+    b2 = agentlib.feature_update_blockers(_fu(version="25H2", targets=[{"name": "GE26H2", "red": "CpuFms"}]))
+    assert b2 == ["GE26H2: this computer doesn't meet its requirements (CpuFms)"]
+
+
+def test_enablement_install_is_checked():
+    fn = re.search(r"^function Install-FuEnablement\b.*?^\}", AGENT, re.M | re.S).group(0)
+    assert "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" in fn and "DownloadDialog.aspx" in fn
+    assert "(windowsupdate\\.com|microsoft\\.com)$" in fn                       # only from Microsoft
+    assert fn.index("Get-AuthenticodeSignature") < fn.index("wusa.exe") and "O=Microsoft Corporation" in fn
+    assert "'/quiet', '/norestart'" in fn and "3010 {" in fn
+    act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
+    assert "Get-FuBlockers $R -HardwareOk:([bool]$ekb)" in act
+    assert act.index("if ($unsupported -and $ekb)") < act.index("Microsoft.Update.Session")
+    assert "MoSetup" not in act                                                  # not set: only media setup reads it

@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.22'
+$AgentVersion = '2.1.23'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5728,29 +5728,87 @@ function Invoke-ActUpdatesInstall($A) {
 $FuAssistantUrl = 'https://go.microsoft.com/fwlink/?linkid=2171764'
 $FuUpgradesCategory = '3689BDC8-B205-4AF4-8D4A-A63924C5E9D5'   # Windows Update's "Upgrades" classification
 
-function Get-FuBlockers($R) {
+# Enablement packages (owner, 28 Dec: a Pro PC on 24H2 with an unsupported CPU, an E5-2690 v2): a version that shares
+# its system files with the next only needs Microsoft's small "master switch" update, which has no hardware check.
+# Windows Update won't offer it to a PC that doesn't meet the requirements, so the agent fetches it from the Microsoft
+# Update Catalog itself. (The MoSetup AllowUpgradesWithUnsupportedTPMOrCPU value only helps setup run from install media.)
+$FuEkb = @{ '24H2' = @{ kb = 'KB5054156'; to = '25H2' } }
+
+function Get-FuBlockers($R, [switch]$HardwareOk) {
     $why = @()
     $p = $R.policy
     if ($p.disabled) { $why += 'Group Policy turns feature updates off (DisableOSUpgrade)' }
     if ($p.target -and $p.target -eq $R.version) { $why += "Group Policy keeps it on $($p.target) (Select the target Feature Update version)" }
     if ($p.paused_until) { $why += "Updates are paused until $($p.paused_until.Substring(0, 10))" }
     foreach ($t in @($R.targets)) {
+        if ($R.version -and $t.name -like "*$($R.version)") { continue }   # its own version (GE24H2 on 24H2): not in the way
         if ($t.hold -and $t.hold -notmatch '^(None)?$') { $why += "Microsoft safeguard hold $($t.hold)$(if ($t.hold_reason -and $t.hold_reason -ne 'None') { " ($($t.hold_reason))" }) for $($t.name)" }
-        if ($t.red -and $t.red -notmatch '^(None)?$') { $why += "$($t.name): this computer doesn't meet its requirements ($($t.red))" }
+        if (-not $HardwareOk -and $t.red -and $t.red -notmatch '^(None)?$') { $why += "$($t.name): this computer doesn't meet its requirements ($($t.red))" }
     }
     return $why
+}
+
+function Install-FuEnablement($A, $E) {
+    # The package from the Microsoft Update Catalog, as its Download button gets it; installed only when the address is
+    # Microsoft's and Windows confirms the file is signed by Microsoft
+    $arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' })
+    $kb = $E.kb
+    Set-ActionProgress $A "Finding $kb (the $($E.to) enablement package) in the Microsoft Update Catalog"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $page = (Invoke-WebRequest -Uri "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" -UseBasicParsing -ErrorAction Stop).Content
+    $id = $null
+    foreach ($m in [regex]::Matches($page, 'goToDetails\("([0-9a-fA-F-]{36})"\);[^>]*>\s*([^<]+?)\s*<')) {
+        $t = $m.Groups[2].Value
+        if ($t -match [regex]::Escape($kb) -and $t -match "\b$arch\b" -and $t -match 'Windows 11') { $id = $m.Groups[1].Value; break }
+    }
+    if (-not $id) { return @{ state = 'failed'; detail = "Not started: $kb ($arch) wasn't found in the Microsoft Update Catalog" } }
+    $body = 'updateIDs=' + [uri]::EscapeDataString("[{`"size`":0,`"languages`":`"`",`"uidInfo`":`"$id`",`"updateID`":`"$id`"}]")
+    $dlg = (Invoke-WebRequest -Uri 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method Post -Body $body -ContentType 'application/x-www-form-urlencoded' -UseBasicParsing -ErrorAction Stop).Content
+    $m = [regex]::Match($dlg, "\.url\s*=\s*'(https://[^']+?\.msu)'")
+    if (-not $m.Success) { return @{ state = 'failed'; detail = "Not started: the Microsoft Update Catalog gave no download for $kb" } }
+    $url = $m.Groups[1].Value
+    if (([uri]$url).Host -notmatch '(^|\.)(windowsupdate\.com|microsoft\.com)$') { return @{ state = 'failed'; detail = "Not started: $kb's download isn't on a Microsoft address" } }
+    $dir = Join-Path $DataPath 'featureupdate'
+    $null = New-Item -ItemType Directory -Path $dir -Force
+    $msu = Join-Path $dir "$kb-$arch.msu"
+    Remove-Item -LiteralPath $msu -Force -ErrorAction SilentlyContinue
+    Set-ActionProgress $A "Downloading $kb from Microsoft"
+    Invoke-WebRequest -Uri $url -OutFile $msu -UseBasicParsing -ErrorAction Stop
+    $sig = Get-AuthenticodeSignature -LiteralPath $msu
+    if ($sig.Status -ne 'Valid' -or [string]$sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+        Remove-Item -LiteralPath $msu -Force -ErrorAction SilentlyContinue
+        return @{ state = 'failed'; detail = "Not installed: $kb isn't signed by Microsoft ($($sig.Status))" }
+    }
+    Set-ActionProgress $A "Installing $kb"
+    $p = Start-Process -FilePath "$env:SystemRoot\System32\wusa.exe" -ArgumentList @("`"$msu`"", '/quiet', '/norestart') -Wait -PassThru -ErrorAction Stop
+    Remove-Item -LiteralPath $msu -Force -ErrorAction SilentlyContinue
+    switch ([int64]$p.ExitCode) {
+        0 { return @{ state = 'done'; detail = "Installed ${kb}: it's Windows 11 $($E.to) after the next restart" } }
+        3010 { return @{ state = 'done'; detail = "Installed ${kb}: it's Windows 11 $($E.to) after the next restart" } }
+        2359302 { return @{ state = 'done'; detail = "${kb} is already installed: it's Windows 11 $($E.to) after the next restart" } }
+        -2145124329 { return @{ state = 'failed'; detail = "$kb doesn't apply here (it needs a recent monthly update first: install updates, then try again)" } }
+        default { return @{ state = 'failed'; detail = "$kb didn't install (wusa exit code $($p.ExitCode))" } }
+    }
 }
 
 function Invoke-ActFeatureUpdate($A) {
     $R = Get-FeatureUpdateReport
     if (-not $R) { return @{ state = 'failed'; detail = 'Not done: feature updates are for Windows 10 and 11 PCs, not servers' } }
-    $why = @(Get-FuBlockers $R)
+    $ekb = $FuEkb[[string]$R.version]
+    $why = @(Get-FuBlockers $R -HardwareOk:([bool]$ekb))   # an enablement package has no hardware check
     if ($why.Count) { return @{ state = 'failed'; detail = 'Not started: ' + ($why -join '; ') } }
+    $unsupported = @(Get-FuBlockers $R).Count -gt 0
     if ($A.mode -eq 'idle') {
         $n = Get-InUseSessions
         if ($n) { return @{ state = 'waiting'; detail = "Waiting for nobody to be signed in ($n signed in)" } }
     }
     if ($R.free_gb -ne $null -and $R.free_gb -lt 20) { return @{ state = 'failed'; detail = "Not started: only $($R.free_gb) GB free on $($env:SystemDrive); a feature update needs about 20 GB" } }
+    if ($R.policy.wsus) { $wsus = $true } else { $wsus = $false }
+    # A PC that doesn't meet the requirements: Windows Update won't offer it, so the enablement package straight away
+    if ($unsupported -and $ekb) {
+        if ($wsus -or $R.mecm) { return @{ state = 'failed'; detail = "Not started: this PC doesn't meet the next version's requirements, and its updates come from $(if ($wsus) { 'WSUS' } else { 'Configuration Manager' }). Deploy $($ekb.kb) (the $($ekb.to) enablement package) from there" } }
+        return Install-FuEnablement $A $ekb
+    }
     # Windows Update first: its Upgrades classification
     $s = New-Object -ComObject Microsoft.Update.Session
     $found = $null
@@ -5771,6 +5829,7 @@ function Invoke-ActFeatureUpdate($A) {
     }
     if ($R.policy.wsus) { return @{ state = 'failed'; detail = "Not started: this PC gets its updates from WSUS ($($R.policy.wsus)), which offers no feature update for it. Approve one there" } }
     if ($R.mecm) { return @{ state = 'failed'; detail = 'Not started: Configuration Manager manages this PC''s updates; deploy the feature update from there' } }
+    if ($ekb) { return Install-FuEnablement $A $ekb }   # quicker than a full upgrade: one restart
     # Microsoft's Windows 11 Installation Assistant
     $dir = Join-Path $DataPath 'featureupdate'
     $null = New-Item -ItemType Directory -Path $dir -Force

@@ -102,3 +102,8 @@ agents (staged rollout as usual). So:
   Upgrades category, else (not WSUS/MECM) the Windows 11 Installation Assistant from Microsoft's fwlink, run only when
   Authenticode-valid and signed by Microsoft Corporation. Vulnerabilities check notes an ended release. Untested on a real
   PC: the Installation Assistant's switches and the WUA Upgrades search. tests/test_feature_update.py.
+- Feature update on unsupported hardware (owner, 28 Dec: E5-2690 v2, CpuFms; asked for the MoSetup key, which only
+  helps media setup), 1.147.0-test.4, Windows agent 2.1.23 (NOT YET TESTED): $FuEkb / agentlib.FU_EKB {24H2: KB5054156
+  -> 25H2}; Install-FuEnablement finds it in the Update Catalog (Search.aspx, DownloadDialog.aspx), Microsoft host and
+  Authenticode checked, wusa /quiet /norestart. Hardware verdicts don't block when an eKB applies; own-version target
+  (GE24H2 on 24H2) skipped. Also the dialog's "idle" wording for fu_install. Catalog parsing untested (blocked here).
