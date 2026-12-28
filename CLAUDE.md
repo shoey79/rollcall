@@ -103,14 +103,13 @@ agents (staged rollout as usual). So:
   Authenticode-valid and signed by Microsoft Corporation. Vulnerabilities check notes an ended release. Untested on a real
   PC: the Installation Assistant's switches and the WUA Upgrades search. tests/test_feature_update.py.
 - Feature update on unsupported hardware (owner, 28 Dec: E5-2690 v2, CpuFms; asked for the MoSetup key, which only
-  helps media setup), 1.147.0-test.4, Windows agent 2.1.23 (NOT YET TESTED): $FuEkb / agentlib.FU_EKB {24H2: KB5054156
+  helps media setup), 1.147.0-test.4, Windows agent 2.1.23 (suite + CI passed 28 Dec): $FuEkb / agentlib.FU_EKB {24H2: KB5054156
   -> 25H2}; Install-FuEnablement finds it in the Update Catalog (Search.aspx, DownloadDialog.aspx), Microsoft host and
   Authenticode checked, wusa /quiet /norestart. Hardware verdicts don't block when an eKB applies; own-version target
   (GE24H2 on 24H2) skipped. Also the dialog's "idle" wording for fu_install. Catalog parsing untested (blocked here).
-- Feature update tied to end of life (owner, 28 Dec: Windows 10 kept on purpose still alerted), same test build (NOT YET
-  TESTED): main sets featureupd OK with "Not alerted: <why>" when vuln_skipped(h); reasons grouped by verdict; own-version
+- Feature update tied to end of life (owner, 28 Dec: Windows 10 kept on purpose still alerted), same test build (tested): main sets featureupd OK with "Not alerted: <why>" when vuln_skipped(h); reasons grouped by verdict; own-version
   skip only on Windows 11 (build 22000+); "Windows 10/11 <edition> <version>" in the detail.
 - 26H2 enablement package (owner, 28 Dec: "confirm the required information and build it"), same test build, Windows
-  agent 2.1.24 (NOT YET TESTED): KB5121794 (support.microsoft.com/help/5121794) applies to 24H2 and 25H2, needs
+  agent 2.1.24 (suite + CI passed 28 Dec): KB5121794 (support.microsoft.com/help/5121794) applies to 24H2 and 25H2, needs
   KB5124010 (Sept 22, 2026, .9546) or later; agent reports ubr; $FuEkb / FU_EKB lists per version, first that fits
   (24H2: KB5121794 -> 26H2 at .9546+, else KB5054156 -> 25H2; 25H2: KB5121794).
