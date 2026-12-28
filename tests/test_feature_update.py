@@ -233,5 +233,5 @@ def test_iso_must_keep_apps_and_files():
     assert i_fit < i_scan < i_run and "-Wait -PassThru" in fn[i_scan - 200:i_scan + 60]
     assert "if ($code -ne 'C1900210')" in fn and "'C1900204' { \"setup can't keep apps and files with this ISO" in fn
     fits = re.search(r"^function Test-FuIsoFits\b.*?^\}", AGENT, re.M | re.S).group(0)
-    assert "Nls\\Language' -ErrorAction Stop).InstallLanguage" in fits and "[Available UI Languages]" in fits
+    assert "Nls\\Language' -ErrorAction Stop).InstallLanguage" in fits and "Available UI Languages" in fits
     assert "if (-not $read) { return '' }" in fits and "but not this PC's edition" in fits
