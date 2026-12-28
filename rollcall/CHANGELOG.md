@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Upgrade Windows from its DVD drive** (Windows agent 2.1.28): insert a Windows ISO in a virtual machine's DVD drive (or
+  a disc in a PC's), and the device's **Feature update** section shows it at the next report, with a button to upgrade
+  from it: no upload to the media library, and nothing copied to the PC. The same checks as an ISO from the library
+  (signed by Microsoft, the PC's language and edition, setup's compatibility scan), then an upgrade that keeps apps and
+  files.
+
 - **A tidier Manage menu**: two columns, in groups (Devices, Find, Reports and data, On devices, Rollcall), so
   everything is still one click away; on a phone the columns stack. A group with nothing in it for you isn't shown.
 

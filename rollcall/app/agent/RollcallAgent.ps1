@@ -3294,6 +3294,10 @@ function Get-FeatureUpdateReport {
     $t = Get-TpmInfo
     if ($t.present -ne $null) { $r.tpm = $(if ($t.present) { [string]$t.version } else { 'none' }) }
     try { $r.secure_boot = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) } catch { }   # throws on BIOS (non-UEFI) computers: unknown
+    try {   # a Windows installation disc or ISO in its DVD drive (2.1.28): what it is, for "Upgrade from its DVD drive"
+        $dr = Find-FuDisc
+        if ($dr) { $r.disc = [ordered]@{ drive = $dr; version = [string](Get-Item -LiteralPath "$dr\setup.exe").VersionInfo.ProductVersion } }
+    } catch { }
     return $r
 }
 
@@ -5510,6 +5514,7 @@ $ActionList = @{
     updates_install = @('now')
     restart         = @('idle', 'warn')
     shutdown        = @('idle', 'warn')
+    fu_disc         = @('idle', 'now')
     chrome_update   = @('later', 'warn', 'idle')
     edge_update     = @('later', 'warn', 'idle')
     defender_update = @('now')
@@ -6004,35 +6009,67 @@ function Invoke-ActFeatureIso($A) {
         Remove-Item -LiteralPath $iso -Force -ErrorAction SilentlyContinue
         return @{ state = 'failed'; detail = "Not started: the download isn't the ISO uploaded to Rollcall (SHA-256 differs)" }
     }
-    $null = New-Item -Path 'HKLM:\SYSTEM\Setup\MoSetup' -Force
-    $null = New-ItemProperty -Path 'HKLM:\SYSTEM\Setup\MoSetup' -Name 'AllowUpgradesWithUnsupportedTPMOrCPU' -PropertyType DWord -Value 1 -Force
     $img = Get-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
     if (-not $img -or -not $img.Attached) { $img = Mount-DiskImage -ImagePath $iso -StorageType ISO -PassThru -ErrorAction Stop }
     $letter = ($img | Get-Volume | Select-Object -First 1).DriveLetter
-    $setup = "$($letter):\setup.exe"
-    if (-not $letter -or -not (Test-Path -LiteralPath $setup)) {
-        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+    $release = { $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue }.GetNewClosure()
+    if (-not $letter -or -not (Test-Path -LiteralPath "$($letter):\setup.exe")) {
+        & $release
         return @{ state = 'failed'; detail = 'Not started: the ISO has no setup.exe (is it a Windows installation ISO?)' }
     }
+    return Invoke-FuSetup $A $R "$($letter):" $release 'the ISO'
+}
+
+function Find-FuDisc {
+    # A Windows installation disc in a DVD drive (2.1.28, owner 28 Dec: "mount the ISO via the Virtual Optical drive"):
+    # the first CD/DVD drive with setup.exe and sources\install.wim or .esd. Returns its root (e.g. 'D:') or $null.
+    foreach ($d in @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=5' -ErrorAction SilentlyContinue)) {
+        $root = [string]$d.DeviceID
+        if (-not $root) { continue }
+        if ((Test-Path -LiteralPath "$root\setup.exe") -and ((Test-Path -LiteralPath "$root\sources\install.wim") -or (Test-Path -LiteralPath "$root\sources\install.esd"))) { return $root }
+    }
+    return $null
+}
+
+function Invoke-ActFeatureDisc($A) {
+    $R = Get-FeatureUpdateReport
+    if (-not $R) { return @{ state = 'failed'; detail = 'Not done: upgrading from a disc is for Windows 10 and 11 PCs, not servers' } }
+    if ($A.mode -eq 'idle') {
+        $n = Get-InUseSessions
+        if ($n) { return @{ state = 'waiting'; detail = "Waiting for nobody to be signed in ($n signed in)" } }
+    }
+    $root = Find-FuDisc
+    if (-not $root) { return @{ state = 'failed'; detail = "Not started: there's no Windows installation disc or ISO in its DVD drive (for a virtual machine, insert the ISO in its DVD drive in the host's settings)" } }
+    if ($R.free_gb -ne $null -and $R.free_gb -lt 20) { return @{ state = 'failed'; detail = "Not started: only $($R.free_gb) GB free on $($env:SystemDrive); the upgrade needs about 20 GB" } }
+    return Invoke-FuSetup $A $R $root {} "the disc in $root"
+}
+
+function Invoke-FuSetup($A, $R, [string]$Root, [scriptblock]$Release, [string]$From) {
+    # Windows setup from $Root (a mounted ISO, or a disc): Microsoft's signature, the language, edition and architecture
+    # checked, setup's own compatibility scan waited for, then an upgrade that keeps apps and files. $Release: what
+    # to do (dismount) if it stops before setup starts.
+    $setup = "$Root\setup.exe"
+    $null = New-Item -Path 'HKLM:\SYSTEM\Setup\MoSetup' -Force
+    $null = New-ItemProperty -Path 'HKLM:\SYSTEM\Setup\MoSetup' -Name 'AllowUpgradesWithUnsupportedTPMOrCPU' -PropertyType DWord -Value 1 -Force
     $sig = Get-AuthenticodeSignature -LiteralPath $setup
     if ($sig.Status -ne 'Valid' -or [string]$sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
-        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
-        return @{ state = 'failed'; detail = "Not started: the ISO's setup.exe isn't signed by Microsoft ($($sig.Status))" }
+        & $Release
+        return @{ state = 'failed'; detail = "Not started: setup.exe on $From isn't signed by Microsoft ($($sig.Status))" }
     }
     $ver = ''; try { $ver = [string](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion } catch { }
     # It must be able to keep apps and files (owner, 28 Dec: "if the wrong language ISO is uploaded..."). /auto upgrade
     # never falls back to a clean install, but it would only fail later, unseen; so the ISO is checked first: its
     # language, architecture and edition against this PC's, then setup's own compatibility scan, waited for.
-    $why = Test-FuIsoFits "$($letter):" $R
+    $why = Test-FuIsoFits $Root $R
     if ($why) {
-        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+        & $Release
         return @{ state = 'failed'; detail = "Not started, nothing changed: $why" }
     }
     Set-ActionProgress $A 'Windows setup is checking it can upgrade, keeping apps and files (5 to 15 minutes)'
     $scan = Start-Process -FilePath $setup -ArgumentList @('/auto', 'upgrade', '/quiet', '/eula', 'accept', '/dynamicupdate', 'disable', '/compat', 'scanonly') -Wait -PassThru -ErrorAction Stop
     $code = '{0:X8}' -f [int]$scan.ExitCode
     if ($code -ne 'C1900210') {
-        $null = Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue
+        & $Release
         $what = switch ($code) {
             'C1900204' { "setup can't keep apps and files with this ISO (its edition, language or architecture doesn't match this PC's)" }
             'C1900208' { 'an app or driver on this PC blocks the upgrade' }
@@ -6045,7 +6082,7 @@ function Invoke-ActFeatureIso($A) {
     }
     Set-ActionProgress $A 'Starting Windows setup'
     $null = Start-Process -FilePath $setup -ArgumentList @('/auto', 'upgrade', '/quiet', '/eula', 'accept', '/dynamicupdate', 'disable', '/compat', 'ignorewarning', '/showoobe', 'none', '/telemetry', 'disable') -PassThru -ErrorAction Stop
-    return @{ state = 'done'; detail = "Windows setup$(if ($ver) { " $ver" }) started from the ISO, as an upgrade that keeps apps and files. It takes about an hour and restarts the computer by itself; setup's logs are in C:\`$WINDOWS.~BT\Sources\Panther" }
+    return @{ state = 'done'; detail = "Windows setup$(if ($ver) { " $ver" }) started from $From, as an upgrade that keeps apps and files. It takes about an hour and restarts the computer by itself; setup's logs are in C:\`$WINDOWS.~BT\Sources\Panther" }
 }
 
 function Invoke-ActRestart($A, [switch]$Shutdown) {
@@ -7003,6 +7040,7 @@ function Invoke-RollcallActions {
                         'updates_install' { Invoke-ActUpdatesInstall $next }
                         'restart' { Invoke-ActRestart $next }
                         'shutdown' { Invoke-ActRestart $next -Shutdown }
+                        'fu_disc' { Invoke-ActFeatureDisc $next }
                         'chrome_update' { Invoke-ActBrowserUpdate $next 'Google Chrome' }
                         'edge_update' { Invoke-ActBrowserUpdate $next 'Microsoft Edge' }
                         'defender_update' { Invoke-ActDefenderUpdate $next }

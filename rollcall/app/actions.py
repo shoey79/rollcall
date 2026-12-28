@@ -73,6 +73,7 @@ ACTIONS = {
     # you upload to Rollcall, fetched over Rollcall's HTTPS and checked by SHA-256, set up as an in-place upgrade with
     # MoSetup's AllowUpgradesWithUnsupportedTPMOrCPU (which the owner has found reliable)
     "fu_iso": ("Upgrade Windows from your ISO", ("idle", "now")),
+    "fu_disc": ("Upgrade Windows from its DVD drive", ("idle", "now")),   # 1.147: an ISO mounted in a VM's DVD drive
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")
@@ -83,7 +84,7 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
                          "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16", "bl_backup": "2.1.18",
-                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.26", "shutdown": "2.1.28"}
+                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.26", "shutdown": "2.1.28", "fu_disc": "2.1.28"}
 ACTION_MIN_LINUX: dict = {"shutdown": "2.0.8"}   # the Linux agent's own version numbers   # fu_iso: 2.1.26 checks the ISO keeps apps and files first
 PHYSICAL_ONLY = ("wol_on",)   # not on a virtual machine (its host starts it)
 PROPS_MIN = "2.1.15"     # install options (props) on an install or update (1.146)
@@ -100,7 +101,7 @@ MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
-                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown"),
+                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown", "fu_disc"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart", "shutdown")}
 
 
@@ -112,7 +113,7 @@ def has_windows_laps(report: dict | None) -> bool:
     laps = ((report or {}).get("checks") or {}).get("laps")
     # Windows LAPS proper, backing up somewhere: not legacy emulation, and not "none" (nobody could read the new one)
     return isinstance(laps, dict) and laps.get("product") == "Windows LAPS" and str(laps.get("backup") or "").lower() != "none"
-ONE_AT_A_TIME = ("app_update", "fu_install", "fu_iso", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
+ONE_AT_A_TIME = ("app_update", "fu_install", "fu_iso", "fu_disc", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
                  "app_uninstall", "app_install", "wp_update", "pkg_install")
 SOFTWARE_ONLY = ("app_uninstall", "app_install", "wp_update", "pkg_install")   # only from a device's Software list (it names one program there), never on many devices
 SELF_ONLY = ("sc_install",)

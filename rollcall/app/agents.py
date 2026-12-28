@@ -380,7 +380,10 @@ def clean_feature_update(v) -> dict:
                        "paused_until": s(pol.get("paused_until"), 25) or None},
             "free_gb": float(free) if isinstance(free, (int, float)) and not isinstance(free, bool) and 0 <= free < 1e6 else None,
             "tpm": s(d.get("tpm"), 10) or None, "secure_boot": d.get("secure_boot") if isinstance(d.get("secure_boot"), bool) else None,
-            "mecm": d.get("mecm") is True}
+            "mecm": d.get("mecm") is True,
+            # a Windows installation disc or ISO in its DVD drive (Windows agent 2.1.28)
+            "disc": ({"drive": s(disc.get("drive"), 3), "version": s(disc.get("version"), 40)}
+                     if isinstance(disc := d.get("disc"), dict) and re.fullmatch(r"[A-Z]:", str(disc.get("drive") or "")) else None)}
 
 
 # Versions whose next one comes as an enablement package (no hardware check): the agent's $FuEkb, which must match.

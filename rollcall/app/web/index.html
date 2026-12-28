@@ -5002,7 +5002,8 @@ function renderDetails(d) {
       + `<div style="grid-column:1/-1"><span>Update policies</span>${polRows.length ? polRows.join("<br>") : "None that hold it back"}</div></div>`
       + (tgt.length ? tbl(["Newer version", "Windows' verdict", "In the way"], tgt) : `<p class="hint">Windows hasn't assessed this PC for a newer version yet.</p>`)
       + `<p class="hint" style="margin:6px 0 0">${actBtn(null, "fu_install", "Start the feature update…")}${fuTip}</p>`
-      + `<div id="fuIso" class="hint" style="margin:6px 0 0">${fuIsoHtml()}</div>`);
+      + `<div id="fuIso" class="hint" style="margin:6px 0 0">${fuIsoHtml()}</div>`
+      + `<p class="hint" style="margin:6px 0 0">${FU.disc ? `Windows setup ${esc(FU.disc.version)} is in its DVD drive (${esc(FU.disc.drive)}): ${actBtn(null, "fu_disc", "Upgrade from its DVD drive…")}` : "Or insert a Windows ISO in its DVD drive (a virtual machine's, in the host's settings): it shows here at its next report, to upgrade from without uploading it."}<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The same checks as an ISO from the media library: setup must be signed by Microsoft, in the PC's language and with its edition, and setup's own compatibility scan must pass; then an upgrade that keeps apps and files, with <code>AllowUpgradesWithUnsupportedTPMOrCPU</code> set. Nothing is copied to the PC, so it needs only about 20 GB free.</span></button></p>`);
   }
   // The Configuration Manager client (Windows agent 1.0.69): updates deployed to it, and its maintenance windows
   const MC = (r.checks || {}).mecm;
@@ -10264,7 +10265,7 @@ document.getElementById("msgBody").addEventListener("click", async e => {
 });
 // Actions from Rollcall (1.130): ask one Windows agent device to install its updates, restart, update its browsers or
 // Defender. Admins only, with the agent_actions option on; Rollcall and the agent both check it's on the fixed list.
-const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "fu_install", "fu_iso", "restart", "shutdown"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]], ["Power", ["wol_on"]], ["BitLocker", ["bl_backup"]], ["TLS", ["tls_harden", "tls_undo"]]];
+const ACT_GROUPS = [["Updates and restart", ["updates_scan", "updates_install", "updates_security", "fu_install", "fu_iso", "fu_disc", "restart", "shutdown"]], ["Browsers", ["chrome_update", "edge_update"]], ["Defender", ["defender_update", "defender_scan"]], ["Active Directory", ["ad_sync"]], ["Group Policy", ["gp_refresh"]], ["LAPS", ["laps_rotate"]], ["Power", ["wol_on"]], ["BitLocker", ["bl_backup"]], ["TLS", ["tls_harden", "tls_undo"]]];
 const ACT_STATE = {sent: ["Sent", "muted"], waiting: ["Waiting", "muted"], running: ["Running", "newer"], done: ["Done", "okc"], failed: ["Failed", "old"], expired: ["Not done in time", "old"], cancelled: ["Withdrawn", "muted"]};
 let actHost = null, actInfo = null, actPick = null, actLast = "", actTimer = null;
 function actAllowed(h) {
@@ -10469,10 +10470,10 @@ function actModes(action) {
   const h = actHost, who = h.agent && (h.agent.users || []).length ? h.agent.users.join(", ") : "", short = action === "chrome_update" ? "Chrome" : "Edge";
   const full = action === "chrome_update" ? "Google Chrome" : "Microsoft Edge";
   const M = {
-    now: action === "fu_install" || action === "fu_iso" ? ["Straight away", "Starts now. When it's ready, Windows restarts the computer by itself, whoever's using it."]
+    now: action === "fu_install" || action === "fu_iso" || action === "fu_disc" ? ["Straight away", "Starts now. When it's ready, Windows restarts the computer by itself, whoever's using it."]
       : ["Straight away", "Nothing anyone has open is closed."],
     idle: action === "restart" || action === "shutdown" ? ["When nobody's using it", `Waits until nobody is signed in (a disconnected session counts as in use), then ${action === "shutdown" ? "shuts down" : "restarts"}. Rollcall keeps checking until it stops waiting.`]
-      : action === "fu_install" || action === "fu_iso" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then starts. Windows restarts the computer by itself when it's ready."]
+      : action === "fu_install" || action === "fu_iso" || action === "fu_disc" ? ["When nobody's using it", "Waits until nobody is signed in (a disconnected session counts as in use), then starts. Windows restarts the computer by itself when it's ready."]
       : [`Only when ${short} isn't open`, `Waits until nobody has ${short} open, then updates it.`],
     warn: action === "restart" || action === "shutdown" ? [`Tell ${who || "whoever's signed in"}, then ${action === "shutdown" ? "shut down" : "restart"}`, h.agent && h.agent.os_family === "linux" ? "A message to everyone signed in (wall), then a restart once the time's up." : "A message on their screen first, then Windows' own countdown."]
       : [`Close and reopen ${short}, telling ${who || "whoever has it open"} first`, "Their tabs come back after."],

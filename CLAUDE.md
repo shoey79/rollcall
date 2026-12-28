@@ -198,6 +198,11 @@ agents (staged rollout as usual). So:
   test.11, Windows agent 2.1.28: Receive-RollcallActions kept only listed fields; fu_iso's sha256/size (and sc_install's
   sc) were dropped, so the actions task's second Test-ActionGood failed. Now every scalar field is kept.
   tests/test_actions.py::test_every_signed_field_is_kept_for_the_actions_task (PowerShell).
+- Upgrade from its DVD drive (owner, 28 Dec: "mount the ISO via the Virtual Optical drive and then have Rollcall look
+  for that mounted ISO"), for test.11 (NOT YET TESTED; own tests pass), Windows agent 2.1.28: fu_disc action (idle, now;
+  ONE_AT_A_TIME); agent Find-FuDisc (Win32_LogicalDisk DriveType=5 with setup.exe and sources\install.wim/esd),
+  Invoke-ActFeatureDisc; Invoke-FuSetup shared with fu_iso (signature, Test-FuIsoFits, /compat scanonly, upgrade; $Release
+  dismounts the ISO). Report's disc {drive, version}; page shows it in Feature update. Manage menu two columns, same build.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

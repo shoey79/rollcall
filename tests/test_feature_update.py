@@ -3,6 +3,7 @@ what's holding it back, and Start the feature update. Names are made up.
 
 Run from the repository root:  python3 -m pytest tests/test_feature_update.py
 """
+import json
 import re
 import sys
 import time
@@ -108,7 +109,7 @@ def test_agent():
 
 def test_page_and_vulns():
     assert 'html += sect("Feature update"' in PAGE and 'actBtn(null, "fu_install", "Start the feature update…")' in PAGE
-    assert '"updates_security", "fu_install", "fu_iso", "restart"' in PAGE
+    assert '"updates_security", "fu_install", "fu_iso", "fu_disc", "restart"' in PAGE
     assert "these fixes only come with the feature update" in MAIN
     assert '"featureupd")' in MAIN
 
@@ -116,8 +117,8 @@ def test_page_and_vulns():
 def test_dialog_wording_is_its_own():
     """Owner, 28 Dec: the feature update's "when nobody's using it" said "Only when Edge isn't open"."""
     m = re.search(r"function actModes\(action\) \{.*?\n\}", PAGE, re.S).group(0)
-    assert 'action === "fu_install" || action === "fu_iso" ? ["When nobody\'s using it", "Waits until nobody is signed in' in m
-    assert 'action === "fu_install" || action === "fu_iso" ? ["Straight away", "Starts now. When it\'s ready, Windows restarts the computer by itself' in m
+    assert 'action === "fu_install" || action === "fu_iso" || action === "fu_disc" ? ["When nobody\'s using it", "Waits until nobody is signed in' in m
+    assert 'action === "fu_install" || action === "fu_iso" || action === "fu_disc" ? ["Straight away", "Starts now. When it\'s ready, Windows restarts the computer by itself' in m
 
 
 def test_unsupported_hardware_uses_the_enablement_package():
@@ -193,7 +194,7 @@ def test_upgrade_from_your_iso():
     sig = A.signed_text({"id": "0123456789abcdef", "action": "fu_iso", "mode": "now", "warn": 0, "expires": 1, "sha256": "A" * 64, "size": 5}, "dev").decode()
     assert sig.endswith("sha256=" + "A" * 64 + "\nsize=5\n")
     assert "if ([string]$A.action -eq 'fu_iso') { $t += \"sha256=$([string]$A.sha256)`nsize=$([long]$A.size)`n\" }" in AGENT
-    fn = re.search(r"^function Invoke-ActFeatureIso\b.*?^\}", AGENT, re.M | re.S).group(0)
+    fn = re.search(r"^function Invoke-ActFeatureIso\b.*?^\}", AGENT, re.M | re.S).group(0) + re.search(r"^function Invoke-FuSetup\b.*?^\}", AGENT, re.M | re.S).group(0)
     # the ISO checked before anything is changed; setup checked before it runs
     assert fn.index("Get-FileHash -LiteralPath $iso -Algorithm SHA256") < fn.index("AllowUpgradesWithUnsupportedTPMOrCPU") < fn.index("Start-Process")
     assert fn.index("Get-AuthenticodeSignature -LiteralPath $setup") < fn.index("Start-Process") and "O=Microsoft Corporation" in fn
@@ -212,7 +213,7 @@ def test_upgrade_from_your_iso():
               'add_delete("/api/media/uploads/{token}", admin_only(media_upload_discard))'):
         assert r in MAIN
     assert 'data[0x8001:0x8006] not in (b"CD001", b"BEA01")' in MAIN and "ISO_MAX = 12 * 1024 ** 3" in MAIN
-    assert 'actBtn(null, "fu_iso", "Upgrade from the ISO…")' in PAGE and '"fu_install", "fu_iso", "restart"' in PAGE
+    assert 'actBtn(null, "fu_iso", "Upgrade from the ISO…")' in PAGE and '"fu_install", "fu_iso", "fu_disc", "restart"' in PAGE
 
 
 def test_fu_iso_needs_an_iso(tmp_path):
@@ -227,7 +228,7 @@ def test_fu_iso_needs_an_iso(tmp_path):
 def test_iso_must_keep_apps_and_files():
     """Owner, 28 Dec: "if the wrong language ISO is uploaded... ensure that the inplace upgrade does not remove any apps or
     files". /auto upgrade never falls back to a clean install; the ISO is checked first and setup's scan waited for."""
-    fn = re.search(r"^function Invoke-ActFeatureIso\b.*?^\}", AGENT, re.M | re.S).group(0)
+    fn = re.search(r"^function Invoke-ActFeatureIso\b.*?^\}", AGENT, re.M | re.S).group(0) + re.search(r"^function Invoke-FuSetup\b.*?^\}", AGENT, re.M | re.S).group(0)
     assert "'/auto', 'dataonly'" not in AGENT and "'/auto', 'clean'" not in AGENT
     i_fit, i_scan = fn.index("Test-FuIsoFits"), fn.index("'/compat', 'scanonly'")
     i_run = fn.index("'/compat', 'ignorewarning'")
@@ -246,3 +247,43 @@ def test_older_versions_arent_in_the_way():
     assert agentlib.fu_newer("GE26H2", "25H2") and not agentlib.fu_newer("NI22H2", "24H2") and agentlib.fu_newer("odd", "24H2")
     act = re.search(r"^function Invoke-ActFeatureUpdate\b.*?^\}", AGENT, re.M | re.S).group(0)
     assert "is the newest version Windows knows of for this PC" in act and "Test-FuNewer $t.name $R.version" in AGENT
+
+
+def test_upgrade_from_its_dvd_drive(tmp_path):
+    """Owner, 28 Dec: "the ability to mount the ISO via the Virtual Optical drive and then have Rollcall look for that
+    mounted ISO and run from there": the same checks and setup as the media library's ISO, from the disc."""
+    import shutil
+    import subprocess
+    import actions as A
+    import agents as G
+    assert A.ACTIONS["fu_disc"] == ("Upgrade Windows from its DVD drive", ("idle", "now")) and "fu_disc" in A.ONE_AT_A_TIME
+    assert A.why_not({"os_family": "windows", "agent_version": "2.1.27"}, "fu_disc") == "its agent needs 2.1.28 or later for this"
+    rep = G.clean_feature_update({"edition": "Professional", "version": "21H2", "disc": {"drive": "D:", "version": "10.0.26100.1"}})
+    assert rep["disc"] == {"drive": "D:", "version": "10.0.26100.1"}
+    assert G.clean_feature_update({"edition": "Professional", "disc": {"drive": "\\\\srv\\share", "version": "x"}})["disc"] is None
+    ps_path = ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1"
+    src = ps_path.read_text(encoding="utf-8")
+    assert "    fu_disc         = @('idle', 'now')" in src and "'fu_disc' { Invoke-ActFeatureDisc $next }" in src
+    assert "return Invoke-FuSetup $A $R \"$($letter):\" $release 'the ISO'" in src and "return Invoke-FuSetup $A $R $root {} \"the disc in $root\"" in src
+    pw = shutil.which("pwsh")
+    if not pw:
+        return
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [Management.Automation.Language.Parser]::ParseFile('__AGENT__', [ref]$null, [ref]$null)
+$f = $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-ActFeatureDisc' }, $true) | Select-Object -First 1
+. ([scriptblock]::Create($f.Extent.Text))
+function Get-FeatureUpdateReport { @{ free_gb = 80 } }
+function Get-InUseSessions { 0 }
+$script:disc = $null
+function Find-FuDisc { $script:disc }
+function Invoke-FuSetup($A, $R, $Root, $Release, $From) { @{ state = 'done'; detail = "setup from $From ($Root)" } }
+$a = (Invoke-ActFeatureDisc @{ mode = 'now' }).detail
+$script:disc = 'E:'
+$b = (Invoke-ActFeatureDisc @{ mode = 'now' }).detail
+@($a, $b) | ConvertTo-Json -Compress
+""".replace("__AGENT__", str(ps_path))
+    p = subprocess.run([pw, "-NoLogo", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr[-1500:]
+    a, b = json.loads(p.stdout.strip().splitlines()[-1])
+    assert a.startswith("Not started: there's no Windows installation disc or ISO in its DVD drive") and b == "setup from the disc in E: (E:)"
