@@ -207,7 +207,7 @@ agents (staged rollout as usual). So:
   1.147.0-test.11 (suite + CI passed 28 Dec): rowHtml takes uptime, history, svcChips, latency, last check, since and the
   name/Details links from bootRunner(h) (the running OS); status already did. tests/test_multiboot.py.
 - Defender quarantined agent 2.1.28 (owner, 29 Dec: HackTool:PowerShell/PoshKeylogger.A on RollcallAgent.ps1.new), for
-  test.12 (NOT YET TESTED; own tests pass): MapVirtualKey removed (wScan unneeded); Windows agent 2.1.29, service 1.9.1.
+  1.147.0-test.12 (owner, 29 Dec: "target specific tests to get this out as quick as possible": 143 targeted tests passed; no full suite, no CI; owner scanned 2.1.29 with Defender: no threats): MapVirtualKey removed (wScan unneeded); Windows agent 2.1.29, service 1.9.1.
   tests/test_remote_control.py::test_keyboard_calls_keylogger_signatures_look_for. Defender on GitHub's runners is off
   (Provider load failure), so it can't be checked in CI; ask the owner to scan a candidate with MpCmdRun.
 - Update didn't install alerts (owner, 29 Dec: "an alert also needs to be triggered"), same build: rollout_sent records
