@@ -91,6 +91,12 @@ agents (staged rollout as usual). So:
   KEEP 7 days); badlist.from_threatfox keeps "ref" (ioc id); compromise.badip stores ref, findings carry ipinfo/ref;
   Monitor.ipinfo_soon (not offline, per-IP cache + busy set, into the finding, publish); compromise_view ip_lines /
   ip_state; page cpIp (lines, list page, AbuseIPDB / VirusTotal / Shodan links). tests/test_ipinfo.py.
+- Remote screen choice and layout (owner, 29 Dec: two screens, "fullscreen doesn't show correctly ... select which screen";
+  "in fullscreen I loose access to the quick buttons"; "Keyboard button on Desktops does nothing"; "fill the available
+  space"), for 1.148.0-test.1, Windows agent 2.1.34, service 1.9.7: helper pick (-1 all), Screens() (AllScreens, left to
+  right), Grab captures shown, mouse mapped shown -> virtual desktop, "S <pick> w,h;..." -> remote_screens; clean_in
+  "scr" (-1..15), clean_out "screens"; page rcScreensPaint, full screen = the dialog's form, .rcdesk flex layout with
+  object-fit contain and rcPos letterbox, Keyboard only for pointer:coarse. Looked at in Chrome (normal and full screen).
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), not yet tested, Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

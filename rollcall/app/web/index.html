@@ -1264,20 +1264,31 @@ body.home-on #qf{display:none!important}
 </dialog>
 <style>
 .rcdlg{width:min(1400px,96vw);max-width:96vw}
+/* A screen fills the window (owner, 29 Dec: "should also fill the available space"), and full screen takes the buttons with it */
+.rcdlg.rcdesk{width:96vw;height:94vh;max-height:94vh}
+.rcdlg.rcdesk form,.rcdlg form:fullscreen{display:flex;flex-direction:column;height:100%}
+.rcdlg.rcdesk .dlg-body{flex:1;min-height:0;display:flex;flex-direction:column}
+.rcdlg.rcdesk .rcscreen{flex:1;min-height:0}
+.rcdlg.rcdesk .rcscreen canvas{width:100%;height:100%;max-height:none;object-fit:contain}
+.rcdlg form:fullscreen{background:var(--bg,#111);padding:6px}
+.rcdlg form:fullscreen .dlg-head{display:none}
+.rcdlg form:fullscreen .dlg-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0}
+.rcdlg form:fullscreen .rcscreen{flex:1;min-height:0}
+.rcdlg form:fullscreen .rcscreen canvas{width:100%;height:100%;max-height:none;object-fit:contain}
+.rckeys .mini.on{background:var(--accent);color:#fff}
 .rcout{background:#0b0d10;color:#d6dde6;font:12.5px/1.45 ui-monospace,Consolas,monospace;height:56vh;overflow:auto;padding:10px;margin:0;white-space:pre-wrap;word-break:break-all;border-radius:6px}
 .rcin{display:flex;gap:6px;margin-top:6px}.rcin input{flex:1;font:13px ui-monospace,Consolas,monospace}
 .rcscreen{position:relative;background:#000;border-radius:6px;overflow:hidden;outline:none;display:flex;justify-content:center;align-items:center;min-height:200px}
 .rcscreen canvas{max-width:100%;max-height:72vh;display:block;cursor:default;user-select:none;-webkit-user-drag:none}
 .rcscreen:focus{box-shadow:0 0 0 2px var(--accent)}
-.rcscreen:fullscreen canvas{max-height:100vh}
 .rcscreen canvas{touch-action:none}
-.rcscreen.zoom{display:block;overflow:auto;max-height:72vh;-webkit-overflow-scrolling:touch}
-.rcscreen.zoom canvas{max-width:none;max-height:none;width:200%;touch-action:pan-x pan-y}
-.rckeys{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.rckeys button{min-width:40px;padding:6px 8px}
+.rcscreen.zoom{display:block;overflow:auto;-webkit-overflow-scrolling:touch}
+.rcdlg .rcscreen.zoom canvas{max-width:none;max-height:none;width:200%;height:auto;object-fit:fill;touch-action:pan-x pan-y}
+.rckeys{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}.rckeys button{min-width:40px;padding:6px 8px}
 .rckbd{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0}
 /* A phone (owner, 29 Dec: "on a smart phone...needs some improvement"): the whole screen, the picture as big as it goes */
 @media (max-width:700px){
-  .rcdlg{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0}
+  .rcdlg,.rcdlg.rcdesk{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0}
   .rcdlg #rcSub{display:none}
   .rcdlg .dlg-body{padding:6px}
   .rcdlg .dlg-foot{flex-wrap:wrap;gap:6px}
@@ -9864,6 +9875,7 @@ async function rcStart(kind) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return alert(j.error || noAnswer(r));
   RC.kind = kind; RC.sid = j.sid; RC.hist = []; RC.hi = 0;
+  document.getElementById("rcDlg").classList.toggle("rcdesk", kind === "desktop");
   const body = document.getElementById("rcBody");
   const wait = `<p class="hint" id="rcState">Connecting… ${j.via === "poll" ? "(a Mac picks it up within a minute)" : ""}</p>`;
   if (kind === "shell") {
@@ -9872,11 +9884,9 @@ async function rcStart(kind) {
   } else {
     const win = osOf(RC.h) === "windows";
     body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><canvas id="rcImg" width="0" height="0"></canvas><input id="rcKbd" class="rckbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the remote computer"></div>
-      <p class="hint muted" id="rcRate" style="margin:4px 0 0"></p>
-      <div class="rckeys">${RC_KEYS.filter(k => win || k[1] !== 91).map(([l, vk]) => `<button type="button" class="mini" data-rckey="${vk}">${l}</button>`).join("")}</div>
-      <p class="hint">Click the picture to use the mouse and keyboard there. On a phone or tablet: tap to click, press and hold for a right-click, drag with one finger, scroll with two; <b>Keyboard</b> brings up your phone's keyboard, and <b>Zoom</b> makes the picture bigger to move around.${win ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</p>`;
+      <div class="rckeys"><span id="rcScreens"></span>${RC_KEYS.filter(k => win || k[1] !== 91).map(([l, vk]) => `<button type="button" class="mini" data-rckey="${vk}">${l}</button>`).join("")}<span class="muted" id="rcRate" style="margin-left:auto;font-size:12px"></span><button type="button" class="tip" aria-label="How to use it">i<span class="tiptext">Click the picture to use the mouse and keyboard there. On a phone or tablet: tap to click, press and hold for a right-click, drag with one finger, scroll with two; <b>Keyboard</b> brings up your phone's keyboard, and <b>Zoom</b> makes the picture bigger to move around.${win ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</span></button></div>`;
   }
-  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `<button type="button" data-rckbd>Keyboard</button> <button type="button" data-rczoom>Zoom</button> <button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
+  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `${RC_TOUCH() ? `<button type="button" data-rckbd>Keyboard</button> ` : ""}<button type="button" data-rczoom>Zoom</button> <button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
   const u = new URL(`api/remote/${encodeURIComponent(j.sid)}/ws`, location.href);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   const ws = RC.ws = new WebSocket(u);
@@ -9887,6 +9897,7 @@ async function rcStart(kind) {
     else if (m.t === "out") { const o = document.getElementById("rcOut"); if (o) { o.textContent = (o.textContent + m.text).slice(-200000); o.scrollTop = o.scrollHeight; } }
     else if (m.t === "frame") { RC.w = m.w; RC.hgt = m.h; rcDraw([[0, 0, 0, 0, m.jpg]], true, e.data.length); }
     else if (m.t === "patch") { RC.w = m.w; RC.hgt = m.h; rcDraw(m.p, false, e.data.length); }
+    else if (m.t === "screens") { RC.pick = m.pick; RC.screens = m.sizes || []; rcScreensPaint(); }
     else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
     else if (m.t === "end") { if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
       document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`; }
@@ -9924,6 +9935,18 @@ function rcDraw(parts, whole, bytes) {
     });
   }).catch(() => {});
 }
+document.addEventListener("fullscreenchange", () => {
+  const b = document.querySelector("#rcDlg [data-rcfull]"); if (b) b.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+});
+// Which screen (Windows service 1.9.7, owner 29 Dec: "an option to select which screen is active"): shown when there's more than one
+const RC_TOUCH = () => !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+function rcScreensPaint() {
+  const el = document.getElementById("rcScreens"); if (!el) return;
+  const sc = RC.screens || [];
+  el.innerHTML = sc.length < 2 ? "" : `<span class="muted" style="font-size:12px">Screen</span> `
+    + [[-1, "All"], ...sc.map((x, i) => [i, String(i + 1)])].map(([n, l]) => `<button type="button" class="mini${RC.pick === n ? " on" : ""}" data-rcscr="${n}" title="${n < 0 ? "Every screen side by side" : `${sc[n][0]} × ${sc[n][1]}`}"${RC.pick === n ? ' aria-pressed="true"' : ""}>${l}</button>`).join("")
+    + `<span style="width:10px;display:inline-block"></span>`;
+}
 function rcEnd(shown) {
   // (1.147, owner 29 Dec: "Disconnect button feels like a placebo") it ended the session, but the page dropped its
   // connection before the word came back, so nothing changed on screen: now it says so at once
@@ -9936,8 +9959,11 @@ function rcEnd(shown) {
   document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`;
 }
 function rcPos(e) {
+  // The picture fills the space keeping its shape (object-fit: contain), so where it's drawn is worked out first
   const im = document.getElementById("rcImg"), r = im.getBoundingClientRect();
-  return {x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))};
+  const cw = im.width || r.width, ch = im.height || r.height, k = Math.min(r.width / cw, r.height / ch);
+  const dw = cw * k, dh = ch * k, ox = r.left + (r.width - dw) / 2, oy = r.top + (r.height - dh) / 2;
+  return {x: Math.min(1, Math.max(0, (e.clientX - ox) / dw)), y: Math.min(1, Math.max(0, (e.clientY - oy) / dh))};
 }
 const RC_BTN = {0: 0, 1: 2, 2: 1};   // browser buttons (left, middle, right) to the agent's (left, right, middle)
 document.getElementById("rcDlg").addEventListener("click", e => {
@@ -9950,7 +9976,11 @@ document.getElementById("rcDlg").addEventListener("click", e => {
   else if (b.hasAttribute("data-rczoom")) { const sc = document.getElementById("rcScreen"); if (sc) { sc.classList.toggle("zoom"); b.textContent = sc.classList.contains("zoom") ? "Fit" : "Zoom"; } }
   else if (b.hasAttribute("data-rcend")) rcEnd();
   else if (b.hasAttribute("data-rcagain")) rcOpen(RC.h);
-  else if (b.hasAttribute("data-rcfull")) { const sc = document.getElementById("rcScreen"); if (sc && sc.requestFullscreen) sc.requestFullscreen(); }
+  else if (b.hasAttribute("data-rcfull")) {   // the picture and its buttons, not the picture alone (owner, 29 Dec: Ctrl+Alt+Del was lost)
+    const f = document.querySelector("#rcDlg form");
+    if (document.fullscreenElement) document.exitFullscreen(); else if (f && f.requestFullscreen) f.requestFullscreen().catch(() => {});
+  }
+  else if (b.dataset.rcscr !== undefined) { rcSend({t: "scr", n: +b.dataset.rcscr}); RC.pick = +b.dataset.rcscr; rcScreensPaint(); }
   else if (b.hasAttribute("data-rcpaste")) { const t = prompt("Text to type on the remote computer:"); if (t) rcSend({t: "text", s: t.slice(0, 2000)}); }
   else if (b.id === "rcClose") { rcEnd(false); document.getElementById("rcDlg").close(); }
 });

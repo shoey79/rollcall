@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Remote screen: choose the screen, and a window that fills the space** (Windows agent 2.1.34, service 1.9.7). On a
+  computer with more than one screen, **Screen: All · 1 · 2** buttons under the picture show one screen at a time
+  (numbered left to right) or all of them side by side. The mouse follows whichever is shown.
+  - The remote window now fills the browser, and the picture fills it, keeping its shape.
+  - **Full screen** takes the whole window, keys and buttons too (Ctrl+Alt+Del, Disconnect), and reads **Exit full
+    screen** while it's on.
+  - **Keyboard** shows only on touch screens; on a computer, click the picture and type.
+  - The how-to moved into an "i" tip beside the keys.
+
 - **More about a known-bad address in the compromise check.** Under "Talking to a known-bad address", Rollcall now shows
   what's published about the address: its name (reverse DNS), who it's registered to, the country and address range,
   and where to report abuse, from the internet registries' own RDAP service. These lookups are free and need no key,

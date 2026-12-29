@@ -72,7 +72,7 @@ class T {
 
 def test_service_and_page():
     assert 'next = DateTime.UtcNow.AddMilliseconds(66);' in PS and 'r["type"] = "remote_patch"' in PS
-    assert 'Version = "1.9.6"' in PS and "$ServiceVersion = '1.9.6'" in PS
+    assert 'Version = "1.9.7"' in PS and "$ServiceVersion = '1.9.7'" in PS
     assert '<canvas id="rcImg"' in PAGE and 'm.t === "patch"' in PAGE and "function rcDraw(" in PAGE and 'id="rcRate"' in PAGE
 
 
@@ -103,3 +103,18 @@ def test_a_patch_reaches_the_page(tmp_path):
         asyncio.run(scenario())
     finally:
         addon.stop()
+
+
+def test_which_screen():
+    """Owner, 29 Dec: "an option to select which screen is active"; full screen keeps the buttons; Keyboard on touch only."""
+    dk = {"kind": "desktop", "sid": "s1"}
+    assert R.clean_in(dk, {"t": "scr", "n": 1}) == {"type": "remote_in", "sid": "s1", "ev": {"t": "scr", "n": 1}}
+    assert R.clean_in(dk, {"t": "scr", "n": -1})["ev"]["n"] == -1
+    assert R.clean_in(dk, {"t": "scr", "n": 16}) is None and R.clean_in(dk, {"t": "scr", "n": True}) is None
+    assert R.clean_out(dk, {"type": "remote_screens", "screens": "-1 1920,1080;2560,1440"}) == {"t": "screens", "pick": -1, "sizes": [[1920, 1080], [2560, 1440]]}
+    assert R.clean_out(dk, {"type": "remote_screens", "screens": "0 1920,1080"})["pick"] == 0
+    assert R.clean_out(dk, {"type": "remote_screens", "screens": "<b>"}) is None
+    assert 'if (Str(ev, "t") == "scr") { pick = (int)Num(ev, "n");' in PS and 'RemoteSend(rs.Sid, "remote_screens", "screens"' in PS
+    assert 'document.querySelector("#rcDlg form")' in PAGE and "requestFullscreen" in PAGE and "function rcScreensPaint()" in PAGE
+    assert "${RC_TOUCH() ? `<button type=\"button\" data-rckbd>Keyboard</button> ` : \"\"}" in PAGE
+    assert "object-fit:contain" in PAGE and "const dw = cw * k" in PAGE

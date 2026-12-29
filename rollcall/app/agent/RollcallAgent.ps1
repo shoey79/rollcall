@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.33'
+$AgentVersion = '2.1.34'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8529,7 +8529,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.6'
+$ServiceVersion = '1.9.7'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8844,6 +8844,8 @@ namespace Rollcall
                                     if (blank) { blanks++; if (blanks == 30) Send(w, "N The picture is blank: this session may be locked with its display off, or disconnected"); }
                                     else if (blanks >= 30) { blanks = 0; Send(w, "N "); }
                                     else blanks = 0;
+                                    string sl = ScreensLine();
+                                    if (sl != lastScreens) { lastScreens = sl; Send(w, sl); }
                                     int fw = frame.Width, fh = frame.Height;
                                     int[] px = Pixels(frame);
                                     bool whole = full || prev == null || fw != pw || fh != ph || DateTime.UtcNow >= key;
@@ -8931,12 +8933,40 @@ namespace Rollcall
         }
 
         static System.Drawing.Bitmap cap;   // reused from one picture to the next while the screen's size stays the same
+        static volatile int pick = -1;      // the screen shown: -1 for all of them
+        static System.Drawing.Rectangle shown, virt;
+        static string lastScreens = "";
+        static System.Drawing.Rectangle[] Screens()
+        {
+            try
+            {
+                System.Windows.Forms.Screen[] sc = System.Windows.Forms.Screen.AllScreens;
+                Array.Sort(sc, (p, q) => p.Bounds.X != q.Bounds.X ? p.Bounds.X.CompareTo(q.Bounds.X) : p.Bounds.Y.CompareTo(q.Bounds.Y));   // left to right
+                System.Drawing.Rectangle[] r = new System.Drawing.Rectangle[sc.Length];
+                for (int i = 0; i < sc.Length; i++) r[i] = sc[i].Bounds;
+                return r;
+            }
+            catch { return new System.Drawing.Rectangle[0]; }
+        }
+        // The screens, when they change: "S <picked> w,h;w,h;..." (left to right), for the page's screen buttons
+        static string ScreensLine()
+        {
+            System.Drawing.Rectangle[] all = Screens();
+            StringBuilder b = new StringBuilder("S " + pick);
+            for (int i = 0; i < all.Length; i++) b.Append(i == 0 ? " " : ";").Append(all[i].Width).Append(',').Append(all[i].Height);
+            return b.ToString();
+        }
         static bool Grab(out System.Drawing.Bitmap frame, out int vw, out int vh, out bool blank, out string err)
         {
             frame = null; blank = false; err = "";
             int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
             vw = GetSystemMetrics(78); vh = GetSystemMetrics(79);
             if (vw <= 0 || vh <= 0) return false;
+            virt = new System.Drawing.Rectangle(vx, vy, vw, vh);
+            // One screen of several (1.9.7, owner 29 Dec: "an option to select which screen"): its own part of the desktop
+            System.Drawing.Rectangle[] all = Screens();
+            if (pick >= 0 && pick < all.Length) { vx = all[pick].X; vy = all[pick].Y; vw = all[pick].Width; vh = all[pick].Height; }
+            shown = new System.Drawing.Rectangle(vx, vy, vw, vh);
             try
             {
                 if (cap == null || cap.Width != vw || cap.Height != vh) { if (cap != null) cap.Dispose(); cap = new System.Drawing.Bitmap(vw, vh, System.Drawing.Imaging.PixelFormat.Format32bppRgb); }
@@ -8987,7 +9017,8 @@ namespace Rollcall
                     try { ev = js.Deserialize<Dictionary<string, object>>(line); } catch { continue; }
                     if (ev == null) continue;
                     if (Str(ev, "t") == "stop") break;
-                    if (Str(ev, "t") == "full") { full = true; continue; }
+                    if (Str(ev, "t") == "full") { full = true; lastScreens = ""; continue; }
+                    if (Str(ev, "t") == "scr") { pick = (int)Num(ev, "n"); full = true; continue; }   // which screen (1.9.7): -1 all
                     lock (inq) { if (inq.Count < 1000) inq.Enqueue(ev); }
                     inputs.Set();
                 }
@@ -9011,7 +9042,10 @@ namespace Rollcall
                 if (t == "m")
                 {
                     INPUT i = new INPUT(); i.type = 0;
-                    i.u.mi.dx = (int)(Math.Max(0, Math.Min(1, Num(ev, "x"))) * 65535); i.u.mi.dy = (int)(Math.Max(0, Math.Min(1, Num(ev, "y"))) * 65535);
+                    // x and y are across the picture: the screen being shown (1.9.7), placed on the whole desktop
+                    System.Drawing.Rectangle a = shown, v = virt;
+                    double px = a.X + Math.Max(0, Math.Min(1, Num(ev, "x"))) * (a.Width - 1), py = a.Y + Math.Max(0, Math.Min(1, Num(ev, "y"))) * (a.Height - 1);
+                    i.u.mi.dx = v.Width > 1 ? (int)((px - v.X) * 65535 / (v.Width - 1)) : 0; i.u.mi.dy = v.Height > 1 ? (int)((py - v.Y) * 65535 / (v.Height - 1)) : 0;
                     i.u.mi.dwFlags = 0x0001 | 0x8000 | 0x4000;
                     list.Add(i);
                     if (ev.ContainsKey("b"))
@@ -9101,7 +9135,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.6";
+        public const string Version = "1.9.7";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -10041,6 +10075,7 @@ namespace Rollcall
                 }
                 else if (line.StartsWith("E ")) { RemoteEnd(rs, line.Substring(2)); return; }
                 else if (line.StartsWith("N ")) RemoteSend(rs.Sid, "remote_note", "note", line.Substring(2));   // what the helper sees
+                else if (line.StartsWith("S ")) RemoteSend(rs.Sid, "remote_screens", "screens", line.Substring(2));   // its screens (1.9.7)
             }
             if (!rs.Closed) RemoteEnd(rs, "The screen helper stopped");
         }
