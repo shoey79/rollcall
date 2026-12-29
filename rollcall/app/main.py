@@ -9944,7 +9944,7 @@ class Monitor:
                      agent.get("hostname"), os_title(os_name))
 
     def _rollout_failed(self, os_name: str, r: dict, why: str = "") -> None:
-        r["state"] = "failed"
+        r["state"], r["why"] = "failed", why or "it hasn't reported since updating"
         self._save_agent_settings()
         if why:   # it reported, still on the old version (1.147, owner 29 Dec: antivirus blocked the new one)
             msg = (f"{r.get('pilot_name') or 'The first device'} fetched {os_title(os_name)} agent {r['version']} but didn't "
@@ -13313,6 +13313,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             # What changed since this admin last looked: admins only, once each (closing it marks it seen)
             snap["whats_new"] = wn.unseen(user["id"])
         snap["messages_on"] = bool(monitor.opts.get("messages"))
+        if snap["can_admin"]:   # a staged agent update that stopped, shown across the top until dealt with (1.147, owner 29 Dec)
+            snap["rollout_stopped"] = [{"os": os_title(k), "version": r.get("version"), "pilot": r.get("pilot_name") or "",
+                                        "why": r.get("why") or ""}
+                                       for k, r in (monitor.agent_settings.get("rollout") or {}).items() if r.get("state") == "failed"]
         snap["remote_on"] = bool(monitor.opts.get("remote_control"))   # a Remote button on agent devices (admins, 1.147)
         snap["actions_on"] = bool(monitor.opts.get("agent_actions"))  # an Actions button on Windows agent devices (admins)
         # The same compromise finding on several devices within a day (1.131): security detail, editors and admins only

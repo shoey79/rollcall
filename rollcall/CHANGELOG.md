@@ -9,7 +9,8 @@
 - **An agent update that doesn't install is now an alert.** When an agent fetches an update and then reports again on
   its old version, admins are told, with the agent's own reason (Windows agent 2.1.29 sends it), and the device shows an
   **Agent update** warning until it goes in. If it's the staged rollout's first device, the rollout stops straight away
-  instead of after 20 minutes, saying why.
+  instead of after 20 minutes, saying why. A stopped rollout also shows as a bar across the top of the dashboard until
+  it's dealt with.
 
 - **Threats Defender dealt with show on the dashboard**: the Defender check is amber for a day after one, saying what it
   was and where, until it's acknowledged (it was only a notification before). Defender blocking Rollcall's own agent is

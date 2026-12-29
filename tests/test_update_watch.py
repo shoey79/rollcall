@@ -95,3 +95,11 @@ def test_a_dealt_with_threat_shows_on_the_dashboard(tmp_path):
         assert defender()["status"] == "amber"                     # the next report, with nothing new: still shown
     finally:
         addon.stop()
+
+
+def test_a_stopped_rollout_shows_across_the_top():
+    """Owner, 29 Dec: the "Windows agent update stopped" notification came, "but nothing on the overview dash"."""
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'snap["rollout_stopped"] = [' in src and 'r["state"], r["why"] = "failed", why or' in src
+    assert 'id="roStop"' in page and 'document.getElementById("roStop").hidden = !ros.length;' in page and '"roStopGo").addEventListener("click", openAgents)' in page
