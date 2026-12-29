@@ -98,17 +98,17 @@ agents (staged rollout as usual). So:
   "scr" (-1..15), clean_out "screens"; page rcScreensPaint, full screen = the dialog's form, .rcdesk flex layout with
   object-fit contain and rcPos letterbox, Keyboard only for pointer:coarse. Looked at in Chrome (normal and full screen).
 - Remote quality to suit the link (owner, 29 Dec: "adjust the compression/quality etc based on the link quality, try
-  high and bring it down until it's stable but also ... select quality manually"), not yet tested, Windows agent 2.1.36,
+  high and bring it down until it's stable but also ... select quality manually"), 1.148.0-test.2 (suite + CI incl. real Mac passed 29 Dec), Windows agent 2.1.36,
   service 1.9.8: helper LW/LQ levels (Sharp full size q80 .. Fast 1024 q40), qMode (-1 Auto), "F n ..." / "U n ..."
   numbered (Sent), page acks drawn n (~120 ms), Acked/Congested (600 KB or 1 s unacked holds updates back, only once
   the page has acked), Worker.Judge every 2 s (stalls > 1/4 or rtt > 600 ms: down; 5 easy windows: up), "Q mode
   level" -> remote_quality; clean_in ack / q, clean_out _seq; page rcQualityPaint select. Mono tests Congested.
   Also: page says when the service is too old to choose a screen (rcScreensPaint, service_version < 1.9.7).
 - Wake note (owner, 29 Dec: "When using WoL, it messes the buttons up"; "only stays ... until it has powered on and
-  reported in"), not yet tested: #detActions relative, .wakenote absolute under the buttons; wakeLine returns "" when
+  reported in"), 1.148.0-test.2 (suite + CI incl. real Mac passed 29 Dec): #detActions relative, .wakenote absolute under the buttons; wakeLine returns "" when
   status up and (no agent or agent last_seen after the wake). Looked at in Chrome (new look).
 - Mac remote mouse/keyboard (owner, 29 Dec: "I can see the desktop ... but have no mouse or keyboard movement";
-  Catalina 10.15.8 iMac, AnyDesk works; "I'll avoid adding /sh ... build this helper"), not yet tested, macOS agent
+  Catalina 10.15.8 iMac, AnyDesk works; "I'll avoid adding /sh ... build this helper"), 1.148.0-test.2 (suite + CI incl. real Mac passed 29 Dec), macOS agent
   1.2.6: "Rollcall Remote.app" (rc_app_js -> osacompile, PlistBuddy LSUIElement + local.rollcall.remote, codesign -s -,
   RC_APP_VER) at $DIR; rc_app_start: $DIR/rcui (755 root) / <console user> (700, user), alive + in.N via rc_put (made in
   $d, moved in), rc_file reads only plain files; app (bundle's folder + /rcui/ + NSUserName) asks AX with the prompt,
