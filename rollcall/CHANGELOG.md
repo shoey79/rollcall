@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Windows release names beside the build**, such as 26H2, 24H2 or 1809, on a device's page and in the device list's
+  OS build column. There's also an OS release column to choose. They come from Windows's own version when the agent
+  reports it, otherwise from the build number (Windows 10 and 11 and Windows Server).
+
 - **Remote screen: "Couldn't capture the screen: The handle is invalid"** (Windows agent 2.1.32, service 1.9.5). The
   screen helper moved its one thread between the user's desktop and the sign-in or lock screen's, which Windows refuses
   once a thread has used the screen, so a PC that was locked, or locked while connected, sent nothing. Now a fresh

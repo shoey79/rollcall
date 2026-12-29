@@ -11627,7 +11627,7 @@ class Monitor:
                 "live": self.live_view(h),
                 "ip_change": self.ip_change(h),
                 "sent_to": rec.get("sent_to"), "source_ip": rec.get("source_ip"), "forwarded_for": rec.get("forwarded_for"),
-                "roles": r.get("roles") or [], "os": r.get("os"), "os_build": r.get("os_build") or r.get("os_version_id"), "uptime_s": r.get("uptime_s"),
+                "roles": r.get("roles") or [], "os": r.get("os"), "os_build": r.get("os_build") or r.get("os_version_id"), "os_release": oslife.release(r), "uptime_s": r.get("uptime_s"),
                 # Before the first report, the OS comes from the enrolment request.
                 "os_family": r.get("os_family") or ((self.agents.agents.get(h.agent_id) if self.agents else None) or {}).get("os_family") or "windows",
                 "load": r.get("load"),

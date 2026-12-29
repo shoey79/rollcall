@@ -1801,7 +1801,8 @@ const EXTRA_COLUMNS = [
   {key: "agent_version", label: "Agent version", val: h => ag(h).version || null, ver: true, cell: h => esc(ag(h).version || "—")},
   {key: "service_version", label: "Agent service", val: h => ag(h).service_version || null, ver: true, cell: h => esc(ag(h).service_version || "—")},
   {key: "os", label: "OS", val: h => ag(h).os || null, text: true, cell: h => `<small>${esc(ag(h).os || "—")}</small>`},
-  {key: "os_build", label: "OS build", val: h => ag(h).os_build ? String(ag(h).os_build).split(/[^0-9]+/).filter(Boolean).map(n => n.padStart(6, "0")).join(".") : null, text: true, cell: h => `<small>${esc(ag(h).os_build || "—")}</small>`},
+  {key: "os_build", label: "OS build", val: h => ag(h).os_build ? String(ag(h).os_build).split(/[^0-9]+/).filter(Boolean).map(n => n.padStart(6, "0")).join(".") : null, text: true, cell: h => `<small>${esc(ag(h).os_build || "—")}${ag(h).os_release ? ` <span class="muted">(${esc(ag(h).os_release)})</span>` : ""}</small>`},
+  {key: "os_release", label: "OS release", val: h => ag(h).os_release || null, text: true, cell: h => `<small>${esc(ag(h).os_release || "—")}</small>`},
   {key: "agent_report", label: "Agent report", val: h => ag(h).last_seen ? -ag(h).last_seen : null, cell: (h, now) => ag(h).last_seen ? ago(ag(h).last_seen, now) : "—"},
   {key: "group", label: "Group", val: h => groupOf(h), text: true, cell: h => esc(groupOf(h))},
   {key: "model", label: "Make and model", val: h => [ag(h).hw_vendor, ag(h).hw_model].filter(Boolean).join(" ") || null, text: true,
@@ -4969,7 +4970,7 @@ function renderDetails(d) {
     <div><span>CPU</span>${lf && lf.cpu != null ? `${lf.cpu}% ${liveTag}` : r.cpu_pct == null ? "—" : r.cpu_pct + "%"}${(r.load || []).length ? ` <small class="muted">load ${r.load.map(x => x.toFixed(2)).join(" / ")}</small>` : ""} ${mBtn("sys", mSys(!!lf))}</div>
     <div><span>Memory used</span>${lf && lf.mem != null ? `${lf.mem}%${r.mem_total_mb ? " of " + mbText(r.mem_total_mb) : ""} ${liveTag}` : mem == null ? "—" : `${mem}% of ${mbText(r.mem_total_mb)}`}</div>
     ${sh ? "" : `<div><span>Last update installed</span>${r.last_patch_title ? esc(r.last_patch_title) + (r.last_patch_kb && !r.last_patch_title.includes(r.last_patch_kb) ? ` (${esc(r.last_patch_kb)})` : "") : esc(r.last_patch_kb || "—")}${r.last_patch ? (r.last_patch_title || r.last_patch_kb ? "<br>" : " ") + "on " + when(r.last_patch) : ""}${r.last_patch_source ? `<br><small class="muted">from ${esc(r.last_patch_source)}</small>` : ""}</div>`}
-    <div><span>${linux ? "Kernel" : "OS build"}</span>${esc(r.os_build || "—")}</div>
+    <div><span>${linux ? "Kernel" : "OS build"}</span>${esc(r.os_build || "—")}${!linux && (d.agent || {}).os_release ? ` <span class="muted">(${esc(d.agent.os_release)})</span>` : ""}</div>
     ${r.updates_pending != null ? `<div><span>Updates available</span>${r.updates_pending}${r.security_updates ? ` <b class='old'>(${r.security_updates} security)</b>` : ""}</div>` : ""}
     <div${sh ? " hidden" : ""}${r.pending_reboot && ((r.reboot_reasons || []).length || (r.reboot_packages || []).length > 1) ? ' style="grid-column:span 2"' : ""}><span>Reboot pending</span>${!r.pending_reboot ? "No" : r.reboot_finishing === true ? "Not yet <small class='muted'>(Windows is finishing an update; it usually clears by itself within the hour)</small>" : "<b class='old'>Yes</b> " + (linux ? "" : actBtn(null, "restart", "Restart…")) +
       ((r.reboot_reasons || []).length ? `<br><small class="muted">Asked for by: ${r.reboot_reasons.map(esc).join("; ")}</small>` : "") +

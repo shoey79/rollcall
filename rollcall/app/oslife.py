@@ -22,6 +22,10 @@ LTSC_BUILDS = {10240: "LTSB 2015", 14393: "LTSB 2016", 17763: "LTSC 2019", 19044
 # Windows 11 feature updates by build number (learn.microsoft.com/windows/release-health/windows11-release-information)
 WIN11_BUILDS = {22000: "21H2", 22621: "22H2", 22631: "23H2", 26100: "24H2", 26200: "25H2", 28000: "26H1", 26300: "26H2"}
 WIN11_HOME, WIN11_ENT = "Home/Pro", "Enterprise/Education"
+# Windows 10 and Windows Server releases by build (Server 2019 = 1809, 2022 = 21H2, 2025 = 24H2)
+WIN10_BUILDS = {10240: "1507", 10586: "1511", 14393: "1607", 15063: "1703", 16299: "1709", 17134: "1803", 17763: "1809",
+                18362: "1903", 18363: "1909", 19041: "2004", 19042: "20H2", 19043: "21H1", 19044: "21H2", 19045: "22H2"}
+SERVER_BUILDS = {14393: "1607", 17763: "1809", 20348: "21H2", 25398: "23H2", 26100: "24H2"}
 
 END = {
     "Windows 7": "2020-01-14", "Windows 8.1": "2023-01-10", "Windows 10": "2025-10-14",
@@ -60,6 +64,23 @@ def _build(report: dict) -> int | None:
         if m:
             return int(m.group(1))
     return None
+
+
+def release(report: dict | None) -> str | None:
+    """A Windows device's release name, such as 24H2 or 1809 (owner, 29 Dec: "can they also have ... 26H2"): what
+    Windows itself says (the feature update report's DisplayVersion), else from its build number."""
+    report = report or {}
+    os_name = str(report.get("os") or "")
+    if "windows" not in os_name.lower() and "hyper-v" not in os_name.lower():
+        return None
+    fu = ((report.get("checks") or {}).get("featureupd") or {}) if isinstance(report.get("checks"), dict) else {}
+    v = str(fu.get("version") or "").strip() if isinstance(fu, dict) else ""
+    if re.fullmatch(r"\d{2}H\d|\d{4}", v):
+        return v
+    b = _build(report) or 0
+    if re.search(r"Server|Hyper-V", os_name, re.I):
+        return SERVER_BUILDS.get(b)
+    return (WIN11_BUILDS if b >= 22000 else WIN10_BUILDS).get(b)
 
 
 def group(report: dict | None) -> str | None:

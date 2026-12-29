@@ -255,6 +255,9 @@ agents (staged rollout as usual). So:
   2.1.32, service 1.9.5: ScreenHelper.Run watches InputDesktopName() (GetUserObjectInformation UOI_NAME) and starts a new
   Worker thread (SetThreadDesktop once, DoInputs + Grab) when it changes; Send() locks the pipe and sends a note once;
   "N Couldn't open the screen's desktop (<name>, Windows error n)". Untested on a real locked PC.
+- OS release names (owner, 29 Dec: "can they also have their other one such as 26H2"), not yet tested: oslife.release
+  (featureupd.version, else WIN11_BUILDS / WIN10_BUILDS / SERVER_BUILDS); _agent_summary "os_release"; page OS build cell,
+  "OS release" column, details "OS build" line. tests/test_os_release.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".
