@@ -13188,7 +13188,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         can = bool(a and actlib.agent_can(a))
         return web.json_response({
             "enabled": bool(monitor.opts.get("agent_actions")), "can": can,
-            "why": "" if can else ("Only Windows and Linux agents can be asked to do things" if not actlib.agent_os(a)
+            "why": "" if can else ("Only Windows, Linux and Mac agents can be asked to do things" if not actlib.agent_os(a)
                                    else actlib.needs(a)[0].upper() + actlib.needs(a)[1:]),
             "live": bool(a and agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live"),
             "os": actlib.agent_os(a) if a else None,

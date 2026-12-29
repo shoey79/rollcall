@@ -208,7 +208,7 @@ def test_windows_and_mac_agents():
     assert 'if (rs.Kind == "desktop") TellUsers(' in ps and "has connected to this computer's command line" not in ps
     assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
     mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
-    assert 'AGENT_VERSION="1.2.9"' in mac
+    assert 'AGENT_VERSION="1.3.0"' in mac
     assert "signed \"$TMP.rs\" \"$sig\"" in mac and "it was for another computer" in mac and "it had expired" in mac
     assert '--remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ]' in mac      # only a session the service checked
     assert 'rm -f "${d:?}/${sid:?}"' in mac

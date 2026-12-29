@@ -9805,7 +9805,7 @@ function manyRender() {
   if (!a.enabled) { box.innerHTML = `<p class="empty-note">Actions are turned off. An admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>`; return; }
   const hosts = new Map((data ? data.hosts : []).map(h => [h.key, h]));
   const forAct = (a.list.find(x => x.action === MANY.action) || {}).os || [];
-  const devs = a.devices.filter(d => hosts.has(d.key)).map(d => ({...d, why: d.why || (MANY.action && d.os && !forAct.includes(d.os) ? (d.os === "linux" ? "not on Linux" : "not on Windows") : "")}));
+  const devs = a.devices.filter(d => hosts.has(d.key)).map(d => ({...d, why: d.why || (MANY.action && d.os && !forAct.includes(d.os) ? ({linux: "not on Linux", macos: "not on a Mac"}[d.os] || "not on Windows") : "")}));
   const ok = devs.filter(d => !d.why), act = MANY.action, byName = Object.fromEntries(a.list.map(x => [x.action, x]));
   const pick = ACT_GROUPS.filter(([g, names]) => names.some(n => byName[n])).map(([g, names]) => `<span class="manybar"><b>${g}</b>${names.filter(n => byName[n]).map(n =>
     `<button type="button" class="mini${n === act ? " on" : ""}" data-manyact="${n}">${esc(byName[n].label)}</button>`).join("")}</span>`).join("");

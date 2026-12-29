@@ -51,7 +51,7 @@ def test_the_lists_match():
     assert A.why_not({"os_family": "linux", "agent_version": "2.0.0"}, "chrome_update") == "not on Linux"
     assert A.why_not({"os_family": "linux", "agent_version": "1.0.34"}, "restart") == "its agent needs 2.0.0 or later (it updates itself)"
     assert A.why_not({"os_family": "windows", "agent_version": "2.0.0"}, "updates_security") == "not on Windows"
-    assert A.why_not({"os_family": "linux", "agent_kind": "sh", "agent_version": "9"}) == "not Windows or Linux"
+    assert A.why_not({"os_family": "linux", "agent_kind": "sh", "agent_version": "9"}) == "not Windows, Linux or a Mac"
 
 
 @pytest.mark.skipif(not HAVE, reason="needs cryptography")

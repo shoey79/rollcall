@@ -106,11 +106,13 @@ STATES = ("sent", "waiting", "running", "done", "failed", "expired", "cancelled"
 FINAL = ("done", "failed", "expired", "cancelled")
 MIN_AGENT = "2.0.0"      # Agent 2.0 (1.140): one rule for Windows and Linux, in place of a version for each action
 MIN_LINUX = MIN_AGENT
+MIN_MAC = "1.3.0"        # the Mac agent's own numbers: the first that checks and runs Rollcall's signed actions
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
                           "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown", "fu_disc", "vm_start", "av_scan"),
-              "linux": ("updates_scan", "updates_install", "updates_security", "restart", "shutdown")}
+              "linux": ("updates_scan", "updates_install", "updates_security", "restart", "shutdown"),
+              "macos": ("restart", "shutdown")}   # the Mac agent (1.3.0, owner 29 Dec: "can shutdown and restart options be added")
 
 
 DC_ONLY = ("ad_sync", "dc_health")    # only offered on (and only run by the agent on) a domain controller
@@ -196,8 +198,15 @@ def _ver(v) -> tuple:
     return tuple(out)
 
 
+def is_mac(agent: dict | None) -> bool:
+    """The Mac agent: a shell agent like the router's, told apart by what it reports (as main.agent_os_key does)."""
+    return bool(agent) and agent.get("agent_kind") == "sh" and (agent.get("platform") == "macos" or str(agent.get("os") or "").startswith("macOS"))
+
+
 def agent_os(agent: dict) -> str | None:
-    """"windows" or "linux" for an agent that can be asked to do things at all (not the router agent)."""
+    """"windows", "linux" or "macos" for an agent that can be asked to do things at all (not the router or firewall agents)."""
+    if is_mac(agent):
+        return "macos"
     if not agent or agent.get("agent_kind") == "sh":
         return None
     fam = agent.get("os_family") or "windows"
@@ -219,6 +228,8 @@ def too_old_to_update(a: dict | None) -> bool:
 
 def needs(agent: dict | None) -> str:
     """What to do about an agent older than 2.0, in words."""
+    if is_mac(agent):
+        return f"its agent needs {MIN_MAC} or later (it updates itself)"
     return ("its agent is too old to update itself: reinstall it" if too_old_to_update(agent)
             else f"its agent needs {MIN_AGENT} or later (it updates itself)")
 
@@ -231,7 +242,7 @@ def agent_can_props(agent: dict | None) -> bool:
 def agent_can(agent: dict) -> bool:
     """Windows agents from 1.0.87 and Linux agents from 1.0.35 know how (not the router agent)."""
     os_ = agent_os(agent)
-    return bool(os_) and _ver(agent.get("agent_version")) >= _ver(MIN_AGENT if os_ == "windows" else MIN_LINUX)
+    return bool(os_) and _ver(agent.get("agent_version")) >= _ver({"windows": MIN_AGENT, "macos": MIN_MAC}.get(os_, MIN_LINUX))
 
 
 def why_not(agent: dict | None, action: str = "") -> str:
@@ -240,14 +251,16 @@ def why_not(agent: dict | None, action: str = "") -> str:
         return "no agent"
     os_ = agent_os(agent)
     if not os_:
-        return "not Windows or Linux"
+        return "not Windows, Linux or a Mac"
     if not agent_can(agent):
         return needs(agent)
     if action and action not in OS_ACTIONS[os_]:
-        return "not on Windows" if os_ == "windows" else "not on Linux"
+        return {"windows": "not on Windows", "linux": "not on Linux"}.get(os_, "not on a Mac")
     need = (ACTION_MIN_LINUX if os_ == "linux" else ACTION_MIN).get(action)
     if os_ == "linux" and action not in ACTION_MIN_LINUX:
         need = None   # Windows' version numbers don't apply to the Linux agent
+    if os_ == "macos":
+        need = None   # nor to the Mac agent: MIN_MAC covers both its actions
     if need and _ver(agent.get("agent_version")) < _ver(need):
         return f"its agent needs {need} or later for this"
     return ""

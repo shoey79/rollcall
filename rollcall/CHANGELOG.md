@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Restart and shut down a Mac from Rollcall** (macOS agent 1.3.0). A Mac's Actions menu now offers Restart and Shut
+  down, as for Windows and Linux: when nobody is signed in, or after a warning of 5 to 60 minutes shown as a
+  notification on the Mac. Shutting down asks for the same confirmation code. The agent takes only actions Rollcall
+  signed for that Mac, never the same one twice, and tells Rollcall it's done just before it restarts or shuts down.
+  With the agent service on, it happens within seconds of being due; without it, at the next report.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

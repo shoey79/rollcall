@@ -85,4 +85,9 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Mac restart and shut down (owner, 29 Dec: "can shutdown and restart options be added to the MAC side?"), not yet
+  tested, macOS agent 1.3.0: actions.py is_mac / agent_os "macos", OS_ACTIONS macos (restart, shutdown), MIN_MAC 1.3.0;
+  agent ACTS file (tab separated, root only), act_bad (modes, warn, expiry, openssl over actlib.signed_text with
+  sha256(token)[:16]), actions_reply (JXA parse, seen list, warning via rc_tell), actions_due before build_report (done
+  first, then act_go shutdown -r/-h now after the report), actions_part (actions_done), live loop runs a report when
+  act_soon. tests/test_mac_actions.py (real openssl key, osascript via node).

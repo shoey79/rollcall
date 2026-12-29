@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.9"
+AGENT_VERSION="1.3.0"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -402,6 +402,98 @@ ioc_reply() {   # after a report Rollcall took
     return 0
 }
 
+# --- actions Rollcall asks for (1.3.0, owner 29 Dec: "can shutdown and restart options be added to the MAC side?"):
+# restart and shut down, as the other agents do them. Each is checked as the Linux agent checks one: Rollcall's
+# signature (its own key, built in) over the action bound to this Mac (the start of its token's SHA-256), not expired,
+# never taken twice. Kept in $ACTS, root only: id, action, mode, warn, expires, state, when, detail (tab separated).
+ACTS="$DIR/actions"; ACTS_SEEN="$DIR/actions_seen"
+act_bad() {   # act_bad ID ACTION MODE WARN EXPIRES SIG: why it can't be taken, or nothing
+    case "$2" in restart|shutdown) ;; *) echo "not something this agent does"; return ;; esac
+    case "$3" in idle|warn) ;; *) echo "not a way it can be done"; return ;; esac
+    case " 0 5 10 15 30 60 " in *" $4 "*) ;; *) echo "not a warning time"; return ;; esac
+    [ "$5" -gt "$(date +%s)" ] 2>/dev/null || { echo "it had expired"; return; }
+    sig_ok || { echo "this Mac's openssl can't check Rollcall's signature"; return; }
+    dev=$(printf '%s' "$token" | shasum -a 256 2>/dev/null | cut -c1-16)
+    printf 'rollcall-action/1\nid=%s\ndevice=%s\naction=%s\nmode=%s\nwarn=%s\nexpires=%s\n' "$1" "$dev" "$2" "$3" "$4" "$5" > "$TMP.atext"
+    signed "$TMP.atext" "$6" || echo "its signature isn't Rollcall's for this Mac"
+}
+act_row() { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >> "$ACTS"; }
+act_set() {   # act_set ID STATE DETAIL
+    awk -F'\t' -v id="$1" -v st="$2" -v dt="$3" 'BEGIN{OFS="\t"} $1==id {$6=st; $8=dt} {print}' "$ACTS" > "$TMP.a2" && cat "$TMP.a2" > "$ACTS"
+}
+actions_reply() {   # after a report Rollcall took: new actions checked and kept, withdrawn ones dropped
+    grep -q '"actions' "$TMP.reply" 2>/dev/null || return 0
+    osascript -l JavaScript -e 'function run(a){var r=JSON.parse(a[0]),o=[],w=function(x){return String(x==null?"":x).replace(/[^A-Za-z0-9_+\/=-]/g,"").slice(0,700);};
+(r.actions_cancel||[]).slice(0,20).forEach(function(c){o.push("C "+w(c));});
+(r.actions||[]).slice(0,5).forEach(function(x){o.push(["A",w(x.id),w(x.action),w(x.mode),parseInt(x.warn,10)||0,parseInt(x.expires,10)||0,w(x.sig)].join(" "));});
+return o.join("\n");}' "$(cat "$TMP.reply")" > "$TMP.acts" 2>/dev/null || return 0
+    touch "$ACTS" "$ACTS_SEEN"; chmod 600 "$ACTS" "$ACTS_SEEN"; now=$(date +%s)
+    awk -v n="$now" '$2 > n' "$ACTS_SEEN" > "$TMP.seen" && cat "$TMP.seen" > "$ACTS_SEEN"   # forgotten once expired
+    while read -r k id act mode warn exp sig; do
+        case "$id" in ????????????????) ;; *) continue ;; esac
+        case "$id" in *[!0-9a-f]*) continue ;; esac
+        if [ "$k" = C ]; then
+            awk -F'\t' -v id="$id" '$1==id && $6=="waiting" {f=1} END{exit !f}' "$ACTS" && { act_set "$id" failed "Withdrawn in Rollcall"; log "Rollcall withdrew an action: $id"; }
+            continue
+        fi
+        [ "$k" = A ] || continue
+        awk -F'\t' -v id="$id" '$1==id {f=1} END{exit !f}' "$ACTS" && continue
+        grep -q "^$id " "$ACTS_SEEN" && continue
+        why=$(act_bad "$id" "$act" "$mode" "$warn" "$exp" "$sig")
+        if [ -n "$why" ]; then
+            log "WARN An action from Rollcall wasn't accepted: $why"; act_row "$id" "$act" "$mode" "$warn" "$exp" failed "$now" "Not accepted: $why"
+            continue
+        fi
+        echo "$id $exp" >> "$ACTS_SEEN"
+        verb=$([ "$act" = shutdown ] && echo "shut down" || echo restart)
+        if [ "$mode" = warn ] && [ "$warn" -gt 0 ]; then
+            at=$((now + warn * 60))
+            rc_tell "IT will $verb this Mac in $warn minute$([ "$warn" = 1 ] || echo s). Please save your work."
+            act_row "$id" "$act" "$mode" "$warn" "$exp" waiting "$at" "Will $verb at $(date -r "$at" +%H:%M) (warned whoever is signed in)"
+        else
+            act_row "$id" "$act" "$mode" "$warn" "$exp" waiting "$now" "$([ "$mode" = idle ] && echo "Waiting until nobody is signed in" || echo "Starting")"
+        fi
+        log "Rollcall asked for: $act ($mode, warning $warn min)"
+    done <<EOF
+$(cat "$TMP.acts")
+EOF
+    tail -n 20 "$ACTS" > "$TMP.a2" && cat "$TMP.a2" > "$ACTS"
+    return 0   # anything due now: the service sees it (act_soon), sends a report and does it within seconds
+}
+act_users() { who 2>/dev/null | awk '{print $1}' | sort -u | head -5 | tr '\n' ' ' | sed 's/ $//'; }
+act_soon() {   # anything waiting that's due (or out of time) now
+    [ -s "$ACTS" ] || return 1
+    u=$(act_users)
+    awk -F'\t' -v n="$(date +%s)" -v u="$u" '$6=="waiting" && ($5<=n || ($3=="warn" && $7<=n) || ($3=="idle" && u=="")) {f=1} END{exit !f}' "$ACTS"
+}
+actions_due() {   # before a report: what's due is marked done (so Rollcall hears it) and left to do once it's sent
+    [ -s "$ACTS" ] || return 0
+    now=$(date +%s); u=$(act_users); rm -f "$DIR/act_cmd"
+    awk -F'\t' '$6=="waiting"' "$ACTS" > "$TMP.aw"
+    while IFS="$(printf '\t')" read -r id act mode warn exp st at dt; do
+        if [ "$exp" -le "$now" ]; then act_set "$id" failed "Not done in time"; continue; fi
+        if [ "$mode" = idle ] && [ -n "$u" ]; then act_set "$id" waiting "Waiting until nobody is signed in (now: $u)"; continue; fi
+        [ "$mode" = warn ] && [ "$at" -gt "$now" ] && continue
+        [ -f "$DIR/act_cmd" ] && continue   # one at a time
+        if [ "$act" = shutdown ]; then echo h > "$DIR/act_cmd"; act_set "$id" done "Shutting down now"
+        else echo r > "$DIR/act_cmd"; act_set "$id" done "Restarting now"; fi
+        log "Action from Rollcall: $act, now"
+    done < "$TMP.aw"
+}
+actions_part() {   # ,"actions_done":[..] in the report: how far each got
+    [ -s "$ACTS" ] || return 0
+    printf '"actions_done":['; sep=""
+    awk -F'\t' '{print $1"\t"$6"\t"$8}' "$ACTS" | while IFS="$(printf '\t')" read -r id st dt; do
+        printf '%s{"id":"%s","state":"%s","detail":%s}' "${sep:-}" "$id" "$st" "$(js "$dt" 300)"; sep=,
+    done
+    printf '],'
+}
+act_go() {   # after the report: restart or shut down, if that's what's due
+    [ -f "$DIR/act_cmd" ] || return 0
+    f=$(cat "$DIR/act_cmd"); rm -f "$DIR/act_cmd"
+    case "$f" in h) log "Shutting down, as Rollcall asked"; shutdown -h now ;; r) log "Restarting, as Rollcall asked"; shutdown -r now ;; esac
+}
+
 build_report() {
     started=$(date +%s)
     printf '{"agent_version":"%s","agent_kind":"sh","os_family":"linux","platform":"macos","ps_version":"sh (macOS)","collected":"%s","tls_capable":true,"tls_ca":%s,"tls_ca_id":"%s","sigcheck":%s,' \
@@ -418,6 +510,7 @@ build_report() {
     printf '"checks":{%s},' "$c"
     ioc_part
     apps_part
+    actions_part
     if [ -f "$DIR/send_logs" ]; then   # an admin asked for this agent's log (1.2.0): its newest 200 KB
         printf '"agent_logs":[{"name":"rollcall-agent.log","text":%s}],' "$(tail -c 200000 "$LOG" 2>/dev/null | js_in 200000)"
         : > "$TMP.logsent"
@@ -541,6 +634,7 @@ send() {
     tls_builtin
     [ -s "$STATE" ] || { mkdir -p "$DIR"; LC_ALL=C tr -dc 'a-f0-9' < /dev/urandom | head -c 64 > "$STATE"; chmod 600 "$STATE"; }
     token=$(cat "$STATE")
+    actions_due
     build_report > "$TMP.body"
     { printf '{"agent_token":"%s",' "$token"; tail -c +2 "$TMP.body"; } > "$TMP.json"
     deliver
@@ -561,6 +655,7 @@ send() {
              apps_reply
              logs_reply
              service_reply
+             actions_reply
              self_update ;;
         202) log "Waiting for approval in the Rollcall dashboard" ;;
         401) log "Not enrolled yet: asking to join"
@@ -577,6 +672,7 @@ send() {
         000) log "ERROR Couldn't reach Rollcall at $SERVER$(have curl || echo ' (curl is missing)')" ;;
         *) log "ERROR Report rejected (HTTP $code)" ;;
     esac
+    act_go
     rm -f "$TMP".*
 }
 
@@ -656,7 +752,7 @@ rc_uid() { stat -f %u /dev/console 2>/dev/null; }
 rc_tell() {   # a notification to whoever is at the screen
     u=$(rc_uid); [ -n "$u" ] && [ "$u" != 0 ] || return 0
     t=$(printf '%s' "$1" | sed 's/["\\]/ /g')
-    launchctl asuser "$u" osascript -e "display notification \"$t\" with title \"Rollcall\" sound name \"Ping\"" >/dev/null 2>&1
+    launchctl asuser "$u" osascript -e "display notification \"$t\" with title \"Rollcall\" sound name \"Ping\"" </dev/null >/dev/null 2>&1
 }
 remote_spawn() {   # each session named in the reply: checked, then run in the background
     osascript -l JavaScript -e 'function run(a){var r=JSON.parse(a[0]),o=[];(r.remote||[]).forEach(function(m){o.push($.NSString.alloc.initWithUTF8String(String(m.p)).dataUsingEncoding($.NSUTF8StringEncoding).base64EncodedStringWithOptions(0).js+" "+String(m.sig).replace(/[^A-Za-z0-9+\/=]/g,""))});return o.join("\n")}' "$(cat "$TMP.reply")" 2>/dev/null > "$TMP.rlist"
@@ -935,7 +1031,8 @@ live() {
             [ -n "$told" ] && log "Agent service: connected to $SRV again"; told=""
             lg=""; grep -q '"logs": *true' "$TMP.reply" 2>/dev/null && { lg=1; echo 1 > "$DIR/send_logs"; }
             grep -q '"remote": *\[' "$TMP.reply" 2>/dev/null && remote_spawn   # a remote session to open (1.2.3)
-            if { grep -q '"run": *true' "$TMP.reply" 2>/dev/null && [ $(( $(date +%s) - last_run )) -ge 60 ]; } || { [ -n "$lg" ] && [ $(( $(date +%s) - last_run )) -ge 15 ]; }; then
+            if { grep -q '"run": *true' "$TMP.reply" 2>/dev/null && [ $(( $(date +%s) - last_run )) -ge 60 ]; } || { [ -n "$lg" ] && [ $(( $(date +%s) - last_run )) -ge 15 ]; } \
+                    || { [ $(( $(date +%s) - last_run )) -ge 20 ] && act_soon; }; then   # a restart or shut down due (1.3.0)
                 last_run=$(date +%s); log "Agent service: Rollcall asked for the checks now"
                 sh "$DIR/agent.sh" </dev/null >/dev/null 2>&1 &
             fi
