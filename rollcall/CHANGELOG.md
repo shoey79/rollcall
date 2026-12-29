@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Mac remote screen: the mouse and keyboard** (macOS agent 1.2.5). Without Accessibility, macOS drops the agent's
+  mouse and keyboard events without a word, and nothing asks for it. The agent now asks, so macOS shows its prompt and
+  adds the agent to the list in System Settings > Privacy & Security > Accessibility. Until that's turned on, the remote
+  window says so. An error moving the mouse or typing is shown there too.
+
 - **The Wake note no longer moves the device's buttons**, and goes as soon as the device is up and has reported (with an
   agent, a report after the wake). It sits under the buttons instead of pushing them about.
 

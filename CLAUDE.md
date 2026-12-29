@@ -107,6 +107,10 @@ agents (staged rollout as usual). So:
 - Wake note (owner, 29 Dec: "When using WoL, it messes the buttons up"; "only stays ... until it has powered on and
   reported in"), not yet tested: #detActions relative, .wakenote absolute under the buttons; wakeLine returns "" when
   status up and (no agent or agent last_seen after the wake). Looked at in Chrome (new look).
+- Mac remote mouse/keyboard (owner, 29 Dec: "on my iMac, I can see the desktop ... but have no mouse or keyboard
+  movement, I have permitted what permissions it requested"), not yet tested, macOS agent 1.2.5: rc_ax_check
+  (AXIsProcessTrustedWithOptions with the prompt, as the user via launchctl asuser) -> remote_note; input osascript
+  returns its first error -> note once. Which binary macOS lists (sh, bash, osascript) not known: ask the owner.
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

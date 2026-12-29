@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.4"
+AGENT_VERSION="1.2.5"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -686,8 +686,21 @@ remote_keys='var K={8:51,9:48,13:36,16:56,17:59,18:58,20:57,27:53,32:49,33:116,3
 var A={a:0,s:1,d:2,f:3,h:4,g:5,z:6,x:7,c:8,v:9,b:11,q:12,w:13,e:14,r:15,y:16,t:17,o:31,u:32,i:34,p:35,l:37,j:38,k:40,n:45,m:46};
 for(var ch in A){K[ch.toUpperCase().charCodeAt(0)]=A[ch];}
 var D={0:29,1:18,2:19,3:20,4:21,5:23,6:22,7:26,8:28,9:25};for(var dd in D){K[48+Number(dd)]=D[dd];}'
+# Whether macOS lets the agent move the mouse and type (1.2.5, owner 29 Dec: "I can see the desktop ... but have no mouse
+# or keyboard movement"): without Accessibility, macOS drops the events without a word, and nothing asks for it. This
+# asks (macOS shows its prompt and adds the agent to the list), and the page is told what to turn on.
+rc_ax_check() {
+    ax=$(launchctl asuser "$(rc_uid)" osascript -l JavaScript -e 'ObjC.import("ApplicationServices");
+var o=$.NSDictionary.dictionaryWithObjectForKey($.NSNumber.numberWithBool(true),$("AXTrustedCheckOptionPrompt"));
+$.AXIsProcessTrustedWithOptions(o)?"yes":"no"' 2>/dev/null)
+    if [ "$ax" != yes ]; then
+        [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
+        printf '{"type":"remote_note","note":"The mouse and keyboard need Accessibility: on the Mac, System Settings > Privacy & Security > Accessibility, turn on the entry macOS has just added (it may be called sh, bash or osascript), then connect again."}' >> "$TMP.ro"
+        log "WARN Remote screen: Accessibility isn't allowed, so the mouse and keyboard won't work"
+    fi
+}
 remote_session() {   # remote_session SID KIND BY
-    sid=$1; kind=$2; by=$3; token=$(cat "$STATE"); d="$DIR/remote"; off=0; last=""; told=$(date +%s); fr=0; spid=""; done_=""
+    sid=$1; kind=$2; by=$3; token=$(cat "$STATE"); d="$DIR/remote"; off=0; last=""; told=$(date +%s); fr=0; spid=""; done_=""; said_err=""
     # Only a screen session is told about (1.2.4, owner 29 Dec): a command line is in Rollcall's log and the Mac's list
     trap 'kill $spid 2>/dev/null; rm -f "${d:?}/${sid:?}" "${d:?}/${sid:?}".*; [ "$kind" = desktop ] && rc_tell "$by (IT) has disconnected from the screen of this Mac."; exit 0' EXIT TERM INT HUP
     what=$( [ "$kind" = shell ] && echo "command line" || echo "screen, and can use the mouse and keyboard" )
@@ -703,6 +716,7 @@ remote_session() {   # remote_session SID KIND BY
             live_send "$TMP.rq" 15 /agent/remote; exit 0
         fi
         printf '[{"type":"remote_ready","note":"%s screen (it needs Screen Recording and Accessibility allowed for the agent)"}' "$(rc_user | sed 's/["\\]//g')" > "$TMP.ro"
+        rc_ax_check
     fi
     [ "$kind" = desktop ] && rc_tell "$by (IT) has connected to this Mac's $what through Rollcall."
     while :; do
@@ -762,7 +776,11 @@ function run(a){var r=JSON.parse(a[0]),f=$.NSScreen.mainScreen.frame,W=f.size.wi
  else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateScrollWheelEvent(null,1,1,e.dy));}
  else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
  else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
-}catch(x){}});}' "$(cat "$TMP.reply")" >/dev/null 2>&1
+}catch(x){if(!r.err)r.err=String(x);}});return r.err||"";}' "$(cat "$TMP.reply")" > "$TMP.rerr" 2>&1
+                if grep -q . "$TMP.rerr" 2>/dev/null && [ -z "$said_err" ]; then   # said once a session (1.2.5)
+                    said_err=1; [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
+                    printf '{"type":"remote_note","note":"The mouse or keyboard didn'"'"'t work: ' >> "$TMP.ro"; head -c 200 "$TMP.rerr" | tr -d '\000-\037"\\' >> "$TMP.ro"; printf '"}' >> "$TMP.ro"
+                fi
             fi
         fi
         if [ "$kind" = desktop ] && [ $(( $(date +%s) - told )) -ge 300 ]; then
