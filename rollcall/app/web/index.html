@@ -218,7 +218,7 @@ legend{font-size:12px;color:var(--muted);font-weight:600;padding:0;margin-bottom
 
 .cpsum>div{margin:2px 0}.cpevery{margin:6px 0;font-size:13px}.cpevery summary{cursor:pointer;color:var(--muted)}.cpgrp{margin:6px 0 0 4px}.cpgrp ul{list-style:none;margin:2px 0;padding:0}.cpgrp li{display:flex;gap:8px;align-items:baseline;padding:2px 0;border-bottom:1px solid var(--line,#2a2f36)}.cpgrp li small{flex:1;overflow-wrap:anywhere}.cpgrp li span{overflow-wrap:anywhere}.cpgrp li button{margin-left:auto}
 .cpparts>div{margin:1px 0}.cpparts code{word-break:break-all;font-size:12px}
-#detActions .wakenote{flex-basis:100%;font-size:12.5px;color:var(--muted)}body.ui-new #detDlg .dlg-foot button{align-self:center}#detActions .wakenote.bad{color:var(--bad,#c0392b)}
+#detActions{position:relative}#detActions .wakenote{position:absolute;left:0;top:100%;margin-top:3px;white-space:nowrap;font-size:12.5px;color:var(--muted)}body.ui-new #detDlg .dlg-foot button{align-self:center}#detActions .wakenote.bad{color:var(--bad,#c0392b)}
 .tip:hover,.tip:focus-visible,.tip.on{border-color:var(--accent);color:var(--accent);outline:none}
 .tiptext,.tip .tiptext{display:none!important}  /* never shown in place: Settings rows show their spans (owner, 12 Dec) */
 .tlsprompt{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:8px 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,var(--card));font-size:13.5px}
@@ -4727,6 +4727,9 @@ function wakeLine(h) {
   if (e && Date.now() - e.at < 86400000) return `<small class="wakenote bad">${esc(e.text)}</small>`;
   const w = h.last_wake;
   if (!w || !w.at || Date.now() / 1000 - w.at > 86400) return "";
+  // Gone once it's on and has reported (owner, 29 Dec: "only stays on the page until it has powered on and reported in")
+  const seen = Date.parse(ag(h).last_seen || "") / 1000 || +ag(h).last_seen || 0;
+  if (h.status === "up" && (!h.agent || seen > w.at)) return "";
   const d = new Date(w.at * 1000), today = d.toDateString() === new Date().toDateString();
   const when = (today ? "" : d.toLocaleDateString([], {weekday: "short"}) + " ") + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   const names = l => l.length > 1 ? l.slice(0, -1).join(", ") + " and " + l[l.length - 1] : l[0];

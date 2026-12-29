@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The Wake note no longer moves the device's buttons**, and goes as soon as the device is up and has reported (with an
+  agent, a report after the wake). It sits under the buttons instead of pushing them about.
+
 - **Remote screen quality to suit the link** (Windows agent 2.1.36, service 1.9.8). A **Quality** choice sits beside the
   screen buttons: Auto, Sharp, High, Medium, Low or Fast.
   - **Sharp** is the screen at its full size with light compression. Fast is 1024 pixels wide and compressed harder.

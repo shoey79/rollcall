@@ -107,6 +107,9 @@ agents (staged rollout as usual). So:
   the page has acked), Worker.Judge every 2 s (stalls > 1/4 or rtt > 600 ms: down; 5 easy windows: up), "Q mode
   level" -> remote_quality; clean_in ack / q, clean_out _seq; page rcQualityPaint select. Mono tests Congested.
   Also: page says when the service is too old to choose a screen (rcScreensPaint, service_version < 1.9.7).
+- Wake note (owner, 29 Dec: "When using WoL, it messes the buttons up"; "only stays ... until it has powered on and
+  reported in"), not yet tested: #detActions relative, .wakenote absolute under the buttons; wakeLine returns "" when
+  status up and (no agent or agent last_seen after the wake). Looked at in Chrome (new look).
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h
