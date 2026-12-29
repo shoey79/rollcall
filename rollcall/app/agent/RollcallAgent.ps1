@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.36'
+$AgentVersion = '2.1.37'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8529,7 +8529,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.8'
+$ServiceVersion = '1.9.9'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8744,7 +8744,9 @@ namespace Rollcall
 
         public static void Run(string name, string by)
         {
-            NamedPipeClientStream pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut);
+            // Asynchronous (1.9.9, owner 29 Dec: "if I don't keep moving the mouse, nothing refreshes"): on a plain
+            // handle Windows does one thing at a time, so a picture waited behind the read for the next mouse or key
+            NamedPipeClientStream pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
             pipe.Connect(15000);
             StreamWriter w = new StreamWriter(pipe, Encoding.ASCII, 1 << 16);
             Thread t = new Thread(delegate() { Banner(by); });
@@ -8857,9 +8859,7 @@ namespace Rollcall
                                 {
                                     if (fails >= 10 || !told) { Send(w, "N "); told = true; }   // the picture's back: any old note goes
                                     fails = 0;
-                                    if (blank) { blanks++; if (blanks == 30) Send(w, "N The picture is blank: this session may be locked with its display off, or disconnected"); }
-                                    else if (blanks >= 30) { blanks = 0; Send(w, "N "); }
-                                    else blanks = 0;
+
                                     string sl = ScreensLine();
                                     if (sl != lastScreens) { lastScreens = sl; Send(w, sl); }
                                     string ql = "Q " + qMode + " " + level;
@@ -8878,6 +8878,12 @@ namespace Rollcall
                                     if (!held)   // held back: the changes wait, compared with what was last sent, so nothing is lost
                                     {
                                         int[] px = Pixels(frame);
+                                        // All black: a session with no display, or one locked with its display off. Every
+                                        // 5th pixel is looked at (1.9.9, owner 29 Dec: a black wallpaper with icons on it was
+                                        // called blank when 49 points were), and said once, as a note
+                                        if (Blank(px)) { blanks++; if (blanks == 30) Send(w, "N The picture is blank: this session may be locked with its display off, or disconnected"); }
+                                        else if (blanks >= 30) { blanks = 0; Send(w, "N "); }
+                                        else blanks = 0;
                                         bool whole = full || prev == null || fw != pw || fh != ph || DateTime.UtcNow >= key;
                                         string line = whole ? null : Changes(frame, px, prev, fw, fh, jpg, ep, vw, vh);
                                         if (line == "") { }                       // nothing changed
@@ -8903,6 +8909,16 @@ namespace Rollcall
         }
 
         const int Tile = 64;
+
+        static bool Blank(int[] px)
+        {
+            for (int i = 0; i < px.Length; i += 5)   // every 5th pixel (rows shift, so every column is seen)
+            {
+                int c = px[i];
+                if (((c >> 16) & 0xFF) > 8 || ((c >> 8) & 0xFF) > 8 || (c & 0xFF) > 8) return false;
+            }
+            return true;
+        }
 
         static int[] Pixels(System.Drawing.Bitmap b)
         {
@@ -9046,14 +9062,6 @@ namespace Rollcall
                             try { DrawIcon(hdc, ci.pt.x - vx, ci.pt.y - vy, ci.hCursor); } finally { g.ReleaseHdc(hdc); }
                         }
                     }
-                    // All black (a session with no display, or one locked with its display off): said once, as a note
-                    blank = true;
-                    for (int sy = 1; sy < 8 && blank; sy++)
-                        for (int sx = 1; sx < 8 && blank; sx++)
-                        {
-                            System.Drawing.Color px = bmp.GetPixel(vw * sx / 8, vh * sy / 8);
-                            if (px.R > 8 || px.G > 8 || px.B > 8) blank = false;
-                        }
                     // The caller's own copy, at most 1600 wide (bilinear, not high quality: it's done up to 15 times a second)
                     int cap0 = LW[level], sw = Math.Min(cap0, vw), sh = sw == vw ? vh : (int)((long)vh * cap0 / vw);
                     frame = new System.Drawing.Bitmap(sw, sh, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
@@ -9201,7 +9209,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.8";
+        public const string Version = "1.9.9";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;

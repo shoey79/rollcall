@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Remote screen: the picture updates without moving the mouse** (Windows agent 2.1.37, service 1.9.9). The screen helper
+  reads the mouse and keys and sends pictures over the same pipe. Windows did one at a time on it, so each picture waited
+  until the next mouse movement or key press. Now it does both at once.
+
+- **Remote screen: a black wallpaper isn't "blank"** (same agent). The check for a blank picture (a session locked with
+  its display off) looked at 49 points of the screen, so a black desktop with a few icons on it counted as blank. It now
+  looks at every 5th pixel.
+
+- **Remote screen: full screen ends with the window.** Closing the remote window, or the session ending (shutting the
+  computer down, say), while in full screen now leaves full screen too, instead of leaving the whole browser in it.
+
 - **Updates on a linked Home Assistant device turn its check amber**, e.g. Pi-hole's Core, FTL and web interface. They were
   only listed on the device's page. Several are shown together ("3 updates available: …"). Skipping a version in Home
   Assistant turns that update off, and with it the amber.

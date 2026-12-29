@@ -116,6 +116,11 @@ agents (staged rollout as usual). So:
   CI's Mac job makes the app (tests.yml). Untested: TCC on the owner's iMac.
 - HA device updates amber (owner, 29 Dec: Pi-hole updates "didn't flag on Rollcall"), not yet tested: hadevice.read_many
   groups update.* entities that are on into one warn item. tests/test_hadev_updates.py.
+- Remote refresh only on mouse moves (owner, 29 Dec: "if I don't keep moving the mouse, nothing refreshes"), not yet
+  tested, Windows agent 2.1.37, service 1.9.9: the helper's NamedPipeClientStream opened PipeOptions.Asynchronous (a
+  synchronous handle serialised ReadInput's ReadLine with the worker's writes). Also Blank(px) every 5th pixel in the
+  worker (owner: black wallpaper called blank), replacing Grab's 49 GetPixel points; page rcUnfull on close, Close and
+  "end" (owner: browser stayed full screen). Mono tests Blank; Chrome checked rcUnfull.
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

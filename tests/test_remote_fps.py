@@ -72,7 +72,7 @@ class T {
 
 def test_service_and_page():
     assert 'next = DateTime.UtcNow.AddMilliseconds(66);' in PS and 'r["type"] = "remote_patch"' in PS
-    assert 'Version = "1.9.8"' in PS and "$ServiceVersion = '1.9.8'" in PS
+    assert 'Version = "1.9.9"' in PS and "$ServiceVersion = '1.9.9'" in PS
     assert '<canvas id="rcImg"' in PAGE and 'm.t === "patch"' in PAGE and "function rcDraw(" in PAGE and 'id="rcRate"' in PAGE
 
 
@@ -158,3 +158,28 @@ class T {
     out = subprocess.run(["mono", str(tmp_path / "t.exe")], capture_output=True, text=True, timeout=60).stdout.splitlines()
     assert out == ["before any ack: False", "never answered: False", "answered: False", "too much on its way: True",
                    "not drawn for a second: True", "caught up: False 3"], out
+
+
+def test_pictures_dont_wait_for_input():
+    """Owner, 29 Dec: "if I don't keep moving the mouse, nothing refreshes": the helper reads input and writes pictures on
+    one pipe from two threads, and on a synchronous handle Windows runs one at a time, so a write waited for the read."""
+    assert 'new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous)' in PS
+
+
+@pytest.mark.skipif(not shutil.which("mcs") or not shutil.which("mono"), reason="needs mono")
+def test_black_wallpaper_with_icons_isnt_blank(tmp_path):
+    """Owner, 29 Dec: a black desktop with a couple of icons was called "The picture is blank"."""
+    i = PS.index("        static bool Blank(int[] px)")
+    body = PS[i:PS.index("\n        }\n", i) + 11]
+    prog = "using System;\nclass T {\n" + body + """
+  static void Main() {
+    int w = 1600, h = 900; int[] px = new int[w * h];
+    Console.WriteLine(Blank(px));
+    for (int y = 100; y < 132; y++) for (int x = 300; x < 332; x++) if ((x + y) % 9 == 0) px[y * w + x] = 0x3A6EA5;   // a small icon, sparse
+    Console.WriteLine(Blank(px));
+  }
+}"""
+    (tmp_path / "t.cs").write_text(prog)
+    c = subprocess.run(["mcs", "-nologo", f"-out:{tmp_path / 't.exe'}", str(tmp_path / "t.cs")], capture_output=True, text=True, timeout=120)
+    assert c.returncode == 0, c.stdout[-2000:]
+    assert subprocess.run(["mono", str(tmp_path / "t.exe")], capture_output=True, text=True, timeout=60).stdout.split() == ["True", "False"]

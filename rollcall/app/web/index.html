@@ -9904,7 +9904,7 @@ async function rcStart(kind) {
     else if (m.t === "quality") { RC.q = m; rcQualityPaint(); }
     else if (m.t === "screens") { RC.pick = m.pick; RC.screens = m.sizes || []; rcScreensPaint(); }
     else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
-    else if (m.t === "end") { if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
+    else if (m.t === "end") { rcUnfull(); if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
       document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`; }
   };
   ws.onclose = () => { const st = document.getElementById("rcState"); if (st && RC.ws === ws && !/^Ended/.test(st.textContent)) st.textContent = "Disconnected."; if (RC.ws === ws) RC.ws = null; };
@@ -10007,9 +10007,12 @@ document.getElementById("rcDlg").addEventListener("click", e => {
   }
   else if (b.dataset.rcscr !== undefined) { rcSend({t: "scr", n: +b.dataset.rcscr}); RC.pick = +b.dataset.rcscr; rcScreensPaint(); }
   else if (b.hasAttribute("data-rcpaste")) { const t = prompt("Text to type on the remote computer:"); if (t) rcSend({t: "text", s: t.slice(0, 2000)}); }
-  else if (b.id === "rcClose") { rcEnd(false); document.getElementById("rcDlg").close(); }
+  else if (b.id === "rcClose") { rcUnfull(); rcEnd(false); document.getElementById("rcDlg").close(); }
 });
-document.getElementById("rcDlg").addEventListener("close", () => rcEnd(false));
+// Full screen ends with the window, and when the session ends (owner, 29 Dec: shut down from full screen, closed the
+// window, and the whole browser stayed full screen)
+function rcUnfull() { const f = document.fullscreenElement; if (f && f.closest && f.closest("#rcDlg") && document.exitFullscreen) document.exitFullscreen().catch(() => {}); }
+document.getElementById("rcDlg").addEventListener("close", () => { rcUnfull(); rcEnd(false); });
 document.getElementById("rcDlg").addEventListener("keydown", e => {
   const l = document.getElementById("rcLine");
   if (e.target === l) {
