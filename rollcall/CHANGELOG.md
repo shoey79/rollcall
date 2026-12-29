@@ -1,96 +1,55 @@
 # Changelog
 
-## Unreleased
+## 1.148.0 - 2026-12-29
 
-- **Settings, API:** the switch that turns the API on now comes first, above the API keys.
+- **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).
+  - **Faster on Windows:** the picture updates up to about 15 times a second, up from 1 to 3. Only the parts of the
+    screen that changed are sent, with the whole screen again when most of it changes and every 30 seconds. The page
+    shows how many updates a second are arriving and how much data that is. The picture now also updates without
+    moving the mouse, and a black wallpaper no longer counts as a blank screen.
+  - **Quality to suit the link,** on Windows and Mac: a **Quality** choice of Auto, Sharp (full size), High, Medium, Low
+    or Fast. Auto starts high, steps down while the link can't keep up and back up when it's easy, and shows which level
+    it's on, e.g. "Auto (High)". On Windows, changes wait rather than pile up on a slow link, so the picture stays
+    current.
+  - **Choose the screen** on a Windows computer with more than one: **Screen: All · 1 · 2** shows one at a time
+    (numbered left to right) or all side by side, and the mouse follows whichever is shown. If the agent's service is
+    too old for this, the remote window says so.
+  - **A window that fills the space:** the remote window fills the browser and the picture fills it, keeping its shape.
+    **Full screen** takes the keys and buttons with it (Ctrl+Alt+Del, Disconnect), and closing the window or the
+    session ending leaves full screen too. **Keyboard** shows only on touch screens, and the how-to is in an "i" tip.
+  - **Mac mouse and keyboard:** they come from a small app of Rollcall's own, **Rollcall Remote**, made by the agent with
+    macOS's own osacompile, so /bin/sh never needs Accessibility. Tick **Rollcall Remote** under Accessibility in
+    System Settings (Security & Privacy on Catalina) and it works straight away; until then the remote window says so.
+    It starts hidden as the signed-in user only while a session is open, and only that user and root can open its
+    folder. This works on macOS 10.15 too, and if the app can't be made or started the agent log says why.
 
-- **A PC with several operating systems is listed by the one running, everywhere.** 1.147.0 showed it as up in its
-  row, but it was still listed under "Paused or off" (and counted there on the Overview) while the main entry's OS was
-  off. The quick lists, the Show buttons, the Overview's counts, tab rules on status and sorting by status, uptime,
-  latency, last check and since now all go by the OS that's running
+- **New Windows agents are scanned with Microsoft Defender before they go out** (Windows agent 2.1.38). Under Manage >
+  Agents, with automatic Windows updates on, choose a device (and a second as a backup) to check each new version first.
+  It fetches the new agent, has its own Defender scan it, and deletes it again. Clean: the staged rollout starts as
+  usual. Flagged: no device is sent it and you're told why. If neither device can scan it within 30 minutes, the rollout
+  carries on and says it wasn't scanned. The scanning device needs agent 2.1.38.
+
+- **No feature update offered to a PC that's already on the newest Windows.** When Windows knows of nothing newer for a
+  Windows 11 PC and no enablement package applies, its Feature update section says "Nothing to upgrade to", and Rollcall
+  refuses the update, ISO and DVD actions if asked anyway (a newer Windows in its DVD drive can still be used). The
+  table of versions lists only ones newer than the PC's own.
+
+- **More about a known-bad address in the compromise check.** Under "Talking to a known-bad address", Rollcall shows
+  what's published about the address: its reverse DNS name, who it's registered to, the country and range, and where to
+  report abuse, from the registries' own RDAP service. Rollcall looks these up itself, never the device; they're free,
+  kept for a week and skipped in offline mode. There are links to the list that named it (ThreatFox or Feodo Tracker)
+  and to AbuseIPDB, VirusTotal and Shodan.
+
+- **A PC with several operating systems goes by the one running, everywhere.** It was still listed under "Paused or
+  off", and counted there on the Overview, while its main entry's OS was off. The quick lists, the Show buttons, the
+  Overview's counts, tab rules on status and sorting now all go by the OS that's running, as its row does
   ([#31](https://github.com/shoey79/rollcall/issues/31), thanks to [tomvining](https://github.com/tomvining) for the report).
 
-- **New Windows agents are scanned with Microsoft Defender before they go out.** Under Manage > Agents, with automatic
-  Windows updates on, choose a device (and a second as a backup) to check each new version first. It fetches the new
-  agent, has its own Defender scan it, and deletes it again. If it's clean, the staged rollout starts as usual; if
-  Defender flags it, no device is sent it and you're told why. If neither device can scan it within 30 minutes (off,
-  another antivirus, an older agent), the rollout carries on and says it wasn't scanned. Needs Windows agent 2.1.38 on
-  the scanning device.
+- **Updates on a linked Home Assistant device turn its check amber**, e.g. Pi-hole's Core, FTL and web interface, shown
+  together ("3 updates available: …"). Skipping a version in Home Assistant turns it off again.
 
-- **Mac remote control: the mouse and keyboard work on older macOS.** On macOS 10.15 the helper stopped with
-  "unsupported type encoding" on the first mouse move: the script bridge there can't pass a screen point or rectangle.
-  It now reads the screen size as plain numbers and calls the mouse, key and scroll functions directly, with the
-  pointer position as two numbers. The helper app's signature is also no longer broken by a file added after signing,
-  which could stop macOS trusting it with Accessibility, and if the app can't be made or started the agent log says
-  why. The Mac's remote screen also has the same quality choice as Windows: Auto, or Sharp (full size), High,
-  Medium, Low and Fast. Auto times each picture's trip, steps down when the link struggles and back up when it's easy.
-  macOS agent 1.2.9; the helper app is rebuilt, so macOS may ask for Accessibility for it again.
-
-- **Remote screen: the picture updates without moving the mouse** (Windows agent 2.1.37, service 1.9.9). The screen helper
-  reads the mouse and keys and sends pictures over the same pipe. Windows did one at a time on it, so each picture waited
-  until the next mouse movement or key press. Now it does both at once.
-
-- **Remote screen: a black wallpaper isn't "blank"** (same agent). The check for a blank picture (a session locked with
-  its display off) looked at 49 points of the screen, so a black desktop with a few icons on it counted as blank. It now
-  looks at every 5th pixel.
-
-- **Remote screen: full screen ends with the window.** Closing the remote window, or the session ending (shutting the
-  computer down, say), while in full screen now leaves full screen too, instead of leaving the whole browser in it.
-
-- **Updates on a linked Home Assistant device turn its check amber**, e.g. Pi-hole's Core, FTL and web interface. They were
-  only listed on the device's page. Several are shown together ("3 updates available: …"). Skipping a version in Home
-  Assistant turns that update off, and with it the amber.
-
-- **Mac remote screen: the mouse and keyboard** (macOS agent 1.2.6). macOS only lets a program it trusts with
-  Accessibility move the mouse and type. For the agent that would be /bin/sh, which would let any shell script control
-  the Mac, so they now come from a small app of Rollcall's own, **Rollcall Remote**. The agent makes it with macOS's
-  built-in osacompile, once, at /usr/local/rollcall. It starts hidden as the signed-in user while a screen session is
-  open, and quits when the session ends.
-  - The app asks for Accessibility itself. Tick **Rollcall Remote** in System Settings > Privacy & Security >
-    Accessibility (Security & Privacy on Catalina) and it works straight away. Until then, the remote window says so.
-  - Its folder can be opened only by that user and root, and the agent never writes into it through a name that
-    could point elsewhere.
-  - An error moving the mouse or typing is shown in the remote window.
-
-- **The Wake note no longer moves the device's buttons**, and goes as soon as the device is up and has reported (with an
-  agent, a report after the wake). It sits under the buttons instead of pushing them about.
-
-- **Remote screen quality to suit the link** (Windows agent 2.1.36, service 1.9.8). A **Quality** choice sits beside the
-  screen buttons: Auto, Sharp, High, Medium, Low or Fast.
-  - **Sharp** is the screen at its full size with light compression. Fast is 1024 pixels wide and compressed harder.
-  - **Auto**, the default, starts at Sharp and steps down while the link can't keep up, then back up after 10 seconds of
-    keeping up easily. It shows which level it's on, e.g. "Auto (High)".
-  - The page now says which updates it has drawn, so the agent never runs more than a second ahead of what you see.
-    Changes wait rather than pile up on a slow link, so the picture stays current instead of lagging further behind.
-
-- **Remote screen: choose the screen, and a window that fills the space** (Windows agent 2.1.34, service 1.9.7). On a
-  computer with more than one screen, **Screen: All · 1 · 2** buttons under the picture show one screen at a time
-  (numbered left to right) or all of them side by side. The mouse follows whichever is shown.
-  - The remote window now fills the browser, and the picture fills it, keeping its shape.
-  - **Full screen** takes the whole window, keys and buttons too (Ctrl+Alt+Del, Disconnect), and reads **Exit full
-    screen** while it's on.
-  - **Keyboard** shows only on touch screens; on a computer, click the picture and type.
-  - The how-to moved into an "i" tip beside the keys.
-  - On a computer whose agent service is older than that, the remote window says so where the screen buttons would be.
-
-- **More about a known-bad address in the compromise check.** Under "Talking to a known-bad address", Rollcall now shows
-  what's published about the address: its name (reverse DNS), who it's registered to, the country and address range,
-  and where to report abuse, from the internet registries' own RDAP service. These lookups are free and need no key,
-  and Rollcall does them itself, never the device. They're kept for a week and skipped in offline mode. There are links
-  to the address's own page on the list that named it (ThreatFox or Feodo Tracker), and to AbuseIPDB, VirusTotal and
-  Shodan, which open in your browser.
-
-- **No feature update offered to a PC that's already on the newest Windows.** When Windows knows of nothing newer than
-  the version a Windows 11 PC is running, and no enablement package applies, its Feature update section says "Nothing to
-  upgrade to" instead of offering Start the feature update, an ISO or its DVD drive, and Rollcall refuses those actions
-  if asked anyway. A newer Windows in its DVD drive can still be used. The table of versions lists only ones newer than
-  the PC's own, leaving out its own and older versions and Windows' entries without a version.
-
-- **Faster remote screens on Windows** (Windows agent 2.1.33, service 1.9.6). The picture now updates up to about 15
-  times a second, up from about 1 to 3. After the first picture, only the parts of the screen that changed are sent, so
-  typing or moving a window sends a little rather than the whole screen each time. The whole screen is sent again when
-  most of it changed, and every 30 seconds in case anything was missed. The page draws each part where it belongs, and
-  shows how many updates a second are arriving and how much data that is.
+- **Smaller fixes on device pages and in Settings.** The Wake note sits under the device's buttons instead of moving
+  them, and goes once the device is up and has reported. In Settings, the API switch comes first, above the API keys.
 
 ## 1.147.0 - 2026-12-29
 
