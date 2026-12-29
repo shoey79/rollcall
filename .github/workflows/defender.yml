@@ -18,6 +18,6 @@ jobs:
           foreach ($f in Get-ChildItem defender-scan) {
             $o = & $mp -Scan -ScanType 3 -File $f.FullName -DisableRemediation 2>&1 | Out-String
             "=== $($f.Name): exit $LASTEXITCODE"
-            ($o -split "`n" | Where-Object { $_ -match 'Threat|found|no threats|Resources|file:' }) -join "`n"
+            $o
           }
           Get-MpThreatDetection | ForEach-Object { $t = Get-MpThreat -ThreatID $_.ThreatID -ErrorAction SilentlyContinue; "DETECTION: $($t.ThreatName) | $($_.Resources -join '; ')" }
