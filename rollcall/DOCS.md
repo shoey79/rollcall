@@ -2157,7 +2157,8 @@ It goes through the agent's own connection to Rollcall: nothing on the device li
 The agent service must be on (a Mac's picks a session up within 30 seconds). Each session is opened by a message
 Rollcall signs for that one device, with an expiry, and only the admin who opened it can use it.
 
-Whoever is signed in is told when a session starts and ends. On Windows a red bar shows at the top of the screen while
+For the **screen**, whoever is signed in is told when a session starts and ends. A **command line** isn't shown to
+them; it's in Rollcall's log and the device's list like any other session. On Windows a red bar shows at the top of the screen while
 it's on; on macOS a notification repeats every 5 minutes. The device's **Remote** window lists its earlier sessions: who,
 when, for how long and how each ended. A session ends when the page is closed, after 30 minutes with nothing done, or
 after 8 hours.
@@ -2599,7 +2600,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `compromise_check` | on | **Compromise check** (Compromise check). Windows agents list the ways an intruder stays in (services, scheduled tasks, Run keys, startup folders, WMI subscriptions, debugger entries) and the protections one switches off; anything new since each device's normal is listed until marked Expected. Read only. |
 | `threatfox_api_key` |  | **abuse.ch Auth-Key (ThreatFox)** (Compromise check). Optional. The compromise check matches devices' connections and firewall logs with abuse.ch's Feodo Tracker list of botnet controllers (free, no key). With a free abuse.ch Auth-Key, ThreatFox's addresses from the last week are added. Stored with the add-on's settings and never shown again. |
 | `agent_actions` | off | **Actions from Rollcall** (Actions from Rollcall). Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default. |
-| `remote_control` | off | **Remote control** (Actions from Rollcall). Lets admins open a command line, or see the screen and use the mouse and keyboard, on a Windows, Linux or Mac agent device from its page, through the agent's own connection to Rollcall (nothing is opened on the device's network). Whoever is signed in is told when it starts and sees a banner while it's on. Each session is signed for that one device, and who connected, when and for how long is kept. Off by default. |
+| `remote_control` | off | **Remote control** (Actions from Rollcall). Lets admins open a command line, or see the screen and use the mouse and keyboard, on a Windows, Linux or Mac agent device from its page, through the agent's own connection to Rollcall (nothing is opened on the device's network). For the screen, whoever is signed in is told when it starts and sees a banner while it's on; a command line isn't shown to them. Each session is signed for that one device, and who connected, when and for how long is kept. Off by default. |
 | **Vulnerabilities and software** | | |
 | `vuln_checks` | on | **Vulnerability alerts** (Vulnerability alerts). Check Windows builds and Linux packages against public lists of known vulnerabilities (CVEs), downloaded daily: Microsoft's security updates, OSV.dev for Linux, and CISA's list of exploited vulnerabilities. Amber when one scores at or above the level below; red when one is known to be exploited. |
 | `vuln_min_score` | 9 | **Vulnerability score to alert on (CVSS)** (Vulnerability alerts). Vulnerabilities scoring this much or more out of 10 go amber. 9 means "critical"; 7 includes "high" too. Known-exploited ones always count. |

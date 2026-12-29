@@ -7,7 +7,8 @@ half second).
 - Each session is opened by a message Rollcall signs for that one device, with an expiry ("rollcall-remote/1\\n" + p,
   as relay checks are signed): an agent opens nothing that isn't signed. The session's id, in that signed message, is
   what its keystrokes and frames are known by afterwards.
-- Whoever is signed in is told when it starts, sees a banner for as long as it's on, and is told when it ends.
+- For the screen, whoever is signed in is told when it starts, sees a banner for as long as it's on, and is told when
+  it ends. A command line isn't shown to them (owner, 29 Dec): it's in Rollcall's log and the device's list.
 - Who opened what, on which device, when and for how long goes in Rollcall's log and the device's own list.
 
 This file is the pure part: sessions, the signed message, and what may pass through.

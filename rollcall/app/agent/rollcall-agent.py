@@ -3626,7 +3626,8 @@ class RemoteSession:
                 pass
 
     def start(self):
-        self.tell_users("%s (IT) has connected to this computer's %s through Rollcall." % (self.by, "command line" if self.kind == "shell" else "screen"))
+        if self.kind == "desktop":   # a command line isn't told about (owner, 29 Dec): it's in Rollcall's log and the device's list
+            self.tell_users("%s (IT) has connected to this computer's screen through Rollcall." % self.by)
         if self.kind == "shell":
             import pty
             import termios
@@ -3753,7 +3754,8 @@ class RemoteSession:
             except OSError:
                 pass
             self.fd = None
-        self.tell_users("%s (IT) has disconnected from this computer." % self.by)
+        if self.kind == "desktop":
+            self.tell_users("%s (IT) has disconnected from this computer's screen." % self.by)
 
 
 class Live:

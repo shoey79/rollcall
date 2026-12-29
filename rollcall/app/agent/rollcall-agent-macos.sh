@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.3"
+AGENT_VERSION="1.2.4"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -688,7 +688,8 @@ for(var ch in A){K[ch.toUpperCase().charCodeAt(0)]=A[ch];}
 var D={0:29,1:18,2:19,3:20,4:21,5:23,6:22,7:26,8:28,9:25};for(var dd in D){K[48+Number(dd)]=D[dd];}'
 remote_session() {   # remote_session SID KIND BY
     sid=$1; kind=$2; by=$3; token=$(cat "$STATE"); d="$DIR/remote"; off=0; last=""; told=$(date +%s); fr=0; spid=""; done_=""
-    trap 'kill $spid 2>/dev/null; rm -f "${d:?}/${sid:?}" "${d:?}/${sid:?}".*; rc_tell "$by (IT) has disconnected from this Mac."; exit 0' EXIT TERM INT HUP
+    # Only a screen session is told about (1.2.4, owner 29 Dec): a command line is in Rollcall's log and the Mac's list
+    trap 'kill $spid 2>/dev/null; rm -f "${d:?}/${sid:?}" "${d:?}/${sid:?}".*; [ "$kind" = desktop ] && rc_tell "$by (IT) has disconnected from the screen of this Mac."; exit 0' EXIT TERM INT HUP
     what=$( [ "$kind" = shell ] && echo "command line" || echo "screen, and can use the mouse and keyboard" )
     if [ "$kind" = shell ]; then
         mkfifo "$d/$sid.in" || exit 0
@@ -703,7 +704,7 @@ remote_session() {   # remote_session SID KIND BY
         fi
         printf '[{"type":"remote_ready","note":"%s screen (it needs Screen Recording and Accessibility allowed for the agent)"}' "$(rc_user | sed 's/["\\]//g')" > "$TMP.ro"
     fi
-    rc_tell "$by (IT) has connected to this Mac's $what through Rollcall."
+    [ "$kind" = desktop ] && rc_tell "$by (IT) has connected to this Mac's $what through Rollcall."
     while :; do
         if [ "$kind" = shell ]; then
             n=$(wc -c < "$d/$sid.out" 2>/dev/null || echo 0); n=$((n + 0))
@@ -764,7 +765,7 @@ function run(a){var r=JSON.parse(a[0]),f=$.NSScreen.mainScreen.frame,W=f.size.wi
 }catch(x){}});}' "$(cat "$TMP.reply")" >/dev/null 2>&1
             fi
         fi
-        if [ $(( $(date +%s) - told )) -ge 300 ]; then
+        if [ "$kind" = desktop ] && [ $(( $(date +%s) - told )) -ge 300 ]; then
             told=$(date +%s); rc_tell "$by (IT) is still connected to this Mac's $( [ "$kind" = shell ] && echo command line || echo screen ) through Rollcall."
         fi
         sleep 0.5

@@ -51,7 +51,8 @@ def test_linux_agent_shell(tmp_path, monkeypatch):
     signer = _signer(tmp_path)
     mod = _load(tmp_path)
     mod.UPDATE_KEY = signer.public()
-    monkeypatch.setattr(mod, "send_to_terminals", lambda text: 0)
+    told = []
+    monkeypatch.setattr(mod, "send_to_terminals", lambda text: told.append(text) or 0)
     monkeypatch.setattr(mod, "rc_x_session", lambda: (None, "Nobody is signed in to a desktop (X11) on it: the command line works"))
     lv = mod.Live()
     lv.state = {"token": "t" * 64}
@@ -80,6 +81,7 @@ def test_linux_agent_shell(tmp_path, monkeypatch):
     lv.handle(json.dumps({"type": "remote_in", "sid": "f" * 32, "text": "echo nope\n"}))   # another session's id: ignored
     lv.handle(json.dumps({"type": "remote_close", "sid": sid}))
     assert sid not in lv.remote
+    assert told == []   # a command line isn't shown to whoever is signed in (owner, 29 Dec): only the screen is
     sent.clear()
     lv.handle(json.dumps(opener()))                                            # the same signed session again: not opened
     assert sid not in lv.remote and not sent
@@ -201,11 +203,12 @@ def test_windows_and_mac_agents():
     app = ROOT / "rollcall" / "app" / "agent"
     ps = (app / "RollcallAgent.ps1").read_text(encoding="utf-8")
     ps.encode("ascii")
-    assert "$ServiceVersion = '1.9.3'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
+    assert "$ServiceVersion = '1.9.4'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
     assert '"--screen" && args[1].StartsWith("RollcallScreen-")' in ps and "WellKnownSidType.LocalSystemSid" in ps   # the pipe: SYSTEM only
+    assert 'if (rs.Kind == "desktop") TellUsers(' in ps and "has connected to this computer's command line" not in ps
     assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
     mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
-    assert 'AGENT_VERSION="1.2.3"' in mac
+    assert 'AGENT_VERSION="1.2.4"' in mac
     assert "signed \"$TMP.rs\" \"$sig\"" in mac and "it was for another computer" in mac and "it had expired" in mac
     assert '--remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ]' in mac      # only a session the service checked
     assert 'rm -f "${d:?}/${sid:?}"' in mac

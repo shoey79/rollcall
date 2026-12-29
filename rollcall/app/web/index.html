@@ -1257,7 +1257,7 @@ body.home-on #qf{display:none!important}
 <div id="mlBar" class="mlbar" hidden></div>
 <dialog id="rcDlg" class="wide rcdlg">
   <form method="dialog" novalidate>
-    <div class="dlg-head"><h2 id="rcTitle">Remote</h2><div class="sub" id="rcSub">Through its agent's own connection to Rollcall. Whoever is signed in is told, and sees a banner while you're connected.</div></div>
+    <div class="dlg-head"><h2 id="rcTitle">Remote</h2><div class="sub" id="rcSub">Through its agent's own connection to Rollcall. For the screen, whoever is signed in is told, and sees a banner while you're connected; a command line isn't shown to them.</div></div>
     <div class="dlg-body" id="rcBody"><p class="empty-note">Loading…</p></div>
     <div class="dlg-foot"><div id="rcTools"></div><div><button type="button" id="rcClose" class="primary">Close</button></div></div>
   </form>
@@ -9786,7 +9786,7 @@ async function rcStart(kind) {
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     const st = document.getElementById("rcState");
-    if (m.t === "ready") { if (st) st.textContent = `Connected${m.note ? `: ${m.note}` : ""}. ${RC.h.name}'s user has been told.`; const l = document.getElementById("rcLine"); if (l) { l.disabled = false; l.focus(); } }
+    if (m.t === "ready") { if (st) st.textContent = `Connected${m.note ? `: ${m.note}` : ""}.${RC.kind === "desktop" ? ` ${RC.h.name}'s user has been told.` : ""}`; const l = document.getElementById("rcLine"); if (l) { l.disabled = false; l.focus(); } }
     else if (m.t === "out") { const o = document.getElementById("rcOut"); if (o) { o.textContent = (o.textContent + m.text).slice(-200000); o.scrollTop = o.scrollHeight; } }
     else if (m.t === "frame") { const im = document.getElementById("rcImg"); if (im) { im.src = "data:image/jpeg;base64," + m.jpg; RC.w = m.w; RC.hgt = m.h; } if (st && !st.dataset.seen) { st.dataset.seen = 1; } }
     else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
@@ -9801,7 +9801,7 @@ function rcEnd(shown) {
   const had = !!RC.ws;
   rcSend({t: "close"}); if (RC.ws) RC.ws.close(); RC.ws = null;
   if (!had || shown === false) return;
-  const st = document.getElementById("rcState"); if (st) st.textContent = "Disconnected. Whoever is signed in has been told.";
+  const st = document.getElementById("rcState"); if (st) st.textContent = RC.kind === "desktop" ? "Disconnected. Whoever is signed in has been told." : "Disconnected.";
   const l = document.getElementById("rcLine"); if (l) l.disabled = true;
   const im = document.getElementById("rcImg"); if (im) im.style.opacity = ".35";
   document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`;

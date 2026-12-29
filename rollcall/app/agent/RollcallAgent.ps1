@@ -8507,7 +8507,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.3'
+$ServiceVersion = '1.9.4'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8963,7 +8963,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.3";
+        public const string Version = "1.9.4";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -9798,7 +9798,6 @@ namespace Rollcall
 
         void StartShell(RemoteSession rs, bool first)
         {
-            if (first) TellUsers(rs.By + " (IT) has connected to this computer's command line through Rollcall.");
             string win = Environment.GetEnvironmentVariable("SystemRoot") ?? "C:\\Windows";
             string ps = Path.Combine(win, "Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe");
             if (!File.Exists(ps)) ps = Path.Combine(win, "System32\\WindowsPowerShell\\v1.0\\powershell.exe");
@@ -9940,7 +9939,9 @@ namespace Rollcall
                     try { Process h = Process.GetProcessById(rs.HelperPid); if (!h.WaitForExit(3000)) h.Kill(); } catch { }
                 }
             }
-            TellUsers(rs.By + " (IT) has disconnected from this computer.");
+            // Only a screen session is told about (1.9.4, owner 29 Dec: "if connecting via Powershell etc, don't notify users,
+            // only if their visible session is seen"); a command line is in Rollcall's log and the device's list
+            if (rs.Kind == "desktop") TellUsers(rs.By + " (IT) has disconnected from this computer's screen.");
         }
 
         void RemoteEndAll()

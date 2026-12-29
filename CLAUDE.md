@@ -226,6 +226,9 @@ agents (staged rollout as usual). So:
   Ctrl+Alt+Del (owner: "impossible to do anything" at sign-in), service 1.9.3: page "cad" -> service
   RcNative.SendCtrlAltDel (SoftwareSASGeneration set to 1 only around SendSAS(false), old value put back or removed);
   helper SetThreadExecutionState(ES_CONTINUOUS|ES_DISPLAY_REQUIRED) + a zero mouse move to wake the display.
+  Command line not announced (owner, 29 Dec: "if connecting via Powershell etc, don't notify users, only if their visible
+  session is seen"): Windows service 1.9.4 (TellUsers only for desktop), Linux RemoteSession (tell_users only desktop),
+  Mac 1.2.4 (rc_tell only desktop). Still logged. Owner scanned 2.1.30 (service 1.9.3) with Defender: no threats.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

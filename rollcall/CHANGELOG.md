@@ -10,6 +10,8 @@
     a service to do that turned on only for that moment and put back as it was.
   - The display is woken when a screen session starts, and kept on while it's connected (it showed black until a key
     was pressed).
+  - Only a screen session is shown to whoever is signed in; a command line isn't (it's still in Rollcall's log and the
+    device's list). Windows agent service 1.9.4, Linux agent 2.0.8, macOS agent 1.2.4.
 
 - **"Turn off old TLS and weak ciphers" is greyed out when nothing old or weak is turned on**, however that came about
   (Group Policy, say), not only when Rollcall did it.
