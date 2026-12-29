@@ -41,6 +41,9 @@ docs, changelogs, commit messages or test data:
   as above.
 - Leave a blank line between changelog entries (each top-level `- ` bullet), so changes don't run together.
   Sub-bullets under one entry stay together.
+- At release (owner, 29 Dec): before the "Unreleased" section becomes "X.Y.0 - date", fold its entries together, one
+  entry per feature or area (e.g. one for remote control, one for agent updates) instead of every fix and follow-up
+  made between test builds. Keep each outside requester's link and thanks in the entry their change folds into.
 
 ## Queued changes
 
