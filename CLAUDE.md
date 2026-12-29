@@ -245,17 +245,18 @@ agents (staged rollout as usual). So:
   rcKbd hidden input (beforeinput text / Enter / Backspace, compositionend for predictive words, a space kept in it for
   Android's Backspace), RC_KEYS strip, Zoom (.rcscreen.zoom), @media (max-width:700px) full-screen dialog.
 - Service-behind false warning (owner, 29 Dec: "appearing right after the agent is updated ... Every device"; "goes to
-  agent run rather than agent service"), not yet tested: agent_version_check svc_behind_since, SVC_REBUILD_GRACE 30 min
+  agent run rather than agent service"), 1.147.0-test.14 (suite + CI passed 29 Dec): agent_version_check svc_behind_since, SVC_REBUILD_GRACE 30 min
   (PM_SVC_REBUILD_GRACE for tests) -> "Updating: ... rebuilds it after its report"; page jumpKey(version -> agentsvc).
   tests/test_agent_version_check.py.
-- Defender detections beside Microsoft Defender (owner, 29 Dec: "apart from each other"), not yet tested: renderDetails
+- Defender detections beside Microsoft Defender (owner, 29 Dec: "apart from each other"), 1.147.0-test.14 (suite + CI passed 29 Dec): renderDetails
   detsHtml() called inside the Defender block (or at the old place if there's no Defender section).
   tests/test_defender_sections_together.py.
-- Remote screen "The handle is invalid" (owner, 29 Dec: "Some load fine, some don't"), not yet tested, Windows agent
+- Remote screen "The handle is invalid" (owner, 29 Dec: "Some load fine, some don't"), 1.147.0-test.14 (suite + CI passed 29 Dec), Windows agent
   2.1.32, service 1.9.5: ScreenHelper.Run watches InputDesktopName() (GetUserObjectInformation UOI_NAME) and starts a new
   Worker thread (SetThreadDesktop once, DoInputs + Grab) when it changes; Send() locks the pipe and sends a note once;
   "N Couldn't open the screen's desktop (<name>, Windows error n)". Untested on a real locked PC.
-- OS release names (owner, 29 Dec: "can they also have their other one such as 26H2"), not yet tested: oslife.release
+- OS release names (owner, 29 Dec: "can they also have their other one such as 26H2"), 1.147.0-test.14 (suite + CI passed 29 Dec;
+  uiprefs COLUMN_KEYS has os_release): oslife.release
   (featureupd.version, else WIN11_BUILDS / WIN10_BUILDS / SERVER_BUILDS); _agent_summary "os_release"; page OS build cell,
   "OS release" column, details "OS build" line. tests/test_os_release.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
