@@ -64,7 +64,7 @@ def test_server_checks_the_list_and_page_button():
     src = (APP / "main.py").read_text(encoding="utf-8")
     assert 'app = actlib.uninstall_entry(monitor.software(h.agent_id).get("apps") or []' in src
     assert '**({k: a.get(k) or "" for k in actlib.UNINSTALL_FIELDS} if a["action"] == "app_uninstall" else {}),' in src
-    assert "and k not in actlib.SELF_ONLY and k not in actlib.SOFTWARE_ONLY]" in src     # not a plain Actions button
+    assert "and k not in actlib.SELF_ONLY and k not in actlib.SOFTWARE_ONLY and k not in actlib.VM_ACTIONS]" in src     # not a plain Actions button
     assert "data-appuninst=" in PAGE and 'action: "app_uninstall", app: b.dataset.appname, code: b.dataset.appuninst' in PAGE
     assert 'a.scope !== "user" && a.code && !/rollcall/i.test(a.name)' in PAGE
 
