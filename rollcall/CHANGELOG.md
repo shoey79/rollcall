@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Settings, API:** the switch that turns the API on now comes first, above the API keys.
+
 - **A PC with several operating systems is listed by the one running, everywhere.** 1.147.0 showed it as up in its
   row, but it was still listed under "Paused or off" (and counted there on the Overview) while the main entry's OS was
   off. The quick lists, the Show buttons, the Overview's counts, tab rules on status and sorting by status, uptime,

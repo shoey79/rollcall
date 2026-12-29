@@ -3507,8 +3507,10 @@ function stRender() {
       const fs = ST.meta.fields.filter(f => f.section === sc.key);
       if (!fs.length) return "";
       const heads = sc.key === "email" ? ST_EMAIL_HEADS : {};
-      return `<section class="st-sec"><h4>${esc(sc.title)}</h4>${tipText(sc.intro, "p", 160, "st-intro")}${stNote(sc.key)}
-        <div class="st-grid">${fs.filter(stShown).map(f => (heads[f.key] ? `<div class="st-sub">${heads[f.key]}</div>` : "") + stField(f)).join("")}</div></section>`;
+      // API: the switch first, then its keys (owner, 29 Dec: "put the API button above the API key gen part")
+      const after = sc.key === "api", note = stNote(sc.key);
+      return `<section class="st-sec"><h4>${esc(sc.title)}</h4>${tipText(sc.intro, "p", 160, "st-intro")}${after ? "" : note}
+        <div class="st-grid">${fs.filter(stShown).map(f => (heads[f.key] ? `<div class="st-sub">${heads[f.key]}</div>` : "") + stField(f)).join("")}</div>${after ? note : ""}</section>`;
     }).join("");
   }
   html += `<datalist id="stSslFiles">${(ST.meta.ssl_files || []).map(n => `<option value="${esc(n)}">`).join("")}</datalist>`;
