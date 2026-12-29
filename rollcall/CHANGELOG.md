@@ -5,7 +5,11 @@
 - **Remote screen on a Windows PC showed only black** when the person was signed in over Remote Desktop: it captured the
   computer's own screen, which then has no display. It now shows the session someone is using (the computer's own if
   it's in use, otherwise the Remote Desktop one), and says if the picture is blank (Windows agent 2.1.30, agent service
-  1.9.2). **Disconnect** now shows it's done, with **Connect again**.
+  1.9.3). **Disconnect** now shows it's done, with **Connect again**.
+  - **Ctrl+Alt+Del** button for Windows' sign-in and lock screens: sent with Windows' own SendSAS, the policy that allows
+    a service to do that turned on only for that moment and put back as it was.
+  - The display is woken when a screen session starts, and kept on while it's connected (it showed black until a key
+    was pressed).
 
 - **"Turn off old TLS and weak ciphers" is greyed out when nothing old or weak is turned on**, however that came about
   (Group Policy, say), not only when Rollcall did it.

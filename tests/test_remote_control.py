@@ -31,6 +31,7 @@ def test_what_may_pass():
     assert R.clean_out(dk, {"type": "remote_frame", "jpg": "AAAA", "w": 1920, "h": 1080})["t"] == "frame"
     assert R.clean_out(dk, {"type": "remote_out", "text": "x"}) is None and R.clean_out(sh, {"type": "remote_frame", "jpg": "A", "w": 1, "h": 1}) is None
     assert R.clean_out(dk, {"type": "remote_frame", "jpg": "A" * (R.FRAME_MAX + 1), "w": 1, "h": 1}) is None
+    assert R.clean_in(dk, {"t": "cad"})["ev"] == {"t": "cad"} and R.clean_in(sh, {"t": "cad"}) is None   # Ctrl+Alt+Del: the screen only
     assert R.can("windows", "2.1.27") == "its agent needs 2.1.28 or later" and R.can("linux", "2.0.8") == "" and R.can("openwrt", "9") != ""
 
 
@@ -200,7 +201,7 @@ def test_windows_and_mac_agents():
     app = ROOT / "rollcall" / "app" / "agent"
     ps = (app / "RollcallAgent.ps1").read_text(encoding="utf-8")
     ps.encode("ascii")
-    assert "$ServiceVersion = '1.9.2'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
+    assert "$ServiceVersion = '1.9.3'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
     assert '"--screen" && args[1].StartsWith("RollcallScreen-")' in ps and "WellKnownSidType.LocalSystemSid" in ps   # the pipe: SYSTEM only
     assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
     mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
@@ -280,3 +281,13 @@ def test_a_screen_picture_reaches_the_page(tmp_path):
         asyncio.run(scenario())
     finally:
         addon.stop()
+
+
+def test_ctrl_alt_del_puts_the_policy_back():
+    """Owner, 29 Dec: "at the login screen, the inability to press CTRL/ALT/DEL makes it impossible to do anything"."""
+    ps = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    i = ps.index("public static string SendCtrlAltDel()")
+    fn = ps[i:ps.index("        // The console session if someone's using it", i)]
+    assert 'SendSAS(false);' in fn and fn.index('k.SetValue("SoftwareSASGeneration", 1') < fn.index("SendSAS(false);") < fn.index("finally")
+    assert 'if (had) k.SetValue("SoftwareSASGeneration", before' in fn and 'else k.DeleteValue("SoftwareSASGeneration", false);' in fn
+    assert "SetThreadExecutionState(0x80000000 | 0x00000002);" in ps   # the display woken and kept on

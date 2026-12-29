@@ -8507,7 +8507,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.2'
+$ServiceVersion = '1.9.3'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8594,6 +8594,42 @@ namespace Rollcall
         [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
         [StructLayout(LayoutKind.Sequential)] struct WTS_SESSION_INFO { public int SessionId; public IntPtr WinStationName; public int State; }
 
+        [DllImport("sas.dll")] static extern void SendSAS(bool asUser);
+
+        // Ctrl+Alt+Del (1.9.3, owner 29 Dec: "at the login screen, the inability to press CTRL/ALT/DEL makes it impossible
+        // to do anything"): Windows' own SendSAS, which a service running as SYSTEM may call when the policy "Allow services
+        // to generate software Ctrl+Alt+Del" lets it. That policy is set for the moment it's sent, and what was there before
+        // is put back straight after. Returns null when sent, otherwise why not.
+        public static string SendCtrlAltDel()
+        {
+            const string key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+            object before = null; bool had = false;
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64).CreateSubKey(key))
+                {
+                    before = k.GetValue("SoftwareSASGeneration"); had = before != null;
+                    int now = before is int ? (int)before : 0;
+                    if (now != 1 && now != 3) k.SetValue("SoftwareSASGeneration", 1, Microsoft.Win32.RegistryValueKind.DWord);
+                }
+                SendSAS(false);
+                return null;
+            }
+            catch (Exception e) { return e.Message; }
+            finally
+            {
+                try
+                {
+                    using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64).CreateSubKey(key))
+                    {
+                        if (had) k.SetValue("SoftwareSASGeneration", before, Microsoft.Win32.RegistryValueKind.DWord);
+                        else k.DeleteValue("SoftwareSASGeneration", false);
+                    }
+                }
+                catch { }
+            }
+        }
+
         // The console session if someone's using it (WTSActive), else the first active Remote Desktop session, else the console
         public static uint ActiveSession(out bool rdp)
         {
@@ -8667,6 +8703,7 @@ namespace Rollcall
         [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desk);
         [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
         [DllImport("user32.dll")] static extern bool DrawIcon(IntPtr hdc, int x, int y, IntPtr icon);
@@ -8692,6 +8729,10 @@ namespace Rollcall
             t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start();
             Thread r = new Thread(delegate() { ReadInput(pipe); });
             r.IsBackground = true; r.Start();
+            // The display on (1.9.3, owner 29 Dec: black until a key was pressed: it had gone to sleep), and kept on while connected
+            SetThreadExecutionState(0x80000000 | 0x00000002);   // ES_CONTINUOUS | ES_DISPLAY_REQUIRED
+            AttachInputDesktop();
+            try { INPUT nudge = new INPUT(); nudge.type = 0; nudge.u.mi.dwFlags = 0x0001; SendInput(1, new INPUT[] { nudge }, Marshal.SizeOf(typeof(INPUT))); } catch { }
             System.Drawing.Imaging.ImageCodecInfo jpg = null;
             foreach (System.Drawing.Imaging.ImageCodecInfo c in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpg = c;
             System.Drawing.Imaging.EncoderParameters ep = new System.Drawing.Imaging.EncoderParameters(1);
@@ -8922,7 +8963,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.2";
+        public const string Version = "1.9.3";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -9864,6 +9905,12 @@ namespace Rollcall
                         RemoteSend(rs.Sid, "remote_out", "text", "^C (stopped: a new PowerShell has started)\n");
                     }
                     else if (m.ContainsKey("text") && m["text"] is string && rs.Proc != null) rs.Proc.StandardInput.Write((string)m["text"]);
+                }
+                else if (m.ContainsKey("ev") && m["ev"] is Dictionary<string, object> && Text((Dictionary<string, object>)m["ev"], "t") == "cad")
+                {
+                    string why = RcNative.SendCtrlAltDel();
+                    Log("Remote session by " + rs.By + ": Ctrl+Alt+Del " + (why == null ? "sent" : "not sent: " + why));
+                    if (why != null) RemoteSend(rs.Sid, "remote_note", "note", "Ctrl+Alt+Del wasn't sent: " + why);
                 }
                 else if (rs.PipeOut != null && m.ContainsKey("ev") && m["ev"] is Dictionary<string, object>)
                 {

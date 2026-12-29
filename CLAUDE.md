@@ -223,6 +223,9 @@ agents (staged rollout as usual). So:
   WTSActive, else first active RDP session); helper "N" notes (blank picture from sampled pixels, capture errors) ->
   remote_note -> page rcNote; rcEnd() shows "Disconnected" + Connect again. tests/test_remote_control.py (frame + note
   through Rollcall). TLS harden greyed out when tls_check is OK (owner: set by GPO). tests/test_action_nothing_to_do.py.
+  Ctrl+Alt+Del (owner: "impossible to do anything" at sign-in), service 1.9.3: page "cad" -> service
+  RcNative.SendCtrlAltDel (SoftwareSASGeneration set to 1 only around SendSAS(false), old value put back or removed);
+  helper SetThreadExecutionState(ES_CONTINUOUS|ES_DISPLAY_REQUIRED) + a zero mouse move to wake the display.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

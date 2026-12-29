@@ -87,6 +87,8 @@ def clean_in(s: dict, msg: dict) -> dict | None:
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "k", "vk": int(msg["vk"]), "d": msg["d"]}}
     if t == "text" and isinstance(msg.get("s"), str) and 0 < len(msg["s"]) <= 2000:   # pasted text, typed out
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "text", "s": msg["s"]}}
+    if t == "cad":    # Ctrl+Alt+Del (Windows service 1.9.3): the sign-in screen
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "cad"}}
     if t == "full":   # a whole picture now (a new viewer)
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "full"}}
     return None

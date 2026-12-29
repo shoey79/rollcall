@@ -2150,7 +2150,8 @@ device's page has a **Remote** button (admins only) with two choices:
   on macOS. Each line runs when you press Enter; programs that take over the whole window (editors, top) don't work.
   **Ctrl+C** stops what's running (on Windows, PowerShell is started again).
 - **Screen**: the screen, with the mouse and keyboard. **Type text…** types what you paste; **Full screen** fills your
-  screen. Ctrl+Alt+Del can't be sent.
+  screen. On Windows, **Ctrl+Alt+Del** sends it for the sign-in and lock screens (Windows' own SendSAS; the policy
+  that lets a service send it is turned on only for that moment, then put back).
 
 It goes through the agent's own connection to Rollcall: nothing on the device listens for it, and no ports are opened.
 The agent service must be on (a Mac's picks a session up within 30 seconds). Each session is opened by a message

@@ -9777,9 +9777,9 @@ async function rcStart(kind) {
       <p class="hint">Each line is run when you press Enter; programs that take over the whole window (editors, top) won't work here. Up and down go through what you've typed.</p>`;
   } else {
     body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><img id="rcImg" alt="" draggable="false"></div>
-      <p class="hint">Click the picture to use the mouse and keyboard there. Ctrl+Alt+Del can't be sent; Windows' secure screens (UAC, sign-in) show only while the session runs as the computer's account.</p>`;
+      <p class="hint">Click the picture to use the mouse and keyboard there.${osOf(RC.h) === "windows" ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</p>`;
   }
-  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `<button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
+  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `<button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
   const u = new URL(`api/remote/${encodeURIComponent(j.sid)}/ws`, location.href);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   const ws = RC.ws = new WebSocket(u);
@@ -9815,6 +9815,7 @@ document.getElementById("rcDlg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.rcgo) rcStart(b.dataset.rcgo);
   else if (b.dataset.rcctrl) rcSend({ctrl: "c"});
+  else if (b.hasAttribute("data-rccad")) { rcSend({t: "cad"}); document.getElementById("rcScreen").focus(); }
   else if (b.hasAttribute("data-rcend")) rcEnd();
   else if (b.hasAttribute("data-rcagain")) rcOpen(RC.h);
   else if (b.hasAttribute("data-rcfull")) { const sc = document.getElementById("rcScreen"); if (sc && sc.requestFullscreen) sc.requestFullscreen(); }
