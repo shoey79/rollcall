@@ -20,7 +20,9 @@
   It now reads the screen size as plain numbers and calls the mouse, key and scroll functions directly, with the
   pointer position as two numbers. The helper app's signature is also no longer broken by a file added after signing,
   which could stop macOS trusting it with Accessibility, and if the app can't be made or started the agent log says
-  why. macOS agent 1.2.8; the helper app is rebuilt, so macOS may ask for Accessibility for it again.
+  why. The Mac's remote screen also has the same quality choice as Windows: Auto, or Sharp (full size), High,
+  Medium, Low and Fast. Auto times each picture's trip, steps down when the link struggles and back up when it's easy.
+  macOS agent 1.2.9; the helper app is rebuilt, so macOS may ask for Accessibility for it again.
 
 - **Remote screen: the picture updates without moving the mouse** (Windows agent 2.1.37, service 1.9.9). The screen helper
   reads the mouse and keys and sends pictures over the same pipe. Windows did one at a time on it, so each picture waited

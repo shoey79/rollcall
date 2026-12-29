@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.8"
+AGENT_VERSION="1.2.9"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -788,8 +788,25 @@ rc_app_start() {   # rc_app_start UID: its folder, then the app, as that user; "
         log "WARN Remote screen: Rollcall Remote isn't allowed Accessibility yet, so the mouse and keyboard won't work"
     fi
 }
+rc_level() {   # rc_level N: max width and JPEG quality, the same levels as the Windows agent (Sharp .. Fast)
+    case "$1" in 0) echo "16384 80" ;; 1) echo "1920 70" ;; 2) echo "1600 60" ;; 3) echo "1280 50" ;; *) echo "1024 40" ;; esac
+}
+rc_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000' 2>/dev/null || echo $(( $(date +%s) * 1000 )); }
+rc_quality() {   # tells the page the mode and level it's on
+    [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
+    printf '{"type":"remote_quality","quality":"%s %s"}' "$qm" "$ql" >> "$TMP.ro"
+}
+rc_judge() {   # rc_judge MS: how long a picture took to reach Rollcall. Auto only: slow, down a level; 5 quick, up one
+    [ "$qm" = -1 ] || return 0
+    if [ "$1" -gt 1500 ] && [ "$ql" -lt 4 ]; then ql=$((ql + 1)); qeasy=0; rc_quality
+    elif [ "$1" -lt 400 ]; then
+        qeasy=$((qeasy + 1))
+        if [ "$qeasy" -ge 5 ] && [ "$ql" -gt 0 ]; then ql=$((ql - 1)); qeasy=0; rc_quality; fi
+    else qeasy=0
+    fi
+}
 remote_session() {   # remote_session SID KIND BY
-    sid=$1; kind=$2; by=$3; token=$(cat "$STATE"); d="$DIR/remote"; off=0; last=""; told=$(date +%s); fr=0; spid=""; done_=""; said_err=""
+    sid=$1; kind=$2; by=$3; token=$(cat "$STATE"); d="$DIR/remote"; off=0; last=""; told=$(date +%s); fr=0; spid=""; done_=""; said_err=""; sent_pic=""
     # Only a screen session is told about (1.2.4, owner 29 Dec): a command line is in Rollcall's log and the Mac's list
     rcd=""
     trap 'kill $spid 2>/dev/null; [ -n "$rcd" ] && rm -rf "${rcd:?}"; rm -f "${d:?}/${sid:?}" "${d:?}/${sid:?}".*; [ "$kind" = desktop ] && rc_tell "$by (IT) has disconnected from the screen of this Mac."; exit 0' EXIT TERM INT HUP
@@ -807,6 +824,10 @@ remote_session() {   # remote_session SID KIND BY
         fi
         printf '[{"type":"remote_ready","note":"%s screen (it needs Screen Recording and Accessibility allowed for the agent)"}' "$(rc_user | sed 's/["\\]//g')" > "$TMP.ro"
         rc_app_start "$u"; rcn=0; ax_said=""; alive_at=$(date +%s)
+        # Picture quality, as the Windows agent (1.2.9, owner 29 Dec: "bring it inline with the other remote controls"):
+        # Sharp (full size) .. Fast, or Auto, which times each picture's trip and steps down when the link struggles,
+        # back up when it's easy
+        qm=-1; ql=1; qeasy=0; rc_quality
     fi
     [ "$kind" = desktop ] && rc_tell "$by (IT) has connected to this Mac's $what through Rollcall."
     while :; do
@@ -823,12 +844,18 @@ remote_session() {   # remote_session SID KIND BY
             fi
         elif [ $fr -le 0 ]; then
             fr=1
-            if launchctl asuser "$(rc_uid)" screencapture -x -C -t jpg "$d/$sid.jpg" 2>/dev/null && [ -s "$d/$sid.jpg" ]; then
-                wh=$(sips -g pixelWidth -g pixelHeight "$d/$sid.jpg" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w" "h}')
-                sips -Z 1600 -s formatOptions 55 "$d/$sid.jpg" >/dev/null 2>&1
-                c=$(cksum < "$d/$sid.jpg")
-                if [ "$c" != "$last" ] || [ -f "$d/$sid.full" ]; then
-                    last=$c; rm -f "${d:?}/${sid:?}.full"
+            if launchctl asuser "$(rc_uid)" screencapture -x -C -t png "$d/$sid.png" 2>/dev/null && [ -s "$d/$sid.png" ]; then
+                wh=$(sips -g pixelWidth -g pixelHeight "$d/$sid.png" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w" "h}')
+                set -- $(rc_level "$ql")   # max width, JPEG quality
+                if [ "$1" -lt "${wh% *}" ] 2>/dev/null; then
+                    sips -Z "$1" -s format jpeg -s formatOptions "$2" "$d/$sid.png" --out "$d/$sid.jpg" >/dev/null 2>&1
+                else
+                    sips -s format jpeg -s formatOptions "$2" "$d/$sid.png" --out "$d/$sid.jpg" >/dev/null 2>&1
+                fi
+                rm -f "$d/$sid.png"
+                c="$(cksum < "$d/$sid.jpg") $ql"
+                if [ -s "$d/$sid.jpg" ] && { [ "$c" != "$last" ] || [ -f "$d/$sid.full" ]; }; then
+                    last=$c; rm -f "${d:?}/${sid:?}.full"; sent_pic=1
                     [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
                     printf '{"type":"remote_frame","w":%s,"h":%s,"jpg":"' "${wh% *}" "${wh#* }" >> "$TMP.ro"
                     rc_b64 < "$d/$sid.jpg" >> "$TMP.ro"; printf '"}' >> "$TMP.ro"
@@ -840,7 +867,9 @@ remote_session() {   # remote_session SID KIND BY
         printf ']' >> "$TMP.ro"
         printf '{"sid":"%s","out":' "$sid" > "$TMP.rq"; cat "$TMP.ro" >> "$TMP.rq"; printf '}' >> "$TMP.rq"
         printf '[' > "$TMP.ro"
+        t0=$(rc_ms)
         live_send "$TMP.rq" 20 /agent/remote
+        if [ "$kind" = desktop ] && [ -n "$sent_pic" ]; then sent_pic=""; rc_judge $(( $(rc_ms) - t0 )); fi
         [ -n "$done_" ] && exit 0
         [ "$code" = 200 ] || { sleep 2; continue; }
         grep -q '"open": *false' "$TMP.reply" && exit 0
@@ -857,6 +886,10 @@ remote_session() {   # remote_session SID KIND BY
             else
                 grep -q '"remote_close"' "$TMP.reply" && exit 0
                 grep -q '"t": *"full"' "$TMP.reply" && : > "$d/$sid.full"
+                qv=$(grep -o '"t": *"q", *"v": *-\{0,1\}[0-9]' "$TMP.reply" | tail -n 1 | sed 's/.*: *//')
+                if [ -n "$qv" ] && [ "$qv" -ge -1 ] && [ "$qv" -le 4 ]; then
+                    qm=$qv; [ "$qm" -ge 0 ] && ql=$qm; qeasy=0; rc_quality
+                fi
                 if [ -n "$rcd" ] && [ -d "$rcd" ]; then   # through Rollcall Remote (1.2.6): a file for it to pick up
                     rcn=$((rcn + 1)); rc_put "in.$rcn" "$TMP.reply"
                     rc_file err > "$TMP.rerr"; rm -f "$rcd/err"

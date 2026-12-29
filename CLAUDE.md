@@ -139,6 +139,11 @@ agents (staged rollout as usual). So:
   CGEventPost, CFRelease; rcSize from CGDisplayPixelsWide/High, no NSScreen frame), shared by the app and the osascript
   path; rc_app_start logs why the app wasn't made or started; rollcall-version written before codesign (CI's real Mac:
   "a sealed resource is missing or invalid").
+- Mac remote quality (owner, 29 Dec: mouse and keyboard work on 1.2.8; "bring it inline with the other remote controls
+  where you can pick performance levels"), not yet tested, macOS agent 1.2.9: rc_level (Windows' LW/LQ), screencapture
+  png -> sips jpeg at the level, rc_quality "remote_quality" (start and on change), rc_judge (Auto: a picture's send
+  > 1500 ms down, 5 under 400 ms up), "q" read from the reply. Screen choice not done (CGDisplayBounds is a struct).
+  tests/test_mac_remote_quality.py.
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

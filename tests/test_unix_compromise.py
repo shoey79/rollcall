@@ -275,7 +275,7 @@ def test_mac_service_posts_status_runs_checks_and_says_goodbye(tmp_path):
     paths = {x[0] for x in _Live.posts}
     assert paths == {"/agent/live"} and all(x[1] == "Bearer " + "t" * 64 for x in _Live.posts)
     st = _Live.posts[0][2]
-    assert st["type"] == "status" and st["cpu"] == 20.0 and st["service"] == "1.2.8" and st["up_s"] > 0 and 0 < st["mem"] < 100
+    assert st["type"] == "status" and st["cpu"] == 20.0 and st["service"] == "1.2.9" and st["up_s"] > 0 and 0 < st["mem"] < 100
     assert (d / "runs").read_text().count("ran") == 1   # Check now: once, however many posts after it
     assert _Live.posts[-1][2] == {"type": "bye", "reason": "shutdown"}
 
@@ -283,7 +283,7 @@ def test_mac_service_posts_status_runs_checks_and_says_goodbye(tmp_path):
 def test_server_side():
     import main
     assert main.IOC_AGENT_MIN == {"windows": "1.0.89", "linux": "2.0.7", "macos": "1.1.0"}
-    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.2.8"
+    assert main._sh_script_version(main.MAC_AGENT_SCRIPT) == "1.2.9"
     src = (APP / "main.py").read_text()
     assert 'if agent_os_key(agent) in ("linux", "macos"):\n            # Linux agent 2.0.7 / macOS agent 1.1.0 on' in src
     assert 'elif agent_os_key(agent) == "macos":\n            resp["service"] = monitor.service_config(agent)' in src
