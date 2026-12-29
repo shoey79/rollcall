@@ -208,7 +208,7 @@ def test_windows_and_mac_agents():
     assert 'if (rs.Kind == "desktop") TellUsers(' in ps and "has connected to this computer's command line" not in ps
     assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
     mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
-    assert 'AGENT_VERSION="1.2.5"' in mac
+    assert 'AGENT_VERSION="1.2.6"' in mac
     assert "signed \"$TMP.rs\" \"$sig\"" in mac and "it was for another computer" in mac and "it had expired" in mac
     assert '--remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ]' in mac      # only a session the service checked
     assert 'rm -f "${d:?}/${sid:?}"' in mac
@@ -296,10 +296,12 @@ def test_ctrl_alt_del_puts_the_policy_back():
     assert "SetThreadExecutionState(0x80000000 | 0x00000002);" in ps   # the display woken and kept on
 
 
-def test_mac_asks_for_accessibility():
-    """Owner, 29 Dec: on a Mac "I can see the desktop ... but have no mouse or keyboard movement": without Accessibility
-    macOS drops the events silently, and nothing asks for it. The agent asks (AXIsProcessTrustedWithOptions with the
-    prompt) and tells the page; input errors reach the page too."""
+def test_mac_input_through_its_own_app():
+    """Owner, 29 Dec: on a Mac "I can see the desktop ... but have no mouse or keyboard movement"; Accessibility for
+    /bin/sh would let any script control the Mac, so the mouse and keys come from a small app of Rollcall's own
+    (osacompile), which asks for Accessibility itself; files reach it by rename, and what it leaves is read only if plain."""
     mac = (ROOT / "rollcall" / "app" / "agent" / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
-    assert "AXIsProcessTrustedWithOptions" in mac and "AXTrustedCheckOptionPrompt" in mac and "        rc_ax_check\n" in mac
-    assert "The mouse and keyboard need Accessibility" in mac and "The mouse or keyboard didn" in mac
+    assert 'RC_APP="$DIR/Rollcall Remote.app"' in mac and "osacompile -l JavaScript" in mac and "AXIsProcessTrustedWithOptions" in mac
+    assert 'mv -f "$d/.rc.$$" "$rcd/$1"' in mac and '[ -f "$rcd/$1" ] && [ ! -L "$rcd/$1" ]' in mac
+    assert 'case "$name" in ""|*[!A-Za-z0-9._-]*)' in mac and 'mkdir -m 700 "$rcd"' in mac
+    assert "The mouse and keyboard need Accessibility for Rollcall Remote" in mac

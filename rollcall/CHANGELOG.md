@@ -2,10 +2,16 @@
 
 ## Unreleased
 
-- **Mac remote screen: the mouse and keyboard** (macOS agent 1.2.5). Without Accessibility, macOS drops the agent's
-  mouse and keyboard events without a word, and nothing asks for it. The agent now asks, so macOS shows its prompt and
-  adds the agent to the list in System Settings > Privacy & Security > Accessibility. Until that's turned on, the remote
-  window says so. An error moving the mouse or typing is shown there too.
+- **Mac remote screen: the mouse and keyboard** (macOS agent 1.2.6). macOS only lets a program it trusts with
+  Accessibility move the mouse and type. For the agent that would be /bin/sh, which would let any shell script control
+  the Mac, so they now come from a small app of Rollcall's own, **Rollcall Remote**. The agent makes it with macOS's
+  built-in osacompile, once, at /usr/local/rollcall. It starts hidden as the signed-in user while a screen session is
+  open, and quits when the session ends.
+  - The app asks for Accessibility itself. Tick **Rollcall Remote** in System Settings > Privacy & Security >
+    Accessibility (Security & Privacy on Catalina) and it works straight away. Until then, the remote window says so.
+  - Its folder can be opened only by that user and root, and the agent never writes into it through a name that
+    could point elsewhere.
+  - An error moving the mouse or typing is shown in the remote window.
 
 - **The Wake note no longer moves the device's buttons**, and goes as soon as the device is up and has reported (with an
   agent, a report after the wake). It sits under the buttons instead of pushing them about.

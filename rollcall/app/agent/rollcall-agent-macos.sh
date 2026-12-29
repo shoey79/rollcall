@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.5"
+AGENT_VERSION="1.2.6"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -686,23 +686,91 @@ remote_keys='var K={8:51,9:48,13:36,16:56,17:59,18:58,20:57,27:53,32:49,33:116,3
 var A={a:0,s:1,d:2,f:3,h:4,g:5,z:6,x:7,c:8,v:9,b:11,q:12,w:13,e:14,r:15,y:16,t:17,o:31,u:32,i:34,p:35,l:37,j:38,k:40,n:45,m:46};
 for(var ch in A){K[ch.toUpperCase().charCodeAt(0)]=A[ch];}
 var D={0:29,1:18,2:19,3:20,4:21,5:23,6:22,7:26,8:28,9:25};for(var dd in D){K[48+Number(dd)]=D[dd];}'
-# Whether macOS lets the agent move the mouse and type (1.2.5, owner 29 Dec: "I can see the desktop ... but have no mouse
-# or keyboard movement"): without Accessibility, macOS drops the events without a word, and nothing asks for it. This
-# asks (macOS shows its prompt and adds the agent to the list), and the page is told what to turn on.
-rc_ax_check() {
-    ax=$(launchctl asuser "$(rc_uid)" osascript -l JavaScript -e 'ObjC.import("ApplicationServices");
-var o=$.NSDictionary.dictionaryWithObjectForKey($.NSNumber.numberWithBool(true),$("AXTrustedCheckOptionPrompt"));
-$.AXIsProcessTrustedWithOptions(o)?"yes":"no"' 2>/dev/null)
-    if [ "$ax" != yes ]; then
+# The mouse and keyboard come from a small app of Rollcall's own (1.2.6, owner 29 Dec: "Maybe build this helper"): macOS
+# only lets a program it trusts with Accessibility send them, and for the agent that would be /bin/sh (launchd runs it),
+# which would let any shell script control the Mac. "Rollcall Remote" is made here by macOS's own osacompile, once (kept
+# while its script is the same, so the permission sticks), started as the signed-in user, and asks for Accessibility
+# itself, so that's the one entry to turn on in System Settings > Privacy & Security > Accessibility. It reads what to do
+# from a folder only that user and root can open, and quits when the session ends or the agent stops looking after it.
+# The agent never writes into that folder through a name the user could have pointed elsewhere: each file is made in
+# the agent's own folder and moved in (a rename doesn't follow links), and what the app leaves is read only if it's a
+# plain file.
+RC_APP="$DIR/Rollcall Remote.app"
+RC_APP_VER=1
+rc_app_js() {
+    printf '%s\n' 'ObjC.import("CoreGraphics");ObjC.import("AppKit");ObjC.import("ApplicationServices");ObjC.import("Foundation");'
+    printf '%s\n' "$remote_keys"
+    cat <<'JS'
+function rd(p){var s=$.NSString.stringWithContentsOfFileEncodingError(p,4,null);return s.isNil()?"":s.js;}
+function wr(p,t){$(t).writeToFileAtomicallyEncodingError(p,true,4,null);}
+function run(){
+ var fm=$.NSFileManager.defaultManager,dir=$.NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.js+"/rcui/"+$.NSUserName().js;
+ if(!fm.fileExistsAtPath(dir))return;
+ var opt=$.NSDictionary.dictionaryWithObjectForKey($.NSNumber.numberWithBool(true),$("AXTrustedCheckOptionPrompt"));
+ wr(dir+"/ax",$.AXIsProcessTrustedWithOptions(opt)?"yes":"no");
+ var se=null,said=false,quiet=0;
+ while(true){
+  if(!fm.fileExistsAtPath(dir))break;
+  var at=fm.attributesOfItemAtPathError(dir+"/alive",null);
+  if(at.isNil()||(Date.now()-at.fileModificationDate.timeIntervalSince1970*1000)>15000)break;   // the agent stopped looking after it
+  var names=fm.contentsOfDirectoryAtPathError(dir,null).js.map(function(x){return x.js;}).filter(function(x){return /^in\.\d+$/.test(x);});
+  names.sort(function(a,b){return Number(a.slice(3))-Number(b.slice(3));});
+  names.forEach(function(nm){
+   var r;try{r=JSON.parse(rd(dir+"/"+nm));}catch(x){r={};}
+   fm.removeItemAtPathError(dir+"/"+nm,null);
+   var f=$.NSScreen.mainScreen.frame,W=f.size.width,H=f.size.height;
+   (r["in"]||[]).forEach(function(m){var e=m.ev||{};try{
+    if(e.t==="m"){var p=$.CGPointMake(e.x*W,e.y*H),t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
+     $.CGEventPost($.kCGHIDEventTap,$.CGEventCreateMouseEvent(null,t,p,b));}
+    else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateScrollWheelEvent(null,1,1,e.dy));}
+    else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
+    else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
+   }catch(x){if(!said){said=true;wr(dir+"/err",String(x));}}});
+  });
+  if(++quiet%30===0)wr(dir+"/ax",$.AXIsProcessTrusted()?"yes":"no");   // turned on while connected: said again
+  delay(0.03);
+ }
+}
+JS
+}
+rc_app_make() {   # the app, made once (and again only when its script changes)
+    [ -f "$RC_APP/Contents/Resources/rollcall-version" ] && [ "$(cat "$RC_APP/Contents/Resources/rollcall-version")" = "$RC_APP_VER" ] && return 0
+    command -v osacompile >/dev/null 2>&1 || return 1
+    rm -rf "${RC_APP:?}"; rc_app_js > "$TMP.app.js"
+    osacompile -l JavaScript -o "$RC_APP" "$TMP.app.js" >/dev/null 2>&1 || { rm -f "$TMP.app.js"; return 1; }
+    rm -f "$TMP.app.js"
+    /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" -c "Set :CFBundleName Rollcall Remote" \
+        -c "Add :CFBundleIdentifier string local.rollcall.remote" "$RC_APP/Contents/Info.plist" >/dev/null 2>&1
+    command -v codesign >/dev/null 2>&1 && codesign -f -s - "$RC_APP" >/dev/null 2>&1
+    printf '%s' "$RC_APP_VER" > "$RC_APP/Contents/Resources/rollcall-version"
+    chown -R root:wheel "$RC_APP"; chmod -R go-w "$RC_APP"
+    log "Made the Rollcall Remote app (for the mouse and keyboard in remote screen sessions)"
+}
+rc_file() {   # rc_file NAME: what the app left there, if it's a plain file (never through a link)
+    [ -f "$rcd/$1" ] && [ ! -L "$rcd/$1" ] && head -c 300 "$rcd/$1"
+}
+rc_put() {   # rc_put NAME SOURCE: a file for the app, made in the agent's own folder, then moved in
+    cp "$2" "$d/.rc.$$" && chmod 600 "$d/.rc.$$" && chown "$(rc_uid)" "$d/.rc.$$" && mv -f "$d/.rc.$$" "$rcd/$1"
+}
+rc_app_start() {   # rc_app_start UID: its folder, then the app, as that user; "" if it can't run
+    name=$(stat -f %Su /dev/console 2>/dev/null)
+    case "$name" in ""|*[!A-Za-z0-9._-]*) rcd=""; return ;; esac
+    mkdir -p -m 755 "$DIR/rcui" && chown root:wheel "$DIR/rcui" && chmod 755 "$DIR/rcui"
+    rcd="$DIR/rcui/$name"; rm -rf "${rcd:?}"; mkdir -m 700 "$rcd" || { rcd=""; return; }
+    chown "$1" "$rcd"; : > "$TMP.alive"; rc_put alive "$TMP.alive"
+    if ! rc_app_make || ! launchctl asuser "$1" open -g -j "$RC_APP" >/dev/null 2>&1; then rm -rf "${rcd:?}"; rcd=""; return; fi
+    i=0; while [ $i -lt 30 ] && [ -z "$(rc_file ax)" ]; do sleep 0.2; i=$((i + 1)); done
+    if [ "$(rc_file ax)" != yes ]; then
         [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
-        printf '{"type":"remote_note","note":"The mouse and keyboard need Accessibility: on the Mac, System Settings > Privacy & Security > Accessibility, turn on the entry macOS has just added (it may be called sh, bash or osascript), then connect again."}' >> "$TMP.ro"
-        log "WARN Remote screen: Accessibility isn't allowed, so the mouse and keyboard won't work"
+        printf '{"type":"remote_note","note":"The mouse and keyboard need Accessibility for Rollcall Remote: on the Mac, System Settings > Security & Privacy (or Privacy & Security) > Privacy > Accessibility, tick Rollcall Remote (unlock with the padlock first). It works straight away."}' >> "$TMP.ro"
+        log "WARN Remote screen: Rollcall Remote isn't allowed Accessibility yet, so the mouse and keyboard won't work"
     fi
 }
 remote_session() {   # remote_session SID KIND BY
     sid=$1; kind=$2; by=$3; token=$(cat "$STATE"); d="$DIR/remote"; off=0; last=""; told=$(date +%s); fr=0; spid=""; done_=""; said_err=""
     # Only a screen session is told about (1.2.4, owner 29 Dec): a command line is in Rollcall's log and the Mac's list
-    trap 'kill $spid 2>/dev/null; rm -f "${d:?}/${sid:?}" "${d:?}/${sid:?}".*; [ "$kind" = desktop ] && rc_tell "$by (IT) has disconnected from the screen of this Mac."; exit 0' EXIT TERM INT HUP
+    rcd=""
+    trap 'kill $spid 2>/dev/null; [ -n "$rcd" ] && rm -rf "${rcd:?}"; rm -f "${d:?}/${sid:?}" "${d:?}/${sid:?}".*; [ "$kind" = desktop ] && rc_tell "$by (IT) has disconnected from the screen of this Mac."; exit 0' EXIT TERM INT HUP
     what=$( [ "$kind" = shell ] && echo "command line" || echo "screen, and can use the mouse and keyboard" )
     if [ "$kind" = shell ]; then
         mkfifo "$d/$sid.in" || exit 0
@@ -716,7 +784,7 @@ remote_session() {   # remote_session SID KIND BY
             live_send "$TMP.rq" 15 /agent/remote; exit 0
         fi
         printf '[{"type":"remote_ready","note":"%s screen (it needs Screen Recording and Accessibility allowed for the agent)"}' "$(rc_user | sed 's/["\\]//g')" > "$TMP.ro"
-        rc_ax_check
+        rc_app_start "$u"; rcn=0; ax_said=""; alive_at=$(date +%s)
     fi
     [ "$kind" = desktop ] && rc_tell "$by (IT) has connected to this Mac's $what through Rollcall."
     while :; do
@@ -767,8 +835,17 @@ remote_session() {   # remote_session SID KIND BY
             else
                 grep -q '"remote_close"' "$TMP.reply" && exit 0
                 grep -q '"t": *"full"' "$TMP.reply" && : > "$d/$sid.full"
+                if [ -n "$rcd" ] && [ -d "$rcd" ]; then   # through Rollcall Remote (1.2.6): a file for it to pick up
+                    rcn=$((rcn + 1)); rc_put "in.$rcn" "$TMP.reply"
+                    rc_file err > "$TMP.rerr"; rm -f "$rcd/err"
+                    if [ -z "$ax_said" ] && [ "$(rc_file ax)" = yes ] && [ -n "$ax_was_no" ]; then
+                        ax_said=1; [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
+                        printf '{"type":"remote_note","note":""}' >> "$TMP.ro"   # allowed now: the note goes
+                    fi
+                    [ "$(rc_file ax)" = yes ] || ax_was_no=1
+                else
                 # The mouse and keys, as the signed-in user: one script for all that came in this time
-                launchctl asuser "$(rc_uid)" osascript -l JavaScript -e 'ObjC.import("CoreGraphics");ObjC.import("AppKit");'"$remote_keys"'
+                    launchctl asuser "$(rc_uid)" osascript -l JavaScript -e 'ObjC.import("CoreGraphics");ObjC.import("AppKit");'"$remote_keys"'
 function run(a){var r=JSON.parse(a[0]),f=$.NSScreen.mainScreen.frame,W=f.size.width,H=f.size.height,se=null;
 (r["in"]||[]).forEach(function(m){var e=m.ev||{};try{
  if(e.t==="m"){var p=$.CGPointMake(e.x*W,e.y*H),t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
@@ -777,12 +854,14 @@ function run(a){var r=JSON.parse(a[0]),f=$.NSScreen.mainScreen.frame,W=f.size.wi
  else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
  else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
 }catch(x){if(!r.err)r.err=String(x);}});return r.err||"";}' "$(cat "$TMP.reply")" > "$TMP.rerr" 2>&1
+                fi
                 if grep -q . "$TMP.rerr" 2>/dev/null && [ -z "$said_err" ]; then   # said once a session (1.2.5)
                     said_err=1; [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
                     printf '{"type":"remote_note","note":"The mouse or keyboard didn'"'"'t work: ' >> "$TMP.ro"; head -c 200 "$TMP.rerr" | tr -d '\000-\037"\\' >> "$TMP.ro"; printf '"}' >> "$TMP.ro"
                 fi
             fi
         fi
+        if [ -n "$rcd" ] && [ $(( $(date +%s) - alive_at )) -ge 5 ]; then alive_at=$(date +%s); rc_put alive "$TMP.alive"; fi   # still looked after
         if [ "$kind" = desktop ] && [ $(( $(date +%s) - told )) -ge 300 ]; then
             told=$(date +%s); rc_tell "$by (IT) is still connected to this Mac's $( [ "$kind" = shell ] && echo command line || echo screen ) through Rollcall."
         fi

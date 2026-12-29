@@ -180,6 +180,19 @@ jobs:
         run: |
           sed -n '/^live_plist() {/,/^PL$/p' rollcall/app/agent/rollcall-agent-macos.sh | sed '1,2d;$d' | sed 's|\$DIR|/usr/local/rollcall|' > live.plist
           plutil -lint live.plist
+      - name: The Rollcall Remote app (made with osacompile, for the mouse and keyboard)
+        run: |
+          f=rollcall/app/agent/rollcall-agent-macos.sh
+          { echo 'DIR=/tmp/rcapp; TMP=/tmp/rcapp-tmp; log() { echo "$*"; }'
+            sed -n "/^remote_keys='/,/^var D=/p" "$f"; sed -n '/^RC_APP=/,/^rc_file() {/p' "$f" | sed '$d'; echo rc_app_make; } > mk.sh
+          mkdir -p /tmp/rcapp && sudo sh mk.sh
+          app="/tmp/rcapp/Rollcall Remote.app"
+          test -x "$app/Contents/MacOS/applet"
+          /usr/libexec/PlistBuddy -c "Print :LSUIElement" "$app/Contents/Info.plist" | grep -q true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" | grep -q local.rollcall.remote
+          codesign -v "$app" && echo "signed (ad hoc)"
+          test "$(cat "$app/Contents/Resources/rollcall-version")" = 1
+          sudo sh mk.sh   # a second time: kept, not made again
       - name: Install with launchd, then remove
         run: |
           sudo sh rollcall/app/agent/rollcall-agent-macos.sh --install || true
