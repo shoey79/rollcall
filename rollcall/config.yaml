@@ -135,6 +135,7 @@ options:
   rdp_links: true
   multiboot_offer: true
   api_enabled: false
+  bad_login_block: "1 hour"
   overview_cards:
     - disks
     - backups
@@ -299,6 +300,7 @@ schema:
   rdp_links: bool
   multiboot_offer: bool
   api_enabled: bool
+  bad_login_block: list(off|15 minutes|1 hour|24 hours)
   overview_cards:
     - str
   app_updates: bool

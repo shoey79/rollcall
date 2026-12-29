@@ -1,0 +1,206 @@
+"""Rollcall's own security (1.149): Home Assistant itself as a device, repeated bad logins, lockdown, unused API keys,
+acknowledging with a reason and the security score (rcsec.py), and how main.py uses them.
+
+Run from the repository root:  python3 -m pytest tests/test_rcsec.py
+"""
+import asyncio
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "rollcall" / "app"))
+import rcsec as R  # noqa: E402
+import main  # noqa: E402
+
+DAY = 86400
+NOW = 1_800_000_000.0
+PAGE = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+
+
+def iso(t):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+# -- API keys ------------------------------------------------------------------------------------------------------
+def test_unused_keys():
+    keys = [{"id": "a", "name": "Grafana", "made": NOW - 200 * DAY, "last_used": NOW - 60},
+            {"id": "b", "name": "Old dashboard", "made": NOW - 200 * DAY, "last_used": NOW - 124 * DAY},
+            {"id": "c", "name": "Test key", "made": NOW - 96 * DAY}]
+    st = R.stale_keys(keys, NOW)
+    assert [k["id"] for k in st] == ["b", "c"] and st[1]["never"] and st[0]["unused_days"] == 124
+    level, detail = R.keys_check(keys, NOW)
+    assert level == "warn" and "Old dashboard (124 days)" in detail and "Test key (never used)" in detail
+    assert R.keys_check(keys[:1], NOW)[0] == "ok" and R.keys_check([], NOW) == ("ok", "No API keys")
+
+
+# -- repeated bad logins -------------------------------------------------------------------------------------------
+def test_ten_in_ten_minutes_alerts_once_and_refuses():
+    b = R.BadLogins()
+    got = [b.record("192.168.1.50", "agent", NOW + i * 30, 60) for i in range(14)]
+    assert [i for i, g in enumerate(got) if g] == [9]           # the tenth, and only once for the burst
+    assert b.refused("192.168.1.50", NOW + 500) and not b.refused("192.168.1.50", NOW + 14 * 30 + 3601)
+    assert not b.refused("192.168.1.51", NOW + 500)
+    a = b.current(NOW + 500)[0]
+    assert a["n"] == 14 and R.bad_words(a) == "14 wrong agent tokens"
+    level, detail = R.logins_check(b.current(NOW + 500), NOW + 500)
+    assert level == "crit" and "192.168.1.50" in detail and "refused until" in detail
+    assert b.let_in("192.168.1.50") and not b.refused("192.168.1.50", NOW + 500)
+
+
+def test_spread_out_attempts_never_alert():
+    b = R.BadLogins()
+    assert not any(b.record("10.0.1.20", "api", NOW + i * 120, 60) for i in range(30))   # one every 2 minutes
+
+
+def test_api_keys_alone_amber_trusted_and_off_never_refused():
+    b = R.BadLogins()
+    for i in range(11):
+        b.record("10.0.1.20", "api", NOW + i, 60)
+    for i in range(10):
+        b.record("10.0.1.21", "agent", NOW + i, 60, trusted=True)    # an approved agent's address
+    for i in range(10):
+        b.record("10.0.1.22", "enrol", NOW + i, 0)                   # the setting is off
+    assert b.refused("10.0.1.20", NOW + 20) and not b.refused("10.0.1.21", NOW + 20) and not b.refused("10.0.1.22", NOW + 20)
+    level, detail = R.logins_check([a for a in b.current(NOW + 20) if a["ip"] == "10.0.1.20"], NOW + 20)
+    assert level == "warn" and "11 wrong API keys" in detail
+    assert "approved agent's address" in R.logins_check([a for a in b.current(NOW + 20) if a["ip"] == "10.0.1.21"], NOW + 20)[1]
+    assert R.logins_check([], NOW)[0] == "ok"
+    b.tidy(NOW + R.BAD_KEEP + 7200)
+    assert not b.current(NOW + R.BAD_KEEP + 7200)
+
+
+def test_guard_counts_refuses_and_closes_the_api_in_lockdown():
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    m = types.SimpleNamespace(bad_logins=R.BadLogins(), agent_settings={}, hits=[])
+    m.locked_down = lambda now=None: rcsec_lock[0]
+    m.bad_login = lambda ip, kind, now: (m.hits.append(kind), m.bad_logins.record(ip, kind, now, 60))
+    rcsec_lock = [False]
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text()
+    body = src.split("    @web.middleware\n    async def guard(req, handler):", 1)[1].split("\n    app = web.Application(", 1)[0]
+    ns = {"web": web, "time": main.time, "monitor": m}
+    exec("@web.middleware\nasync def guard(req, handler):" + body.replace("\n    ", "\n"), ns)
+
+    async def unknown(req):
+        return web.json_response({"error": "unknown agent"}, status=401)
+
+    async def api(req):
+        return web.json_response({"ok": True})
+
+    async def go():
+        app = web.Application(middlewares=[ns["guard"]])
+        app.router.add_post("/agent/report", unknown)
+        app.router.add_get("/api/v1/hosts", api)
+        async with TestClient(TestServer(app)) as c:
+            for _ in range(10):
+                assert (await c.post("/agent/report")).status == 401
+            assert m.hits == ["agent"] * 10
+            assert (await c.get("/api/v1/hosts")).status == 429          # refused, the API too
+            m.bad_logins.let_in("127.0.0.1")
+            assert (await c.get("/api/v1/hosts")).status == 200
+            rcsec_lock[0] = True
+            assert (await c.get("/api/v1/hosts")).status == 503          # lockdown
+    asyncio.run(go())
+
+
+# -- lockdown ------------------------------------------------------------------------------------------------------
+def test_lockdown_times():
+    assert R.lockdown_on({"until": NOW + 60}, NOW) and not R.lockdown_on({"until": NOW - 1}, NOW) and not R.lockdown_on(None, NOW)
+    assert R.lockdown_left({"until": NOW + 5 * 3600 + 42 * 60 + 5}, NOW) == "5 h 42 min"
+
+
+def test_lockdown_holds_actions_and_remote_off_without_touching_settings():
+    m = types.SimpleNamespace(opts={"agent_actions": True, "remote_control": True}, agent_settings={})
+    for n in ("locked_down", "actions_on", "remote_on"):
+        setattr(m, n, types.MethodType(getattr(main.Monitor, n), m))
+    assert m.actions_on() and m.remote_on()
+    m.agent_settings["lockdown"] = {"until": main.time.time() + 3600}
+    assert not m.actions_on() and not m.remote_on()
+    assert m.opts == {"agent_actions": True, "remote_control": True}   # back as they were when it ends
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text()
+    assert 'self.opts.get("agent_actions")' not in src.replace('return bool(self.opts.get("agent_actions"))', "")
+    assert 'monitor.opts.get("remote_control")' not in src
+
+
+# -- the score -----------------------------------------------------------------------------------------------------
+def test_score_counts_only_what_a_device_can_do():
+    mac = R.device_score([{"key": "updates", "status": "green"}, {"key": "macsec", "status": "green"}, {"key": "disk", "status": "red"}])
+    assert mac["score"] == 100 and "encryption" not in mac["areas"]   # no BitLocker check: nothing held against it
+    pc = R.device_score([{"key": "updates", "status": "amber", "label": "Updates", "detail": "4 waiting"},
+                         {"key": "bitlocker", "status": "red", "label": "BitLocker", "detail": "Off"},
+                         {"key": "defender", "status": "green"}, {"key": "tls", "status": "unknown"}])
+    assert pc["score"] == 33 and pc["gaps"][0] == {"area": "encryption", "text": "BitLocker: Off"} and "network" not in pc["areas"]
+    assert R.device_score([{"key": "disk", "status": "red"}])["score"] is None
+
+
+def test_acknowledged_with_a_reason():
+    def one(reason):
+        return R.device_score([{"key": "tls", "status": "green", "acked": True, "reason": reason}])["score"]
+    assert one("na") == 100 and one("held") == 100 and one("") == 100 and one("risk") == 0
+    tot = R.overall([R.device_score([{"key": "updates", "status": "green"}, {"key": "bitlocker", "status": "red"}]),
+                     R.device_score([{"key": "updates", "status": "green"}])])
+    assert tot["score"] == 67 and tot["devices"] == 2 and [a["key"] for a in tot["areas"]] == ["updates", "encryption"]
+
+
+# -- Home Assistant itself ----------------------------------------------------------------------------------------
+def test_ha_updates_and_health():
+    st = {"update.home_assistant_core_update": {"state": "on", "attributes": {"title": "Home Assistant Core", "latest_version": "2026.12.4"}},
+          "update.mosquitto": {"state": "off", "attributes": {}}, "light.x": {"state": "on"}}
+    assert R.ha_updates(st) == ("warn", "1 waiting: Home Assistant Core 2026.12.4")
+    assert R.ha_updates({})[0] == "ok"
+    assert R.ha_health({"healthy": True, "supported": True}, {}) == ("ok", "Healthy and supported")
+    level, detail = R.ha_health({"healthy": False, "supported": False}, {"unhealthy": ["docker"], "unsupported": ["os"]})
+    assert level == "crit" and "unhealthy (docker)" in detail and "unsupported (os)" in detail
+    assert R.ha_health(None, None)[0] == "warn"
+
+
+def test_ha_backups():
+    cfg = {"config": {"automatic_backups_configured": True, "schedule": {"recurrence": "daily"}}}
+    local = {"backups": [{"date": iso(NOW - 6 * 3600), "agents": {"hassio.local": {"protected": True}}}]}
+    level, detail = R.ha_backups(local, cfg, NOW)
+    assert level == "warn" and "only on this machine" in detail
+    good = {"backups": [{"date": iso(NOW - 6 * 3600), "agents": {"hassio.local": {"protected": True}, "cloud.cloud": {"protected": True}}}]}
+    assert R.ha_backups(good, cfg, NOW) == ("ok", "Newest today, in 2 locations, automatic and encrypted")
+    plain = {"backups": [{"date": iso(NOW - 3 * DAY), "agents": {"cloud.cloud": {"protected": False}}}]}
+    level, detail = R.ha_backups(plain, {"config": {}}, NOW)
+    assert level == "warn" and "3 days old" in detail and "automatic backups aren't set up" in detail and "not encrypted in cloud" in detail
+    old = {"backups": [{"date": iso(NOW - 9 * DAY), "agents": {"cloud.cloud": {"protected": True}}}]}
+    assert R.ha_backups(old, cfg, NOW)[0] == "crit" and R.ha_backups({"backups": []}, cfg, NOW)[0] == "crit"
+    assert R.ha_backups(None, None, NOW)[0] == "warn"
+
+
+def test_ha_addons():
+    ads = [{"slug": "core_ssh", "name": "Advanced SSH", "protected": False}, {"slug": "rollcall", "name": "Rollcall", "protected": False},
+           {"slug": "mosquitto", "name": "Mosquitto", "protected": True}]
+    level, detail = R.ha_addons(ads, "rollcall")
+    assert level == "warn" and "Advanced SSH" in detail and "Rollcall" not in detail
+    assert R.ha_addons(ads[2:], "") == ("ok", "Protection mode on for all 1 add-on")
+    assert R.ha_addons(None)[0] == "warn"
+
+
+def test_ha_device_checks_parse_and_are_added_once():
+    for c in main.Monitor.HA_SELF_CHECKS:
+        (svc,) = main.parse_check(c)
+        assert svc["kind"] == "hasys" and svc["label"] == R.HA_PARTS[c.split(":")[1]]
+    added = []
+    m = types.SimpleNamespace(agent_settings={}, hosts={}, HA_SELF_CHECKS=main.Monitor.HA_SELF_CHECKS, _save_agent_settings=lambda: None)
+
+    async def add_host(entry):
+        added.append(entry)
+    m.add_host = add_host
+    old = main.SUPERVISOR_TOKEN
+    main.SUPERVISOR_TOKEN = "x"
+    try:
+        asyncio.run(main.Monitor.ha_self_add(m))
+        asyncio.run(main.Monitor.ha_self_add(m))           # a removed one stays removed
+    finally:
+        main.SUPERVISOR_TOKEN = old
+    assert len(added) == 1 and added[0]["name"] == "Home Assistant" and m.agent_settings["ha_self_added"]
+
+
+def test_page_has_them():
+    for bit in ('id="ldBtn"', 'id="ldChip"', "function ldPaint()", 'id="ackDlg"', "function ackAsk(", "data-apistale",
+                "data-letin", "function ovSecHtml(hosts)", '{key: "security", label: "Security"'):
+        assert bit in PAGE, bit

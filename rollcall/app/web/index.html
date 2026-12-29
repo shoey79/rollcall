@@ -441,6 +441,23 @@ dialog#detDlg.logwide{width:calc(100vw - 24px);max-width:none;height:calc(100vh 
 .st-f .st-sugg{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
 .st-f .st-sugg button{font-size:11.5px;padding:2px 8px;border-radius:999px}
 .st-f :disabled{opacity:.6;cursor:not-allowed}
+.stalekey{margin-left:6px;font-size:11.5px;padding:2px 8px;border-radius:99px;background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--text)}
+.ackwhy{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border:1px solid var(--line);border-radius:9px;font-size:13px;cursor:pointer}.ackwhy small{display:block;color:var(--muted)}
+.ackwhy:has(input:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.secgrid{display:flex;gap:16px;flex-wrap:wrap}.secring{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 18px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.secring small.up{color:var(--green)}.secring small.down{color:var(--red)}
+.secbars{flex:1 1 360px;display:grid;gap:4px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.secbar{display:grid;grid-template-columns:170px minmax(0,1fr) 46px;gap:10px;align-items:center;border:none;border-radius:6px;padding:4px 6px;color:var(--text);text-align:left;font-size:13px}
+.secbar.on{background:color-mix(in srgb,var(--accent) 12%,transparent)}.secbar b{text-align:right}
+.secbar .track{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.secbar .track span{display:block;height:8px;border-radius:4px;background:var(--blue)}
+.secrows{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.sechd,.secrow{display:grid;grid-template-columns:minmax(0,1fr) 90px minmax(0,1.8fr);gap:12px;padding:9px 14px;text-align:left}
+.sechd{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--line)}
+.secrow{width:100%;border:none;border-bottom:1px solid var(--line);border-radius:0;color:var(--text);font-size:13px}.secrow:last-child{border-bottom:none}.secrow small{color:var(--muted)}
+@media (max-width:760px){.secbar{grid-template-columns:120px minmax(0,1fr) 40px}.sechd,.secrow{grid-template-columns:minmax(0,1fr) 60px}.sechd span:last-child,.secrow small{grid-column:1/-1}}
+.ldlist{margin:0;padding-left:18px;display:grid;gap:5px;font-size:13px}.ldlist li::marker{color:var(--red)}.ldlist li.ok::marker{color:var(--green)}
+.ldh.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+#ldGo{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
 .st-note{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:10px 0 0;background:var(--bg);font-size:12.5px;color:var(--muted)}
 .st-gt{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:16px 0 0}
 .st-status{font-size:12.5px;color:var(--muted);align-self:center}
@@ -830,6 +847,7 @@ dialog.wide.fit{width:calc(100vw - 24px);max-width:none}
 #pauseDlg label{display:block;margin:0 0 10px}#pauseDlg label.off{opacity:.45}#pauseDlg .hint{margin:0 0 12px}#pauseDlg label input:not([type=checkbox]){display:block;margin-top:4px}
 #pauseDlg label.chk{display:flex;gap:8px;align-items:center}#pauseDlg label.chk input{width:auto;margin:0}
 .secflt .chk{display:flex;gap:6px;align-items:center;margin:0 0 8px;font-size:13px}.secflt .rdform input{width:190px}.secflt code{background:var(--chip,rgba(127,127,127,.15));padding:0 3px;border-radius:3px}
+.ldchip{border-color:var(--red)!important;background:color-mix(in srgb,var(--red) 16%,transparent)!important}
 .ckchip{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .ckprog{display:flex;align-items:center;gap:12px;margin-top:10px}.ckbar{flex:1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}.ckbar div{height:100%;background:var(--green);border-radius:99px}
 .ckprog span{font-size:13px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -1102,6 +1120,7 @@ body.home-on #qf{display:none!important}
     <span class="viewonly" title="Only Home Assistant admins can add, edit, pause or reset">View only</span>
     <button id="pauseTab" class="edit-only" hidden title="Pause alerts for every device shown in this tab"></button>
     <button id="resumeTab" class="edit-only" hidden title="Resume monitoring for every paused device in this tab"></button>
+    <button type="button" id="ldChip" class="ckchip ldchip" hidden title="Remote control, actions and the API are off: click to end it early"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="2.5" y="6.5" width="9" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.5 6.5V4.5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span id="ldChipTxt"></span></button>
     <button type="button" id="ckChip" class="ckchip" hidden title="What Rollcall can do that isn't in use here yet"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.3 7.1l1.8 1.8 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="ckChipTxt"></span></button>
     <div class="menuwrap edit-only">
       <button type="button" id="menuBtn" class="primary" aria-haspopup="menu" aria-expanded="false" aria-controls="mainMenu">Manage<span class="badge" id="menuBadge" hidden></span> ▾</button>
@@ -1126,6 +1145,7 @@ body.home-on #qf{display:none!important}
         <div class="mcol">
           <div class="menuhead" role="presentation">On devices</div>
           <button type="button" id="manyBtn" role="menuitem" hidden title="Ask many devices at once to install updates, restart, update their browsers… (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="4" rx="1"/><rect x="9" y="2.5" width="5" height="4" rx="1"/><rect x="2" y="9.5" width="5" height="4" rx="1"/><rect x="9" y="9.5" width="5" height="4" rx="1"/></svg>Actions on many devices</button>
+          <button type="button" id="ldBtn" role="menuitem" hidden title="Turn off remote control, actions and the API for a while, then back as they were (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7.5" width="9" height="6.5" rx="1.5"/><path d="M5.5 7.5V5.2a2.5 2.5 0 0 1 5 0v2.3"/></svg>Lockdown</button>
           <button type="button" id="schBtn" role="menuitem" hidden title="An action on a group or chosen devices, again and again at a time you set: updates on Patch Tuesday, restarts at night… (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>Scheduled actions</button>
           <button type="button" id="dpBtn" role="menuitem" hidden title="Groups of Windows agent devices that get the software you choose for each, and keep it (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13.5 4.5v5.5L8 12.7 2.5 10V4.5z"/><path d="M8 7v7M5.2 11.4 8 14.2l2.8-2.8"/></svg>Deployment groups</button>
           <button type="button" id="msgBtn" role="menuitem" hidden title="Send a short message to the screens of agent devices (admins only)"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Messages</button>
@@ -1209,6 +1229,36 @@ body.home-on #qf{display:none!important}
   </form>
 </dialog>
 
+<dialog id="ackDlg">
+  <form method="dialog" novalidate>
+    <div class="dlg-head"><h2 id="ackTitle">Acknowledge</h2><div class="sub">Why?</div></div>
+    <div class="dlg-body" style="display:grid;gap:8px">
+      <label class="ackwhy"><input type="radio" name="ackwhy" value="na"><span><b>Doesn't apply here</b><small>Counts as passed, in the security score too</small></span></label>
+      <label class="ackwhy"><input type="radio" name="ackwhy" value="held" checked><span><b>Held back on purpose</b><small>No alerts; doesn't lower the security score</small></span></label>
+      <label class="ackwhy"><input type="radio" name="ackwhy" value="risk"><span><b>Accepted risk or fixing it later</b><small>No alerts; still counts against the security score</small></span></label>
+      <label style="display:grid;gap:4px;font-size:12.5px" class="muted">A note (shown with it)<input id="ackNote" maxlength="200" placeholder="e.g. the line-of-business app needs this version"></label>
+      <p class="hint" style="margin:0">It comes back by itself if the check gets worse, clears and comes back, or finds something new (another vulnerability, update or finding).</p>
+    </div>
+    <div class="dlg-foot"><span></span><div><button value="cancel">Cancel</button> <button type="button" id="ackGo" class="primary">Acknowledge</button></div></div>
+  </form>
+</dialog>
+<dialog id="ldDlg">
+  <form method="dialog" novalidate>
+    <div class="dlg-head"><h2>Lockdown</h2><div class="sub">Turns off what can change your devices from Rollcall, for a while, then puts each back as it was. For when something looks wrong and you want time to look.</div></div>
+    <div class="dlg-body" style="display:grid;gap:12px">
+      <ul class="ldlist">
+        <li><b>Remote control</b>: open sessions end now; no new ones</li>
+        <li><b>Actions</b>: nothing new is sent; ones already sent but not started are withdrawn; scheduled actions skip their runs</li>
+        <li><b>The API</b>: every key refused, read only ones too</li>
+        <li class="ok">Monitoring, alerts and agent reports carry on as normal</li>
+      </ul>
+      <div><span class="muted" style="font-size:12.5px">For how long?</span>
+        <div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="ldh" data-ldh="1" aria-pressed="false">1 hour</button><button type="button" class="ldh on" data-ldh="6" aria-pressed="true">6 hours</button><button type="button" class="ldh" data-ldh="24" aria-pressed="false">24 hours</button></div></div>
+      <p class="hint" style="margin:0">Admins can end it early from the red chip at the top. Starting and ending it go in Rollcall's log and to your alerts, with who did it.</p>
+    </div>
+    <div class="dlg-foot"><span></span><div><button value="cancel">Cancel</button> <button type="button" id="ldGo">Lock down for 6 hours</button></div></div>
+  </form>
+</dialog>
 <dialog id="ckDlg" class="wide">
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2>Get more from Rollcall</h2><div class="sub">What Rollcall can do that isn't in use here yet. Rows tick themselves as things are set up; <b>Not needed</b> hides one for good (it can be shown again).</div>
@@ -1809,6 +1859,7 @@ const chkCell = (h, k) => { const s = svcOf(h, k); return s ? `<span class="dot 
 const chkVal = (h, k) => { const s = svcOf(h, k); return s ? ORDER[s.status] : null; };
 const ag = h => h.agent || {};
 const EXTRA_COLUMNS = [
+  {key: "security", label: "Security", val: h => h.security ? h.security.score : null, cell: h => h.security ? `<span title="${esc((h.security.gaps || []).map(g => g.text).join("\n") || "Every security check passed")}">${h.security.score}%</span>` : "—"},
   {key: "agent_version", label: "Agent version", val: h => ag(h).version || null, ver: true, cell: h => esc(ag(h).version || "—")},
   {key: "service_version", label: "Agent service", val: h => ag(h).service_version || null, ver: true, cell: h => esc(ag(h).service_version || "—")},
   {key: "os", label: "OS", val: h => ag(h).os || null, text: true, cell: h => `<small>${esc(ag(h).os || "—")}</small>`},
@@ -4027,6 +4078,8 @@ function applyStatus(fresh) {
     document.getElementById("mlBtn").hidden = !data.can_admin;
     document.getElementById("schBtn").hidden = !data.can_admin;
     document.getElementById("repBtn").hidden = !data.can_admin;
+    document.getElementById("ldBtn").hidden = !data.can_admin || !!data.lockdown;
+    ldPaint();
     menuTidy();
     document.getElementById("ckBtn").hidden = !data.can_admin;
     const ckn = data.can_admin ? data.checklist_todo || 0 : 0;
@@ -4279,8 +4332,14 @@ async function loadApiKeys(made) {
   if (!r.ok) { box.innerHTML = `<p class="hint">Couldn't load the keys (${r.status}).</p>`; return; }
   const j = await r.json(), when = t => t ? new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "never";
   const where = `http://&lt;Home Assistant&gt;:${j.http_port}/api/v1/docs` + (j.https_port ? ` (or https on ${j.https_port})` : "");
-  box.innerHTML = (made ? `<p><b>New key, shown once only:</b> <code style="user-select:all">${esc(made)}</code><br><small class="muted">Copy it now. Programs send it as <code>Authorization: Bearer …</code>.</small></p>` : "")
-    + (j.keys.length ? tbl(["Name", "Can", "Made", "Last used", ""], j.keys.map(k => `<tr><td>${esc(k.name)}</td><td>${k.can === "pause" ? "Read and pause" : "Read only"}</td><td>${esc(when(k.made))}${k.by ? ` by ${esc(k.by)}` : ""}</td><td>${esc(when(k.last_used))}</td>
+  const stale = j.keys.filter(k => k.unused_days != null);
+  const tag = k => k.unused_days == null ? "" : ` <span class="stalekey">${k.last_used ? `Unused ${k.unused_days} days` : `Never used, made ${k.unused_days} days ago`}</span>`;
+  box.innerHTML = (j.lockdown ? `<p class="ackbar" style="margin-top:0">Rollcall is in lockdown: the API answers no one until it ends.</p>` : "")
+    + (stale.length ? `<div class="ackbar" style="margin-top:0"><span><b>${stale.length === 1 ? "1 key hasn't" : `${stale.length} keys haven't`} been used for over ${j.stale_days} days.</b> A key nobody uses is still a way in: remove it unless something needs it.</span>
+      <button type="button" class="mini" data-apistale="${esc(stale.map(k => k.id).join(","))}">Remove ${stale.length === 1 ? "it" : stale.length === 2 ? "both" : `all ${stale.length}`}…</button></div>` : "")
+    + ((j.refused || []).length ? `<div class="ackbar"><span><b>Refused after repeated bad logins:</b> ${j.refused.map(x => `${esc(x.ip)} (${esc(x.what)}, until ${new Date(x.until * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}) <button type="button" class="mini" data-letin="${esc(x.ip)}">Let it in again</button>`).join(" · ")}</span></div>` : "")
+    + (made ? `<p><b>New key, shown once only:</b> <code style="user-select:all">${esc(made)}</code><br><small class="muted">Copy it now. Programs send it as <code>Authorization: Bearer …</code>.</small></p>` : "")
+    + (j.keys.length ? tbl(["Name", "Can", "Made", "Last used", ""], j.keys.map(k => `<tr><td>${esc(k.name)}${tag(k)}</td><td>${k.can === "pause" ? "Read and pause" : "Read only"}</td><td>${esc(when(k.made))}${k.by ? ` by ${esc(k.by)}` : ""}</td><td>${esc(when(k.last_used))}</td>
         <td><button type="button" class="mini" data-apidel="${esc(k.id)}">Remove</button></td></tr>`)) : `<p class="hint">No API keys yet.</p>`)
     + `<div class="row-inline" style="margin-top:8px"><input id="apiKeyName" maxlength="60" placeholder="What it's for, e.g. Grafana" style="max-width:260px">
       <select id="apiKeyCan" style="max-width:160px"><option value="read">Read only</option><option value="pause">Read and pause</option></select> <button type="button" id="apiKeyAdd">Make a key</button></div>
@@ -4293,6 +4352,19 @@ document.addEventListener("click", async e => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
     return loadApiKeys(j.key);
+  }
+  const st = e.target.closest("[data-apistale]");
+  if (st) {
+    const ids = st.dataset.apistale.split(",").filter(Boolean);
+    if (!confirm(`Remove ${ids.length === 1 ? "this key" : `these ${ids.length} keys`}? Anything still using ${ids.length === 1 ? "it" : "them"} stops working straight away.`)) return;
+    for (const id of ids) await fetch("api/api-keys/" + encodeURIComponent(id), {method: "DELETE"});
+    return loadApiKeys();
+  }
+  const li = e.target.closest("[data-letin]");
+  if (li) {
+    const r = await fetch("api/bad-logins/let-in", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ip: li.dataset.letin})});
+    if (!r.ok) alert(`That didn't work (${r.status})`);
+    return loadApiKeys();
   }
   const d = e.target.closest("[data-apidel]");
   if (d && confirm("Remove this API key? Programs using it stop working straight away.")) {
@@ -5005,7 +5077,7 @@ function renderDetails(d) {
     `<div class="${JUMP[x.key] ? "jump" : ""}" ${JUMP[x.key] ? `data-jump="${esc(jumpKey(x.key, x.detail))}" role="button" tabindex="0" title="Show ${esc(x.label)} details"` : ""}><span class="dot ${x.status}" style="margin-top:4px"></span><span><b>${esc(x.label)}</b><small>${esc(x.detail || "")}</small>${detHint(x)}${(x.status === "amber" || x.status === "red" && x.key === "security") && (x.key === "events" || x.key === "security") && newAlerts(x.key) ? `<button type="button" class="mini edit-only ackbtn" data-ack="${x.key}" title="Back to green until something new arrives">Acknowledge</button>`
       : x.key === "integrity" && x.status === "amber" ? `<button type="button" class="mini edit-only ackbtn" data-ack="integrity" title="Back to green until the agent finds another change">Acknowledge</button>`
       : x.key === "domain" && x.status === "amber" && domainNew() ? `<button type="button" class="mini edit-only ackbtn" data-ack="domain" title="Back to green until someone else is added to a privileged group">Acknowledge</button>`
-      : x.acked ? `<small>acknowledged: counts as OK ${x.key === "agent_wordpress" ? "until another update or closed plugin turns up" : x.key === "agent_vulns" ? "until another vulnerability turns up" : "while it stays like this"}</small><button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" data-undo="1">Undo</button>`
+      : x.acked ? `<small>acknowledged${x.reason ? ` · <b>${esc(ACK_WHY[x.reason] || x.reason)}</b>${x.note ? `: ${esc(x.note)}` : ""}` : ""}: ${x.reason === "risk" ? "no alerts, still counts against the security score," : "counts as OK"} ${x.key === "agent_wordpress" ? "until another update or closed plugin turns up" : x.key === "agent_vulns" ? "until another vulnerability turns up" : "while it stays like this"}</small><button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" data-undo="1">Undo</button>`
       : (x.status === "amber" || x.status === "red") && !TIME_ACK.includes(x.key) && !noAck(x) && x.key !== "agent" ? `<button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" title="Counts as OK while it stays like this: alerts again if it gets worse, or clears and comes back">Acknowledge</button>` : ""}</span></div>`).join("")}</div>`);
   const mem = r.mem_total_mb ? Math.round(100 * (1 - r.mem_free_mb / r.mem_total_mb)) : null, gone = agentGone(d);
   // With the agent service connected: its figures from the last 30 seconds, rather than the last report's
@@ -8703,8 +8775,9 @@ document.getElementById("detBody").addEventListener("click", async e => {
   }
   const ac = e.target.closest("[data-ackcheck]");
   if (ac) {
-    e.stopPropagation(); ac.disabled = true;
-    return detPost("/agent/ack", {kind: "check", check: ac.dataset.ackcheck, ...(ac.dataset.undo ? {undo: true} : {})});
+    e.stopPropagation();
+    if (ac.dataset.undo) { ac.disabled = true; return detPost("/agent/ack", {kind: "check", check: ac.dataset.ackcheck, undo: true}); }
+    return ackAsk(ac.dataset.ackcheck, ac.closest("div") && ac.closest("div").querySelector("b") ? ac.closest("div").querySelector("b").textContent : "");
   }
   const j = !inItemControl(e) && e.target.closest("[data-jump]");
   if (j) return showDetTab(...JUMP[j.dataset.jump]);
@@ -9232,6 +9305,57 @@ document.getElementById("agBody").addEventListener("click", async e => {
 });
 document.getElementById("agentsBtn").addEventListener("click", openAgents);
 document.getElementById("roStopGo").addEventListener("click", openAgents);
+// ---- Acknowledge with a reason (1.149, owner 29 Dec) ----
+const ACK_WHY = {na: "Doesn't apply here", held: "Held back on purpose", risk: "Accepted risk or fixing it later"};
+let ackKey = "";
+function ackAsk(key, label) {
+  ackKey = key;
+  document.getElementById("ackTitle").textContent = `Acknowledge${label ? ": " + label : ""}`;
+  document.getElementById("ackNote").value = "";
+  document.querySelector('#ackDlg input[value="held"]').checked = true;
+  document.getElementById("ackDlg").showModal();
+}
+document.getElementById("ackGo").addEventListener("click", async () => {
+  const reason = (document.querySelector('#ackDlg input[name="ackwhy"]:checked') || {}).value || "";
+  document.getElementById("ackDlg").close();
+  await detPost("/agent/ack", {kind: "check", check: ackKey, reason, note: document.getElementById("ackNote").value});
+});
+
+// ---- Lockdown (1.149, owner 29 Dec): remote control, actions and the API off for a while, then back ----
+let ldHours = 6;
+function ldPaint() {
+  const chip = document.getElementById("ldChip"), L = data && data.lockdown;
+  chip.hidden = !L;
+  if (!L) return;
+  const s = Math.max(0, Math.round(L.until - Date.now() / 1000)), h = Math.floor(s / 3600), m = Math.max(1, Math.floor((s % 3600) / 60));
+  document.getElementById("ldChipTxt").textContent = `Lockdown · ${h ? `${h} h ${Math.floor((s % 3600) / 60)} min` : `${m} min`} left`;
+  chip.title = `Remote control, actions and the API are off${L.by ? ` (${L.by})` : ""}.${data.can_admin ? " Click to end it early." : ""}`;
+}
+document.getElementById("ldBtn").addEventListener("click", () => { document.getElementById("mainMenu").hidden = true; document.getElementById("ldDlg").showModal(); });
+document.getElementById("ldDlg").addEventListener("click", async e => {
+  const b = e.target.closest("[data-ldh]");
+  if (b) {
+    ldHours = +b.dataset.ldh;
+    document.querySelectorAll("#ldDlg .ldh").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+    document.getElementById("ldGo").textContent = `Lock down for ${ldHours} hour${ldHours === 1 ? "" : "s"}`;
+    return;
+  }
+  if (e.target.id !== "ldGo") return;
+  e.target.disabled = true;
+  const r = await fetch("api/lockdown", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({hours: ldHours})});
+  e.target.disabled = false;
+  if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `That didn't work (${r.status})`);
+  document.getElementById("ldDlg").close();
+  load();
+});
+document.getElementById("ldChip").addEventListener("click", async () => {
+  if (!data || !data.can_admin || !confirm("End the lockdown now? Remote control, actions and the API go back to how they're set.")) return;
+  const r = await fetch("api/lockdown", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({end: true})});
+  if (!r.ok) return alert(`That didn't work (${r.status})`);
+  load();
+});
+setInterval(() => { if (data && data.lockdown) ldPaint(); }, 30000);
+
 // ---- Get more from Rollcall (1.120): what isn't in use here yet ----
 const ckDlg = document.getElementById("ckDlg");
 let ckData = null, ckTab = "todo";
@@ -12583,9 +12707,40 @@ function ovNewHtml(hosts, now, alertsPanel) {
   return `<div class="ov-top">${ring}${redCard}${weekCard}</div>
     <section class="ov-sec"><div class="hd"><h2>Needs attention</h2><span>Across every device, from the checks already running</span></div><div class="ov-att">${tiles}</div></section>
     ${alertsPanel || ""}
+    ${ovSecHtml(hosts)}
     ${ovCardsHtml(((data.overview || {}).cards) || {})}
     <section class="ov-sec"><div class="hd"><h2>Your tabs</h2>${views.length ? `<span>Untick “Show its health on the Overview” in a tab's Edit to leave it out</span>` : ""}</div>${tabsHtml}</section>`;
 }
+
+// The security score (1.149, owner 29 Dec): every device's security checks, by area. Only checks a device can do count
+// (BitLocker on a Mac never does), and a check acknowledged as not applying, or held back on purpose, counts as passed.
+let ovSecArea = "";
+function ovSecHtml(hosts) {
+  const S = data && data.security;
+  if (!S || S.score == null) return "";
+  const C = 2 * Math.PI * 52, len = S.score / 100 * C;
+  const diff = S.last_month == null ? "" : S.score - S.last_month;
+  const ring = `<svg viewBox="0 0 132 132" width="132" height="132" role="img" aria-label="Security score ${S.score} percent"><circle cx="66" cy="66" r="52" fill="none" stroke="var(--line)" stroke-width="14"/>
+    <circle cx="66" cy="66" r="52" fill="none" stroke="var(--blue)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${(C - len).toFixed(1)}" transform="rotate(-90 66 66)"/>
+    <text x="66" y="74" text-anchor="middle" font-size="28" font-weight="700" fill="var(--text)">${S.score}%</text></svg>`;
+  const bars = S.areas.map(a => `<button type="button" class="secbar${ovSecArea === a.key ? " on" : ""}" data-secarea="${esc(a.key)}" aria-pressed="${ovSecArea === a.key}" title="${a.passed} of ${a.counted} checks passed: show the devices">
+    <span>${esc(a.label)}</span><span class="track"><span style="width:${a.score}%"></span></span><b>${a.score}%</b></button>`).join("");
+  const ar = h => (h.security.areas[ovSecArea] || [0, 0]), cut = t => t.length > 110 ? t.slice(0, 108) + "…" : t;
+  const list = hosts.filter(h => h.security && (ovSecArea ? ar(h)[1] > ar(h)[0] : h.security.score < 100))
+    .sort((a, b) => ovSecArea ? ar(a)[0] / ar(a)[1] - ar(b)[0] / ar(b)[1] || a.security.score - b.security.score : a.security.score - b.security.score).slice(0, 8);
+  const gapsOf = h => (h.security.gaps || []).filter(g => !ovSecArea || g.area === ovSecArea).slice(0, 3).map(g => cut(g.text)).join(" · ");
+  const rows = list.length ? list.map(h => `<button type="button" class="secrow" data-device="${esc(h.key)}"><b>${esc(h.name)}</b><span>${ovSecArea ? `${ar(h)[0]} of ${ar(h)[1]}` : `${h.security.score}%`}</span><small>${esc(gapsOf(h))}</small></button>`).join("")
+    : `<p class="hint" style="margin:6px 0">${ovSecArea ? "Every device passes this area." : "Every device passes every security check."}</p>`;
+  return `<section class="ov-sec"><div class="hd"><h2>Security</h2><span>Every security check on ${S.devices} device${S.devices === 1 ? "" : "s"}: passed, or acknowledged as not applying or held back on purpose</span></div>
+    <div class="secgrid"><div class="secring">${ring}${diff === "" ? "" : `<small class="${diff >= 0 ? "up" : "down"}">${diff === 0 ? "Same as last month" : `${diff > 0 ? "Up" : "Down"} ${Math.abs(diff)} since last month`}</small>`}</div>
+      <div class="secbars">${bars}<small class="muted">Click an area for its devices.</small></div></div>
+    <div class="secrows"><div class="sechd"><span>Device</span><span>${ovSecArea ? "Passed" : "Security"}</span><span>Biggest gaps${ovSecArea ? ` · ${esc((S.areas.find(a => a.key === ovSecArea) || {}).label || "")}` : ""}</span></div>${rows}</div></section>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-secarea]"); if (!b) return;
+  ovSecArea = ovSecArea === b.dataset.secarea ? "" : b.dataset.secarea;
+  render();
+});
 
 // The cards under Needs attention (1.138): disks filling up, backups, certificates coming up, failed sign-ins. Each
 // shows only when there's something it could show (e.g. no backups card without a Veeam server's agent), and each

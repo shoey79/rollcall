@@ -88,6 +88,7 @@ import discovery
 import tools as toolslib
 import rcio
 import hadevice
+import rcsec
 import ilo as ilolib
 import iprange
 import jellyfin as jflib
@@ -155,6 +156,7 @@ LOG_BUFFER = addonlog.Buffer()
 HA_API = os.environ.get("PM_HA_API", "http://supervisor/core/api")
 SUPERVISOR_API = os.environ.get("PM_SUPERVISOR_API", "http://supervisor")
 HA_WS = os.environ.get("PM_HA_WS", "ws://supervisor/core/websocket")
+SUPERVISOR_API = os.environ.get("PM_SUPERVISOR_API", "http://supervisor")   # Home Assistant itself as a device (1.149)
 
 GREEN, AMBER, RED, UNKNOWN, MAINT, DEGRADED = (
     "green", "amber", "red", "unknown", "maintenance", "degraded")
@@ -381,6 +383,7 @@ DEFAULTS = {
     "rdp_links": True,
     "multiboot_offer": True,   # the "Same PC as another device?" box on devices' pages (1.143)
     "api_enabled": False,
+    "bad_login_block": "1 hour",   # 1.149: how long an address is refused after 10 wrong logins in 10 minutes
     "overview_cards": ["disks", "backups", "certs", "signins"],   # the Overview's cards (1.139)
     "app_updates": False,
     "app_update_allow": [],
@@ -782,6 +785,8 @@ def parse_check(entry: str, label: str | None = None) -> list[dict]:
         return [{"label": label or f"{scheme.upper()} {port}", "kind": "http", "port": port,
                  "url": f"{scheme}://{{host}}:{port}{path}", "desc": f"{scheme}:{port}{path}",
                  "fallback": True}]
+    if (m := re.match(r"^hasys:([a-z]+)$", low)) and m.group(1) in rcsec.HA_PARTS:   # Home Assistant itself (1.149)
+        return [{"label": label or rcsec.HA_PARTS[m.group(1)], "kind": "hasys", "port": None, "url": None, "desc": f"hasys {m.group(1)}"}]
     if low == "hadev:device":
         return [{"label": label or "Home Assistant", "kind": "hadev", "port": None, "url": None,
                  "desc": "the linked Home Assistant device"}]
@@ -1972,6 +1977,22 @@ class HomeAssistant:
         asyncio.get_running_loop().create_task(later())
         return True
 
+    async def supervisor(self, path: str):
+        """GET from Supervisor's API (1.149): its "data", or None if there's no Supervisor or it refused."""
+        if not self.enabled:
+            return None
+        try:
+            async with self.session.get(SUPERVISOR_API + path, headers={"Authorization": f"Bearer {SUPERVISOR_TOKEN}"},
+                                        timeout=ClientTimeout(total=10)) as resp:
+                if resp.status >= 400:
+                    log.debug("Supervisor GET %s -> %s", path, resp.status)
+                    return None
+                body = await resp.json()
+                return body.get("data") if isinstance(body, dict) and body.get("result") == "ok" else None
+        except Exception as err:  # noqa: BLE001
+            log.debug("Supervisor GET %s failed: %s", path, err)
+            return None
+
     async def get_json(self, path: str):
         """GET from HA's REST API; None if unavailable."""
         if not self.enabled:
@@ -2376,6 +2397,7 @@ class Monitor:
         self.agent_logs: dict = {}   # agent id -> {"at", "files"}
         self.want_dch: set = set()  # agents whose last DC health checks Rollcall is missing (1.138)
         self.boot = multiboot.Store(BOOT_PATH)   # devices combined into one PC, one per OS (#29, 1.143)
+        self.bad_logins = rcsec.BadLogins()      # wrong agent tokens, enrolment keys and API keys, by address (1.149)
         self.dch = dchlib.DcHealth(DCH_DIR)
         self.ioc = ioclib.Store(IOC_DIR)
         self.fwbad = knownbad.FwBad(DB_PATH.parent / "known_bad_seen.json")   # firewalls' logs naming known-bad addresses (1.134)
@@ -3641,6 +3663,10 @@ class Monitor:
 
     async def run(self) -> None:
         last_publish = last_prune = 0.0
+        try:
+            await self.ha_self_add()   # Home Assistant itself as a device, once (1.149)
+        except Exception:  # noqa: BLE001
+            log.exception("Couldn't add Home Assistant itself as a device; carrying on")
         self.spread_first_checks(time.time())
         while True:
             try:
@@ -3662,6 +3688,9 @@ class Monitor:
             if now - last_publish >= 60:
                 last_publish = now
                 self.rollout_watch(now)
+                lock = self.agent_settings.get("lockdown")
+                if lock and not rcsec.lockdown_on(lock, now):
+                    await self.lockdown_end("", early=False)
             if now - self._sfc_tick >= sfcqueue.EVERY:
                 self._sfc_tick = now
                 try:
@@ -4052,7 +4081,7 @@ class Monitor:
                     return await tcp_check(via_ip, s.port, self.svc_timeout)
                 ok, ms, detail, scheme = await http_check(s.url.replace("{host}", via_ip), self.svc_timeout, s.fallback, s.scheme_pref)
                 return ok, ms, detail
-            if s.kind in ("syslog", "reading"):   # worked out from what's already here: nothing to wait for
+            if s.kind in ("syslog", "reading") or (s.kind == "hasys" and s.desc.split()[-1] in ("logins", "apikeys")):   # worked out from what's already here
                 return await probe(s)
             async with self.probe_sem:
                 self.probes_now += 1
@@ -4071,6 +4100,8 @@ class Monitor:
                 return self.syslog_state(h, now)
             if s.kind == "hadev":
                 return await self.hadev_check(h, now)
+            if s.kind == "hasys":
+                return await self.hasys_check(s.desc.split()[-1], now)
             if s.kind == "ilo":
                 return await self.ilo_check(h, now)
             if s.kind == "jellyfin":
@@ -4207,6 +4238,112 @@ class Monitor:
         if not prev.get("timeouts"):
             per *= 2
         return max(1, min(per, int(prev.get("per_cap") or 25), 25))
+
+    # -- Home Assistant itself as a device (1.149, owner 29 Dec: from security-check-ha) -------------------------------
+    HA_SELF_CHECKS = ["hasys:updates", "hasys:health", "hasys:backups", "hasys:addons", "hasys:logins", "hasys:apikeys"]
+
+    async def hasys_check(self, part: str, now: float) -> tuple:
+        """One of Home Assistant's own checks, read from Home Assistant and Supervisor and never changed (rcsec.py)."""
+        if part == "logins":
+            level, detail = rcsec.logins_check(self.bad_logins.current(now), now, TZ)
+        elif part == "apikeys":
+            level, detail = rcsec.keys_check(self.agent_settings.get("api_keys") or [], now)
+        elif part == "updates":
+            states = await self.ha.states_map()
+            level, detail = ("warn", "Couldn't read Home Assistant") if states is None else rcsec.ha_updates(states)
+        elif part == "health":
+            level, detail = rcsec.ha_health(await self.ha.supervisor("/supervisor/info"), await self.ha.supervisor("/resolution/info"))
+        elif part == "backups":
+            got = await self.ha.ws_calls(["backup/info", "backup/config/info"], "backups")
+            level, detail = rcsec.ha_backups(got[0] if got else None, got[1] if got else None, now)
+        elif part == "addons":
+            lst = await self.ha.supervisor("/addons")
+            me = await self.ha.supervisor("/addons/self/info")
+            infos = None
+            if lst is not None:
+                infos = []
+                for a in (lst.get("addons") or [])[:60]:
+                    i = await self.ha.supervisor(f"/addons/{a.get('slug')}/info") if a.get("slug") else None
+                    infos.append({"slug": a.get("slug"), "name": a.get("name"), "protected": (i or {}).get("protected")})
+            level, detail = rcsec.ha_addons(infos, (me or {}).get("slug") or "")
+        else:
+            return False, None, "not a check Rollcall knows", "warn"
+        if level == "ok":
+            return True, None, detail
+        return (False, None, detail[:300]) + (("warn",) if level == "warn" else ())
+
+    BLOCK_MIN = {"off": 0, "15 minutes": 15, "1 hour": 60, "24 hours": 1440}
+
+    def bad_login(self, ip: str, kind: str, now: float) -> None:
+        """One wrong agent token, enrolment key or API key (1.149). Ten from one address in ten minutes: an alert, through
+        the Home Assistant device's Logins to Rollcall check, and the address refused for the setting's time."""
+        trusted = any(a.get("source_ip") == ip for a in self.agents.agents.values()) if self.agents else False
+        a = self.bad_logins.record(ip, kind, now, self.BLOCK_MIN.get(str(self.opts.get("bad_login_block") or "1 hour"), 60), trusted)
+        if not a:
+            return
+        log.warning("Repeated bad logins: %s from %s in %d minutes%s", rcsec.bad_words(a), ip, rcsec.BAD_WINDOW // 60,
+                    f"; refused until {datetime.fromtimestamp(a['until'], TZ).strftime('%H:%M')}" if a.get("until") else
+                    ("; an approved agent's address, so not refused" if trusted else ""))
+        for h in self.hosts.values():   # the check says so straight away, not at its next turn
+            if any(c == "hasys:logins" for c in h.checks or []):
+                h.next_due = min(h.next_due, now)
+
+    def locked_down(self, now: float | None = None) -> bool:
+        return rcsec.lockdown_on(self.agent_settings.get("lockdown"), time.time() if now is None else now)
+
+    def actions_on(self) -> bool:
+        """Actions from Rollcall: the setting, and not in a lockdown (1.149), which keeps the setting as it is."""
+        return bool(self.opts.get("agent_actions")) and not self.locked_down()
+
+    def remote_on(self) -> bool:
+        return bool(self.opts.get("remote_control")) and not self.locked_down()
+
+    async def lockdown_start(self, hours: int, by: str) -> dict:
+        """Lockdown (1.149, owner 29 Dec): remote control, actions and the API off for a while, then back as they were.
+        Nothing is changed in the settings: they're held off until it ends. Open remote sessions end, and actions not yet
+        started are withdrawn (each agent drops them at its next report)."""
+        if hours not in rcsec.LOCK_HOURS:
+            raise ValueError("Choose 1, 6 or 24 hours")
+        now = time.time()
+        self.agent_settings["lockdown"] = {"until": now + hours * 3600, "at": now, "by": by, "hours": hours}
+        self._save_agent_settings()
+        ended = 0
+        for sid, x in list(self.remote.items()):
+            if x.get("state") != "ended":
+                try:
+                    await self.remote_end(x, "Rollcall went into lockdown")
+                    ended += 1
+                except Exception:  # noqa: BLE001
+                    log.exception("Lockdown: couldn't end remote session %s", sid)
+        withdrawn = 0
+        for a in list(self.actions.items):
+            if a["state"] in ("sent", "waiting") and self.actions.cancel(a["id"], now):
+                withdrawn += 1
+        msg = (f"{by or 'An admin'} put Rollcall in lockdown for {hours} hour{'s' if hours != 1 else ''}: remote control, actions "
+               f"and the API are off until {datetime.fromtimestamp(now + hours * 3600, TZ).strftime('%H:%M')}. "
+               f"{ended} remote session{'s' if ended != 1 else ''} ended, {withdrawn} action{'s' if withdrawn != 1 else ''} withdrawn.")
+        log.warning("%s", msg)
+        await self.notify("🔒 Rollcall is in lockdown", msg, "ping_monitor_lockdown", cat="security")
+        return self.agent_settings["lockdown"]
+
+    async def lockdown_end(self, by: str, early: bool = True) -> None:
+        lock = self.agent_settings.pop("lockdown", None)
+        self._save_agent_settings()
+        if not lock:
+            return
+        msg = (f"{by or 'An admin'} ended Rollcall's lockdown early" if early else "Rollcall's lockdown ended") + \
+              ": remote control, actions and the API are back as they were set."
+        log.warning("%s", msg)
+        await self.notify("🔓 Rollcall's lockdown has ended", msg, "ping_monitor_lockdown", cat="security")
+
+    async def ha_self_add(self) -> None:
+        """Add Home Assistant itself as a device, once (1.149): a removed one stays removed."""
+        if not SUPERVISOR_TOKEN or self.agent_settings.get("ha_self_added"):
+            return
+        if not any(any(str(c).startswith("hasys:") for c in (h.checks or [])) for h in self.hosts.values()):
+            await self.add_host({"name": "Home Assistant", "host": "homeassistant", "checks": list(self.HA_SELF_CHECKS)})
+        self.agent_settings["ha_self_added"] = int(time.time())
+        self._save_agent_settings()
 
     async def hadev_check(self, h: Host, now: float) -> tuple:
         """The linked Home Assistant device: its entities, with problems picked out (see hadevice.py)."""
@@ -6308,7 +6445,7 @@ class Monitor:
         """For the reply to a report: the actions waiting for this device, each signed and bound to it, and the ids
         of any withdrawn (so an agent holding one it hasn't started drops it). Empty with the option off. Your own
         installers and install options (1.146) only go in a reply over Rollcall's HTTPS: until then they wait."""
-        if not self.opts.get("agent_actions") or not actlib.agent_can(agent) or not agent.get("host_key"):
+        if not self.actions_on() or not actlib.agent_can(agent) or not agent.get("host_key"):
             return {}
         self.actions.expire()
         dev = actlib.device_tag(agent.get("token_hash"))
@@ -8665,7 +8802,7 @@ class Monitor:
         pk = [{**{k: v for k, v in p.items() if k != "files"}, "files": {k: {"name": f.get("name"), "size": f.get("size"), "sha256": f.get("sha256")}
                                                                           for k, f in (p.get("files") or {}).items()},
                "uses": self.deploy.uses(p["id"])} for p in self.deploy.packages]
-        return {"groups": out, "packages": pk, "enabled": bool(self.opts.get("agent_actions")), "wants": deploylib.WANTS, "whens": deploylib.WHENS,
+        return {"groups": out, "packages": pk, "enabled": bool(self.actions_on()), "wants": deploylib.WANTS, "whens": deploylib.WHENS,
                 "opens": deploylib.OPENS, "kinds": deploylib.KINDS, "catalogue": bool(self.winget), "props_min": actlib.PROPS_MIN}
 
     async def _deploy_installer(self, pid: str, ver: str, arch: str, install: bool, have: str = "") -> dict:
@@ -8691,7 +8828,7 @@ class Monitor:
     async def deploy_tick(self, now: float | None = None) -> int:
         """Send each device in each group the next step it needs: one at a time per device. Returns how many sent."""
         now = time.time() if now is None else now
-        if not self.opts.get("agent_actions") or not self.deploy.groups:
+        if not self.actions_on() or not self.deploy.groups:
             return 0
         self.actions.expire(now)
         busy = {a["key"] for a in self.actions.items if a.get("deploy") and a["state"] not in actlib.FINAL}
@@ -9348,8 +9485,8 @@ class Monitor:
                     route[k] = (host.key, str(vm.get("name")))
                 continue
             why[k] = "no agent" if not a else self.action_why_not(self.hosts[k], a, sc["action"])
-        if not self.opts.get("agent_actions"):
-            schedlib.record(sc, now, None, "Actions are turned off (Settings, Agents, Actions from Rollcall)")
+        if not self.actions_on():
+            schedlib.record(sc, now, None, "Skipped: Rollcall was in lockdown" if self.locked_down(now) else "Actions are turned off (Settings, Agents, Actions from Rollcall)")
             return None
         if not keys:
             schedlib.record(sc, now, None, "No devices in it now")
@@ -9393,7 +9530,7 @@ class Monitor:
     # -- Remote control (1.147, owner 28 Dec) -----------------------------------------------------------------------
     def remote_why(self, h: Host, kind: str) -> tuple[str, dict | None]:
         """Why h can't be remote controlled now ('' if it can), and its agent."""
-        if not self.opts.get("remote_control"):
+        if not self.remote_on():
             return "Remote control is turned off (Settings, Agents, Remote control)", None
         if kind not in rclib.KINDS:
             return "Choose a command line or the screen", None
@@ -9493,7 +9630,7 @@ class Monitor:
         for s in list(self.remote.values()):
             if s["state"] == "ended":
                 continue
-            if not self.opts.get("remote_control"):
+            if not self.remote_on():
                 await self.remote_end(s, "Remote control was turned off")
             elif s["state"] == "opening" and now - s["started"] > rclib.OPEN_SECS + 30:
                 await self.remote_end(s, "The device didn't answer")
@@ -9590,7 +9727,11 @@ class Monitor:
         vulns = [{"what": what, "devices": len(v["devices"]), "keys": sorted(v["devices"]), "score": float(v.get("worst") or 0),
                   "exploited": bool(v.get("exploited")), "fixed": str(v.get("fixed") or "")}
                  for what, v in (self._slow_cards(now).get("vulns") or {}).items()]
-        return {"checks": checks, "certs": certs, "vulns": vulns}
+        sec = self.security_overall()   # the security score (1.149)
+        worst = sorted(((h.name, d) for h in self.hosts.values() if not h.removed and (d := self.security_of(h))["score"] is not None),
+                       key=lambda x: x[1]["score"])
+        sec["worst"] = [{"name": n, "score": d["score"], "gaps": d["gaps"]} for n, d in worst if d["score"] < 100][:15]
+        return {"checks": checks, "certs": certs, "vulns": vulns, "security": sec}
 
     def report_make(self, month: str, now: float | None = None) -> tuple[dict, bytes]:
         """The report for a month ("YYYY-MM"): its content and the PDF. Blocking: run in a thread."""
@@ -10226,6 +10367,7 @@ class Monitor:
         "firetv": "a Fire TV stick or Android TV, read over network ADB (storage, CPU, Wi-Fi, apps, disabled apps)",
         "ilo": "an HPE server's iLO health (fans, temperatures, power supplies, storage)",
         "hadev": "a device's readings from its Home Assistant integration", "ha": "a Home Assistant sensor",
+        "hasys": "Home Assistant itself (its updates, Supervisor, backups and add-ons) or Rollcall's own logins and API keys",
         "snmp": "SNMP readings from the device (switch ports, UPS, firewall)", "syslog": "syslog messages the device sends",
         "tcp": "whether a TCP port answers", "http": "whether a web page answers", "https": "whether a web page answers",
         "cert": "when a TLS certificate expires", "sip": "whether a SIP server answers OPTIONS", "ping": "whether an address answers ping",
@@ -10710,7 +10852,9 @@ class Monitor:
         for k, a in (hs.get("check_acks") or {}).items():
             sv = next((s for s in h.agent_checks if s.key == f"agent_{k}"), None)
             if sv and sv.acked:
-                out.append({"type": "check", "key": k, "label": sv.label, "detail": sv.detail, "at": a.get("at"), "by": a.get("by")})
+                out.append({"type": "check", "key": k, "label": sv.label, "detail": sv.detail, "at": a.get("at"), "by": a.get("by"),
+                            **({"reason": rcsec.ACK_REASONS[a["reason"]]} if a.get("reason") in rcsec.ACK_REASONS else {}),
+                            **({"note": a["note"]} if a.get("note") else {})})
         now = time.time()
         for k, a in (hs.get("ack") or {}).items():
             if k in TIME_ACK_KINDS and a.get("at") and now - a["at"] < DAY:
@@ -10766,7 +10910,38 @@ class Monitor:
     def defender_dealt_ids(self, h: Host, now: float) -> list:
         return sorted({f"{d.get('threat')}|{d.get('time')}" for d in self.defender_dealt(h, now)})
 
-    async def acknowledge_check(self, h: Host, check: str, who: str | None, undo: bool = False) -> None:
+    def security_of(self, h: Host) -> dict:
+        """This device's security score (1.149): its own checks only, so one it can't do never counts (rcsec.py)."""
+        acks = (self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}
+        rows = [{"key": s.key.removeprefix("agent_"), "status": s.status, "acked": s.acked, "label": s.label, "detail": s.detail,
+                 "reason": (acks.get(s.key.removeprefix("agent_")) or {}).get("reason", "")} for s in h.agent_checks]
+        rows += [{"key": "ha_" + s.desc.split()[-1], "status": s.status, "acked": False, "label": s.label, "detail": s.detail}
+                 for s in h.services if s.kind == "hasys"]
+        return rcsec.device_score(rows)
+
+    def security_overall(self) -> dict:
+        """Every device's score together, with last month's for comparison (kept per month, the latest of each)."""
+        out = rcsec.overall([self.security_of(h) for h in self.hosts.values() if not h.removed])
+        if out["score"] is not None:
+            month = datetime.fromtimestamp(time.time(), TZ).strftime("%Y-%m")
+            hist = self.agent_settings.setdefault("security_months", {})
+            if hist.get(month) != out["score"]:
+                hist[month] = out["score"]
+                for m in sorted(hist)[:-13]:
+                    hist.pop(m, None)
+                if time.time() - getattr(self, "_sec_saved", 0) > 3600:
+                    self._sec_saved = time.time()
+                    self._save_agent_settings()
+            before = [m for m in sorted(hist) if m < month]
+            out["last_month"] = hist[before[-1]] if before else None
+        return out
+
+    def ack_reason(self, h: Host, key: str) -> dict:
+        """An acknowledgement's reason and note (1.149), for the page: {} when it has neither."""
+        a = ((self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}).get(key.removeprefix("agent_")) or {}
+        return {k: a[k] for k in ("reason", "note") if a.get(k)}
+
+    async def acknowledge_check(self, h: Host, check: str, who: str | None, undo: bool = False, reason: str = "", note: str = "") -> None:
         """Acknowledge an agent check that's amber or red (e.g. a reboot that's waiting for a maintenance
         window): it counts as OK while it stays as it is or better, and alerts again if it gets worse or
         clears and comes back. Event-type checks use acknowledge() instead (everything up to now)."""
@@ -10782,7 +10957,9 @@ class Monitor:
                 raise ValueError("that's cleared on the device itself, e.g. a threat Defender has to remove")
             if check in TIME_ACK_KINDS or check == "agent" or not sv or sv.status not in (AMBER, RED):
                 raise ValueError("that check has nothing to acknowledge")
-            acks[check] = {"status": sv.status, "at": time.time(), "by": who or "", "detail": sv.detail[:300]}
+            acks[check] = {"status": sv.status, "at": time.time(), "by": who or "", "detail": sv.detail[:300],
+                           **({"reason": reason} if reason in rcsec.ACK_REASONS else {}),    # why (1.149): counts for the score
+                           **({"note": " ".join(str(note).split())[:200]} if str(note or "").strip() else {})}
             if check == "vulns":  # a vulnerability that isn't in this list alerts again
                 # everything the check counts: Windows or Linux, other programs and WordPress (it was only the
                 # operating system's, so acknowledging a program's vulnerability never stuck)
@@ -11989,7 +12166,7 @@ class Monitor:
         sw = self.software(h.agent_id)
         if sw:
             newer, vul = self.software_newer(h.agent_id), self.vulns_by_app(h) if include_security else {}
-            allow = {str(x).casefold() for x in self.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW} if self.opts.get("app_updates") and self.opts.get("agent_actions") else set()
+            allow = {str(x).casefold() for x in self.opts.get("app_update_allow") or appupdate.DEFAULT_ALLOW} if self.opts.get("app_updates") and self.actions_on() else set()
             sw = {**sw, "apps": [{**a, **({"newer": newer[i]["version"]} if i in newer else {}), **({"vulns": vul[i]} if i in vul else {}),
                                   **({"pkg": newer[i]["id"]} if i in newer and str(newer[i].get("id") or "").casefold() in allow
                                      and not appupdate.newer_copy(sw.get("apps") or [], i, newer[i]["version"]) else {}),
@@ -12029,7 +12206,7 @@ class Monitor:
                             "detail": s.detail if include_security or s.key not in SECURITY_KEYS else SECURITY_HIDDEN,
                             **({"hint": hk} if s.status in (RED, AMBER) and s.key not in SECURITY_KEYS
                                and (hk := hintlib.known(s.key.removeprefix("agent_"), s.detail or "")) else {}),
-                            **({"acked": True} if s.acked else {})}
+                            **({"acked": True, **self.ack_reason(h, s.key)} if s.acked else {})}
                            for s in h.agent_checks]}
 
     # -- reporting --------------------------------------------------------
@@ -12213,12 +12390,13 @@ class Monitor:
                     "latency_ms": s.latency, "detail": s.detail,
                     "uptime_24h": self.uptime_24h(svc_key(h, s)),
                     "last_check": s.last_check, "last_change": s.last_change,
-                    "agent": s.kind == "agent", **({"acked": True} if s.acked else {}),
+                    "agent": s.kind == "agent", **({"acked": True, **self.ack_reason(h, s.key)} if s.acked else {}),
                     **({"hint": hk} if s.status in (RED, AMBER) and (hk := hintlib.known(s.key.removeprefix("agent_"), s.detail or "")) else {}),
                     **({"ackable": any(i["what"] != "SNMP" and not i.get("acked") and not i.get("ignored") for i in h.snmp_items)} if s.kind == "snmp" else
                        {"ackable": any(i["what"] != "iLO" and not i.get("acked") and not i.get("ignored") for i in h.ilo_items)} if s.kind == "ilo" else {}),
                 } for s in h.services + h.agent_checks],
                 "acks": self.acks_summary(h),
+                **({"security": sec} if (sec := self.security_of(h))["score"] is not None else {}),
                 "agent": self._agent_summary(h),
                 **({"same_as": {"key": o.key, "name": o.name}} if (o := self.same_computer(h)) else {}),
             })
@@ -12484,7 +12662,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             if host:
                 w = monitor.vm_start_why(host, vm)
                 vms.append({"key": h.key, "name": h.name, "host": host.name, "why": "" if w.startswith("it's ") else w})
-        return web.json_response({"enabled": bool(monitor.opts.get("agent_actions")), "devices": out, "vms": vms,
+        return web.json_response({"enabled": bool(monitor.actions_on()), "devices": out, "vms": vms,
                                   "list": [{"action": k, "label": v[0], "modes": list(v[1]), "os": [o for o, l in actlib.OS_ACTIONS.items() if k in l]}
                                            for k, v in actlib.ACTIONS.items() if k not in actlib.ONE_AT_A_TIME and k not in actlib.SELF_ONLY
                                            and k not in actlib.VM_ACTIONS],
@@ -12870,7 +13048,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         h = monitor.hosts.get(req.query.get("key") or "")
         if not h:
             raise web.HTTPNotFound()
-        return web.json_response({"on": bool(monitor.opts.get("remote_control")),
+        return web.json_response({"on": bool(monitor.remote_on()),
                                   "shell": monitor.remote_why(h, "shell")[0], "desktop": monitor.remote_why(h, "desktop")[0],
                                   "open": [{"sid": x["sid"], "kind": x["kind"], "by": x["by"], "started": int(x["started"])}
                                            for x in monitor.remote.values() if x["key"] == h.key and x["state"] != "ended"],
@@ -12976,7 +13154,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         groups = sorted({h.group for h in monitor.hosts.values() if h.group and not h.removed}, key=str.lower)
         return web.json_response({"schedules": [_sched_row(x) for x in monitor.schedules()], "groups": groups,
                                   "actions": [{"action": a, "label": actlib.ACTIONS[a][0], "modes": list(actlib.ACTIONS[a][1])} for a in schedlib.ACTIONS],
-                                  "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "enabled": bool(monitor.opts.get("agent_actions")),
+                                  "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "enabled": bool(monitor.actions_on()),
                                   "tz": str(TZ) if TZ else "UTC"})
 
     async def schedule_save(req):
@@ -13019,7 +13197,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         sc = next((x for x in monitor.schedules() if x.get("id") == req.match_info["id"]), None)
         if not sc:
             raise web.HTTPNotFound()
-        if not monitor.opts.get("agent_actions"):
+        if not monitor.actions_on():
             return web.json_response({"error": "Actions are turned off (Settings, Agents, Actions from Rollcall)"}, status=400)
         try:
             b = await monitor.schedule_run(sc, time.time(), (user["display"] or "an admin")[:80])
@@ -13102,7 +13280,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
 
     async def actions_many(req):
         """One action for many devices at once (owner, 11 Dec): each signed for its own device, as one at a time."""
-        if not monitor.opts.get("agent_actions"):
+        if not monitor.actions_on():
             return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
         body = await _json_body(req)
         if body.get("action") in actlib.ONE_AT_A_TIME:
@@ -13187,7 +13365,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         monitor.actions.expire()
         can = bool(a and actlib.agent_can(a))
         return web.json_response({
-            "enabled": bool(monitor.opts.get("agent_actions")), "can": can,
+            "enabled": bool(monitor.actions_on()), "can": can,
             "why": "" if can else ("Only Windows, Linux and Mac agents can be asked to do things" if not actlib.agent_os(a)
                                    else actlib.needs(a)[0].upper() + actlib.needs(a)[1:]),
             "live": bool(a and agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live"),
@@ -13208,7 +13386,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         h, a = _action_device(key)
         if not h:
             raise web.HTTPNotFound()
-        why = "" if monitor.opts.get("agent_actions") else "Actions are turned off (Configuration → Actions from Rollcall)"
+        why = "" if monitor.actions_on() else "Rollcall is in lockdown: no actions until it ends" if monitor.locked_down() else "Actions are turned off (Configuration → Actions from Rollcall)"
         w = actlib.why_not(a, "dc_health")
         why = why or (w and w[0].upper() + w[1:])
         why = why or ("" if actlib.is_dc(h.agent_report) else "It isn't a domain controller")
@@ -13312,7 +13490,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return web.json_response(monitor.self_service_page())
 
     async def actions_send(req):
-        if not monitor.opts.get("agent_actions"):
+        if not monitor.actions_on():
             return web.json_response({"error": "Actions are turned off (Configuration → Actions from Rollcall)"}, status=400)
         body = await _json_body(req)
         key = str(body.get("key") or "")
@@ -13575,8 +13753,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             snap["rollout_stopped"] = [{"os": os_title(k), "version": r.get("version"), "pilot": r.get("pilot_name") or "",
                                         "why": r.get("why") or ""}
                                        for k, r in (monitor.agent_settings.get("rollout") or {}).items() if r.get("state") == "failed"]
-        snap["remote_on"] = bool(monitor.opts.get("remote_control"))   # a Remote button on agent devices (admins, 1.147)
-        snap["actions_on"] = bool(monitor.opts.get("agent_actions"))  # an Actions button on Windows agent devices (admins)
+        lock = monitor.agent_settings.get("lockdown")
+        snap["lockdown"] = {"until": lock["until"], "by": lock.get("by") or "", "hours": lock.get("hours")} if rcsec.lockdown_on(lock, time.time()) else None
+        snap["remote_on"] = bool(monitor.remote_on())   # a Remote button on agent devices (admins, 1.147)
+        snap["actions_on"] = bool(monitor.actions_on())  # an Actions button on Windows agent devices (admins)
         # The same compromise finding on several devices within a day (1.131): security detail, editors and admins only
         snap["together"] = monitor.compromise_together() if user["can_edit"] else []
         snap["same_pc"] = monitor.same_pc_view() if user["can_edit"] else []   # devices that look like one PC (#29)
@@ -13592,6 +13772,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             snap["overview"]["cards"] = await asyncio.to_thread(monitor.overview_summary, bool(user["can_edit"]))
         except Exception as e:  # noqa: BLE001  (never let it stop the dashboard)
             log.debug("Overview charts: %s", e)
+        try:   # the security score (1.149): every device's security checks together
+            snap["security"] = monitor.security_overall()
+        except Exception as e:  # noqa: BLE001  (never let it stop the dashboard)
+            log.debug("Security score: %s", e)
         if snap["can_admin"]:   # Get more from Rollcall (1.120): how many things aren't in use yet, for the header chip
             try:
                 snap["checklist_todo"] = cklib.view(monitor, monitor.agent_settings.get("checklist_skip"), snap["version"])["todo"]
@@ -14401,7 +14585,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         user = await access.who(req)
         if kind == "check":  # any other check, until it gets worse or clears
             try:
-                await monitor.acknowledge_check(h, str(body.get("check") or ""), user.get("display"), bool(body.get("undo")))
+                await monitor.acknowledge_check(h, str(body.get("check") or ""), user.get("display"), bool(body.get("undo")),
+                                                str(body.get("reason") or ""), str(body.get("note") or ""))
             except ValueError as e:
                 return web.json_response({"error": str(e)}, status=400)
             return web.json_response({"ok": True})
@@ -14975,6 +15160,29 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         monitor._save_agent_settings()
         log.info("Automatic %s agent updates %s", os_title(os_name), "on" if au[os_name] else "off")
         return web.json_response({"auto_update": au})
+
+    async def lockdown_set(req):
+        """Lockdown (1.149): {"hours": 1|6|24} to start it, {"end": true} to end it early. Admins only."""
+        body = await _json_body(req)
+        user = await access.who(req)
+        if body.get("end") is True:
+            await monitor.lockdown_end(user.get("display") or "")
+            return web.json_response({"lockdown": None})
+        try:
+            lock = await monitor.lockdown_start(int(body.get("hours") or 0), user.get("display") or "")
+        except (TypeError, ValueError) as err:
+            return web.json_response({"error": str(err) or "Choose 1, 6 or 24 hours"}, status=400)
+        return web.json_response({"lockdown": {"until": lock["until"], "by": lock["by"], "hours": lock["hours"]}})
+
+    async def bad_login_let_in(req):
+        """Let an address refused after repeated bad logins in again now (1.149)."""
+        body = await _json_body(req)
+        ip = str(body.get("ip") or "")[:64]
+        if not monitor.bad_logins.let_in(ip):
+            raise web.HTTPNotFound()
+        user = await access.who(req)
+        log.info("%s let %s in again after repeated bad logins", user.get("display") or "An admin", ip)
+        return web.json_response({"ok": True})
 
     async def agents_av_scan(req):
         """Which Windows devices scan a new agent with Defender before it goes out (1.148): up to two, in order."""
@@ -15760,8 +15968,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     async def api_keys_list(req):
         """The read-only API's keys (#25, 1.135): names, made when and by whom, last used. Never the keys."""
         ks = monitor.agent_settings.get("api_keys") or []
+        now = time.time()
+        stale = {k["id"]: k for k in rcsec.stale_keys(ks, now)}   # not used for 90 days (1.149)
+        refused = [{"ip": a["ip"], "until": a["until"], "what": rcsec.bad_words(a)} for a in monitor.bad_logins.current(now) if monitor.bad_logins.refused(a["ip"], now)]
         return web.json_response({"on": bool(monitor.opts.get("api_enabled", False)), "http_port": AGENT_PORT, "https_port": AGENT_HTTPS_PORT,
-                                  "keys": [{k: x.get(k) for k in ("id", "name", "made", "by", "last_used")} | {"can": x.get("can") or "read"} for x in ks]})
+                                  "stale_days": rcsec.STALE_DAYS, "refused": refused, "lockdown": monitor.locked_down(now),
+                                  "keys": [{k: x.get(k) for k in ("id", "name", "made", "by", "last_used")} | {"can": x.get("can") or "read"}
+                                           | ({"unused_days": stale[x.get("id")]["unused_days"]} if x.get("id") in stale else {}) for x in ks]})
 
     async def api_keys_add(req):
         try:
@@ -16586,6 +16799,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/agents/script", editor_only(agents_script))
     app.router.add_post("/api/agents/auto-update", editor_only(agents_auto_update))
     app.router.add_post("/api/agents/av-scan", admin_only(agents_av_scan))
+    app.router.add_post("/api/lockdown", admin_only(lockdown_set))
+    app.router.add_post("/api/bad-logins/let-in", admin_only(bad_login_let_in))
     app.router.add_post("/api/agents/rollout", editor_only(agents_rollout))
     app.router.add_post("/api/agents/servers", editor_only(agents_servers))
     app.router.add_post("/api/agents/networks", editor_only(agents_networks))
@@ -17665,7 +17880,29 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         q, sess["inq"] = sess["inq"], []
         return web.json_response({"open": sess["state"] != "ended", "in": q})
 
-    app = web.Application(client_max_size=4 * 1024 * 1024)
+    @web.middleware
+    async def guard(req, handler):
+        """Repeated bad logins (1.149): an address refused after too many is refused here, the API included; every wrong
+        agent token, enrolment key and API key is counted. During a lockdown the API answers no one."""
+        now, ip, path = time.time(), req.remote or "", req.path
+        if monitor.bad_logins.refused(ip, now):
+            return web.json_response({"error": "too many wrong logins from this address; try again later"}, status=429)
+        if path.startswith("/api/v1") and monitor.locked_down(now):
+            return web.json_response({"error": "Rollcall is in lockdown: the API is off for now"}, status=503)
+        try:
+            resp = await handler(req)
+            status = resp.status
+        except web.HTTPException as err:
+            status, resp = err.status, err
+        kind = ("enrol" if path == "/agent/enrol" and status == 403 else "agent" if path.startswith("/agent/") and status == 401
+                else "api" if path.startswith("/api/v1") and status == 401 else "")
+        if kind:
+            monitor.bad_login(ip, kind, now)
+        if isinstance(resp, web.HTTPException):
+            raise resp
+        return resp
+
+    app = web.Application(client_max_size=4 * 1024 * 1024, middlewares=[guard])
     app.router.add_post("/agent/enrol", enrol)
     app.router.add_post("/agent/report", report)
     app.router.add_get("/agent/ping", ping_view)

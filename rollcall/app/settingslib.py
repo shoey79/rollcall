@@ -202,6 +202,7 @@ _SPEC: dict[str, tuple] = {
     "app_updates": ("programs", "bool", None),
     "app_update_allow": ("programs", "strs", None),
     "api_enabled": ("api", "bool", None),
+    "bad_login_block": ("api", "choice", ("off", "15 minutes", "1 hour", "24 hours")),
     "overview_cards": ("overview", "strs", None),
     "editors": ("access", "strs", None),
 }
@@ -317,6 +318,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "app_updates": ("Update apps from Rollcall", "An Update button for out-of-date apps on the list below: the agent fetches the newest installer named in Microsoft's winget catalogue, checks its SHA-256 and installs it silently. Needs Actions from Rollcall on. Admins only."),
     "app_update_allow": ("Apps that may be updated", "Tick the apps found on your devices that the winget catalogue knows, or add winget IDs (e.g. VideoLAN.VLC). Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP, PuTTY, WinRAR and the Visual C++ runtimes (x64 and x86)."),
     "overview_cards": ("Overview cards", "The Keep an eye on cards on the Overview, for everyone: disks, backups, outages, restarts, replication, agents, signins, vulns, email, firewall, defender, certs, software, patches, support, power, printers, dhcp, vpn. Tick them in Rollcall's Settings. Anyone can still hide a card for themselves with its ×, and a card with nothing to show stays hidden."),
+    "bad_login_block": ("Refuse an address after repeated bad logins", "When one address sends 10 or more wrong agent tokens, enrolment keys or API keys in 10 minutes, Rollcall alerts (on the Home Assistant device's Logins to Rollcall check) and refuses everything from that address for this long, the API included. An approved agent's own address is never refused. Off: it still alerts, but refuses nothing."),
     "api_enabled": ("API", "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused."),
     "multiboot_offer": ('Offer "Same PC as another device?"', "On: devices' pages offer combining them with another device, for a PC that starts more than one operating system. Turning it on again also brings it back on devices where Not needed here was pressed."),
     "rdp_links": ("Remote Desktop buttons", "A Remote Desktop button on Windows devices that have it turned on. It downloads a small .rdp file with only the device's name in it: no user name, no password."),

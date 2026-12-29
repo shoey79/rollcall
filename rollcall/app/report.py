@@ -118,6 +118,19 @@ def build(month: str, rolled: dict | None, now_state: dict, made: datetime) -> d
                      + (" These had time down, worst first:" if rows else ""),
                      ["Device", "Uptime", "Down for", "Outages", "Longest"], [200, 70, 80, 60, 80], rows))
 
+    # The security score (1.149): by area, then the devices with the most to fix
+    sec = now_state.get("security") or {}
+    if sec.get("score") is not None:
+        lm = sec.get("last_month")
+        tone = (lambda p: "green" if p >= 90 else "amber" if p >= 70 else "red")
+        rows = [[(a["label"], None), (f"{a['score']}%", tone(a["score"])), (f"{a['passed']} of {a['counted']}", None)] for a in sec.get("areas") or []]
+        sections.append(("Security", f"{sec['score']}% of the security checks on {sec.get('devices', 0)} devices passed when this was made"
+                         + (f", against {lm}% last month" if lm is not None else "") + ". Only checks a device can do count; one acknowledged as "
+                         "not applying, or held back on purpose, counts as passed.", ["Area", "Passed", "Checks"], [250, 80, 120], rows))
+        rows = [[(d["name"], None), (f"{d['score']}%", tone(d["score"])), ("; ".join(g["text"][:90] for g in (d.get("gaps") or [])[:3]), None)] for d in sec.get("worst") or []]
+        if rows:
+            sections.append(("Security: most to fix", "The devices with the lowest scores, and their biggest gaps.", ["Device", "Score", "Biggest gaps"], [130, 55, 305], rows))
+
     # Patching, backups: how long each check wasn't OK this month, and how it stands now
     for ck, heading, intro in (("updates", "Patching", "Devices whose updates check was red for part of the month, or isn't OK now."),
                                ("featureupd", "Feature updates", "Windows PCs not on the newest version they could have."),
@@ -169,6 +182,8 @@ def build(month: str, rolled: dict | None, now_state: dict, made: datetime) -> d
              (dur(down) if down else "0", "time down, all devices", "red" if down > 3600 else "amber" if down else ""),
              (str(len(now_state.get("certs", []))), f"certificates due in {CERT_DAYS} days", "amber" if now_state.get("certs") else ""),
              (str(total_vuln_dev), "devices with vulnerabilities", "red" if total_vuln_dev else "")]
+    if sec.get("score") is not None:
+        stats.insert(1, (f"{sec['score']}%", "security score", "ok" if sec["score"] >= 90 else "amber" if sec["score"] >= 70 else "red"))
     return {"title": f"Rollcall monthly report: {month_name(month)}", "month": month, "covers": covers,
             "made": made.strftime("%d %b %Y %H:%M"), "stats": stats, "sections": sections}
 
@@ -278,7 +293,8 @@ def pdf(rep: dict) -> bytes:
     p.text(MARGIN, p.y - 34, f"Covers {rep['covers']}. Made {rep['made']}; what's waiting, certificates and vulnerabilities are as they were then.", 8.5, colour=MUTED)
     p.y -= 52
     # The figures, in boxes
-    bw = (full - 4 * 6) / 5
+    n = max(len(rep["stats"]), 1)
+    bw = (full - (n - 1) * 6) / n
     for i, (v, label, tone) in enumerate(rep["stats"]):
         x = MARGIN + i * (bw + 6)
         p.rect(x, p.y - 46, bw, 46, (0.96, 0.97, 0.98))
@@ -334,7 +350,8 @@ def email_html(rep: dict) -> tuple[str, str]:
     tone = rep["stats"][0][2] or "ok"
     body = emailer._lead(rep["title"], tone if tone in ("red", "amber") else "ok", f"Covers {rep['covers']}. The full report is attached as a PDF.")
     body += emailer._stats([(v, label, t) for v, label, t in rep["stats"][:3]])
-    body += emailer._stats([(v, label, t) for v, label, t in rep["stats"][3:]] + [("", "", "")])
+    rest = [(v, label, t) for v, label, t in rep["stats"][3:]]
+    body += emailer._stats(rest + [("", "", "")] * (-len(rest) % 3))
     for heading, intro, _c, _w, rows in rep["sections"]:
         body += emailer._heading(heading) + f'<p style="margin:0;font-size:14px;color:#4b5563">{emailer.html.escape(intro)}' + (
             f" ({len(rows)} listed in the PDF)" if rows else "") + "</p>"

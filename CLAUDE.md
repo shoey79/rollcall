@@ -65,7 +65,9 @@ add-on protection mode); 2. Lockdown (remote control, actions, API off for 1/6/2
 agent tokens / enrolment keys / API keys from one address in 10 min, refused an hour; 4. Acknowledge with a reason
 (doesn't apply = passed; held back = no alerts, no score hit; accepted risk = no alerts), back when the thing changes;
 5. API keys unused 90+ days flagged, remove; 6. security score per area and overall, device column, monthly report.
-Dropped: 7. IoT devices on their own network.
+Dropped: 7. IoT devices on their own network. Owner on the mock-ups: the refusal time adjustable (setting: off, 15 min, 1 h default,
+24 h); a refused address is refused for API reads too, and lockdown blocks API reads; the score never counts a check a
+device can't do (e.g. BitLocker where it can't run).
 
 ## Built, waiting for release
 
@@ -102,3 +104,11 @@ agents (staged rollout as usual). So:
 - Get more from Rollcall (owner, 29 Dec: "probably more to add there now"), not yet tested: checklist.py report, schedules,
   deploy, remote, api, avscan rows (NEW_IN), actions row wording; page ckgo opens schBtn / dpBtn / repBtn.
   tests/test_checklist.py.
+- Security additions 1-6 (owner, 29 Dec, from security-check-ha; mock-ups approved with changes), not yet tested:
+  rcsec.py (stale_keys/keys_check, BadLogins/logins_check, lockdown_on, ACK_REASONS, AREAS/device_score/overall, ha_*);
+  main: check kind "hasys:<part>" (HA_SELF_CHECKS, hasys_check, HomeAssistant.supervisor, ha_self_add once in run());
+  agent app guard middleware (counts 401/403, refuses, API 503 in lockdown), bad_login, opts bad_login_block;
+  locked_down/actions_on/remote_on (every opts agent_actions/remote_control read goes through them), lockdown_start/end,
+  /api/lockdown, /api/bad-logins/let-in; ack reason+note (acknowledge_check, ack_reason); security_of/security_overall
+  (security_months), snap security, report "Security" sections; page ldBtn/ldChip/ldDlg, ackDlg/ackAsk, API stale/refused,
+  ovSecHtml, Security column. Looked at in Chrome (demo). tests/test_rcsec.py. tools/docs_screenshots.py installer fix.

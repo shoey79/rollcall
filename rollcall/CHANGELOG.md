@@ -12,6 +12,40 @@
   remote control, the API, and the Defender scan before an agent update, each ticking itself once it's set up and
   opening the right place to set it up. The Actions row now says what actions can do on Windows, Linux and Mac.
 
+- **Home Assistant itself as a device.** Rollcall adds a Home Assistant device by itself, once (remove it and it stays
+  removed), with checks read from Home Assistant and Supervisor, never changing anything there:
+  - **Updates**: Core, OS, Supervisor, add-ons and integrations waiting.
+  - **Supervisor**: healthy and supported, with Supervisor's own reason when not.
+  - **Backups**: automatic, recent (amber after 2 days, red after 7), encrypted in every location, and kept somewhere
+    other than this machine.
+  - **Add-on protection**: add-ons with Protection mode off.
+  - **Logins to Rollcall** and **API keys**: below.
+
+- **Repeated bad logins to Rollcall.** 10 or more wrong agent tokens, enrolment keys or API keys from one address in 10
+  minutes turn the Home Assistant device's Logins to Rollcall check red (amber for API keys alone, often an old key left
+  in a script), so it alerts like any other check. That address is then refused for 1 hour, the API included; Settings,
+  API, sets how long (off, 15 minutes, 1 hour or 24 hours) and lists refused addresses with Let it in again. An approved
+  agent's own address is never refused.
+
+- **Lockdown.** Manage, Lockdown, turns off remote control, actions and the API for 1, 6 or 24 hours, then puts them
+  back as they were set. Open remote sessions end, actions not yet started are withdrawn, and scheduled actions skip
+  their runs; monitoring and alerts carry on. A red chip at the top shows the time left and ends it early. Starting and
+  ending it are logged and sent to your alerts, with who did it.
+
+- **Acknowledge with a reason.** Acknowledging a check now asks why: Doesn't apply here, Held back on purpose, or
+  Accepted risk or fixing it later, with a note if you like. Both show with it. It still comes back by itself if the
+  check gets worse, clears and comes back, or finds something new.
+
+- **API keys nobody uses.** Keys not used for 90 days (or never used, and made that long ago) are tagged in Settings,
+  API, with one button to remove them, and turn the Home Assistant device's API keys check amber.
+
+- **Security score.** A Security section on the Overview: one score for every device's security checks, a bar for each
+  area (updates, antivirus, disk encryption, accounts and passwords, network and TLS, backups, compromise check) and
+  the devices with the most to fix; click an area for its devices and gaps. Only checks a device can do count, so a
+  Mac is never marked down for BitLocker. A check acknowledged as not applying, or held back on purpose, counts as
+  passed. Also a Security column for any device list, and the score with its areas and the lowest devices in the
+  monthly report, against last month's.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

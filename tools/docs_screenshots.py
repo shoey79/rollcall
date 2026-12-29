@@ -187,7 +187,7 @@ class Demo:
         m.winget = types.SimpleNamespace(match=old.match, latest=lambda pid: (cat.get(pid) or (0, 0, None))[2],
                                          packages={i: v for i, v in enumerate(cat.values())})
 
-        async def installer(pid, ver, arch, install):
+        async def installer(pid, ver, arch, install, *_more):
             return {"app": pid, "version": ver, "arch": arch or "x64", "url": f"https://example.invalid/{pid}.msi", "sha256": "A" * 64, "itype": "msi", "args": "", "proc": ""}
         m._deploy_installer = installer
 

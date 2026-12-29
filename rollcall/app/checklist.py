@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import time
 
+import rcsec
+
 # id -> the version it arrived in: shown as New when it's in the release an admin has just updated to
 NEW_IN = {"service": "1.119", "relays": "1.118", "digest": "1.120", "autoupdate": "1.133", "actions": "1.130", "messages": "1.127",
           "badlists": "1.131", "selfservice": "1.141", "appupdates": "1.144", "samepc": "1.144", "compromise": "1.144",
@@ -181,7 +183,8 @@ def items(m) -> list[dict]:
     api_keys = (getattr(m, "agent_settings", None) or {}).get("api_keys") or []
     add("api", "Connections", "API for other programs", "Let Grafana, a script or a patching tool read Rollcall's devices, "
         "checks, alerts, software and vulnerabilities, with a key of its own (read only, or read and pause).",
-        f"On · {len(api_keys)} key{'s' if len(api_keys) != 1 else ''}" if o.get("api_enabled") else "Off",
+        (f"On · {len(api_keys)} key{'s' if len(api_keys) != 1 else ''}"
+         + (f" · {len(st)} unused for {rcsec.STALE_DAYS} days" if (st := rcsec.stale_keys(api_keys, time.time())) else "")) if o.get("api_enabled") else "Off",
         o.get("api_enabled") and api_keys, jump="api_enabled")
     add("hints", "Connections", "Hints from AI", "Suggestions for errors the built-in hints don't cover, from Claude or "
         "OpenAI with your own key.", "In use" if o.get("claude_hints") else "Off", o.get("claude_hints"), jump="claude_hints")

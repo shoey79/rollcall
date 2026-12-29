@@ -43,7 +43,8 @@ ADMIN_ONLY |= {("GET", "/api/schedules"), ("POST", "/api/schedules"), ("DELETE",
 ADMIN_ONLY |= {("POST", "/api/remote"), ("GET", "/api/remote"), ("GET", "/api/remote/{sid}/ws")}   # remote control (1.147)
 ADMIN_ONLY |= {("POST", "/api/actions/confirm")}   # shutdown codes (1.147)
 ADMIN_ONLY |= {("GET", "/api/report"), ("GET", "/api/report/pdf"), ("POST", "/api/report/email"), ("POST", "/api/report/settings")}   # monthly report (1.147)
-ADMIN_ONLY |= {("POST", "/api/agents/av-scan")}   # the devices that scan a new Windows agent first (1.148)
+ADMIN_ONLY |= {("POST", "/api/agents/av-scan")}
+ADMIN_ONLY |= {("POST", "/api/lockdown"), ("POST", "/api/bad-logins/let-in")}   # lockdown and refused addresses (1.149)   # the devices that scan a new Windows agent first (1.148)
 ADMIN_ONLY |= {("GET", "/api/media"), ("POST", "/api/media"), ("DELETE", "/api/media/{id}"), ("POST", "/api/media/uploads"),
                ("DELETE", "/api/media/uploads/{token}"), ("GET", "/api/media/uploads/{token}"), ("POST", "/api/media/uploads/{token}/piece")}   # the media library (1.147)
 # GET routes that show what only someone who can make changes should see
