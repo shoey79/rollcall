@@ -86,7 +86,16 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.34'
+$AgentVersion = '2.1.35'
+# An install that fails says why in Windows' own Temp folder, however early (2.1.35, owner 29 Dec: the MSI's install
+# failed with error 1722 and nothing to say why, as the agent's folder and log didn't exist yet)
+function Write-InstallError([string]$Message) {
+    try { Add-Content -Path (Join-Path $env:windir 'Temp\RollcallAgent-install.log') -Value ("{0} {1} ERROR {2}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $AgentVersion, $Message) } catch { }
+}
+trap {
+    if ($Install -or $Action -eq 'install') { Write-InstallError "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
+    break
+}
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -11343,6 +11352,7 @@ function Main {
         Invoke-AgentRun -ReportOnly:$doReport
     } catch {
         Write-AgentLog "ERROR $($_.Exception.Message)"
+        if ($doInstall) { Write-InstallError "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
         Write-Error $_.Exception.Message -ErrorAction Continue
         exit 1
     }

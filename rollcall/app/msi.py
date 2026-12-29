@@ -59,9 +59,9 @@ _DONE = ("The Rollcall agent is installed and running on [ComputerName].\r\n\r\n
          "If it's new to Rollcall, an administrator approves it under Manage > Agents; after that it reports every 5 minutes.\r\n\r\n"
          "There's nothing more to do here. You can close this window.")
 _FAILED = ("The Rollcall agent wasn't installed, and nothing has been changed on this computer.\r\n\r\n"
-           "To see why, run the installer again from a command prompt opened with Run as administrator, writing a log:\r\n"
-           "msiexec /i \"[OriginalDatabase]\" /l*v \"%TEMP%\\rollcall-install.log\"\r\n\r\n"
-           "then look near the end of rollcall-install.log for the error.")
+           "The reason is at the end of [WindowsFolder]Temp\\RollcallAgent-install.log (agent 2.1.35 and later).\r\n\r\n"
+           "If it isn't there, run the installer again from a command prompt opened with Run as administrator, writing a log:\r\n"
+           "msiexec /i \"[OriginalDatabase]\" /l*v \"%TEMP%\\rollcall-install.log\"")
 _UI = {
     "TextStyle": ("TextStyle\tFaceName\tSize\tColor\tStyleBits\r\ns72\ts32\ti2\tI4\tI2\r\nTextStyle\tTextStyle\r\n",
                   [("RcFont", "Segoe UI", "9", "", ""), ("RcTitle", "Segoe UI", "14", "", "1")]),

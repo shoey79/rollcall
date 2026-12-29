@@ -97,6 +97,9 @@ agents (staged rollout as usual). So:
   right), Grab captures shown, mouse mapped shown -> virtual desktop, "S <pick> w,h;..." -> remote_screens; clean_in
   "scr" (-1..15), clean_out "screens"; page rcScreensPaint, full screen = the dialog's form, .rcdesk flex layout with
   object-fit contain and rcPos letterbox, Keyboard only for pointer:coarse. Looked at in Chrome (normal and full screen).
+- MSI install failed with 1722, no agent.log (owner, 29 Dec; the PowerShell install worked), not yet tested, Windows agent
+  2.1.35: Write-InstallError + script-level trap and Main's catch write %windir%\Temp\RollcallAgent-install.log when
+  installing; msi.py _FAILED points to it. Cause still unknown: ask the owner for that file after the next MSI try.
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h
