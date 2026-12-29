@@ -9104,6 +9104,7 @@ class Monitor:
                 "in the last 12 months, so it's probably out of support")
 
     AGENT_BEHIND_GRACE = 24 * 3600   # how long an agent may be behind before it's amber (its staged update's time)
+    SVC_REBUILD_GRACE = float(os.environ.get("PM_SVC_REBUILD_GRACE") or 30 * 60)   # and its service behind the agent (rebuilt after the next report; slow when busy)
 
     def agent_version_check(self, h: Host, report: dict) -> dict | None:
         """Agent version (1.132): amber when the agent is older than the one in this add-on, whatever the reason:
@@ -9141,8 +9142,18 @@ class Monitor:
                                     "turn them on in Agents, or press Update by this one")
         svc = report.get("service") if isinstance(report.get("service"), dict) else {}
         want_svc = _service_version() if os_name == "windows" else None
-        if not behind and svc.get("on") and want_svc and svc.get("version") and _vt(want_svc) > _vt(str(svc["version"])):
-            problems.append(f"agent service {svc['version']}; this agent builds {want_svc}, and the service hasn't been rebuilt: see its agent log")
+        svc_old = bool(not behind and svc.get("on") and want_svc and svc.get("version") and _vt(want_svc) > _vt(str(svc["version"])))
+        svc_wait = False
+        if svc_old:
+            # (owner, 29 Dec: "a false warning before it's had a chance to update the service") the agent rebuilds its
+            # service after it has sent its report, so the first report from a new agent always has the old one; and
+            # a busy PC can take a while. Amber only once it has stayed behind for SVC_REBUILD_GRACE
+            ssince = agent.setdefault("svc_behind_since", now) if agent else now
+            svc_wait = now - float(ssince) < self.SVC_REBUILD_GRACE
+            problems.append(f"agent service {svc['version']}; this agent builds {want_svc}" + (
+                ", and rebuilds it after its report" if svc_wait else ", and the service hasn't been rebuilt: see its agent log"))
+        elif agent:
+            agent.pop("svc_behind_since", None)
         if sh and report.get("tls_ca") is False and self.tls_builtin():
             problems.append("its certificate for Rollcall's HTTPS isn't built in, so it reports over plain HTTP: download it again from Agents")
         elif sh and AGENT_TLS.on and AGENT_TLS.ca_phase == "new" and self.ca_stale(agent, report, os_name):
@@ -9157,7 +9168,7 @@ class Monitor:
                     "detail": f"Up to date ({running or '?'})" + (f", service {svc['version']}" if svc.get("on") and svc.get("version") else "")}
         since = agent.setdefault("behind_since", now) if agent else now
         # Updates on: a day for its staged update first. Off (or never on): amber straight away
-        waiting = auto and behind and now - float(since) < self.AGENT_BEHIND_GRACE and len(problems) == 1
+        waiting = len(problems) == 1 and (svc_wait or auto and behind and now - float(since) < self.AGENT_BEHIND_GRACE)
         detail = "; ".join(problems)
         return {"key": "version", "label": "Agent version", "level": agentlib.OK if waiting else agentlib.WARN,
                 "detail": ("Updating: " + detail) if waiting else detail[:1].upper() + detail[1:]}

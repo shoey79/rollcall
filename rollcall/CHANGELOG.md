@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **No false "service hasn't been rebuilt" warning after an agent update.** A Windows agent rebuilds its service just
+  after it sends a report, so the first report from a new agent always shows the old service. Agent version now waits 30
+  minutes for the service to catch up ("Updating: …") before it warns, and that warning opens the device at Agent service,
+  not Agent run.
+
 - **Remote screen on a phone or tablet.** The remote window fills a small screen and the picture is as wide as it can
   be. Tap to click, press and hold to right-click, drag with one finger, and scroll with two. **Keyboard** brings up the
   phone's own keyboard: what's typed goes to the remote computer, with Enter and Backspace as keys (with predictive text,

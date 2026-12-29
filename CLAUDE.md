@@ -244,6 +244,10 @@ agents (staged rollout as usual). So:
   simulation of tap, hold, drag, two-finger scroll, zoomed pan, typing): pointer events (mouse as before; touch RCT),
   rcKbd hidden input (beforeinput text / Enter / Backspace, compositionend for predictive words, a space kept in it for
   Android's Backspace), RC_KEYS strip, Zoom (.rcscreen.zoom), @media (max-width:700px) full-screen dialog.
+- Service-behind false warning (owner, 29 Dec: "appearing right after the agent is updated ... Every device"; "goes to
+  agent run rather than agent service"), not yet tested: agent_version_check svc_behind_since, SVC_REBUILD_GRACE 30 min
+  (PM_SVC_REBUILD_GRACE for tests) -> "Updating: ... rebuilds it after its report"; page jumpKey(version -> agentsvc).
+  tests/test_agent_version_check.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

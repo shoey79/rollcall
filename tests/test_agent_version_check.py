@@ -4,6 +4,7 @@ router agent can't use Rollcall's HTTPS because its certificate isn't built in. 
 import json
 import re
 import secrets
+import time
 import sys
 from pathlib import Path
 
@@ -74,7 +75,7 @@ def test_router_without_certificate_and_old_service(tmp_path):
     sh = version("rollcall-agent.sh", r'^AGENT_VERSION="([^"]+)"')
     win = version("RollcallAgent.ps1", r"^\$AgentVersion = '([^']+)'")
     svc = version("RollcallAgent.ps1", r"^\$ServiceVersion = '([^']+)'")
-    a = Addon(tmp_path / "a", https=True).start()
+    a = Addon(tmp_path / "a", https=True).start(extra_env={"PM_SVC_REBUILD_GRACE": "2"})
     try:
         rt = {"os": "OpenWrt 23.05", "os_family": "linux", "agent_kind": "sh", "tls_capable": True}
         t1, b1 = enrol(a, "RTR01", agent_version=sh, tls_ca=False, **rt)
@@ -86,8 +87,14 @@ def test_router_without_certificate_and_old_service(tmp_path):
         st, d = check(a, "RTR01")
         assert st == "amber" and "isn't built in" in d, d
         st, d = check(a, "SRV01")
-        assert st == "amber" and "Agent service 1.0.0" in d, d
+        assert st == "green" and d == f"Updating: agent service 1.0.0; this agent builds {svc}, and rebuilds it after its report", d
         st, d = check(a, "SRV02")
         assert st == "green" and f"service {svc}" in d, d
+        time.sleep(2.5)                     # (owner, 29 Dec) amber only once it has stayed behind past the grace
+        report(a, t2, b2)
+        st, d = check(a, "SRV01")
+        assert st == "amber" and d.startswith("Agent service 1.0.0") and "hasn't been rebuilt" in d, d
+        report(a, t2, {**b2, "service": {"on": True, "running": True, "version": svc}})
+        assert check(a, "SRV01")[0] == "green"
     finally:
         a.stop()

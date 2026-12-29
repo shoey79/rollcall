@@ -2417,7 +2417,9 @@ document.getElementById("iconGrid").addEventListener("change", async e => {
 for (const id of ["fName", "fModel"]) document.getElementById(id).addEventListener("input", () => { if (!pickIcon) showPicked(editing); });
 
 // ---- Overview: status at a glance, and every alert one click from its details ----
-const checkKey = s => s.key.replace(/^agent_/, "");
+// Agent version's warning about the service goes to the Agent service section (owner, 29 Dec: it went to Agent run)
+const jumpKey = (k, detail) => k === "version" && /^(Updating: )?agent service/i.test(detail || "") ? "agentsvc" : k;
+const checkKey = s => jumpKey(s.key.replace(/^agent_/, ""), s.detail);
 // An off-schedule device's agent checks that were red or amber in its last report (not "agent not reporting").
 const offScheduleProblems = h => h.off_schedule && !h.maint_until
   ? h.services.filter(s => s.agent && s.key !== "agent_agent" && (s.status === "red" || s.status === "amber")) : [];
@@ -4939,7 +4941,7 @@ function renderDetails(d) {
   const T = {};
   const flush = next => { if (html) T[curTab] = (T[curTab] || "") + html; html = ""; curTab = next; };
   html += sect("Checks", `<div class="checklist">${(d.checks || []).map(x =>
-    `<div class="${JUMP[x.key] ? "jump" : ""}" ${JUMP[x.key] ? `data-jump="${esc(x.key)}" role="button" tabindex="0" title="Show ${esc(x.label)} details"` : ""}><span class="dot ${x.status}" style="margin-top:4px"></span><span><b>${esc(x.label)}</b><small>${esc(x.detail || "")}</small>${detHint(x)}${(x.status === "amber" || x.status === "red" && x.key === "security") && (x.key === "events" || x.key === "security") && newAlerts(x.key) ? `<button type="button" class="mini edit-only ackbtn" data-ack="${x.key}" title="Back to green until something new arrives">Acknowledge</button>`
+    `<div class="${JUMP[x.key] ? "jump" : ""}" ${JUMP[x.key] ? `data-jump="${esc(jumpKey(x.key, x.detail))}" role="button" tabindex="0" title="Show ${esc(x.label)} details"` : ""}><span class="dot ${x.status}" style="margin-top:4px"></span><span><b>${esc(x.label)}</b><small>${esc(x.detail || "")}</small>${detHint(x)}${(x.status === "amber" || x.status === "red" && x.key === "security") && (x.key === "events" || x.key === "security") && newAlerts(x.key) ? `<button type="button" class="mini edit-only ackbtn" data-ack="${x.key}" title="Back to green until something new arrives">Acknowledge</button>`
       : x.key === "integrity" && x.status === "amber" ? `<button type="button" class="mini edit-only ackbtn" data-ack="integrity" title="Back to green until the agent finds another change">Acknowledge</button>`
       : x.key === "domain" && x.status === "amber" && domainNew() ? `<button type="button" class="mini edit-only ackbtn" data-ack="domain" title="Back to green until someone else is added to a privileged group">Acknowledge</button>`
       : x.acked ? `<small>acknowledged: counts as OK ${x.key === "agent_wordpress" ? "until another update or closed plugin turns up" : x.key === "agent_vulns" ? "until another vulnerability turns up" : "while it stays like this"}</small><button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" data-undo="1">Undo</button>`
