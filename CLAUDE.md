@@ -114,6 +114,8 @@ agents (staged rollout as usual). So:
   $d, moved in), rc_file reads only plain files; app (bundle's folder + /rcui/ + NSUserName) asks AX with the prompt,
   writes ax/err, posts CGEvents, quits on no folder or alive older than 15 s. Old osascript path kept as the fallback.
   CI's Mac job makes the app (tests.yml). Untested: TCC on the owner's iMac.
+- HA device updates amber (owner, 29 Dec: Pi-hole updates "didn't flag on Rollcall"), not yet tested: hadevice.read_many
+  groups update.* entities that are on into one warn item. tests/test_hadev_updates.py.
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

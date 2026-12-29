@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Updates on a linked Home Assistant device turn its check amber**, e.g. Pi-hole's Core, FTL and web interface. They were
+  only listed on the device's page. Several are shown together ("3 updates available: …"). Skipping a version in Home
+  Assistant turns that update off, and with it the amber.
+
 - **Mac remote screen: the mouse and keyboard** (macOS agent 1.2.6). macOS only lets a program it trusts with
   Accessibility move the mouse and type. For the agent that would be /bin/sh, which would let any shell script control
   the Mac, so they now come from a small app of Rollcall's own, **Rollcall Remote**. The agent makes it with macOS's

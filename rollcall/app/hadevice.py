@@ -101,13 +101,16 @@ def read_many(parts: list, states: dict, missing: list | None = None) -> dict:
             if "myenergi" in {e["platform"] for e in ents}:
                 lost += " (the myenergi integration reads myenergi's cloud, so it may be myenergi's servers rather than the device)"
             items.append({"level": "crit", "what": part["device"]["name"] if many else "Home Assistant", "detail": lost})
+    ups = []
     for e in every:  # generic: problem sensors and pending updates
         dom = e["entity_id"].split(".")[0]
         if dom == "binary_sensor" and e["device_class"] == "problem" and e["state"] == "on":
             items.append({"level": "warn", "what": e["name"], "detail": "reports a problem"})
         if dom == "update" and e["state"] == "on":
-            items.append({"level": "info", "what": "Update available", "detail": f"{e['title'] or e['name']} {e['latest']}".strip()
-                          + (f" (running {e['installed']})" if e["installed"] else "")})
+            ups.append(f"{e['title'] or e['name']} {e['latest']}".strip() + (f" (running {e['installed']})" if e["installed"] else ""))
+    if ups:   # amber, like any other update (1.148, owner 29 Dec: Pi-hole's three updates "didn't flag on Rollcall");
+        # skipping a version in Home Assistant turns its update off, and so the amber
+        items.append({"level": "warn", "what": "Update available" if len(ups) == 1 else f"{len(ups)} updates available", "detail": "; ".join(ups)})
     if any(p in platforms for p in PIHOLE):
         _pihole(d, [e for e in every if e["platform"] in PIHOLE])
     if "mobile_app" in platforms:   # a phone, through the Companion app (1.137)
