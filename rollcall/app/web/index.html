@@ -5528,6 +5528,11 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     }
     html += sect("Compromise check", inner);
   }
+  function detsHtml() {
+    const dets = (hist.detections || []).slice().reverse();
+    if (dets.length) html += sect("Defender detections (24 h)", tbl(["Time", "Threat", "File", "Result"], dets.map(x =>
+      `<tr class="hl"><td>${when(x.time)}</td><td>${esc(x.threat)}</td><td class="msg">${esc(x.resource)}</td><td>${x.action_success ? "Dealt with" : "<b>Not removed</b>"}</td></tr>`)));
+  }
   if (c.defender) {
     const df = c.defender, scan = iso => iso ? `${when(iso)} <small class="muted">(${ago(Date.parse(iso) / 1000, Date.now() / 1000)})</small>` : `<span class="muted">${"quick_scan_end" in df ? "Never" : "—"}</span>`;
     html += sect("Microsoft Defender", `<div class="kv">
@@ -5537,6 +5542,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       <div><span>Last quick scan</span>${scan(df.quick_scan_end)}</div>
       <div><span>Last full scan</span>${scan(df.full_scan_end)}</div></div>` +
       ("quick_scan_end" in df ? "" : `<p class="hint">Scan times are shown once the agent is updated to 1.0.52.</p>`));
+    detsHtml();   // its detections straight after it (owner, 29 Dec: "apart from each other")
   }
   flush("domain");  // Domain security (the PDC emulator's domain-wide checks) sits with Group Policy and Time
   if (c.domain && c.domain.hidden) html += sect("Domain security", `<p class="hint">Visible to Home Assistant admins and Rollcall editors.</p>`);
@@ -5747,9 +5753,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
     html += sect("ASP.NET machine keys", inner);
   }
   flush("security");
-  const dets = (hist.detections || []).slice().reverse();
-  if (dets.length) html += sect("Defender detections (24 h)", tbl(["Time", "Threat", "File", "Result"], dets.map(x =>
-    `<tr class="hl"><td>${when(x.time)}</td><td>${esc(x.threat)}</td><td class="msg">${esc(x.resource)}</td><td>${x.action_success ? "Dealt with" : "<b>Not removed</b>"}</td></tr>`)));
+  if (!c.defender) detsHtml();
   flush("events");
   const evs = (hist.events || []).slice().reverse();
   html += ackBar("events", "alert-worthy event(s)");

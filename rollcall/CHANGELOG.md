@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Defender's detections sit with Microsoft Defender** on a device's Security tab, rather than further down.
+
 - **No false "service hasn't been rebuilt" warning after an agent update.** A Windows agent rebuilds its service just
   after it sends a report, so the first report from a new agent always shows the old service. Agent version now waits 30
   minutes for the service to catch up ("Updating: …") before it warns, and that warning opens the device at Agent service,

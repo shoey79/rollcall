@@ -248,6 +248,9 @@ agents (staged rollout as usual). So:
   agent run rather than agent service"), not yet tested: agent_version_check svc_behind_since, SVC_REBUILD_GRACE 30 min
   (PM_SVC_REBUILD_GRACE for tests) -> "Updating: ... rebuilds it after its report"; page jumpKey(version -> agentsvc).
   tests/test_agent_version_check.py.
+- Defender detections beside Microsoft Defender (owner, 29 Dec: "apart from each other"), not yet tested: renderDetails
+  detsHtml() called inside the Defender block (or at the old place if there's no Defender section).
+  tests/test_defender_sections_together.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".
