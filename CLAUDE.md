@@ -259,7 +259,7 @@ agents (staged rollout as usual). So:
   uiprefs COLUMN_KEYS has os_release): oslife.release
   (featureupd.version, else WIN11_BUILDS / WIN10_BUILDS / SERVER_BUILDS); _agent_summary "os_release"; page OS build cell,
   "OS release" column, details "OS build" line. tests/test_os_release.py.
-- VM Start feedback (owner, 29 Dec: "nothing says it was performed...and I then click it again"), not yet tested (jsdom:
+- VM Start feedback (owner, 29 Dec: "nothing says it was performed...and I then click it again"), 1.147.0-test.15 (suite + CI passed 29 Dec; jsdom:
   send, refresh, answer): page VMS {hostKey|vm: id, state, detail}, vmBtnHtml / vmBtnState / vmPaint, vmWatch polls
   /api/actions?key=host for the item (2-3 s, ~4 min), alert on failure; entry dropped 5 min after the answer.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
