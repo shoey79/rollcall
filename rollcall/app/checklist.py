@@ -11,7 +11,8 @@ import time
 
 # id -> the version it arrived in: shown as New when it's in the release an admin has just updated to
 NEW_IN = {"service": "1.119", "relays": "1.118", "digest": "1.120", "autoupdate": "1.133", "actions": "1.130", "messages": "1.127",
-          "badlists": "1.131", "selfservice": "1.141", "appupdates": "1.144", "samepc": "1.144", "compromise": "1.144"}
+          "badlists": "1.131", "selfservice": "1.141", "appupdates": "1.144", "samepc": "1.144", "compromise": "1.144",
+          "api": "1.135", "deploy": "1.146", "schedules": "1.147", "report": "1.147", "remote": "1.147", "avscan": "1.148"}
 
 
 def _os(a: dict) -> str:
@@ -46,6 +47,11 @@ def items(m) -> list[dict]:
             "(cleared or not), and warnings not emailed at the time.",
             f"Sent at {o.get('email_digest_time') or '08:00'}" if o.get("email_digest", True) else "Turned off",
             o.get("email_digest", True), jump="email_digest")
+    rep_ = ((getattr(getattr(m, "report", None), "data", None) or {}).get("settings") or {})
+    add("report", "Alerts", "Monthly report", "A PDF for each month: uptime and outages, patching, backups, certificates, "
+        "vulnerabilities and what changed, emailed on the 1st to the people you choose.",
+        f"Emailed on the 1st to {len(rep_.get('to') or [])} address{'es' if len(rep_.get('to') or []) != 1 else ''}" if rep_.get("on")
+        else "Not emailed (it can still be opened any time)", rep_.get("on"), open_="report")
     phone = list(o.get("notify_services") or [])
     add("phone", "Alerts", "Phone notifications", "Alerts on your phone through the Home Assistant app.",
         f"In use: {', '.join(phone[:2])}{'…' if len(phone) > 2 else ''}" if phone else "No phone chosen yet", phone, jump="notify_services")
@@ -95,11 +101,31 @@ def items(m) -> list[dict]:
             "device, one device first and the rest once it has reported on it. Every update is signed by Rollcall and "
             "checked by the agent; never a downgrade.",
             "On for every kind of agent here" if not off else ("Off for " + ", ".join(off)), not off, open_="agents")
+        if win and au.get("windows"):
+            scan = [k for k in ((m.agent_settings.get("av_scan") or {}).get("devices") or []) if k in m.hosts]
+            add("avscan", "Agents", "Defender scan before an agent update", "Before a new Windows agent goes to any "
+                "device, one you choose scans it with Microsoft Defender. If Defender flags it, the update stops and you're told.",
+                f"On, on {len(scan)} device{'s' if len(scan) != 1 else ''}" if scan else "No device chosen", scan, open_="agents")
     if agents:
-        add("actions", "Agents", "Updates, restarts and apps from Rollcall", "Install updates, restart when one's waiting, "
-            "and install or uninstall apps on a Windows computer, from Rollcall, with a warning to signed-in users first. "
-            "Off until an admin turns it on, since it changes things on the devices.",
+        add("actions", "Agents", "Updates, restarts and apps from Rollcall", "Install updates on Windows and Linux, restart "
+            "or shut down Windows, Linux and Mac computers, start Hyper-V machines, and install or uninstall apps on "
+            "Windows, from Rollcall, with a warning to signed-in users first. Off until an admin turns it on, since it "
+            "changes things on the devices.",
             "In use" if o.get("agent_actions") else "Off", o.get("agent_actions"), jump="agent_actions")
+        if o.get("agent_actions"):
+            n = len(m.schedules()) if hasattr(m, "schedules") else 0
+            add("schedules", "Agents", "Scheduled actions", "An action on a group or chosen devices, again and again at a "
+                "time you set: updates on Patch Tuesday, restarts at night, a Defender scan each week.",
+                f"{n} schedule{'s' if n != 1 else ''}" if n else "None yet", n, open_="schedules")
+            if win:
+                dep = getattr(m, "deploy", None)
+                g = len(getattr(dep, "groups", None) or [])
+                add("deploy", "Agents", "Deployment groups", "Groups of Windows computers that get the software you choose "
+                    "for each, and keep it: installed on any that join or lose it. Rollcall comes with none; they're yours.",
+                    f"{g} group{'s' if g != 1 else ''}" if g else "None yet", g, open_="deploy")
+        add("remote", "Agents", "Remote control", "A command line, or the screen with the mouse and keyboard, on Windows, "
+            "Linux and Mac computers through their agent, with nothing opened to the internet. Admins only; the person "
+            "at the computer is told.", "In use" if o.get("remote_control") else "Off", o.get("remote_control"), jump="remote_control")
         if win and o.get("agent_actions"):
             add("appupdates", "Agents", "App updates from Rollcall", "Update apps like Chrome, Firefox, VLC and 7-Zip to "
                 "their newest version from Rollcall: the publisher's own installer, checked against winget's catalogue, run "
@@ -152,6 +178,11 @@ def items(m) -> list[dict]:
         add("wordpress", "Connections", "WordPress vulnerabilities", "Known vulnerabilities in the plugins and themes of the "
             "WordPress sites the agents found.", f"{sites} site{'s' if sites != 1 else ''} found" + ("" if wf else " · no Wordfence key"),
             wf, jump="wordfence_api_key")
+    api_keys = (getattr(m, "agent_settings", None) or {}).get("api_keys") or []
+    add("api", "Connections", "API for other programs", "Let Grafana, a script or a patching tool read Rollcall's devices, "
+        "checks, alerts, software and vulnerabilities, with a key of its own (read only, or read and pause).",
+        f"On · {len(api_keys)} key{'s' if len(api_keys) != 1 else ''}" if o.get("api_enabled") else "Off",
+        o.get("api_enabled") and api_keys, jump="api_enabled")
     add("hints", "Connections", "Hints from AI", "Suggestions for errors the built-in hints don't cover, from Claude or "
         "OpenAI with your own key.", "In use" if o.get("claude_hints") else "Off", o.get("claude_hints"), jump="claude_hints")
     return out

@@ -91,3 +91,6 @@ agents (staged rollout as usual). So:
   sha256(token)[:16]), actions_reply (JXA parse, seen list, warning via rc_tell), actions_due before build_report (done
   first, then act_go shutdown -r/-h now after the report), actions_part (actions_done), live loop runs a report when
   act_soon. tests/test_mac_actions.py (real openssl key, osascript via node).
+- Get more from Rollcall (owner, 29 Dec: "probably more to add there now"), not yet tested: checklist.py report, schedules,
+  deploy, remote, api, avscan rows (NEW_IN), actions row wording; page ckgo opens schBtn / dpBtn / repBtn.
+  tests/test_checklist.py.

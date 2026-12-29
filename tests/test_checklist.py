@@ -28,8 +28,8 @@ def ids(v):
 def test_a_fresh_install_offers_the_basics_only():
     v = C.view(monitor(hosts=[host("PC01")]), [], "1.120.0")
     got = ids(v)
-    assert set(got) == {"email", "phone", "voice", "agents", "hints"}   # no agents yet: no agent rows
-    assert not any(r["done"] for r in v["items"]) and v["todo"] == 5
+    assert set(got) == {"email", "phone", "voice", "agents", "hints", "report", "api"}   # no agents yet: no agent rows
+    assert not any(r["done"] for r in v["items"]) and v["todo"] == 7
 
 
 def test_rows_tick_themselves_and_only_show_where_they_help():
@@ -83,3 +83,23 @@ def test_agents_that_update_themselves_and_off_by_default_features():
     m.opts = {"agent_actions": True, "messages": True, "threatfox_api_key": "made-up"}
     got = ids(C.view(m, [], "1.133.0"))
     assert got["actions"]["done"] and got["messages"]["done"] and got["badlists"]["done"]
+
+
+def test_newer_features_are_offered_where_they_help():
+    """1.146 to 1.148: deployment groups, scheduled actions, remote control, the monthly report, the API, and the
+    Defender scan before an agent update."""
+    agents = [{"id": "a1", "os_family": "windows"}]
+    hosts = [host("SRV01", agent_id="a1")]
+    m = monitor({"agent_actions": True, "remote_control": True, "api_enabled": True}, agents, hosts)
+    m.schedules = lambda: [{"id": "s1"}]
+    m.deploy = NS(groups=[])
+    m.report = NS(data={"settings": {"on": True, "to": ["it@example.local"]}})
+    m.agent_settings = {"auto_update": {"windows": True}, "av_scan": {"devices": ["SRV01"]}, "api_keys": [{"id": "k1"}]}
+    got = ids(C.view(m, [], "1.148.0"))
+    assert got["schedules"]["done"] and not got["deploy"]["done"] and got["remote"]["done"] and got["report"]["done"]
+    assert got["api"]["done"] and got["avscan"]["done"] and got["avscan"]["why"] == "On, on 1 device"
+    assert got["deploy"]["open"] == "deploy" and got["schedules"]["open"] == "schedules" and got["report"]["open"] == "report"
+    m.opts = {}                                   # actions off: no schedules or groups to offer
+    got = ids(C.view(m, [], "1.148.0"))
+    assert "schedules" not in got and "deploy" not in got and not got["remote"]["done"] and not got["api"]["done"]
+    assert got["avscan"]["new"] is False          # it's done, so not New

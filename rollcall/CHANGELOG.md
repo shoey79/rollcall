@@ -8,6 +8,10 @@
   signed for that Mac, never the same one twice, and tells Rollcall it's done just before it restarts or shuts down.
   With the agent service on, it happens within seconds of being due; without it, at the next report.
 
+- **Get more from Rollcall lists the newer features too:** the monthly report, scheduled actions, deployment groups,
+  remote control, the API, and the Defender scan before an agent update, each ticking itself once it's set up and
+  opening the right place to set it up. The Actions row now says what actions can do on Windows, Linux and Mac.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).
