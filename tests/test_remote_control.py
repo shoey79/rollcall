@@ -200,7 +200,7 @@ def test_windows_and_mac_agents():
     app = ROOT / "rollcall" / "app" / "agent"
     ps = (app / "RollcallAgent.ps1").read_text(encoding="utf-8")
     ps.encode("ascii")
-    assert "$ServiceVersion = '1.9.0'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
+    assert "$ServiceVersion = '1.9.1'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
     assert '"--screen" && args[1].StartsWith("RollcallScreen-")' in ps and "WellKnownSidType.LocalSystemSid" in ps   # the pipe: SYSTEM only
     assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
     mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
@@ -236,3 +236,11 @@ def test_windows_service_compiles(tmp_path):
                        capture_output=True, text=True, timeout=300)
     errors = [ln for ln in p.stdout.splitlines() if "error" in ln]
     assert p.returncode == 0 and not errors, errors[:5]
+
+
+def test_keyboard_calls_keylogger_signatures_look_for():
+    """Owner, 29 Dec: Defender quarantined agent 2.1.28 as HackTool:PowerShell/PoshKeylogger.A. Sending keys needs only
+    SendInput with the virtual key; the calls PowerShell keyloggers are known by aren't in the agent."""
+    ps = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    for call in ("MapVirtualKey", "GetAsyncKeyState", "GetKeyState", "ToUnicode", "SetWindowsHookEx", "GetKeyboardState", "keybd_event"):
+        assert call not in ps, call

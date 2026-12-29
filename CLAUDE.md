@@ -206,6 +206,15 @@ agents (staged rollout as usual). So:
 - Multi-boot row (GitHub #31, tomvining: "showing as Up ... but Paused or off"; macOS running, main entry Ubuntu), for
   1.147.0-test.11 (suite + CI passed 28 Dec): rowHtml takes uptime, history, svcChips, latency, last check, since and the
   name/Details links from bootRunner(h) (the running OS); status already did. tests/test_multiboot.py.
+- Defender quarantined agent 2.1.28 (owner, 29 Dec: HackTool:PowerShell/PoshKeylogger.A on RollcallAgent.ps1.new), for
+  test.12 (NOT YET TESTED; own tests pass): MapVirtualKey removed (wScan unneeded); Windows agent 2.1.29, service 1.9.1.
+  tests/test_remote_control.py::test_keyboard_calls_keylogger_signatures_look_for. Defender on GitHub's runners is off
+  (Provider load failure), so it can't be checked in CI; ask the owner to scan a candidate with MpCmdRun.
+- Update didn't install alerts (owner, 29 Dec: "an alert also needs to be triggered"), same build: rollout_sent records
+  agent_settings["update_fetched"][agent id] for every agent; update_watch (from the report handler) alerts once per
+  version 90 s on if still older (agent's update_error reason, Windows 2.1.29 update-error.json), _rollout_failed(why)
+  for the pilot; "agentupd" amber check while alerted. Defender detections dealt with: defender check amber for 24 h
+  (ids for acks); Rollcall's own files red notification. tests/test_update_watch.py.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

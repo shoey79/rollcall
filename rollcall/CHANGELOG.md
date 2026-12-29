@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Microsoft Defender quarantined agent 2.1.28** (as HackTool:PowerShell/PoshKeylogger.A) as it was written, so Windows
+  agents stayed on 2.1.27. It matched a keyboard call the remote screen used to work out a key's scan code, which
+  sending keys doesn't need; it's gone (Windows agent 2.1.29, agent service 1.9.1).
+
+- **An agent update that doesn't install is now an alert.** When an agent fetches an update and then reports again on
+  its old version, admins are told, with the agent's own reason (Windows agent 2.1.29 sends it), and the device shows an
+  **Agent update** warning until it goes in. If it's the staged rollout's first device, the rollout stops straight away
+  instead of after 20 minutes, saying why.
+
+- **Threats Defender dealt with show on the dashboard**: the Defender check is amber for a day after one, saying what it
+  was and where, until it's acknowledged (it was only a notification before). Defender blocking Rollcall's own agent is
+  a red alert.
+
 - **A PC with several operating systems looked paused or off while it was up**: its row in the list showed the main
   entry's own checks, last report and uptime, though another of its operating systems was running. The row now shows
   the one running (its checks, uptime, latency and last check), and opening it opens that one's page

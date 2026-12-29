@@ -6551,7 +6551,7 @@ class Monitor:
 
     AGENT_CHECK_KEYS = ("agent", "disk", "services", "updates", "iis", "ad", "dhcp", "hyperv", "printers",
                         "defender", "security", "events", "immich", "storage", "hardware", "backups", "laps", "bitlocker", "macsec", "certs", "tasks", "sql", "gpo", "sysvol", "exchange", "domain", "nics", "secrets", "integrity", "machinekeys",
-                        "featureupd")
+                        "featureupd", "agentupd")
 
     async def _unlink(self, h: Host, report: dict | None = None) -> None:
         """Take an agent's checks and sensors off a dashboard entry it was wrongly linked to.
@@ -9943,12 +9943,17 @@ class Monitor:
             log.info("%s agent %s works on %s: updating the other %s agents", os_title(os_name), r["version"],
                      agent.get("hostname"), os_title(os_name))
 
-    def _rollout_failed(self, os_name: str, r: dict) -> None:
+    def _rollout_failed(self, os_name: str, r: dict, why: str = "") -> None:
         r["state"] = "failed"
         self._save_agent_settings()
-        msg = (f"{r.get('pilot_name') or 'The first device'} hasn't reported since updating to {os_title(os_name)} agent "
-               f"{r['version']}, so the update has been stopped for the other agents. Check its agent log, then choose "
-               f"Retry or Update the rest under Manage > Agents.")
+        if why:   # it reported, still on the old version (1.147, owner 29 Dec: antivirus blocked the new one)
+            msg = (f"{r.get('pilot_name') or 'The first device'} fetched {os_title(os_name)} agent {r['version']} but didn't "
+                   f"install it: {why}. The update has been stopped for the other agents. Once that's sorted, choose Retry "
+                   f"or Update the rest under Manage > Agents.")
+        else:
+            msg = (f"{r.get('pilot_name') or 'The first device'} hasn't reported since updating to {os_title(os_name)} agent "
+                   f"{r['version']}, so the update has been stopped for the other agents. Check its agent log, then choose "
+                   f"Retry or Update the rest under Manage > Agents.")
         log.warning("%s agent %s update stopped: %s", os_title(os_name), r["version"], msg)
         asyncio.get_event_loop().create_task(self.notify(f"⚠️ {os_title(os_name)} agent update stopped", msg,
                                                          f"ping_monitor_rollout_{os_name}", cat="updates"))
@@ -10160,7 +10165,53 @@ class Monitor:
             if r.get("state") == "testing" and r.get("sent") and now - r["sent"] > self.ROLLOUT_WAIT:
                 self._rollout_failed(os_name, r)
 
+    UPDATE_GRACE = 90   # a report this long after fetching an update should come from the new version
+
+    def update_watch(self, agent: dict, report: dict, now: float) -> None:
+        """An agent that fetched an update and reports again still on the old version didn't install it (1.147, owner 29
+        Dec: "I only discovered the agent rollout had stopped as I noticed it had not gone up a version"; Defender had
+        quarantined the new script). Admins are told once per version, with the agent's own reason when it sends one
+        (Windows 2.1.29 on); the rollout stops if it was the first device."""
+        fetched = self.agent_settings.get("update_fetched") or {}
+        uf = fetched.get(agent["id"])
+        if not uf:
+            return
+        running = str(report.get("agent_version") or "")
+        if running and _vt(running) >= _vt(uf.get("version") or "0"):
+            fetched.pop(agent["id"], None)
+            self._save_agent_settings()
+            if uf.get("alerted"):
+                log.info("%s: agent %s installed after all", agent.get("hostname"), running)
+            return
+        if uf.get("alerted") or now - float(uf.get("at") or now) < self.UPDATE_GRACE:
+            return
+        ue = report.get("update_error")
+        why = ""
+        if isinstance(ue, dict) and str(ue.get("version") or "") == str(uf.get("version")):
+            why = "".join(c for c in str(ue.get("error") or "") if c.isprintable())[:300]
+        if re.search(r"virus|potentially unwanted", why, re.I):
+            why = f"antivirus (Microsoft Defender, say) blocked the new version: {why}"
+        why = why or f"it still runs {running or 'its old version'}, so the new version didn't go in (its agent log says why)"
+        uf["alerted"], uf["why"] = True, why
+        self._save_agent_settings()
+        os_name = agent_os_key(agent, report)
+        r = (self.agent_settings.get("rollout") or {}).get(os_name)
+        if r and r.get("state") == "testing" and r.get("pilot") == agent["id"] and r.get("version") == uf.get("version"):
+            self._rollout_failed(os_name, r, why)
+            return
+        name = agent.get("hostname") or "An agent"
+        msg = f"{name} fetched {os_title(os_name)} agent {uf.get('version')} but didn't install it: {why}. It tries again at each report."
+        log.warning("%s", msg)
+        h = self.hosts.get(agent.get("host_key") or "")
+        asyncio.get_event_loop().create_task(self.notify(f"⚠️ {name}: agent update didn't install", msg,
+                                                         self._tag(h) if h else f"ping_monitor_update_{agent['id'][:12]}", cat="updates"))
+
     def rollout_sent(self, agent: dict, os_name: str) -> None:
+        latest = (_sh_script_version(SH_SCRIPTS[os_name]) if os_name in SH_SCRIPTS
+                  else {"linux": _linux_script_version}.get(os_name, _script_version)())
+        if latest:   # any agent, not only the first device: update_watch looks for it to go in
+            self.agent_settings.setdefault("update_fetched", {})[agent["id"]] = {"version": latest, "at": time.time()}
+            self._save_agent_settings()
         r = (self.agent_settings.get("rollout") or {}).get(os_name)
         if r and r.get("state") == "testing" and r.get("pilot") == agent["id"] and not r.get("sent"):
             r["sent"] = time.time()
@@ -11236,9 +11287,26 @@ class Monitor:
             for c in checks:
                 if c.get("key") == "featureupd" and c.get("level") != agentlib.OK:
                     c.update(level=agentlib.OK, detail=f"{c.get('detail') or ''} Not alerted: {skip}.".strip())
+        # A threat Defender found and dealt with shows too (1.147, owner 29 Dec: "a green notification ... I never saw it
+        # on the dashboard"): the Defender check is amber for a day after it, until acknowledged; one not removed stays red
+        recent = [d for d in h.agent_history.get("detections") or [] if d.get("_rx", 0) >= received - DAY and d.get("action_success", True)]
+        if recent:
+            for c in checks:
+                if c.get("key") == "defender" and c.get("level") == agentlib.OK:
+                    last = recent[-1]
+                    own = any(re.search(r"\\(rollcall|pingmonitor)[^\\]*\\|rollcallagent|pingmonitoragent", str(d.get("resource") or ""), re.I) for d in recent)
+                    c.update(level=agentlib.WARN, ids=sorted({f"{d.get('threat')}|{d.get('time')}" for d in recent}),
+                             detail=(f"{len(recent)} threat{'s' if len(recent) != 1 else ''} found and dealt with in the last 24 hours, the "
+                                     f"latest {last.get('threat')} in {last.get('resource') or 'a file'}"
+                                     + ("; that was Rollcall's own agent, so it can't update until that's sorted" if own else "")
+                                     + ". Acknowledge it once you've looked."))
         avc = self.agent_version_check(h, report)
         if avc:
             checks.append(avc)
+        uf = (self.agent_settings.get("update_fetched") or {}).get(h.agent_id or "")
+        if uf and uf.get("alerted"):   # an update fetched but not taken (update_watch): on the dashboard too, until it goes in
+            checks.append({"key": "agentupd", "label": "Agent update", "confirm": False, "level": agentlib.WARN,
+                           "detail": f"Agent {uf.get('version')} was fetched but didn't install: {uf.get('why') or 'see its agent log'}. It tries again at each report."})
         vc = self.vuln_check(h)
         if vc:
             checks.append(vc)
@@ -11430,6 +11498,15 @@ class Monitor:
                 sent += 1
         for d in notable["detections"][:5]:
             ok = d.get("action_success", True)
+            if re.search(r"\\(rollcall|pingmonitor)[^\\]*\\|rollcallagent|pingmonitoragent", str(d.get("resource") or ""), re.I):
+                # Rollcall's own agent (1.147, owner 29 Dec): an update quarantined as it was written. Red: monitoring is
+                # stuck on the old version, or the agent itself can be taken away
+                await self.notify(f"🦠 {h.name}: Defender blocked Rollcall's agent ({d.get('threat')})",
+                                  f"{d.get('resource') or ''}. Monitoring carries on with the agent already there, but it can't update. "
+                                  f"If it's Rollcall's own file, it's a false positive: report it to Rollcall's GitHub.",
+                                  self._tag(h), level="red", cat="security")
+                sent += 1
+                continue
             await self.notify(f"🦠 {h.name}: Defender detected {d.get('threat')}",
                               f"{d.get('resource') or ''} ({'dealt with' if ok else 'NOT removed: check this server'})",
                               self._tag(h), level="event" if ok else "red", cat="security")
@@ -17028,6 +17105,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             ver, hashes = agentlib.machine_key_list()
             resp["machine_key_list"] = {"v": ver, "h": hashes}
         monitor.rollout_seen(agent, body)
+        monitor.update_watch(agent, body, time.time())   # an update fetched but not taken (1.147)
         offer = monitor.agent_update_offer(agent, body)
         if offer:
             resp["agent_update"] = offer

@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.28'
+$AgentVersion = '2.1.29'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -4928,6 +4928,8 @@ function Get-Report($State, [string[]]$ExtraWatch) {
     if ($State.integrity) { $report.agent_integrity = $State.integrity }  # its folder's permissions had been changed (put back)
     if ($State.messages_log) { $report.messages_shown = @($State.messages_log) }  # which messages it showed, and to how many sessions
     if (Test-Path -LiteralPath $ActionsPath) { try { $report.actions_done = @(Get-ActionsDone) } catch { } }  # how far each action from Rollcall got
+    $ueFile = Join-Path $DataPath 'update-error.json'   # an update that didn't go in, and why (2.1.29)
+    if (Test-Path -LiteralPath $ueFile) { try { $ue = Get-Content -LiteralPath $ueFile -Raw | ConvertFrom-Json; $report.update_error = [ordered]@{ version = [string]$ue.version; error = [string]$ue.error; at = [string]$ue.at } } catch { } }
     try { $ssr = Get-SelfServiceReport; if ($ssr) { $report.self_service = $ssr } } catch { }   # Self Service (2.1.0)
     try { $mr = Get-MediaAnswers; if ($null -ne $mr) { $report.media = $mr } } catch { }   # apps read on localhost (2.1.9)
     try { $report.services = Measure-Step 'services' { Get-ServiceReport $allServices $discovery } } catch { Add-CollectorError 'services' $_ }
@@ -8505,7 +8507,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.0'
+$ServiceVersion = '1.9.1'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8637,7 +8639,6 @@ namespace Rollcall
         [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desk);
         [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
-        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
         [DllImport("user32.dll")] static extern bool DrawIcon(IntPtr hdc, int x, int y, IntPtr icon);
@@ -8809,7 +8810,7 @@ namespace Rollcall
                     int vk = (int)Num(ev, "vk"); bool down = Str(ev, "d") == "True" || Str(ev, "d") == "true";
                     if (vk < 1 || vk > 254) continue;
                     INPUT i = new INPUT(); i.type = 1;
-                    i.u.ki.wVk = (ushort)vk; i.u.ki.wScan = (ushort)MapVirtualKey((uint)vk, 0);
+                    i.u.ki.wVk = (ushort)vk;   // the virtual key alone (1.9.1): Windows works out the rest
                     bool ext = (vk >= 33 && vk <= 40) || vk == 45 || vk == 46 || vk == 91 || vk == 92 || vk == 93 || vk == 111 || vk == 144;
                     i.u.ki.dwFlags = (ext ? 0x0001u : 0u) | (down ? 0u : 0x0002u);
                     list.Add(i);
@@ -8878,7 +8879,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.0";
+        public const string Version = "1.9.1";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -10859,7 +10860,16 @@ function Invoke-AgentRun([switch]$ReportOnly) {
     }
     # The update first: an action starts another PowerShell on this same script, which mustn't be swapped under it
     if ($res.body -and $res.body.agent_update) {
-        try { Invoke-AgentUpdate $state $res.body.agent_update } catch { Write-AgentLog "WARN Agent update: $($_.Exception.Message)" }
+        # Why it didn't go goes to Rollcall with the next report (2.1.29; owner, 29 Dec: antivirus stopped one and only the
+        # agent's own log said so), and Rollcall tells its admins; gone once an update goes in
+        $ueFile = Join-Path $DataPath 'update-error.json'
+        try {
+            Invoke-AgentUpdate $state $res.body.agent_update
+            Remove-Item -LiteralPath $ueFile -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-AgentLog "WARN Agent update: $($_.Exception.Message)"
+            try { [IO.File]::WriteAllText($ueFile, (ConvertTo-Json -Compress -InputObject ([ordered]@{ version = [string]$res.body.agent_update.version; error = (Limit-Text ([string]$_.Exception.Message) 300); at = [DateTime]::UtcNow.ToString('o') }))) } catch { }
+        }
     }
     if (Test-Path -LiteralPath $ActionsPath) { try { Start-ActionTask } catch { Write-AgentLog "WARN Actions: $($_.Exception.Message)" } }
     Register-StartupTask
