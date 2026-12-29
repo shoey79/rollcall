@@ -11,6 +11,7 @@
 """
 import asyncio
 import json
+import re
 import secrets
 import sys
 import time
@@ -373,7 +374,8 @@ def test_windows_agent_builds_installs_and_looks_after_the_service(tmp_path):
         addon.api(f"/api/hosts/{hkey}/agent/service", {"mode": "on"}, "POST")
         run()
         log = agent.log()
-        assert "Built the agent service 1.9.5" in log and "Installed the agent service" in log, log[-3000:]
+        want = re.search(r"\$ServiceVersion = '([\d.]+)'", AGENT.read_text(encoding="utf-8")).group(1)   # whatever this agent builds
+        assert f"Built the agent service {want}" in log and "Installed the agent service" in log, log[-3000:]
         assert svc_state() == "running", (svc_state(), log[-2000:])
         assert _wait(lambda: ((next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"].get("live") or {}).get("status") or {}).get("service"), 60), service_log()
         live = next(h for h in addon.api("/api/status")["hosts"] if h["key"] == hkey)["agent"]["live"]
