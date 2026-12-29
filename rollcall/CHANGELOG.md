@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.147.0 - 2026-12-29
 
 - **Windows release names beside the build**, such as 26H2, 24H2 or 1809, on a device's page and in the device list's
   OS build column. There's also an OS release column to choose. They come from Windows's own version when the agent
