@@ -97,9 +97,6 @@ agents (staged rollout as usual). So:
   right), Grab captures shown, mouse mapped shown -> virtual desktop, "S <pick> w,h;..." -> remote_screens; clean_in
   "scr" (-1..15), clean_out "screens"; page rcScreensPaint, full screen = the dialog's form, .rcdesk flex layout with
   object-fit contain and rcPos letterbox, Keyboard only for pointer:coarse. Looked at in Chrome (normal and full screen).
-- MSI install failed with 1722, no agent.log (owner, 29 Dec; the PowerShell install worked), not yet tested, Windows agent
-  2.1.35: Write-InstallError + script-level trap and Main's catch write %windir%\Temp\RollcallAgent-install.log when
-  installing; msi.py _FAILED points to it. Cause still unknown: ask the owner for that file after the next MSI try.
 - Remote quality to suit the link (owner, 29 Dec: "adjust the compression/quality etc based on the link quality, try
   high and bring it down until it's stable but also ... select quality manually"), not yet tested, Windows agent 2.1.36,
   service 1.9.8: helper LW/LQ levels (Sharp full size q80 .. Fast 1024 q40), qMode (-1 Auto), "F n ..." / "U n ..."

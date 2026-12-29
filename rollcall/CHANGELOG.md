@@ -13,11 +13,6 @@
   - The page now says which updates it has drawn, so the agent never runs more than a second ahead of what you see.
     Changes wait rather than pile up on a slow link, so the picture stays current instead of lagging further behind.
 
-- **A failed install says why** (Windows agent 2.1.35). When the agent's install fails, however early, the reason now
-  goes to `C:\Windows\Temp\RollcallAgent-install.log`, and the installer's "wasn't installed" screen points to it.
-  Before, an MSI install that failed before the agent's own folder existed left nothing but Windows Installer's error
-  1722.
-
 - **Remote screen: choose the screen, and a window that fills the space** (Windows agent 2.1.34, service 1.9.7). On a
   computer with more than one screen, **Screen: All · 1 · 2** buttons under the picture show one screen at a time
   (numbered left to right) or all of them side by side. The mouse follows whichever is shown.

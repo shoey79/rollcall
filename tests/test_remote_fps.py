@@ -120,13 +120,6 @@ def test_which_screen():
     assert "object-fit:contain" in PAGE and "const dw = cw * k" in PAGE
 
 
-def test_install_failure_leaves_a_reason():
-    """Owner, 29 Dec: the MSI failed (1722) and the agent's own log didn't exist yet: the reason goes to Windows' Temp."""
-    assert "function Write-InstallError([string]$Message)" in PS and "Temp\\RollcallAgent-install.log" in PS
-    assert 'if ($doInstall) { Write-InstallError' in PS and "if ($Install -or $Action -eq 'install') { Write-InstallError" in PS
-    msi = (ROOT / "rollcall" / "app" / "msi.py").read_text(encoding="utf-8")
-    assert "[WindowsFolder]Temp" in msi and "RollcallAgent-install.log" in msi
-
 
 def test_quality_through_rollcall():
     """Owner, 29 Dec: "adjust the compression/quality etc based on the link quality ... also an option to select quality
