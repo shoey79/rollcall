@@ -200,7 +200,7 @@ def test_windows_and_mac_agents():
     app = ROOT / "rollcall" / "app" / "agent"
     ps = (app / "RollcallAgent.ps1").read_text(encoding="utf-8")
     ps.encode("ascii")
-    assert "$ServiceVersion = '1.9.1'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
+    assert "$ServiceVersion = '1.9.2'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
     assert '"--screen" && args[1].StartsWith("RollcallScreen-")' in ps and "WellKnownSidType.LocalSystemSid" in ps   # the pipe: SYSTEM only
     assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
     mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
@@ -244,3 +244,39 @@ def test_keyboard_calls_keylogger_signatures_look_for():
     ps = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
     for call in ("MapVirtualKey", "GetAsyncKeyState", "GetKeyState", "ToUnicode", "SetWindowsHookEx", "GetKeyboardState", "keybd_event"):
         assert call not in ps, call
+
+
+def test_a_screen_picture_reaches_the_page(tmp_path):
+    """Owner, 29 Dec: "Remote screen is a little...blank": a picture and a note from the agent get through to the page."""
+    import aiohttp
+    import base64
+    from test_agent_service import _setup
+    addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
+    try:
+        call(addon.agent_url + "/agent/report", {**base, "agent_version": "2.1.30", "checks": {}}, auth)
+        hkey = next(h for h in addon.api("/api/status")["hosts"] if h["name"] == "SRV01")["key"]
+        addon.api("/api/settings", {"values": {"remote_control": True}}, "POST")
+
+        async def scenario():
+            async with aiohttp.ClientSession() as s:
+                ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                await ws.send_json({"type": "hello", "service": "1.9.2", "agent": "2.1.30"})
+                await asyncio.sleep(0.5)
+                st, raw = await asyncio.to_thread(call, addon.ui + "/api/remote", {"key": hkey, "kind": "desktop"}, UI, "POST")
+                assert st == 200, raw
+                sid = json.loads(raw)["sid"]
+                assert (await ws.receive_json(timeout=5))["type"] == "remote_open"
+                page = await s.ws_connect(addon.ui.replace("http", "ws") + f"/api/remote/{sid}/ws", headers=UI, max_msg_size=4 * 1024 * 1024)
+                jpg = base64.b64encode(b"\xff\xd8" + b"x" * 400_000 + b"\xff\xd9").decode()   # a big picture, as a busy screen makes
+                await ws.send_json({"type": "remote_ready", "sid": sid, "note": "the Remote Desktop session (2) someone is signed in to"})
+                await ws.send_json({"type": "remote_frame", "sid": sid, "w": 1920, "h": 1080, "jpg": jpg})
+                await ws.send_json({"type": "remote_note", "sid": sid, "note": "The picture is blank: this session may be locked"})
+                got = [await page.receive_json(timeout=5) for _ in range(3)]
+                assert got[0]["t"] == "ready" and got[1] == {"t": "frame", "jpg": jpg, "w": 1920, "h": 1080}
+                assert got[2] == {"t": "note", "note": "The picture is blank: this session may be locked"}
+                await page.send_json({"t": "m", "x": 0.5, "y": 0.25, "b": 0, "d": True})
+                assert await ws.receive_json(timeout=5) == {"type": "remote_in", "sid": sid, "ev": {"t": "m", "x": 0.5, "y": 0.25, "b": 0, "d": True}}
+                await ws.close()
+        asyncio.run(scenario())
+    finally:
+        addon.stop()

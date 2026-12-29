@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Remote screen on a Windows PC showed only black** when the person was signed in over Remote Desktop: it captured the
+  computer's own screen, which then has no display. It now shows the session someone is using (the computer's own if
+  it's in use, otherwise the Remote Desktop one), and says if the picture is blank (Windows agent 2.1.30, agent service
+  1.9.2). **Disconnect** now shows it's done, with **Connect again**.
+
+- **"Turn off old TLS and weak ciphers" is greyed out when nothing old or weak is turned on**, however that came about
+  (Group Policy, say), not only when Rollcall did it.
+
 - **Microsoft Defender quarantined agent 2.1.28** (as HackTool:PowerShell/PoshKeylogger.A) as it was written, so Windows
   agents stayed on 2.1.27. It matched a keyboard call the remote screen used to work out a key's scan code, which
   sending keys doesn't need; it's gone (Windows agent 2.1.29, agent service 1.9.1).

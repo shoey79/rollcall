@@ -102,6 +102,8 @@ def clean_out(s: dict, msg: dict) -> dict | None:
         if isinstance(w, int) and isinstance(h, int) and 0 < w <= 16384 and 0 < h <= 16384:
             return {"t": "frame", "jpg": msg["jpg"], "w": w, "h": h}
         return None
+    if kind == "remote_note":   # what the agent sees, e.g. a blank picture (Windows service 1.9.2)
+        return {"t": "note", "note": str(msg.get("note") or "")[:300]}
     if kind == "remote_ready":
         return {"t": "ready", "note": str(msg.get("note") or "")[:300]}
     if kind == "remote_end":

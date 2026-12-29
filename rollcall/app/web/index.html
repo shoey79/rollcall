@@ -9776,7 +9776,7 @@ async function rcStart(kind) {
     body.innerHTML = wait + `<pre class="rcout" id="rcOut"></pre><div class="rcin"><input id="rcLine" autocomplete="off" spellcheck="false" placeholder="Type a command and press Enter" disabled><button type="button" class="mini" data-rcctrl="c" title="Stop what's running">Ctrl+C</button></div>
       <p class="hint">Each line is run when you press Enter; programs that take over the whole window (editors, top) won't work here. Up and down go through what you've typed.</p>`;
   } else {
-    body.innerHTML = wait + `<div class="rcscreen" id="rcScreen" tabindex="0"><img id="rcImg" alt="" draggable="false"></div>
+    body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><img id="rcImg" alt="" draggable="false"></div>
       <p class="hint">Click the picture to use the mouse and keyboard there. Ctrl+Alt+Del can't be sent; Windows' secure screens (UAC, sign-in) show only while the session runs as the computer's account.</p>`;
   }
   document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `<button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
@@ -9789,11 +9789,23 @@ async function rcStart(kind) {
     if (m.t === "ready") { if (st) st.textContent = `Connected${m.note ? `: ${m.note}` : ""}. ${RC.h.name}'s user has been told.`; const l = document.getElementById("rcLine"); if (l) { l.disabled = false; l.focus(); } }
     else if (m.t === "out") { const o = document.getElementById("rcOut"); if (o) { o.textContent = (o.textContent + m.text).slice(-200000); o.scrollTop = o.scrollHeight; } }
     else if (m.t === "frame") { const im = document.getElementById("rcImg"); if (im) { im.src = "data:image/jpeg;base64," + m.jpg; RC.w = m.w; RC.hgt = m.h; } if (st && !st.dataset.seen) { st.dataset.seen = 1; } }
-    else if (m.t === "end") { if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null; }
+    else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
+    else if (m.t === "end") { if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
+      document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`; }
   };
   ws.onclose = () => { const st = document.getElementById("rcState"); if (st && RC.ws === ws && !/^Ended/.test(st.textContent)) st.textContent = "Disconnected."; if (RC.ws === ws) RC.ws = null; };
 }
-function rcEnd() { rcSend({t: "close"}); if (RC.ws) RC.ws.close(); RC.ws = null; }
+function rcEnd(shown) {
+  // (1.147, owner 29 Dec: "Disconnect button feels like a placebo") it ended the session, but the page dropped its
+  // connection before the word came back, so nothing changed on screen: now it says so at once
+  const had = !!RC.ws;
+  rcSend({t: "close"}); if (RC.ws) RC.ws.close(); RC.ws = null;
+  if (!had || shown === false) return;
+  const st = document.getElementById("rcState"); if (st) st.textContent = "Disconnected. Whoever is signed in has been told.";
+  const l = document.getElementById("rcLine"); if (l) l.disabled = true;
+  const im = document.getElementById("rcImg"); if (im) im.style.opacity = ".35";
+  document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`;
+}
 function rcPos(e) {
   const im = document.getElementById("rcImg"), r = im.getBoundingClientRect();
   return {x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))};
@@ -9804,11 +9816,12 @@ document.getElementById("rcDlg").addEventListener("click", e => {
   if (b.dataset.rcgo) rcStart(b.dataset.rcgo);
   else if (b.dataset.rcctrl) rcSend({ctrl: "c"});
   else if (b.hasAttribute("data-rcend")) rcEnd();
+  else if (b.hasAttribute("data-rcagain")) rcOpen(RC.h);
   else if (b.hasAttribute("data-rcfull")) { const sc = document.getElementById("rcScreen"); if (sc && sc.requestFullscreen) sc.requestFullscreen(); }
   else if (b.hasAttribute("data-rcpaste")) { const t = prompt("Text to type on the remote computer:"); if (t) rcSend({t: "text", s: t.slice(0, 2000)}); }
-  else if (b.id === "rcClose") { rcEnd(); document.getElementById("rcDlg").close(); }
+  else if (b.id === "rcClose") { rcEnd(false); document.getElementById("rcDlg").close(); }
 });
-document.getElementById("rcDlg").addEventListener("close", rcEnd);
+document.getElementById("rcDlg").addEventListener("close", () => rcEnd(false));
 document.getElementById("rcDlg").addEventListener("keydown", e => {
   const l = document.getElementById("rcLine");
   if (e.target === l) {

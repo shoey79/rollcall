@@ -12940,6 +12940,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             t = c.get("tls") if isinstance(c.get("tls"), dict) else None
             if t is not None and k == "tls_harden" and t.get("hardened"):
                 return "already done" + (": restart to finish" if t.get("restart_pending") else "")
+            if t is not None and k == "tls_harden" and (agentlib.tls_check(t, "warn") or {}).get("level") == agentlib.OK:
+                # set some other way, e.g. by Group Policy (owner, 29 Dec): nothing old or weak is allowed, so nothing to do
+                return "nothing old or weak is turned on"
             if t is not None and k == "tls_undo" and not t.get("hardened"):
                 return "nothing to undo"
         return ""

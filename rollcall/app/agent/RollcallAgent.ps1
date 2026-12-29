@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.29'
+$AgentVersion = '2.1.30'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8507,7 +8507,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.1'
+$ServiceVersion = '1.9.2'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8590,6 +8590,34 @@ namespace Rollcall
     static class RcNative
     {
         [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
+        [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version, out IntPtr info, out int count);
+        [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
+        [StructLayout(LayoutKind.Sequential)] struct WTS_SESSION_INFO { public int SessionId; public IntPtr WinStationName; public int State; }
+
+        // The console session if someone's using it (WTSActive), else the first active Remote Desktop session, else the console
+        public static uint ActiveSession(out bool rdp)
+        {
+            rdp = false;
+            uint console = WTSGetActiveConsoleSessionId();
+            IntPtr info; int n;
+            if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out info, out n)) return console;
+            try
+            {
+                int size = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
+                bool consoleActive = false; uint other = 0xFFFFFFFF;
+                for (int i = 0; i < n; i++)
+                {
+                    WTS_SESSION_INFO si = (WTS_SESSION_INFO)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + (long)i * size), typeof(WTS_SESSION_INFO));
+                    if (si.State != 0 || si.SessionId == 0) continue;   // 0: WTSActive; session 0 is services'
+                    if ((uint)si.SessionId == console) consoleActive = true;
+                    else if (other == 0xFFFFFFFF) other = (uint)si.SessionId;
+                }
+                if (consoleActive || other == 0xFFFFFFFF) return console;
+                rdp = true;
+                return other;
+            }
+            finally { WTSFreeMemory(info); }
+        }
         [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attrs, int level, int type, out IntPtr dup);
         [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int cls, ref uint value, int length);
@@ -8669,6 +8697,7 @@ namespace Rollcall
             System.Drawing.Imaging.EncoderParameters ep = new System.Drawing.Imaging.EncoderParameters(1);
             ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
             string last = null;
+            int blanks = 0, fails = 0;
             DateTime next = DateTime.UtcNow;
             try
             {
@@ -8679,11 +8708,16 @@ namespace Rollcall
                     if (DateTime.UtcNow >= next)
                     {
                         next = DateTime.UtcNow.AddMilliseconds(300);
-                        byte[] data; int vw, vh;
-                        if (Grab(jpg, ep, out data, out vw, out vh))
+                        byte[] data; int vw, vh; bool blank;
+                        string err;
+                        if (Grab(jpg, ep, out data, out vw, out vh, out blank, out err))
                         {
+                            fails = 0;
                             string hash;
                             using (MD5 md = MD5.Create()) hash = Convert.ToBase64String(md.ComputeHash(data));
+                            if (blank) { blanks++; if (blanks == 10) { w.Write("N The picture is blank: this session may be locked with its display off, or disconnected\n"); w.Flush(); } }
+                            else if (blanks >= 10) { blanks = 0; w.Write("N \n"); w.Flush(); }
+                            else blanks = 0;
                             if (hash != last || full)
                             {
                                 last = hash; full = false;
@@ -8691,6 +8725,7 @@ namespace Rollcall
                                 w.Flush();
                             }
                         }
+                        else if (++fails == 10) { w.Write("N Couldn't capture the screen: " + err.Replace("\n", " ") + "\n"); w.Flush(); }
                     }
                     inputs.WaitOne(30);
                 }
@@ -8709,9 +8744,9 @@ namespace Rollcall
             else CloseDesktop(d);
         }
 
-        static bool Grab(System.Drawing.Imaging.ImageCodecInfo jpg, System.Drawing.Imaging.EncoderParameters ep, out byte[] data, out int vw, out int vh)
+        static bool Grab(System.Drawing.Imaging.ImageCodecInfo jpg, System.Drawing.Imaging.EncoderParameters ep, out byte[] data, out int vw, out int vh, out bool blank, out string err)
         {
-            data = null;
+            data = null; blank = false; err = "";
             int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
             vw = GetSystemMetrics(78); vh = GetSystemMetrics(79);
             if (vw <= 0 || vh <= 0) return false;
@@ -8729,6 +8764,14 @@ namespace Rollcall
                             try { DrawIcon(hdc, ci.pt.x - vx, ci.pt.y - vy, ci.hCursor); } finally { g.ReleaseHdc(hdc); }
                         }
                     }
+                    // All black (a session with no display, or one locked with its display off): said once, as a note
+                    blank = true;
+                    for (int sy = 1; sy < 8 && blank; sy++)
+                        for (int sx = 1; sx < 8 && blank; sx++)
+                        {
+                            System.Drawing.Color px = bmp.GetPixel(vw * sx / 8, vh * sy / 8);
+                            if (px.R > 8 || px.G > 8 || px.B > 8) blank = false;
+                        }
                     System.Drawing.Bitmap send = bmp;
                     if (vw > 1600)
                     {
@@ -8749,7 +8792,7 @@ namespace Rollcall
                 }
                 return true;
             }
-            catch (Exception) { return false; }   // e.g. between desktops: the next try picks the new one
+            catch (Exception e) { err = e.Message; return false; }   // e.g. between desktops: the next try picks the new one
         }
 
         static void ReadInput(NamedPipeClientStream pipe)
@@ -8879,7 +8922,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.1";
+        public const string Version = "1.9.2";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -9763,7 +9806,10 @@ namespace Rollcall
 
         void StartScreen(RemoteSession rs)
         {
-            uint session = RcNative.WTSGetActiveConsoleSessionId();
+            // The session someone is using (1.9.2, owner 29 Dec: the picture was black): the console's if it's active, else a
+            // Remote Desktop session's. A session nobody's connected to has no display, so it's all black.
+            bool rdp;
+            uint session = RcNative.ActiveSession(out rdp);
             if (session == 0xFFFFFFFF) { RemoteEnd(rs, "Nobody is at this computer's screen just now (no console session)"); return; }
             string pipe = "RollcallScreen-" + rs.Sid;
             PipeSecurity sec = new PipeSecurity();
@@ -9778,7 +9824,7 @@ namespace Rollcall
             rs.PipeOut = new StreamWriter(srv, new UTF8Encoding(false));
             rs.PipeOut.AutoFlush = true;
             TellUsers(rs.By + " (IT) has connected to this computer's screen through Rollcall, and can use the mouse and keyboard. A red bar shows at the top while they're connected.");
-            RemoteSend(rs.Sid, "remote_ready", "note", "the screen of console session " + session);
+            RemoteSend(rs.Sid, "remote_ready", "note", rdp ? "the Remote Desktop session (" + session + ") someone is signed in to" : "the computer's own screen (console session " + session + ")");
             StreamReader rd = new StreamReader(srv, Encoding.ASCII, false, 1 << 16);
             string line;
             while (!rs.Closed && (line = rd.ReadLine()) != null)
@@ -9795,6 +9841,7 @@ namespace Rollcall
                     }
                 }
                 else if (line.StartsWith("E ")) { RemoteEnd(rs, line.Substring(2)); return; }
+                else if (line.StartsWith("N ")) RemoteSend(rs.Sid, "remote_note", "note", line.Substring(2));   // what the helper sees
             }
             if (!rs.Closed) RemoteEnd(rs, "The screen helper stopped");
         }
