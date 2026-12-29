@@ -111,7 +111,7 @@ def test_page_and_vulns():
     assert 'html += sect("Feature update"' in PAGE and 'actBtn(null, "fu_install", "Start the feature update…")' in PAGE
     assert '"updates_security", "fu_install", "fu_iso", "fu_disc", "restart"' in PAGE
     assert "these fixes only come with the feature update" in MAIN
-    assert '"featureupd")' in MAIN
+    assert '"featureupd", "agentupd")' in MAIN
 
 
 def test_dialog_wording_is_its_own():
