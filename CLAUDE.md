@@ -59,6 +59,14 @@ and 4 for now" (scheduled actions and the monthly report next; webhooks and the 
 (both built, see below)
 Dropped for now: 7. outbound webhooks; 8. read-only status page for staff.
 
+Owner, 29 Dec, from security-check-ha ("Go for 1-6, no for 7"; mock-ups first: Design canvas "Rollcall security additions"):
+1. Home Assistant itself as a device (Supervisor: updates, healthy/supported, backups recent/encrypted/off the machine,
+add-on protection mode); 2. Lockdown (remote control, actions, API off for 1/6/24 h, then back); 3. alert on 10+ bad
+agent tokens / enrolment keys / API keys from one address in 10 min, refused an hour; 4. Acknowledge with a reason
+(doesn't apply = passed; held back = no alerts, no score hit; accepted risk = no alerts), back when the thing changes;
+5. API keys unused 90+ days flagged, remove; 6. security score per area and overall, device column, monthly report.
+Dropped: 7. IoT devices on their own network.
+
 ## Built, waiting for release
 
 Built and tested on a branch, in CHANGELOG.md under "Unreleased". Show the owner the test results before
