@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A feature update no longer alerts as down while it runs.** Windows setup restarts a PC several times over an hour or
+  two, longer than an ordinary restart is allowed. Once an upgrade from an ISO, the DVD drive or the Installation Assistant
+  has started setup, the device is paused, through any restarts, for up to 4 hours, and resumed as soon as it reports the
+  new version. If setup rolls back, the pause runs out by itself and the device's Feature update section says what's
+  running.
+
 - **Remote screen on a Windows PC showed only black** when the person was signed in over Remote Desktop: it captured the
   computer's own screen, which then has no display. It now shows the session someone is using (the computer's own if
   it's in use, otherwise the Remote Desktop one), and says if the picture is blank (Windows agent 2.1.30, agent service

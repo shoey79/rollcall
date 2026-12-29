@@ -2345,6 +2345,17 @@ def svc_entity(h: Host, s: Service) -> str:
     return f"sensor.ping_monitor_{h.key}_{s.key}"
 
 
+
+FU_PAUSE_MIN = 4 * 60    # a feature update: setup restarts the PC several times over an hour or two
+FU_PAUSE_REASON = "Windows feature update running"
+
+
+def fu_setup_started(a: dict) -> bool:
+    """An action that started Windows setup (ISO, disc, Installation Assistant), not a single-restart enablement package."""
+    act, d = a.get("action"), str(a.get("detail") or "")
+    return act in ("fu_iso", "fu_disc") or (act == "fu_install" and d.startswith("Started the Windows 11 Installation Assistant"))
+
+
 class Monitor:
     def __init__(self, opts: dict, store: Store, ha: HomeAssistant):
         self._day_cache: dict = {}  # key -> (worked out at, strip start, (uptime %, strip)); see _day
@@ -6740,6 +6751,24 @@ class Monitor:
                     h = self.hosts.get(agent["host_key"])
                     if h and not h.maint_until:   # shut down on purpose: paused until it's back, so it doesn't alert as down
                         await self.start_maintenance(h, 30 * 24 * 60, False, a.get("by") or "an admin", "Shut down from Rollcall")
+                if a["state"] == "done" and fu_setup_started(a):
+                    h = self.hosts.get(agent["host_key"])
+                    if h and not h.maint_until:   # setup restarts it several times: paused until it's back on a new build
+                        await self.start_maintenance(h, FU_PAUSE_MIN, True, a.get("by") or "an admin", FU_PAUSE_REASON)
+                        self.agent_settings.setdefault("fu_pause", {})[h.key] = str((report if isinstance(report, dict) else {}).get("os_build") or "")
+                        self._save_agent_settings()
+        fp = self.agent_settings.get("fu_pause") or {}
+        hk = agent.get("host_key")
+        if hk in fp and isinstance(report, dict) and report.get("os_build"):
+            h = self.hosts.get(hk)
+            if not h or not h.maint_until or h.maint_reason != FU_PAUSE_REASON:
+                fp.pop(hk, None)            # resumed by hand, or the pause ran out
+                self._save_agent_settings()
+            elif fp[hk] and str(report["os_build"]) != fp[hk]:   # back on the new version: alerts on again
+                fp.pop(hk, None)
+                self._save_agent_settings()
+                log.info("%s: feature update finished (build %s), resuming alerts", h.name, report["os_build"])
+                await self.resume(h, "Rollcall")
         media_in = report.pop("media", None) if isinstance(report, dict) else None   # apps read on localhost (1.143)
         if media_in is not None and agent.get("host_key"):
             self.media_in(agent, media_in, now)
