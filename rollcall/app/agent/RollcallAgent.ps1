@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.35'
+$AgentVersion = '2.1.36'
 # An install that fails says why in Windows' own Temp folder, however early (2.1.35, owner 29 Dec: the MSI's install
 # failed with error 1722 and nothing to say why, as the agent's folder and log didn't exist yet)
 function Write-InstallError([string]$Message) {
@@ -8538,7 +8538,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.7'
+$ServiceVersion = '1.9.8'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8809,6 +8809,21 @@ namespace Rollcall
 
         class Worker
         {
+            int stalls, ticks, good;
+            DateTime judge = DateTime.UtcNow.AddSeconds(2);
+            // Auto: every 2 seconds, a step down when updates were held back more than a quarter of the time or took
+            // over 600 ms to be drawn; a step up after 10 seconds that kept up easily (under 200 ms, nothing held)
+            void Judge()
+            {
+                judge = DateTime.UtcNow.AddSeconds(2);
+                long rtt; lock (flow) { rtt = rttN > 0 ? rttSum / rttN : 0; rttSum = 0; rttN = 0; }
+                bool slow = ticks > 0 && stalls * 4 > ticks || rtt > 600;
+                bool easy = stalls == 0 && rtt > 0 && rtt < 200;
+                stalls = 0; ticks = 0;
+                if (slow && level < LW.Length - 1) { level++; good = 0; full = true; }
+                else if (easy && level > 0 && ++good >= 5) { level--; good = 0; full = true; }
+                else if (!easy) good = 0;
+            }
             public volatile bool quit, alive = true, failed;
             public string name;
             public StreamWriter w;
@@ -8830,6 +8845,7 @@ namespace Rollcall
                 bool told = false;
                 DateTime next = DateTime.UtcNow, key = DateTime.UtcNow;
                 int[] prev = null; int pw = 0, ph = 0;
+                long epQ = 0;
                 try
                 {
                     while (!stop && !quit)
@@ -8855,18 +8871,34 @@ namespace Rollcall
                                     else blanks = 0;
                                     string sl = ScreensLine();
                                     if (sl != lastScreens) { lastScreens = sl; Send(w, sl); }
-                                    int fw = frame.Width, fh = frame.Height;
-                                    int[] px = Pixels(frame);
-                                    bool whole = full || prev == null || fw != pw || fh != ph || DateTime.UtcNow >= key;
-                                    string line = whole ? null : Changes(frame, px, prev, fw, fh, jpg, ep, vw, vh);
-                                    if (line == "") { }                       // nothing changed
-                                    else if (line != null) Send(w, line);
-                                    else
+                                    string ql = "Q " + qMode + " " + level;
+                                    if (ql != lastQ) { lastQ = ql; Send(w, ql); }
+                                    bool held = Congested();
+                                    if (held) stalls++;
+                                    ticks++;
+                                    if (qMode < 0 && DateTime.UtcNow >= judge) Judge();
+                                    if (ep == null || epQ != LQ[level])
                                     {
-                                        full = false; key = DateTime.UtcNow.AddSeconds(30);
-                                        Send(w, "F " + vw + " " + vh + " " + Jpeg(frame, new System.Drawing.Rectangle(0, 0, fw, fh), jpg, ep));
+                                        epQ = LQ[level];
+                                        ep = new System.Drawing.Imaging.EncoderParameters(1);
+                                        ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, epQ);
                                     }
-                                    prev = px; pw = fw; ph = fh;
+                                    int fw = frame.Width, fh = frame.Height;
+                                    if (!held)   // held back: the changes wait, compared with what was last sent, so nothing is lost
+                                    {
+                                        int[] px = Pixels(frame);
+                                        bool whole = full || prev == null || fw != pw || fh != ph || DateTime.UtcNow >= key;
+                                        string line = whole ? null : Changes(frame, px, prev, fw, fh, jpg, ep, vw, vh);
+                                        if (line == "") { }                       // nothing changed
+                                        else if (line != null) Send(w, "U " + Sent(line.Length) + line.Substring(1));
+                                        else
+                                        {
+                                            full = false; key = DateTime.UtcNow.AddSeconds(30);
+                                            string j64 = Jpeg(frame, new System.Drawing.Rectangle(0, 0, fw, fh), jpg, ep);
+                                            Send(w, "F " + Sent(j64.Length) + " " + vw + " " + vh + " " + j64);
+                                        }
+                                        prev = px; pw = fw; ph = fh;
+                                    }
                                 }
                             }
                             else if (++fails == 10) Send(w, "N Couldn't capture the screen (" + (name ?? "?") + " desktop): " + err.Replace("\n", " "));
@@ -8943,6 +8975,38 @@ namespace Rollcall
 
         static System.Drawing.Bitmap cap;   // reused from one picture to the next while the screen's size stays the same
         static volatile int pick = -1;      // the screen shown: -1 for all of them
+        // Picture quality (1.9.8, owner 29 Dec: "try high and bring it down until it's stable but also possibly have an
+        // option to select quality manually"): widest picture and JPEG quality, Sharp (full size) to Fast
+        static readonly int[] LW = { 16384, 1920, 1600, 1280, 1024 };
+        static readonly long[] LQ = { 80, 70, 60, 50, 40 };
+        static volatile int qMode = -1, level = 0;   // qMode -1: Auto, starting Sharp and stepping down while the link can't keep up
+        static string lastQ = "";
+        // What's been sent and not yet drawn by the page (it says, a few times a second): sequence, when, size
+        static readonly object flow = new object();
+        static readonly Queue<long[]> unacked = new Queue<long[]>();
+        static long seqSent, acksSeen, rttSum, rttN;
+        static void Acked(long n)
+        {
+            lock (flow)
+            {
+                acksSeen++;
+                long now = DateTime.UtcNow.Ticks, t = 0;
+                while (unacked.Count > 0 && unacked.Peek()[0] <= n) t = unacked.Dequeue()[1];
+                if (t > 0) { rttSum += (now - t) / TimeSpan.TicksPerMillisecond; rttN++; }
+            }
+        }
+        // Whether to hold back an update: too much is on its way already (a page that has never answered isn't waited for)
+        static bool Congested()
+        {
+            lock (flow)
+            {
+                if (acksSeen == 0 || unacked.Count == 0) return false;
+                long bytes = 0; foreach (long[] u in unacked) bytes += u[2];
+                long age = (DateTime.UtcNow.Ticks - unacked.Peek()[1]) / TimeSpan.TicksPerMillisecond;
+                return bytes > 600 * 1024 || age > 1000;
+            }
+        }
+        static long Sent(int bytes) { lock (flow) { seqSent++; unacked.Enqueue(new long[] { seqSent, DateTime.UtcNow.Ticks, bytes }); if (unacked.Count > 500) unacked.Dequeue(); return seqSent; } }
         static System.Drawing.Rectangle shown, virt;
         static string lastScreens = "";
         static System.Drawing.Rectangle[] Screens()
@@ -9000,7 +9064,7 @@ namespace Rollcall
                             if (px.R > 8 || px.G > 8 || px.B > 8) blank = false;
                         }
                     // The caller's own copy, at most 1600 wide (bilinear, not high quality: it's done up to 15 times a second)
-                    int sw = Math.Min(1600, vw), sh = sw == vw ? vh : (int)((long)vh * 1600 / vw);
+                    int cap0 = LW[level], sw = Math.Min(cap0, vw), sh = sw == vw ? vh : (int)((long)vh * cap0 / vw);
                     frame = new System.Drawing.Bitmap(sw, sh, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
                     using (System.Drawing.Graphics g2 = System.Drawing.Graphics.FromImage(frame))
                     {
@@ -9028,6 +9092,8 @@ namespace Rollcall
                     if (Str(ev, "t") == "stop") break;
                     if (Str(ev, "t") == "full") { full = true; lastScreens = ""; continue; }
                     if (Str(ev, "t") == "scr") { pick = (int)Num(ev, "n"); full = true; continue; }   // which screen (1.9.7): -1 all
+                    if (Str(ev, "t") == "ack") { Acked((long)Num(ev, "n")); continue; }              // drawn by the page (1.9.8)
+                    if (Str(ev, "t") == "q") { int v = (int)Num(ev, "v"); if (v >= -1 && v < LW.Length) { qMode = v; if (v >= 0) level = v; full = true; lastQ = ""; } continue; }
                     lock (inq) { if (inq.Count < 1000) inq.Enqueue(ev); }
                     inputs.Set();
                 }
@@ -9144,7 +9210,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.7";
+        public const string Version = "1.9.8";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -10050,25 +10116,26 @@ namespace Rollcall
             string line;
             while (!rs.Closed && (line = rd.ReadLine()) != null)
             {
-                if (line.StartsWith("F "))
+                if (line.StartsWith("F "))   // "F <n> <w> <h> <jpeg>" (n since 1.9.8: the page says when it has drawn it)
                 {
-                    string[] f = line.Split(new char[] { ' ' }, 4);
-                    int w, h;
-                    if (f.Length == 4 && int.TryParse(f[1], out w) && int.TryParse(f[2], out h))
+                    string[] f = line.Split(new char[] { ' ' }, 5);
+                    int w, h; long n;
+                    if (f.Length == 5 && long.TryParse(f[1], out n) && int.TryParse(f[2], out w) && int.TryParse(f[3], out h))
                     {
                         Dictionary<string, object> r = new Dictionary<string, object>();
-                        r["type"] = "remote_frame"; r["sid"] = rs.Sid; r["w"] = w; r["h"] = h; r["jpg"] = f[3];
+                        r["type"] = "remote_frame"; r["sid"] = rs.Sid; r["n"] = n; r["w"] = w; r["h"] = h; r["jpg"] = f[4];
                         Reply(r);
                     }
                 }
-                else if (line.StartsWith("U "))   // only what changed (1.9.6): screen size, picture size, then x y w h jpeg each
+                else if (line.StartsWith("Q ")) RemoteSend(rs.Sid, "remote_quality", "quality", line.Substring(2));   // (1.9.8)
+                else if (line.StartsWith("U "))   // only what changed (1.9.6): n (1.9.8), screen size, picture size, then x y w h jpeg each
                 {
                     string[] f = line.Split(' ');
-                    int sw, sh, pw, ph;
-                    if (f.Length >= 10 && (f.Length - 5) % 5 == 0 && int.TryParse(f[1], out sw) && int.TryParse(f[2], out sh) && int.TryParse(f[3], out pw) && int.TryParse(f[4], out ph))
+                    int sw, sh, pw, ph; long n;
+                    if (f.Length >= 11 && (f.Length - 6) % 5 == 0 && long.TryParse(f[1], out n) && int.TryParse(f[2], out sw) && int.TryParse(f[3], out sh) && int.TryParse(f[4], out pw) && int.TryParse(f[5], out ph))
                     {
                         List<object> parts = new List<object>();
-                        for (int i = 5; i + 4 < f.Length; i += 5)
+                        for (int i = 6; i + 4 < f.Length; i += 5)
                         {
                             int x, y, w, h;
                             if (!int.TryParse(f[i], out x) || !int.TryParse(f[i + 1], out y) || !int.TryParse(f[i + 2], out w) || !int.TryParse(f[i + 3], out h)) { parts = null; break; }
@@ -10077,7 +10144,7 @@ namespace Rollcall
                         if (parts != null)
                         {
                             Dictionary<string, object> r = new Dictionary<string, object>();
-                            r["type"] = "remote_patch"; r["sid"] = rs.Sid; r["w"] = sw; r["h"] = sh; r["pw"] = pw; r["ph"] = ph; r["p"] = parts;
+                            r["type"] = "remote_patch"; r["sid"] = rs.Sid; r["n"] = n; r["w"] = sw; r["h"] = sh; r["pw"] = pw; r["ph"] = ph; r["p"] = parts;
                             Reply(r);
                         }
                     }

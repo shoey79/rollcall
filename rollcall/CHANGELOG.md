@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Remote screen quality to suit the link** (Windows agent 2.1.36, service 1.9.8). A **Quality** choice sits beside the
+  screen buttons: Auto, Sharp, High, Medium, Low or Fast.
+  - **Sharp** is the screen at its full size with light compression. Fast is 1024 pixels wide and compressed harder.
+  - **Auto**, the default, starts at Sharp and steps down while the link can't keep up, then back up after 10 seconds of
+    keeping up easily. It shows which level it's on, e.g. "Auto (High)".
+  - The page now says which updates it has drawn, so the agent never runs more than a second ahead of what you see.
+    Changes wait rather than pile up on a slow link, so the picture stays current instead of lagging further behind.
+
 - **A failed install says why** (Windows agent 2.1.35). When the agent's install fails, however early, the reason now
   goes to `C:\Windows\Temp\RollcallAgent-install.log`, and the installer's "wasn't installed" screen points to it.
   Before, an MSI install that failed before the agent's own folder existed left nothing but Windows Installer's error

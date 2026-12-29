@@ -93,9 +93,19 @@ def clean_in(s: dict, msg: dict) -> dict | None:
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "cad"}}
     if t == "scr" and isinstance(msg.get("n"), int) and not isinstance(msg.get("n"), bool) and -1 <= msg["n"] <= 15:
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "scr", "n": msg["n"]}}   # which screen (Windows service 1.9.7)
+    if t == "ack" and isinstance(msg.get("n"), int) and not isinstance(msg.get("n"), bool) and 0 <= msg["n"] < 2 ** 53:
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "ack", "n": msg["n"]}}   # drawn up to here (1.9.8)
+    if t == "q" and isinstance(msg.get("v"), int) and not isinstance(msg.get("v"), bool) and -1 <= msg["v"] <= 4:
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "q", "v": msg["v"]}}     # picture quality, -1 Auto (1.9.8)
     if t == "full":   # a whole picture now (a new viewer)
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "full"}}
     return None
+
+
+def _seq(msg: dict) -> dict:
+    """An update's number (Windows service 1.9.8), which the page sends back once it has drawn it."""
+    n = msg.get("n")
+    return {"n": n} if isinstance(n, int) and not isinstance(n, bool) and 0 < n < 2 ** 53 else {}
 
 
 def clean_out(s: dict, msg: dict) -> dict | None:
@@ -106,7 +116,7 @@ def clean_out(s: dict, msg: dict) -> dict | None:
     if kind == "remote_frame" and s["kind"] == "desktop" and isinstance(msg.get("jpg"), str) and len(msg["jpg"]) <= FRAME_MAX:
         w, h = msg.get("w"), msg.get("h")
         if isinstance(w, int) and isinstance(h, int) and 0 < w <= 16384 and 0 < h <= 16384:
-            return {"t": "frame", "jpg": msg["jpg"], "w": w, "h": h}
+            return {"t": "frame", "jpg": msg["jpg"], "w": w, "h": h, **_seq(msg)}
         return None
     if kind == "remote_patch" and s["kind"] == "desktop" and isinstance(msg.get("p"), list) and 0 < len(msg["p"]) <= 1000:
         # The parts of the screen that changed (Windows service 1.9.6): drawn over the last picture at x, y
@@ -124,12 +134,15 @@ def clean_out(s: dict, msg: dict) -> dict | None:
             if total > FRAME_MAX:
                 return None
             parts.append([x, y, pw_, ph_, it[4]])
-        return {"t": "patch", "w": w, "h": h, "pw": pw, "ph": ph, "p": parts}
+        return {"t": "patch", "w": w, "h": h, "pw": pw, "ph": ph, "p": parts, **_seq(msg)}
     if kind == "remote_screens" and s["kind"] == "desktop":   # its screens: "<picked> w,h;w,h" (Windows service 1.9.7)
         m = re.fullmatch(r"(-?\d{1,2})(?: (\d{1,5},\d{1,5}(?:;\d{1,5},\d{1,5}){0,15}))?", str(msg.get("screens") or ""))
         if not m:
             return None
         return {"t": "screens", "pick": int(m.group(1)), "sizes": [[int(v) for v in x.split(",")] for x in (m.group(2) or "").split(";") if x]}
+    if kind == "remote_quality" and s["kind"] == "desktop":   # "<mode> <level>": Auto is -1 (Windows service 1.9.8)
+        m = re.fullmatch(r"(-1|[0-4]) ([0-4])", str(msg.get("quality") or ""))
+        return {"t": "quality", "mode": int(m.group(1)), "level": int(m.group(2))} if m else None
     if kind == "remote_note":   # what the agent sees, e.g. a blank picture (Windows service 1.9.2)
         return {"t": "note", "note": str(msg.get("note") or "")[:300]}
     if kind == "remote_ready":

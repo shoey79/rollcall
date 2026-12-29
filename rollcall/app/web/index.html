@@ -9874,7 +9874,7 @@ async function rcStart(kind) {
   const r = await fetch("api/remote", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key: RC.h.key, kind})});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return alert(j.error || noAnswer(r));
-  RC.kind = kind; RC.sid = j.sid; RC.hist = []; RC.hi = 0; RC.screens = null; RC.pick = -1;
+  RC.kind = kind; RC.sid = j.sid; RC.hist = []; RC.hi = 0; RC.screens = null; RC.pick = -1; RC.q = null; RC.drawn = 0; RC.acked = 0;
   document.getElementById("rcDlg").classList.toggle("rcdesk", kind === "desktop");
   const body = document.getElementById("rcBody");
   const wait = `<p class="hint" id="rcState">Connecting… ${j.via === "poll" ? "(a Mac picks it up within a minute)" : ""}</p>`;
@@ -9884,7 +9884,7 @@ async function rcStart(kind) {
   } else {
     const win = osOf(RC.h) === "windows";
     body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><canvas id="rcImg" width="0" height="0"></canvas><input id="rcKbd" class="rckbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the remote computer"></div>
-      <div class="rckeys"><span id="rcScreens"></span>${RC_KEYS.filter(k => win || k[1] !== 91).map(([l, vk]) => `<button type="button" class="mini" data-rckey="${vk}">${l}</button>`).join("")}<span class="muted" id="rcRate" style="margin-left:auto;font-size:12px"></span><button type="button" class="tip" aria-label="How to use it">i<span class="tiptext">Click the picture to use the mouse and keyboard there. On a phone or tablet: tap to click, press and hold for a right-click, drag with one finger, scroll with two; <b>Keyboard</b> brings up your phone's keyboard, and <b>Zoom</b> makes the picture bigger to move around.${win ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</span></button></div>`;
+      <div class="rckeys"><span id="rcScreens"></span><span id="rcQual"></span>${RC_KEYS.filter(k => win || k[1] !== 91).map(([l, vk]) => `<button type="button" class="mini" data-rckey="${vk}">${l}</button>`).join("")}<span class="muted" id="rcRate" style="margin-left:auto;font-size:12px"></span><button type="button" class="tip" aria-label="How to use it">i<span class="tiptext">Click the picture to use the mouse and keyboard there. On a phone or tablet: tap to click, press and hold for a right-click, drag with one finger, scroll with two; <b>Keyboard</b> brings up your phone's keyboard, and <b>Zoom</b> makes the picture bigger to move around.${win ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</span></button></div>`;
   }
   document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `${RC_TOUCH() ? `<button type="button" data-rckbd>Keyboard</button> ` : ""}<button type="button" data-rczoom>Zoom</button> <button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
   if (kind === "desktop") rcScreensPaint();
@@ -9896,8 +9896,9 @@ async function rcStart(kind) {
     const st = document.getElementById("rcState");
     if (m.t === "ready") { if (st) st.textContent = `Connected${m.note ? `: ${m.note}` : ""}.${RC.kind === "desktop" ? ` ${RC.h.name}'s user has been told.` : ""}`; const l = document.getElementById("rcLine"); if (l) { l.disabled = false; l.focus(); } }
     else if (m.t === "out") { const o = document.getElementById("rcOut"); if (o) { o.textContent = (o.textContent + m.text).slice(-200000); o.scrollTop = o.scrollHeight; } }
-    else if (m.t === "frame") { RC.w = m.w; RC.hgt = m.h; rcDraw([[0, 0, 0, 0, m.jpg]], true, e.data.length); }
-    else if (m.t === "patch") { RC.w = m.w; RC.hgt = m.h; rcDraw(m.p, false, e.data.length); }
+    else if (m.t === "frame") { RC.w = m.w; RC.hgt = m.h; rcDraw([[0, 0, 0, 0, m.jpg]], true, e.data.length, m.n); }
+    else if (m.t === "patch") { RC.w = m.w; RC.hgt = m.h; rcDraw(m.p, false, e.data.length, m.n); }
+    else if (m.t === "quality") { RC.q = m; rcQualityPaint(); }
     else if (m.t === "screens") { RC.pick = m.pick; RC.screens = m.sizes || []; rcScreensPaint(); }
     else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
     else if (m.t === "end") { if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
@@ -9914,7 +9915,7 @@ async function rcImage(b64) {
   const url = URL.createObjectURL(blob), im = new Image();
   try { im.src = url; await im.decode(); return im; } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
-function rcDraw(parts, whole, bytes) {
+function rcDraw(parts, whole, bytes, n) {
   const now = Date.now();
   RC.rate = RC.rate || {n: 0, b: 0, t: now};
   RC.rate.n++; RC.rate.b += bytes || 0;
@@ -9934,6 +9935,8 @@ function rcDraw(parts, whole, bytes) {
       cx.drawImage(im, parts[i][0], parts[i][1]);
       if (im.close) im.close();
     });
+    // Drawn: said back a few times a second (Windows service 1.9.8), so the agent sends only as fast as this can show
+    if (n) { RC.drawn = Math.max(RC.drawn || 0, n); if (!RC.ackT) RC.ackT = setTimeout(() => { RC.ackT = 0; if (RC.drawn > (RC.acked || 0)) { RC.acked = RC.drawn; rcSend({t: "ack", n: RC.drawn}); } }, 120); }
   }).catch(() => {});
 }
 document.addEventListener("fullscreenchange", () => {
@@ -9941,6 +9944,21 @@ document.addEventListener("fullscreenchange", () => {
 });
 // Which screen (Windows service 1.9.7, owner 29 Dec: "an option to select which screen is active"): shown when there's more than one
 const RC_TOUCH = () => !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+// Picture quality (Windows service 1.9.8, owner 29 Dec: "adjust the compression/quality etc based on the link quality ...
+// also possibly have an option to select quality manually"): Auto starts at Sharp and steps down while the link can't keep up
+const RC_Q = ["Sharp", "High", "Medium", "Low", "Fast"];
+function rcQualityPaint() {
+  const el = document.getElementById("rcQual"); if (!el || !RC.q) return;
+  const q = RC.q;
+  el.innerHTML = `<label class="muted" style="font-size:12px">Quality <select id="rcQSel" class="mini" title="Auto picks the best the link can carry; Sharp is the screen at full size">`
+    + [[-1, `Auto${q.mode < 0 ? ` (${RC_Q[q.level]})` : ""}`], ...RC_Q.map((l, i) => [i, l])].map(([v, l]) => `<option value="${v}"${q.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")
+    + `</select></label><span style="width:10px;display:inline-block"></span>`;
+}
+document.getElementById("rcDlg").addEventListener("change", e => {
+  if (e.target.id !== "rcQSel") return;
+  rcSend({t: "q", v: +e.target.value});
+  const sc = document.getElementById("rcScreen"); if (sc) sc.focus();
+});
 function rcScreensPaint() {
   const el = document.getElementById("rcScreens"); if (!el) return;
   const sc = RC.screens || [];

@@ -72,7 +72,7 @@ class T {
 
 def test_service_and_page():
     assert 'next = DateTime.UtcNow.AddMilliseconds(66);' in PS and 'r["type"] = "remote_patch"' in PS
-    assert 'Version = "1.9.7"' in PS and "$ServiceVersion = '1.9.7'" in PS
+    assert 'Version = "1.9.8"' in PS and "$ServiceVersion = '1.9.8'" in PS
     assert '<canvas id="rcImg"' in PAGE and 'm.t === "patch"' in PAGE and "function rcDraw(" in PAGE and 'id="rcRate"' in PAGE
 
 
@@ -126,3 +126,42 @@ def test_install_failure_leaves_a_reason():
     assert 'if ($doInstall) { Write-InstallError' in PS and "if ($Install -or $Action -eq 'install') { Write-InstallError" in PS
     msi = (ROOT / "rollcall" / "app" / "msi.py").read_text(encoding="utf-8")
     assert "[WindowsFolder]Temp" in msi and "RollcallAgent-install.log" in msi
+
+
+def test_quality_through_rollcall():
+    """Owner, 29 Dec: "adjust the compression/quality etc based on the link quality ... also an option to select quality
+    manually": updates are numbered, the page says which it has drawn, and picks Auto or a level."""
+    dk = {"kind": "desktop", "sid": "s1"}
+    assert R.clean_in(dk, {"t": "ack", "n": 42})["ev"] == {"t": "ack", "n": 42}
+    assert R.clean_in(dk, {"t": "q", "v": -1})["ev"] == {"t": "q", "v": -1} and R.clean_in(dk, {"t": "q", "v": 4})["ev"]["v"] == 4
+    assert R.clean_in(dk, {"t": "q", "v": 5}) is None and R.clean_in(dk, {"t": "ack", "n": -1}) is None
+    assert R.clean_out(dk, {"type": "remote_frame", "jpg": "AA", "w": 10, "h": 10, "n": 7})["n"] == 7
+    assert "n" not in R.clean_out(dk, {"type": "remote_frame", "jpg": "AA", "w": 10, "h": 10, "n": True})
+    assert R.clean_out(dk, {"type": "remote_quality", "quality": "-1 2"}) == {"t": "quality", "mode": -1, "level": 2}
+    assert R.clean_out(dk, {"type": "remote_quality", "quality": "9 9"}) is None
+    assert 'rcSend({t: "ack", n: RC.drawn})' in PAGE and "function rcQualityPaint()" in PAGE and 'id="rcQual"' in PAGE
+
+
+@pytest.mark.skipif(not shutil.which("mcs") or not shutil.which("mono"), reason="needs mono")
+def test_held_back_while_the_page_is_behind(tmp_path):
+    i = PS.index("        static readonly object flow = new object();")
+    j = PS.index("        static System.Drawing.Rectangle shown, virt;")
+    body = PS[i:j]
+    prog = """using System; using System.Collections.Generic; using System.Threading;
+class T {
+""" + body + """
+  static void Main() {
+    Console.WriteLine("before any ack: " + Congested());
+    Sent(100); Console.WriteLine("never answered: " + Congested());
+    Acked(1); Console.WriteLine("answered: " + Congested());
+    Sent(700 * 1024); Console.WriteLine("too much on its way: " + Congested());
+    Acked(2); Sent(10); Thread.Sleep(1100); Console.WriteLine("not drawn for a second: " + Congested());
+    Acked(3); Console.WriteLine("caught up: " + Congested() + " " + rttN);
+  }
+}"""
+    (tmp_path / "t.cs").write_text(prog)
+    c = subprocess.run(["mcs", "-nologo", f"-out:{tmp_path / 't.exe'}", str(tmp_path / "t.cs")], capture_output=True, text=True, timeout=120)
+    assert c.returncode == 0, c.stdout[-2000:]
+    out = subprocess.run(["mono", str(tmp_path / "t.exe")], capture_output=True, text=True, timeout=60).stdout.splitlines()
+    assert out == ["before any ack: False", "never answered: False", "answered: False", "too much on its way: True",
+                   "not drawn for a second: True", "caught up: False 3"], out

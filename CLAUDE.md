@@ -100,6 +100,13 @@ agents (staged rollout as usual). So:
 - MSI install failed with 1722, no agent.log (owner, 29 Dec; the PowerShell install worked), not yet tested, Windows agent
   2.1.35: Write-InstallError + script-level trap and Main's catch write %windir%\Temp\RollcallAgent-install.log when
   installing; msi.py _FAILED points to it. Cause still unknown: ask the owner for that file after the next MSI try.
+- Remote quality to suit the link (owner, 29 Dec: "adjust the compression/quality etc based on the link quality, try
+  high and bring it down until it's stable but also ... select quality manually"), not yet tested, Windows agent 2.1.36,
+  service 1.9.8: helper LW/LQ levels (Sharp full size q80 .. Fast 1024 q40), qMode (-1 Auto), "F n ..." / "U n ..."
+  numbered (Sent), page acks drawn n (~120 ms), Acked/Congested (600 KB or 1 s unacked holds updates back, only once
+  the page has acked), Worker.Judge every 2 s (stalls > 1/4 or rtt > 600 ms: down; 5 easy windows: up), "Q mode
+  level" -> remote_quality; clean_in ack / q, clean_out _seq; page rcQualityPaint select. Mono tests Congested.
+  Also: page says when the service is too old to choose a screen (rcScreensPaint, service_version < 1.9.7).
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h
