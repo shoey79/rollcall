@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.30'
+$AgentVersion = '2.1.31'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5517,6 +5517,7 @@ $ActionList = @{
     restart         = @('idle', 'warn')
     shutdown        = @('idle', 'warn')
     fu_disc         = @('idle', 'now')
+    vm_start        = @('now')
     chrome_update   = @('later', 'warn', 'idle')
     edge_update     = @('later', 'warn', 'idle')
     defender_update = @('now')
@@ -5570,6 +5571,7 @@ function Get-ActionText($A, [string]$Device) {
     if ([string]$A.action -eq 'app_uninstall') { $t += "app=$([string]$A.app)`nversion=$([string]$A.version)`ncode=$([string]$A.code)`narch=$([string]$A.arch)`n" }
     if ([string]$A.action -eq 'wp_update') { foreach ($f in 'dir', 'kind', 'slug', 'name', 'from', 'to', 'url', 'sha256') { $t += "$f=$([string]$A.$f)`n" } }
     if ([string]$A.action -eq 'fu_iso') { $t += "sha256=$([string]$A.sha256)`nsize=$([long]$A.size)`n" }   # 2.1.25: which ISO
+    if ([string]$A.action -eq 'vm_start') { $t += "vm=$([string]$A.vm)`n" }   # 2.1.31: which of this host's VMs
     return [Text.Encoding]::UTF8.GetBytes($t)
 }
 
@@ -7043,6 +7045,7 @@ function Invoke-RollcallActions {
                         'restart' { Invoke-ActRestart $next }
                         'shutdown' { Invoke-ActRestart $next -Shutdown }
                         'fu_disc' { Invoke-ActFeatureDisc $next }
+                        'vm_start' { Invoke-ActVmStart $next }
                         'chrome_update' { Invoke-ActBrowserUpdate $next 'Google Chrome' }
                         'edge_update' { Invoke-ActBrowserUpdate $next 'Microsoft Edge' }
                         'defender_update' { Invoke-ActDefenderUpdate $next }
@@ -7744,6 +7747,25 @@ function Invoke-ActWolOn($A) {
     $msg = "Turned on for $($done -join ', ')$fsNote; the card's settings take effect when the computer next restarts. The BIOS must allow waking from the network too (Windows can't change that)"
     if ($fail.Count) { $msg += ". Not on $($fail -join '; ')" }
     return @{ state = 'done'; detail = $msg }
+}
+
+function Invoke-ActVmStart($A) {
+    # 2.1.31: start one of this Hyper-V host's virtual machines, by its exact name (signed by Rollcall). Only a VM
+    # Hyper-V lists here, matched exactly (never a wildcard), and only when it's off, saved or paused.
+    $name = [string]$A.vm
+    if (-not $name -or $name.Length -gt 100 -or $name -match '[\x00-\x1f\x7f]') { return @{ state = 'failed'; detail = 'No virtual machine was named' } }
+    if (-not (Get-Command Get-VM -ErrorAction SilentlyContinue)) { return @{ state = 'failed'; detail = 'Hyper-V''s PowerShell module isn''t on this computer' } }
+    $vm = @(Get-VM -ErrorAction Stop | Where-Object { [string]$_.Name -ceq $name })
+    if ($vm.Count -eq 0) { return @{ state = 'failed'; detail = "Hyper-V here has no virtual machine called $(Limit-Text $name 100)" } }
+    if ($vm.Count -gt 1) { return @{ state = 'failed'; detail = "More than one virtual machine here is called $(Limit-Text $name 100), so none was started" } }
+    $v = $vm[0]; $was = [string]$v.State
+    if ($was -eq 'Running') { return @{ state = 'done'; detail = "$name was already running" } }
+    if ($was -notin @('Off', 'Saved', 'Paused')) { return @{ state = 'failed'; detail = "$name is $was, so it wasn't started" } }
+    if ($was -eq 'Paused') { Resume-VM -VM $v -ErrorAction Stop } else { Start-VM -VM $v -ErrorAction Stop }
+    $end = (Get-Date).AddSeconds(60)
+    do { Start-Sleep -Seconds 2; $st = [string](Get-VM -Id $v.Id -ErrorAction SilentlyContinue).State } while ($st -ne 'Running' -and (Get-Date) -lt $end)
+    if ($st -ne 'Running') { return @{ state = 'failed'; detail = "Asked Hyper-V to start $name, but after a minute it's $st" } }
+    return @{ state = 'done'; detail = "Started $name$(if ($was -eq 'Saved') { ' (from its saved state)' } elseif ($was -eq 'Paused') { ' (resumed)' })" }
 }
 
 function Invoke-ActBitLockerBackup($A) {

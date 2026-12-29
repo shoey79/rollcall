@@ -233,6 +233,13 @@ agents (staged rollout as usual). So:
   tests pass): main.fu_setup_started (fu_iso, fu_disc, fu_install's Installation Assistant) -> start_maintenance 240 min,
   held, reason FU_PAUSE_REASON; agent_settings["fu_pause"][key] = starting os_build; a report with another build resumes
   it ("Rollcall"). tests/test_feature_update_pause.py.
+- Start a VM through its host (owner, 29 Dec: "since VMs don't have WoL, can I power them on via RC if the Hyper-V host
+  is running the agent?"), for test.13 (own tests pass), Windows agent 2.1.31: actlib vm_start (now; VM_ACTIONS, VM_STATES,
+  clean_vm, signed "vm=", add(vm=), add_many(route={vm key: (host key, name)})); Monitor vm_index / vm_place / vm_start_why /
+  _vm_power (snapshot "vm_power"); actions_send checks the name is in the host's hyperv list and off/saved/paused; not in
+  the Actions menu or on many devices; schedules route each VM to its host (actions/devices "vms"). Agent Invoke-ActVmStart
+  (Get-VM -ceq name, exactly one, Start-VM / Resume-VM, waits 60 s for Running). Page: vmStartBtn, host's list vmRowBtn.
+  tests/test_vm_start.py. Untested on a real Hyper-V host.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

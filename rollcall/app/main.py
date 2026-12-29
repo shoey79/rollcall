@@ -6329,7 +6329,8 @@ class Monitor:
                             **({k: a.get(k) or "" for k in actlib.WP_FIELDS} if a["action"] == "wp_update" else {}),
                             **({"fix": a.get("fix") or ""} if a["action"] in actlib.FIX_ACTIONS else {}),
                             **({"tests": list(a.get("tests") or [])} if a["action"] == "dc_health" else {}),
-                            **({"sha256": a.get("sha256") or "", "size": int(a.get("size") or 0)} if a["action"] == "fu_iso" else {})})
+                            **({"sha256": a.get("sha256") or "", "size": int(a.get("size") or 0)} if a["action"] == "fu_iso" else {}),
+                            **({"vm": a.get("vm") or ""} if a["action"] in actlib.VM_ACTIONS else {})})
             except Exception as err:  # noqa: BLE001
                 log.warning("Couldn't sign an action: %s", err)
         res = {"actions": out} if out else {}
@@ -9265,9 +9266,17 @@ class Monitor:
         """Send one run of a schedule: an "on many devices" batch, each device's action signed for it as usual."""
         agents = {a.get("host_key"): a for a in (self.agents.agents.values() if self.agents else []) if a.get("host_key")}
         keys = self.schedule_keys(sc)
-        why = {}
+        why, route = {}, {}
+        idx = self.vm_index() if sc["action"] in actlib.VM_ACTIONS else {}
         for k in keys:
             a = agents.get(k)
+            if sc["action"] in actlib.VM_ACTIONS:   # a VM is started by its Hyper-V host's agent (1.147)
+                host, vm = self.vm_place(self.hosts[k], idx)
+                w = self.vm_start_why(host, vm)
+                why[k] = "already running" if w.startswith("it's running") else w
+                if not why[k]:
+                    route[k] = (host.key, str(vm.get("name")))
+                continue
             why[k] = "no agent" if not a else self.action_why_not(self.hosts[k], a, sc["action"])
         if not self.opts.get("agent_actions"):
             schedlib.record(sc, now, None, "Actions are turned off (Settings, Agents, Actions from Rollcall)")
@@ -9276,9 +9285,9 @@ class Monitor:
             schedlib.record(sc, now, None, "No devices in it now")
             return None
         b = self.actions.add_many(keys, sc["action"], sc["mode"], sc.get("warn") or 0, sc.get("hours") or 4, by, why,
-                                  f"Scheduled: {sc['name']}"[:120], now)
+                                  f"Scheduled: {sc['name']}"[:120], now, route=route)
         schedlib.record(sc, now, b)
-        sent = [a["key"] for a in self.actions.batch_items(b)]
+        sent = list(dict.fromkeys(a["key"] for a in self.actions.batch_items(b)))
         log.info("Scheduled action %s: %s on %d device%s%s", sc["name"], actlib.ACTIONS[sc["action"]][0], len(sent),
                  "" if len(sent) == 1 else "s", f"; {len(b['skipped'])} skipped" if b.get("skipped") else "")
         if sent:
@@ -11622,6 +11631,47 @@ class Monitor:
                 # None: an agent too old to say; "": physical; else what it runs on
                 "virtual": None if "virtual" not in r else str(r.get("virtual") or "")[:40]}
 
+    def vm_index(self) -> dict:
+        """VM name (lower case, short) -> (its Hyper-V host, the VM as the host's agent lists it)."""
+        out: dict = {}
+        for h in list(self.hosts.values()):
+            if h.removed:
+                continue
+            for vm in ((h.agent_report or {}).get("checks") or {}).get("hyperv") or []:
+                n = str(vm.get("name") or "").strip().lower().split(".")[0] if isinstance(vm, dict) else ""
+                if n:
+                    out.setdefault(n, (h, vm))
+        return out
+
+    def vm_place(self, h: Host, idx: dict | None = None):
+        """A VM device's Hyper-V host and its entry there, matched by name as vm_hosts does; (None, None) if not seen."""
+        idx = self.vm_index() if idx is None else idx
+        for n in (h.name, str(h.host or "")):
+            got = idx.get(n.strip().lower().split(".")[0])
+            if got and got[0] is not h:
+                return got
+        return None, None
+
+    def vm_start_why(self, host: Host | None, vm: dict | None) -> str:
+        """Why Rollcall can't start this VM through its host now ('' if it can)."""
+        if not host or not vm:
+            return "Rollcall doesn't see it on a Hyper-V host (its name there must match)"
+        a = next((x for x in (self.agents.agents.values() if self.agents else []) if x.get("host_key") == host.key), None)
+        why = actlib.why_not(a, "vm_start") if a else "its host has no agent"
+        if why:
+            return f"{host.name}: {why}"
+        if str(vm.get("state") or "") not in actlib.VM_STATES:
+            return f"it's {str(vm.get('state') or 'in a state Rollcall does not know').lower()}" if vm.get("state") else "its state isn't known"
+        return ""
+
+    def _vm_power(self, h: Host, idx: dict) -> dict | None:
+        """For a VM's page (1.147): its host, its state there, and whether Rollcall can start it now."""
+        host, vm = self.vm_place(h, idx)
+        if not host:
+            return None
+        return {"host": host.name, "host_key": host.key, "vm": str(vm.get("name") or ""), "state": str(vm.get("state") or ""),
+                "why": self.vm_start_why(host, vm)}
+
     def vm_hosts(self) -> dict[str, str]:
         """VM name (lower case, short) -> the Hyper-V host it's on, from the hosts' agent reports."""
         out: dict[str, str] = {}
@@ -11946,6 +11996,7 @@ class Monitor:
     def snapshot(self) -> dict:
         hosts = []
         vmh = self.vm_hosts()
+        vidx = self.vm_index()
         ranges = self.ip_ranges()
         pairs = self.mgmt_pairs()
         mgmt_of = {v: k for k, v in pairs.items()}
@@ -11955,6 +12006,7 @@ class Monitor:
             hosts.append({
                 "key": h.key, "name": h.name, "host": h.host, "ip": h.ip,
                 "vm_host": on if on and on != h.name else None,
+                "vm_power": self._vm_power(h, vidx),
                 # Paired with its iDRAC or iLO: the server says what its controller says; the controller says whose it is
                 "mgmt": ({"key": pairs[h.key], "name": self.hosts[pairs[h.key]].name, "status": self.hosts[pairs[h.key]].status,
                           **{k: v for k, v in (self.mgmt_info(self.hosts[pairs[h.key]]) or {"kind": "Controller", "power": ""}).items() if k in ("kind", "power")}}
@@ -12254,7 +12306,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         return {**{k: a.get(k) for k in ("id", "action", "mode", "warn", "by", "at", "expires", "state", "detail", "updated")},
                 "label": actlib.ACTIONS[a["action"]][0] + (f": {patchfix.BY_KEY[a['fix']]['title']}" if a.get("fix") in patchfix.BY_KEY else "")
                 + (f": {a.get('app')} {a.get('version') or ''}".rstrip() + (" (32-bit)" if a.get("arch") == "x86" else "") if a["action"] in ("app_uninstall", "app_install", "pkg_install") else "")
-                + (f": {a.get('name')} {a.get('from')} to {a.get('to')}" if a["action"] == "wp_update" else ""),
+                + (f": {a.get('name')} {a.get('from')} to {a.get('to')}" if a["action"] == "wp_update" else "")
+                + (f": {a.get('vm')}" if a.get("vm") else ""),
                 **({"fix": a["fix"]} if a.get("fix") else {})}
 
     def _action_why_not(h, a, action: str = "") -> str:
@@ -12285,9 +12338,16 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             out.append({"key": h.key, "name": h.name, "why": _action_why_not(h, a), "os": actlib.agent_os(a) or "", "waiting": waiting,
                         "live": agentlive.state(monitor.live.get(a.get("id") or ""), time.time())[0] == "live",
                         "workstation": (h.agent_report or {}).get("workstation") is True})
-        return web.json_response({"enabled": bool(monitor.opts.get("agent_actions")), "devices": out,
+        vms, idx = [], monitor.vm_index()   # for a scheduled VM start (1.147): VMs Rollcall sees on a Hyper-V host
+        for h in sorted(monitor.hosts.values(), key=lambda x: x.name.lower()):
+            host, vm = (None, None) if h.removed else monitor.vm_place(h, idx)
+            if host:
+                w = monitor.vm_start_why(host, vm)
+                vms.append({"key": h.key, "name": h.name, "host": host.name, "why": "" if w.startswith("it's ") else w})
+        return web.json_response({"enabled": bool(monitor.opts.get("agent_actions")), "devices": out, "vms": vms,
                                   "list": [{"action": k, "label": v[0], "modes": list(v[1]), "os": [o for o, l in actlib.OS_ACTIONS.items() if k in l]}
-                                           for k, v in actlib.ACTIONS.items() if k not in actlib.ONE_AT_A_TIME and k not in actlib.SELF_ONLY],
+                                           for k, v in actlib.ACTIONS.items() if k not in actlib.ONE_AT_A_TIME and k not in actlib.SELF_ONLY
+                                           and k not in actlib.VM_ACTIONS],
                                   "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS), "max": actlib.BATCH_MAX})
 
     # ---- Deployment groups (1.146): admins only, as actions are ----
@@ -12907,6 +12967,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         body = await _json_body(req)
         if body.get("action") in actlib.ONE_AT_A_TIME:
             return web.json_response({"error": "That's done one device at a time"}, status=400)
+        if body.get("action") in actlib.VM_ACTIONS:
+            return web.json_response({"error": "Start a VM from its page, or its host's, or with a scheduled action"}, status=400)
         keys = [str(k) for k in body.get("keys") or [] if isinstance(k, str)]
         why = {}
         for k in keys:
@@ -12996,7 +13058,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                      and (k not in actlib.DC_ONLY or actlib.is_dc(h.agent_report))
                      and (k not in actlib.RDWEB_ONLY or actlib.has_rdweb(h.agent_report))
                      and (k not in actlib.LAPS_ONLY or actlib.has_windows_laps(h.agent_report))
-                     and k not in actlib.SELF_ONLY and k not in actlib.SOFTWARE_ONLY],
+                     and k not in actlib.SELF_ONLY and k not in actlib.SOFTWARE_ONLY and k not in actlib.VM_ACTIONS],
             "warn": list(actlib.WARN_MINUTES), "hours": list(actlib.EXPIRY_HOURS),
             "items": [_action_row(x) for x in monitor.actions.for_device(key)[:30]]})
 
@@ -13206,12 +13268,22 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 return web.json_response({"error": "Choose the ISO to upgrade from" if items else
                                           "Add a Windows 11 ISO to the media library first (Manage → Media library)"}, status=400)
             app = {"app": iso.get("name") or "Windows ISO", "sha256": iso["sha256"], "size": iso["size"]}
+        vm = ""
+        if body.get("action") in actlib.VM_ACTIONS:
+            # One VM this host's own report lists (1.147, owner 29 Dec), by its exact Hyper-V name, and only while it's off
+            vm = str(body.get("vm") or "")
+            got = next((x for x in ((h.agent_report or {}).get("checks") or {}).get("hyperv") or [] if isinstance(x, dict) and x.get("name") == vm), None)
+            if not got:
+                return web.json_response({"error": f"{h.name} doesn't list a virtual machine called that"}, status=400)
+            w = monitor.vm_start_why(h, got)
+            if w:
+                return web.json_response({"error": f"Can't start {vm}: {w}"}, status=400)
         tests = body.get("tests") if body.get("action") == "dc_health" else None
         if tests is not None and not isinstance(tests, list):
             return web.json_response({"error": "Choose checks from the list"}, status=400)
         try:
             item = monitor.actions.add(key, str(body.get("action") or ""), str(body.get("mode") or ""), int(body.get("warn") or 0),
-                                       int(body.get("hours") or 24), user["display"] or "an admin", app=app, fix=fix, tests=tests)
+                                       int(body.get("hours") or 24), user["display"] or "an admin", app=app, fix=fix, tests=tests, vm=vm)
         except (ValueError, TypeError) as err:
             return web.json_response({"error": str(err)}, status=400)
         if item["action"] == "fix_on" and item["fix"] not in monitor.agent_settings.setdefault("fixes_tested", {}):
@@ -13219,7 +13291,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             monitor.agent_settings["fixes_tested"][item["fix"]] = {"by": user["display"] or "an admin", "at": int(time.time())}
             monitor._save_agent_settings()
         log.info("%s asked %s to: %s%s (%s%s)", user["display"] or "an admin", h.name, actlib.ACTIONS[item["action"]][0],
-                 f" {item.get('app')} {item.get('version')}" if item.get("app") else f" {item['fix']}" if item.get("fix") else "", item["mode"],
+                 f" {item.get('app')} {item.get('version')}" if item.get("app") else f" {item['fix']}" if item.get("fix") else f" {item['vm']}" if item.get("vm") else "", item["mode"],
                  f", {item['warn']} min warning" if item["mode"] == "warn" else "")
         now = await monitor.messages_now([key])  # the agent service runs it within a minute; otherwise the next report
         return web.json_response({"ok": True, "id": item["id"], "now": bool(now), "item": _action_row(item)})

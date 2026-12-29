@@ -4172,9 +4172,29 @@ function renderDetActions() {
     // Wake (1.131): while it's off, down or paused, and Rollcall knows a MAC to wake it with
     (h.wakeable && (h.status === "red" || h.status === "unknown" || h.maint_until || h.off_schedule)
       ? `<button type="button" class="edit-only" data-dwake title="Send a Wake-on-LAN packet, from Rollcall or an agent service on its network">Wake</button>` : "") +
-    rdpBtn(h) + webBtns(h) +
+    vmStartBtn(h) + rdpBtn(h) + webBtns(h) +
     wakeLine(h);
 }
+// A VM is started by its Hyper-V host's agent (1.147, owner 29 Dec: "since VMs don't have WoL"), admins with actions on
+function vmCanStart() { return !!(data && data.can_admin && data.actions_on); }
+function vmStartBtn(h) {
+  const p = h.vm_power;
+  if (!p || !vmCanStart() || !/^(Off|Saved|Paused)$/.test(p.state)) return "";
+  return `<button type="button" data-vmstart="${esc(p.vm)}" data-vmhost="${esc(p.host_key)}"${p.why ? ` disabled title="${esc(p.why)}"` : ` title="Ask ${esc(p.host)}'s agent to start it in Hyper-V (it's ${esc(p.state.toLowerCase())})"`}>${p.state === "Paused" ? "Resume" : "Start"}</button>`;
+}
+async function vmStart(hostKey, vm, b) {
+  const host = data.hosts.find(x => x.key === hostKey);
+  if (!confirm(`Start ${vm} on ${host ? host.name : "its host"}?`)) return;
+  if (b) { b.disabled = true; b.textContent = "Starting…"; }
+  const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key: hostKey, action: "vm_start", mode: "now", hours: 1, vm})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || noAnswer(r)); if (b) { b.disabled = false; b.textContent = "Start"; } return; }
+  if (b) b.textContent = j.now ? "Starting…" : "Sent";
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-vmstart]");
+  if (b && !b.disabled) { e.preventDefault(); vmStart(b.dataset.vmhost, b.dataset.vmstart, b); }
+});
 async function loadApiKeys(made) {
   const box = document.getElementById("apiKeys");
   if (!box) return;
@@ -5411,9 +5431,12 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       return `<span title="${esc(tip)}"${age > 7 ? ` class="old"` : ""}><b>${x.checkpoints}</b>${x.oldest_checkpoint ? ` <small class="${age > 7 ? "old" : "muted"}">oldest ${ago(Date.parse(x.oldest_checkpoint) / 1000, nowS)}</small>` : ""}</span>`
         + (x.checkpoint_type ? `<br><small class="muted">${esc(x.checkpoint_type)}</small>` : "");
     };
+    const hh = data.hosts.find(x => x.key === (d.key || detKey));
+    const vmRowBtn = x => hh && vmCanStart() && actAllowed(hh) && /^(Off|Saved|Paused)$/.test(x.state)
+      ? ` <button type="button" class="mini" data-vmstart="${esc(x.name)}" data-vmhost="${esc(hh.key)}">${x.state === "Paused" ? "Resume" : "Start"}</button>` : "";
     html += sect("Hyper-V virtual machines", tbl(more ? ["VM", "State", "Up", "CPU", "Memory", "Checkpoints", ""] : ["VM", "State", "Status", ""], c.hyperv.map(x => {
       const bad = /critical/i.test(x.state), on = /running/i.test(x.state);
-      if (!more) return `<tr class="${rowCls(bad, "vm", x.name)}"><td>${esc(x.name)}</td><td>${esc(x.state)}</td><td>${esc(x.status)}</td><td>${bad ? ignBtn("vm", x.name) : ""}</td></tr>`;
+      if (!more) return `<tr class="${rowCls(bad, "vm", x.name)}"><td>${esc(x.name)}</td><td>${esc(x.state)}</td><td>${esc(x.status)}</td><td>${bad ? ignBtn("vm", x.name) : ""}${vmRowBtn(x)}</td></tr>`;
       // Not running: the same two lines as a running VM, with a dash where there's no usage, so the columns line up
       const dash = `<span class="muted">—</span>`;
       const mem = on && x.mem_mb ? `${gb(x.mem_mb)}${x.mem_demand_mb ? ` <small class="muted">using ${gb(x.mem_demand_mb)}</small>` : ""}`
@@ -5423,7 +5446,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         <td>${esc(x.state)}${x.status && !/operating normally/i.test(x.status) ? `<br><small class="old">${esc(x.status)}</small>` : ""}</td>
         <td>${on && x.uptime_s ? esc(fmtUp(x.uptime_s)) : on ? "" : dash}</td>
         <td>${on && x.cpu_pct != null ? x.cpu_pct + "%" : on ? "" : dash}${x.cpus ? `<br><small class="muted">${x.cpus} CPU${x.cpus === 1 ? "" : "s"}</small>` : ""}</td>
-        <td>${mem}</td><td>${ckpt(x)}</td><td>${bad ? ignBtn("vm", x.name) : ""}</td></tr>`;
+        <td>${mem}</td><td>${ckpt(x)}</td><td>${bad ? ignBtn("vm", x.name) : ""}${vmRowBtn(x)}</td></tr>`;
     })) + (more ? `<p class="hint">Checkpoints (snapshots) older than a week are highlighted: each one keeps a growing file of changes beside the VM's disk, and slows it down. Hover over the count for their names.</p>` : ""));
   }
   if (c.printers) html += sect("Shared printers", tbl(["Printer", "Status", "Jobs", ""], c.printers.map(x => {
@@ -9949,7 +9972,8 @@ function schFormRender(hosts) {
   const a = SCH.info, e = SCH.edit, w = e.when, act = a.actions.find(y => y.action === e.action) || a.actions[0];
   if (!act.modes.includes(e.mode)) e.mode = act.modes[0];
   const fake = {agent: {users: []}}, prev = actHost; actHost = fake; const {M} = actModes(act.action); actHost = prev;
-  const devs = (SCH.devs.devices || []).filter(d => hosts.has(d.key));
+  // Start a VM: the VMs Rollcall sees on a Hyper-V host (their host's agent starts them), not agent devices
+  const devs = (act.action === "vm_start" ? (SCH.devs.vms || []).map(d => ({...d, why: d.why || "", os: "VM on " + d.host})) : SCH.devs.devices || []).filter(d => hosts.has(d.key));
   const ok = devs.filter(d => !d.why);
   const tabs = allTabs().map(t => [t, ok.filter(d => tabMatch(hosts.get(d.key), t))]).filter(([t, l]) => l.length);
   const opt = (v, cur, label) => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(label)}</option>`;

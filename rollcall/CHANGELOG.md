@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Start a virtual machine through its Hyper-V host** (Windows agent 2.1.31 on the host). A VM has no Wake-on-LAN, so
+  its host's agent starts it instead: a **Start** button on the VM's page while Hyper-V says it's off or saved (**Resume**
+  if it's paused), and beside each such VM in the host's Hyper-V list, for VMs Rollcall doesn't monitor. It's an action, so
+  admins only, with actions turned on, and signed for that host and that VM's exact name. The agent starts only a VM
+  Hyper-V lists there under exactly that name (never a wildcard), and says whether it came up within a minute. Scheduled
+  actions can do it too ("Start a virtual machine", choosing the VMs), e.g. to start VMs before a backup window. A VM is
+  matched to its host by name, as for "VM on SRV01"; if its Hyper-V name is different, start it from the host's list.
+
 - **A feature update no longer alerts as down while it runs.** Windows setup restarts a PC several times over an hour or
   two, longer than an ordinary restart is allowed. Once an upgrade from an ISO, the DVD drive or the Installation Assistant
   has started setup, the device is paused, through any restarts, for up to 4 hours, and resumed as soon as it reports the

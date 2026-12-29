@@ -20,7 +20,7 @@ LATE = 3600   # a run up to this late (Rollcall was restarting, say) still goes;
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 # The actions a schedule can send: those that make sense on many devices with nothing to choose per device
 ACTIONS = ("updates_scan", "updates_install", "updates_security", "restart", "chrome_update", "edge_update",
-           "defender_update", "defender_scan", "gp_refresh", "laps_rotate")
+           "defender_update", "defender_scan", "gp_refresh", "laps_rotate", "vm_start")   # vm_start: each VM through its host
 
 
 def clean(body: dict, groups: set, hosts: set, old: dict | None = None) -> dict:

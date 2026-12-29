@@ -74,6 +74,9 @@ ACTIONS = {
     # MoSetup's AllowUpgradesWithUnsupportedTPMOrCPU (which the owner has found reliable)
     "fu_iso": ("Upgrade Windows from your ISO", ("idle", "now")),
     "fu_disc": ("Upgrade Windows from its DVD drive", ("idle", "now")),   # 1.147: an ISO mounted in a VM's DVD drive
+    # 1.147 (owner, 29 Dec: "since VMs don't have WoL, can I power them on via RC if the Hyper-V host is running the
+    # agent?"): asked of the Hyper-V host, for one of the VMs its own report lists, by name (signed)
+    "vm_start": ("Start a virtual machine", ("now",)),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")
@@ -84,8 +87,11 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 # first agent version that knows it.
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
                          "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16", "bl_backup": "2.1.18",
-                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.26", "shutdown": "2.1.28", "fu_disc": "2.1.28"}
+                         "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.26", "shutdown": "2.1.28", "fu_disc": "2.1.28",
+                         "vm_start": "2.1.31"}
 ACTION_MIN_LINUX: dict = {"shutdown": "2.0.8"}   # the Linux agent's own version numbers   # fu_iso: 2.1.26 checks the ISO keeps apps and files first
+VM_ACTIONS = ("vm_start",)   # name one VM on a Hyper-V host: from the VM's page or the host's VM list, never the menu
+VM_STATES = ("Off", "Saved", "Paused")   # what Start can start (Paused is resumed)
 PHYSICAL_ONLY = ("wol_on",)   # not on a virtual machine (its host starts it)
 PROPS_MIN = "2.1.15"     # install options (props) on an install or update (1.146)
 WARN_MINUTES = (0, 5, 10, 15, 30, 60)
@@ -101,7 +107,7 @@ MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
-                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown", "fu_disc"),
+                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown", "fu_disc", "vm_start"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart", "shutdown")}
 
 
@@ -167,7 +173,17 @@ def signed_text(a: dict, device: str, props: str = "") -> bytes:
         t += "".join(f"{k}={a.get(k) or ''}\n" for k in WP_FIELDS)
     if a["action"] == "fu_iso":      # which ISO: its SHA-256 and size (1.147)
         t += f"sha256={a.get('sha256') or ''}\nsize={int(a.get('size') or 0)}\n"
+    if a["action"] in VM_ACTIONS:    # which VM, by its Hyper-V name (1.147)
+        t += f"vm={a.get('vm') or ''}\n"
     return t.encode("utf-8")
+
+
+def clean_vm(name) -> str:
+    """A VM's name as Hyper-V lists it, or ValueError: one line, no control characters (it's signed line by line)."""
+    n = str(name or "")
+    if not n.strip() or len(n) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in n):
+        raise ValueError("Which virtual machine?")
+    return n
 
 
 def _ver(v) -> tuple:
@@ -287,7 +303,7 @@ class Actions:
         os.replace(tmp, self.path)
 
     def add_many(self, keys: list[str], action: str, mode: str, warn: int, hours: int, by: str, why_not: dict,
-                 source: str = "", now: float | None = None) -> dict:
+                 source: str = "", now: float | None = None, route: dict | None = None) -> dict:
         """The same action for many devices (owner, 11 Dec: "Update Chrome on these 12"): each still its own
         action, signed for that one device as before. why_not: {key: reason} for devices that can't (no agent,
         too old...), which are listed as skipped, as are ones that already have it waiting. Returns the batch."""
@@ -306,7 +322,8 @@ class Actions:
                 b["skipped"].append({"key": k, "why": why_not[k]})
                 continue
             try:
-                a = self.add(k, action, mode, warn, hours, by, now, batch=b["id"], save=False)
+                to, vm = (route or {}).get(k) or (k, "")   # a VM's start goes to its Hyper-V host (1.147)
+                a = self.add(to, action, mode, warn, hours, by, now, batch=b["id"], save=False, vm=vm)
                 b["ids"].append(a["id"])
             except ValueError as err:
                 if str(err) in ("Choose when it should happen", "Choose how long to warn people for", "Choose how long it may wait"):
@@ -343,7 +360,8 @@ class Actions:
         return n
 
     def add(self, key: str, action: str, mode: str, warn: int, hours: int, by: str, now: float | None = None,
-            batch: str = "", save: bool = True, app: dict | None = None, fix: str = "", tests: list | None = None) -> dict:
+            batch: str = "", save: bool = True, app: dict | None = None, fix: str = "", tests: list | None = None,
+            vm: str = "") -> dict:
         now = time.time() if now is None else now
         if action not in ACTIONS:
             raise ValueError("Rollcall can't do that")
@@ -359,7 +377,8 @@ class Actions:
         if any(a["action"] == action and (action not in INSTALLS or a.get("app") == (app or {}).get("app"))
                and (action != "app_uninstall" or (a.get("code"), a.get("arch")) == ((app or {}).get("code"), (app or {}).get("arch")))
                and (action != "wp_update" or (str(a.get("dir")).lower(), a.get("kind"), a.get("slug")) == (str((app or {}).get("dir")).lower(), (app or {}).get("kind"), (app or {}).get("slug")))
-               and (action not in FIX_ACTIONS or a.get("fix") == fix) for a in live):
+               and (action not in FIX_ACTIONS or a.get("fix") == fix)
+               and (action not in VM_ACTIONS or a.get("vm") == vm) for a in live):
             raise ValueError("That's already on its way to this device")
         if len(live) >= PER_DEVICE:
             raise ValueError(f"This device already has {PER_DEVICE} actions waiting")
@@ -401,6 +420,8 @@ class Actions:
             if action == "fix_undo" and fix in NO_UNDO:
                 raise ValueError("That one can't be undone from Rollcall")
             a["fix"] = fix
+        if action in VM_ACTIONS:
+            a["vm"] = clean_vm(vm)
         if action == "dc_health":
             import dchealth
             a["tests"] = dchealth.clean_tests(tests)
