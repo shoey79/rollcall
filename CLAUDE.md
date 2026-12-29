@@ -114,10 +114,10 @@ agents (staged rollout as usual). So:
   $d, moved in), rc_file reads only plain files; app (bundle's folder + /rcui/ + NSUserName) asks AX with the prompt,
   writes ax/err, posts CGEvents, quits on no folder or alive older than 15 s. Old osascript path kept as the fallback.
   CI's Mac job makes the app (tests.yml). Untested: TCC on the owner's iMac.
-- HA device updates amber (owner, 29 Dec: Pi-hole updates "didn't flag on Rollcall"), not yet tested: hadevice.read_many
+- HA device updates amber (owner, 29 Dec: Pi-hole updates "didn't flag on Rollcall"), 1.148.0-test.3 (suite + CI passed 29 Dec): hadevice.read_many
   groups update.* entities that are on into one warn item. tests/test_hadev_updates.py.
-- Remote refresh only on mouse moves (owner, 29 Dec: "if I don't keep moving the mouse, nothing refreshes"), not yet
-  tested, Windows agent 2.1.37, service 1.9.9: the helper's NamedPipeClientStream opened PipeOptions.Asynchronous (a
+- Remote refresh only on mouse moves (owner, 29 Dec: "if I don't keep moving the mouse, nothing refreshes"),
+  1.148.0-test.3 (suite + CI passed 29 Dec), Windows agent 2.1.37, service 1.9.9: the helper's NamedPipeClientStream opened PipeOptions.Asynchronous (a
   synchronous handle serialised ReadInput's ReadLine with the worker's writes). Also Blank(px) every 5th pixel in the
   worker (owner: black wallpaper called blank), replacing Grab's 49 GetPixel points; page rcUnfull on close, Close and
   "end" (owner: browser stayed full screen). Mono tests Blank; Chrome checked rcUnfull.
