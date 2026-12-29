@@ -132,7 +132,8 @@ agents (staged rollout as usual). So:
   scanning. tests/test_av_scan_rollout.py.
 - Mac remote input on Catalina (owner, 29 Dec: osascript "NSGetSizeAndAlignment(): unsupported type encoding spec 'G'"),
   not yet tested, macOS agent 1.2.7, RC_APP_VER 2: {x,y} instead of $.CGPointMake (both the app and the osascript
-  path), CGEventCreateScrollWheelEvent2 when present (the old one is variadic).
+  path), CGEventCreateScrollWheelEvent2 when present (the old one is variadic); rollcall-version written before codesign (CI's real Mac:
+  "a sealed resource is missing or invalid").
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

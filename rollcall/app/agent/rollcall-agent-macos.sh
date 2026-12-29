@@ -741,8 +741,8 @@ rc_app_make() {   # the app, made once (and again only when its script changes)
     rm -f "$TMP.app.js"
     /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" -c "Set :CFBundleName Rollcall Remote" \
         -c "Add :CFBundleIdentifier string local.rollcall.remote" "$RC_APP/Contents/Info.plist" >/dev/null 2>&1
+    printf '%s' "$RC_APP_VER" > "$RC_APP/Contents/Resources/rollcall-version"   # before signing: a file added after breaks the seal
     command -v codesign >/dev/null 2>&1 && codesign -f -s - "$RC_APP" >/dev/null 2>&1
-    printf '%s' "$RC_APP_VER" > "$RC_APP/Contents/Resources/rollcall-version"
     chown -R root:wheel "$RC_APP"; chmod -R go-w "$RC_APP"
     log "Made the Rollcall Remote app (for the mouse and keyboard in remote screen sessions)"
 }

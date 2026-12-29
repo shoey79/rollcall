@@ -17,7 +17,8 @@
 
 - **Mac remote control: the mouse and keyboard work on older macOS.** On macOS 10.15 the helper stopped with
   "unsupported type encoding" on the first mouse move. It now passes the pointer position in a form every version
-  accepts, and scrolls with the newer call where there is one. macOS agent 1.2.7; the helper app is rebuilt, so macOS
+  accepts, and scrolls with the newer call where there is one. The helper app's signature is also no longer broken by a file
+  added after signing, which could stop macOS trusting it with Accessibility. macOS agent 1.2.7; the helper app is rebuilt, so macOS
   may ask for Accessibility for it again.
 
 - **Remote screen: the picture updates without moving the mouse** (Windows agent 2.1.37, service 1.9.9). The screen helper

@@ -191,7 +191,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :LSUIElement" "$app/Contents/Info.plist" | grep -q true
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" | grep -q local.rollcall.remote
           codesign -v "$app" && echo "signed (ad hoc)"
-          test "$(cat "$app/Contents/Resources/rollcall-version")" = 1
+          test "$(cat "$app/Contents/Resources/rollcall-version")" = "$(sed -n 's/^RC_APP_VER=//p' "$f")"
           sudo sh mk.sh   # a second time: kept, not made again
       - name: Install with launchd, then remove
         run: |
