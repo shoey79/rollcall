@@ -1270,6 +1270,23 @@ body.home-on #qf{display:none!important}
 .rcscreen img{max-width:100%;max-height:72vh;display:block;cursor:default;user-select:none;-webkit-user-drag:none}
 .rcscreen:focus{box-shadow:0 0 0 2px var(--accent)}
 .rcscreen:fullscreen img{max-height:100vh}
+.rcscreen img{touch-action:none}
+.rcscreen.zoom{display:block;overflow:auto;max-height:72vh;-webkit-overflow-scrolling:touch}
+.rcscreen.zoom img{max-width:none;max-height:none;width:200%;touch-action:pan-x pan-y}
+.rckeys{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.rckeys button{min-width:40px;padding:6px 8px}
+.rckbd{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0}
+/* A phone (owner, 29 Dec: "on a smart phone...needs some improvement"): the whole screen, the picture as big as it goes */
+@media (max-width:700px){
+  .rcdlg{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0}
+  .rcdlg #rcSub{display:none}
+  .rcdlg .dlg-body{padding:6px}
+  .rcdlg .dlg-foot{flex-wrap:wrap;gap:6px}
+  .rcdlg #rcTools{display:flex;flex-wrap:wrap;gap:4px}
+  .rcout{height:52dvh;font-size:12px}
+  .rcin input{font-size:16px}
+  .rcscreen img{max-height:none;width:100%}
+  .rcscreen.zoom{max-height:62dvh}
+}
 </style>
 <dialog id="repDlg">
   <form method="dialog" novalidate>
@@ -9799,10 +9816,12 @@ async function rcStart(kind) {
     body.innerHTML = wait + `<pre class="rcout" id="rcOut"></pre><div class="rcin"><input id="rcLine" autocomplete="off" spellcheck="false" placeholder="Type a command and press Enter" disabled><button type="button" class="mini" data-rcctrl="c" title="Stop what's running">Ctrl+C</button></div>
       <p class="hint">Each line is run when you press Enter; programs that take over the whole window (editors, top) won't work here. Up and down go through what you've typed.</p>`;
   } else {
-    body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><img id="rcImg" alt="" draggable="false"></div>
-      <p class="hint">Click the picture to use the mouse and keyboard there.${osOf(RC.h) === "windows" ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</p>`;
+    const win = osOf(RC.h) === "windows";
+    body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><img id="rcImg" alt="" draggable="false"><input id="rcKbd" class="rckbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the remote computer"></div>
+      <div class="rckeys">${RC_KEYS.filter(k => win || k[1] !== 91).map(([l, vk]) => `<button type="button" class="mini" data-rckey="${vk}">${l}</button>`).join("")}</div>
+      <p class="hint">Click the picture to use the mouse and keyboard there. On a phone or tablet: tap to click, press and hold for a right-click, drag with one finger, scroll with two; <b>Keyboard</b> brings up your phone's keyboard, and <b>Zoom</b> makes the picture bigger to move around.${win ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</p>`;
   }
-  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `<button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
+  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `<button type="button" data-rckbd>Keyboard</button> <button type="button" data-rczoom>Zoom</button> <button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
   const u = new URL(`api/remote/${encodeURIComponent(j.sid)}/ws`, location.href);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   const ws = RC.ws = new WebSocket(u);
@@ -9839,6 +9858,9 @@ document.getElementById("rcDlg").addEventListener("click", e => {
   if (b.dataset.rcgo) rcStart(b.dataset.rcgo);
   else if (b.dataset.rcctrl) rcSend({ctrl: "c"});
   else if (b.hasAttribute("data-rccad")) { rcSend({t: "cad"}); document.getElementById("rcScreen").focus(); }
+  else if (b.dataset.rckey) { const vk = +b.dataset.rckey; rcSend({t: "k", vk, d: true}); rcSend({t: "k", vk, d: false}); }
+  else if (b.hasAttribute("data-rckbd")) { const k = document.getElementById("rcKbd"); if (k) { k.value = " "; k.focus(); } }   // a space to delete, or Android sends nothing for Backspace
+  else if (b.hasAttribute("data-rczoom")) { const sc = document.getElementById("rcScreen"); if (sc) { sc.classList.toggle("zoom"); b.textContent = sc.classList.contains("zoom") ? "Fit" : "Zoom"; } }
   else if (b.hasAttribute("data-rcend")) rcEnd();
   else if (b.hasAttribute("data-rcagain")) rcOpen(RC.h);
   else if (b.hasAttribute("data-rcfull")) { const sc = document.getElementById("rcScreen"); if (sc && sc.requestFullscreen) sc.requestFullscreen(); }
@@ -9862,15 +9884,64 @@ document.getElementById("rcDlg").addEventListener("keyup", e => {
   const sc = document.getElementById("rcScreen");
   if (sc && document.activeElement === sc && e.keyCode) { e.preventDefault(); rcSend({t: "k", vk: e.keyCode, d: false}); }
 }, true);
-document.getElementById("rcDlg").addEventListener("mousemove", e => {
-  if (!e.target.closest("#rcImg")) return;
-  const now = Date.now(); if (now - RC.last < 40) return; RC.last = now;
-  rcSend({t: "m", ...rcPos(e)});
+// The mouse, and a finger (1.147, owner 29 Dec: phones): a tap clicks, press and hold right-clicks, one finger drags
+// (or, zoomed in, moves the picture about), two fingers scroll
+const RC_KEYS = [["Esc", 27], ["Tab", 9], ["Win", 91], ["←", 37], ["↑", 38], ["↓", 40], ["→", 39], ["Enter", 13], ["⌫", 8], ["Del", 46]];
+const RCT = {pts: new Map(), timer: 0, held: false, moved: false, drag: false, x0: 0, y0: 0, my: 0};
+const rcImgEv = e => e.target.closest && e.target.closest("#rcImg");
+const rcZoomed = () => { const sc = document.getElementById("rcScreen"); return !!(sc && sc.classList.contains("zoom")); };
+document.getElementById("rcDlg").addEventListener("pointermove", e => {
+  if (!rcImgEv(e)) return;
+  if (e.pointerType === "mouse") { const now = Date.now(); if (now - RC.last < 40) return; RC.last = now; return rcSend({t: "m", ...rcPos(e)}); }
+  if (!RCT.pts.has(e.pointerId)) return;
+  RCT.pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (RCT.pts.size >= 2) {   // two fingers: the wheel
+    const ys = [...RCT.pts.values()].map(p => p.y), my = ys.reduce((a, b) => a + b, 0) / ys.length, dy = my - RCT.my;
+    if (Math.abs(dy) >= 12) { rcSend({t: "w", dy: Math.max(-50, Math.min(50, Math.round(dy / 12)))}); RCT.my = my; }
+    return;
+  }
+  if (!RCT.moved && Math.hypot(e.clientX - RCT.x0, e.clientY - RCT.y0) > 10) { RCT.moved = true; clearTimeout(RCT.timer); }
+  if (!RCT.moved || rcZoomed() || RCT.held) return;   // zoomed in: the finger moves the picture instead
+  const now = Date.now(); if (!RCT.drag) { RCT.drag = true; rcSend({t: "m", ...rcPos({clientX: RCT.x0, clientY: RCT.y0}), b: 0, d: true}); }
+  if (now - RC.last >= 40) { RC.last = now; rcSend({t: "m", ...rcPos(e)}); }
 });
-for (const [ev, d] of [["mousedown", true], ["mouseup", false]]) document.getElementById("rcDlg").addEventListener(ev, e => {
-  if (!e.target.closest("#rcImg")) return;
-  e.preventDefault(); document.getElementById("rcScreen").focus();
-  rcSend({t: "m", ...rcPos(e), b: RC_BTN[e.button] ?? 0, d});
+document.getElementById("rcDlg").addEventListener("pointerdown", e => {
+  if (!rcImgEv(e)) return;
+  if (e.pointerType === "mouse") { e.preventDefault(); document.getElementById("rcScreen").focus(); return rcSend({t: "m", ...rcPos(e), b: RC_BTN[e.button] ?? 0, d: true}); }
+  RCT.pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (RCT.pts.size === 1) {
+    Object.assign(RCT, {held: false, moved: false, drag: false, x0: e.clientX, y0: e.clientY});
+    clearTimeout(RCT.timer);
+    RCT.timer = setTimeout(() => { if (RCT.moved || RCT.pts.size !== 1) return; RCT.held = true; const p = rcPos({clientX: RCT.x0, clientY: RCT.y0});
+      rcSend({t: "m", ...p}); rcSend({t: "m", ...p, b: 1, d: true}); rcSend({t: "m", ...p, b: 1, d: false}); if (navigator.vibrate) navigator.vibrate(30); }, 550);
+  } else { clearTimeout(RCT.timer); RCT.moved = true; RCT.my = [...RCT.pts.values()].reduce((a, p) => a + p.y, 0) / RCT.pts.size; }
+});
+for (const ev of ["pointerup", "pointercancel"]) document.getElementById("rcDlg").addEventListener(ev, e => {
+  if (e.pointerType === "mouse") { if (rcImgEv(e)) rcSend({t: "m", ...rcPos(e), b: RC_BTN[e.button] ?? 0, d: false}); return; }
+  if (!RCT.pts.has(e.pointerId)) return;
+  RCT.pts.delete(e.pointerId); clearTimeout(RCT.timer);
+  if (RCT.pts.size) return;
+  if (RCT.drag) { rcSend({t: "m", ...rcPos(e), b: 0, d: false}); RCT.drag = false; return; }
+  if (ev === "pointerup" && !RCT.moved && !RCT.held) { const p = rcPos(e); rcSend({t: "m", ...p}); rcSend({t: "m", ...p, b: 0, d: true}); rcSend({t: "m", ...p, b: 0, d: false}); }
+});
+// A phone's keyboard: most send no key codes (229), so what's typed goes as text, and Enter and Backspace as keys
+document.getElementById("rcDlg").addEventListener("beforeinput", e => {
+  if (e.target.id !== "rcKbd" || e.isComposing || e.inputType === "insertCompositionText") return;   // a word being typed: sent when it's done
+  e.preventDefault();
+  const key = vk => { rcSend({t: "k", vk, d: true}); rcSend({t: "k", vk, d: false}); };
+  if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") key(13);
+  else if (e.inputType === "deleteContentBackward") key(8);
+  else if (e.inputType === "deleteContentForward") key(46);
+  else if (e.data) rcSend({t: "text", s: e.data.slice(0, 2000)});
+});
+document.getElementById("rcDlg").addEventListener("compositionend", e => {
+  if (e.target.id !== "rcKbd") return;
+  if (e.data) rcSend({t: "text", s: e.data.slice(0, 2000)});
+  setTimeout(() => { e.target.value = " "; }, 0);
+});
+document.getElementById("rcDlg").addEventListener("keydown", e => {
+  if (e.target.id !== "rcKbd" || e.keyCode === 229 || e.isComposing) return;
+  if ([8, 9, 13, 27, 33, 34, 35, 36, 37, 38, 39, 40, 46].includes(e.keyCode)) { e.preventDefault(); rcSend({t: "k", vk: e.keyCode, d: true}); rcSend({t: "k", vk: e.keyCode, d: false}); }
 });
 document.getElementById("rcDlg").addEventListener("contextmenu", e => { if (e.target.closest("#rcScreen")) e.preventDefault(); });
 document.getElementById("rcDlg").addEventListener("wheel", e => {

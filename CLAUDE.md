@@ -240,6 +240,10 @@ agents (staged rollout as usual). So:
   the Actions menu or on many devices; schedules route each VM to its host (actions/devices "vms"). Agent Invoke-ActVmStart
   (Get-VM -ceq name, exactly one, Start-VM / Resume-VM, waits 60 s for Running). Page: vmStartBtn, host's list vmRowBtn.
   tests/test_vm_start.py. Untested on a real Hyper-V host.
+- Remote screen on a phone (owner, 29 Dec: "on a smart phone...needs some improvement"), for test.13 (page only; jsdom
+  simulation of tap, hold, drag, two-finger scroll, zoomed pan, typing): pointer events (mouse as before; touch RCT),
+  rcKbd hidden input (beforeinput text / Enter / Backspace, compositionend for predictive words, a space kept in it for
+  Android's Backspace), RC_KEYS strip, Zoom (.rcscreen.zoom), @media (max-width:700px) full-screen dialog.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

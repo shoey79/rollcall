@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Remote screen on a phone or tablet.** The remote window fills a small screen and the picture is as wide as it can
+  be. Tap to click, press and hold to right-click, drag with one finger, and scroll with two. **Keyboard** brings up the
+  phone's own keyboard: what's typed goes to the remote computer, with Enter and Backspace as keys (with predictive text,
+  a word is sent when it's finished). **Zoom** doubles the picture to move around with a finger (taps still click). A
+  row of keys a phone doesn't have: Esc, Tab, Windows, the arrows, Enter, Backspace and Delete.
+
 - **Start a virtual machine through its Hyper-V host** (Windows agent 2.1.31 on the host). A VM has no Wake-on-LAN, so
   its host's agent starts it instead: a **Start** button on the VM's page while Hyper-V says it's off or saved (**Resume**
   if it's paused), and beside each such VM in the host's Hyper-V list, for VMs Rollcall doesn't monitor. It's an action, so
