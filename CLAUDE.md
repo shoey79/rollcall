@@ -82,22 +82,22 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Nothing to upgrade to (owner, 29 Dec: a 26H2 PC still offered the feature update), not yet tested: agentlib
+- Nothing to upgrade to (owner, 29 Dec: a 26H2 PC still offered the feature update), 1.148.0-test.1 (suite + CI passed 29 Dec): agentlib
   fu_up_to_date (Win11, assessed, no strictly newer verdict, no eKB) and fu_disc_newer (disc build); Monitor.action_why_not
   refuses fu_install / fu_iso / fu_disc (disc allowed when newer), also in actions_send; _agent_summary "fu_latest"; page
   hides the buttons, lists only newer versions. tests/test_fu_up_to_date.py.
-- Known-bad address lookups (owner, 29 Dec: "lookups on the IP to give more of an idea of what it's connecting to"), not
-  yet tested: ipinfo.py (PTR via gethostbyaddr, RDAP via rdap.org -> net, range, country, org, abuse; words, ref_link,
+- Known-bad address lookups (owner, 29 Dec: "lookups on the IP to give more of an idea of what it's connecting to"),
+  1.148.0-test.1 (suite + CI passed 29 Dec): ipinfo.py (PTR via gethostbyaddr, RDAP via rdap.org -> net, range, country, org, abuse; words, ref_link,
   KEEP 7 days); badlist.from_threatfox keeps "ref" (ioc id); compromise.badip stores ref, findings carry ipinfo/ref;
   Monitor.ipinfo_soon (not offline, per-IP cache + busy set, into the finding, publish); compromise_view ip_lines /
   ip_state; page cpIp (lines, list page, AbuseIPDB / VirusTotal / Shodan links). tests/test_ipinfo.py.
 - Remote screen choice and layout (owner, 29 Dec: two screens, "fullscreen doesn't show correctly ... select which screen";
   "in fullscreen I loose access to the quick buttons"; "Keyboard button on Desktops does nothing"; "fill the available
-  space"), for 1.148.0-test.1, Windows agent 2.1.34, service 1.9.7: helper pick (-1 all), Screens() (AllScreens, left to
+  space"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.34, service 1.9.7: helper pick (-1 all), Screens() (AllScreens, left to
   right), Grab captures shown, mouse mapped shown -> virtual desktop, "S <pick> w,h;..." -> remote_screens; clean_in
   "scr" (-1..15), clean_out "screens"; page rcScreensPaint, full screen = the dialog's form, .rcdesk flex layout with
   object-fit contain and rcPos letterbox, Keyboard only for pointer:coarse. Looked at in Chrome (normal and full screen).
-- Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), not yet tested, Windows agent 2.1.33,
+- Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h
   jpeg)..." or "F" (first, page's "full", size change, every 30 s); service -> remote_patch {w,h,pw,ph,p}; remote.py
