@@ -15,6 +15,7 @@
     screen** while it's on.
   - **Keyboard** shows only on touch screens; on a computer, click the picture and type.
   - The how-to moved into an "i" tip beside the keys.
+  - On a computer whose agent service is older than that, the remote window says so where the screen buttons would be.
 
 - **More about a known-bad address in the compromise check.** Under "Talking to a known-bad address", Rollcall now shows
   what's published about the address: its name (reverse DNS), who it's registered to, the country and address range,
