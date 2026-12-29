@@ -644,7 +644,7 @@ class Store:
             self.save(agent_id)
             return None
         new[key] = {"kind": "badip", "name": ip, "cmd": "", "extra": how, "what": _s(info.get("what"), 80), "src": _s(info.get("src"), 30),
-                    "t": when, "count": 1, "first": now, "red": True}
+                    "t": when, "count": 1, "first": now, "red": True, **({"ref": _s(info["ref"], 200)} if info.get("ref") else {})}
         self.save(agent_id)
         return new[key]
 
@@ -734,6 +734,7 @@ def findings(d: dict, everywhere=()) -> list:
         red = bool(e.get("red")) or k in burst
         out.append({"key": k, "kind": e["kind"], "name": e["name"], "title": title, "detail": words, "first": e["first"],
                     "level": CRIT if red else WARN, "gone": bool(e.get("gone")), "odd": odd(e),
+                    **({"ipinfo": e.get("ipinfo") or {}, "ref": e.get("ref") or ""} if e["kind"] == "badip" else {}),
                     **({"parts": parts(e)} if parts(e) else {})})
     return sorted(out, key=lambda f: (f["level"] != CRIT, -f["first"]))
 

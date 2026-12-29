@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **More about a known-bad address in the compromise check.** Under "Talking to a known-bad address", Rollcall now shows
+  what's published about the address: its name (reverse DNS), who it's registered to, the country and address range,
+  and where to report abuse, from the internet registries' own RDAP service. These lookups are free and need no key,
+  and Rollcall does them itself, never the device. They're kept for a week and skipped in offline mode. There are links
+  to the address's own page on the list that named it (ThreatFox or Feodo Tracker), and to AbuseIPDB, VirusTotal and
+  Shodan, which open in your browser.
+
 - **No feature update offered to a PC that's already on the newest Windows.** When Windows knows of nothing newer than
   the version a Windows 11 PC is running, and no enablement package applies, its Feature update section says "Nothing to
   upgrade to" instead of offering Start the feature update, an ISO or its DVD drive, and Rollcall refuses those actions

@@ -48,7 +48,9 @@ def from_threatfox(doc) -> dict:
         ip = str(r.get("ioc") or "").rsplit(":", 1)[0]
         if public(ip):
             out[ip] = {"what": f"{str(r.get('malware_printable') or 'malware')[:40]} ({str(r.get('threat_type') or '').replace('_', ' ')[:30]})".replace(" ()", ""),
-                       "src": "ThreatFox"}
+                       "src": "ThreatFox",
+                       # its own page on ThreatFox (1.148), for what's known about it
+                       **({"ref": f"https://threatfox.abuse.ch/ioc/{int(r['id'])}/"} if str(r.get("id") or "").isdigit() else {})}
     return out
 
 

@@ -83,6 +83,11 @@ agents (staged rollout as usual). So:
   fu_up_to_date (Win11, assessed, no strictly newer verdict, no eKB) and fu_disc_newer (disc build); Monitor.action_why_not
   refuses fu_install / fu_iso / fu_disc (disc allowed when newer), also in actions_send; _agent_summary "fu_latest"; page
   hides the buttons, lists only newer versions. tests/test_fu_up_to_date.py.
+- Known-bad address lookups (owner, 29 Dec: "lookups on the IP to give more of an idea of what it's connecting to"), not
+  yet tested: ipinfo.py (PTR via gethostbyaddr, RDAP via rdap.org -> net, range, country, org, abuse; words, ref_link,
+  KEEP 7 days); badlist.from_threatfox keeps "ref" (ioc id); compromise.badip stores ref, findings carry ipinfo/ref;
+  Monitor.ipinfo_soon (not offline, per-IP cache + busy set, into the finding, publish); compromise_view ip_lines /
+  ip_state; page cpIp (lines, list page, AbuseIPDB / VirusTotal / Shodan links). tests/test_ipinfo.py.
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), not yet tested, Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

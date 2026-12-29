@@ -56,6 +56,7 @@ import deploy as deploylib
 import compromise as ioclib
 import badlist as badlib
 import knownbad
+import ipinfo as ipinfolib
 import apiv1
 import appupdate
 import multiboot
@@ -8277,8 +8278,53 @@ class Monitor:
             if e:
                 log.warning("%s: talking to %s, a known-bad address (%s, %s): %s", h.name, ip, info.get("what"), info.get("src"), how)
                 self.publish_soon(h)
+                self.ipinfo_soon(h, ip)
         else:
             log.warning("%s: talking to %s, a known-bad address (%s, %s): %s (no agent here, so it's only in the log)", h.name, ip, info.get("what"), info.get("src"), how)
+
+    def ipinfo_soon(self, h: Host, ip: str) -> None:
+        """Look up what's known about a known-bad address a device talked to (1.148, owner 29 Dec: "lookups on the IP to
+        give more of an idea of what it's connecting to"): its name, who it's registered to, where to report abuse.
+        Done by Rollcall (not when offline), once a week at most per address, into the device's finding."""
+        if self.offline() or not h.agent_id:
+            return
+        cache = self.__dict__.setdefault("ipinfo_cache", {})
+        busy = self.__dict__.setdefault("ipinfo_busy", set())
+        got = cache.get(ip)
+
+        def put(info: dict) -> None:
+            d = self.ioc.get(h.agent_id)
+            e = (d.get("new") or {}).get(f"badip|{ip}")
+            if e is not None and e.get("ipinfo") != info:
+                e["ipinfo"] = info
+                if not e.get("ref"):
+                    ref = ipinfolib.ref_link(ip, e.get("src") or "", (self.__dict__.get("badlist") or {}).get(ip))
+                    if ref:
+                        e["ref"] = ref
+                self.ioc.save(h.agent_id)
+                self.publish_soon(h)
+
+        if got and time.time() - got.get("at", 0) < ipinfolib.KEEP:
+            put(got)
+            return
+        if ip in busy:
+            return
+        busy.add(ip)
+
+        async def go():
+            try:
+                async with ClientSession(timeout=ClientTimeout(total=20)) as session:
+                    info = await ipinfolib.lookup(session, ip)
+                cache[ip] = info
+                put(info)
+            except Exception as err:  # noqa: BLE001
+                log.debug("Looking up %s: %s", ip, err)
+            finally:
+                busy.discard(ip)
+        try:
+            asyncio.get_running_loop().create_task(go())
+        except RuntimeError:   # no event loop (a test calling this directly)
+            busy.discard(ip)
 
     def _bad_in_syslog(self, fw: Host, ts: float, msg: str) -> None:
         """A firewall's log line naming a known-bad address. A device on your side of it with an agent: a red finding on
@@ -8949,6 +8995,12 @@ class Monitor:
         for f in found:  # acknowledged, still listed until marked Expected (owner, 13 Dec: they showed as red still)
             if ack and f["key"] in (ack.get("ids") or []):
                 f["acked"] = True
+            if f["kind"] == "badip":   # what's known about the address (1.148): looked up now if it wasn't, or is old
+                info = f.pop("ipinfo", None) or {}
+                f["ip_lines"] = ipinfolib.words(info)
+                f["ip_state"] = "offline" if self.offline() else "done" if info.get("at") else "looking"
+                if not info or time.time() - info.get("at", 0) > ipinfolib.KEEP:
+                    self.ipinfo_soon(h, f["name"])
         return {"on": bool(self.opts.get("compromise_check", True)), "baseline_at": d["baseline_at"], "at": d.get("at"),
                 "acked": {"at": ack.get("at"), "by": ack.get("by")} if ack else None,
                 "counts": d.get("counts") or {}, "findings": found, "everywhere": self.ioc_everywhere(),

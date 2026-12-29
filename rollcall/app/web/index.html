@@ -5559,7 +5559,7 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
       inner = !f.length ? `<p class="empty-note">✓ Nothing new since this device's normal (${esc(day(cp.baseline_at))}).</p>`
         : (cp.acked ? `<p class="hint">Acknowledged${cp.acked.by ? " by " + esc(cp.acked.by) : ""}${cp.acked.at ? ", " + esc(day(cp.acked.at)) : ""}: listed until marked Expected, and anything found after it alerts again.</p>` : "")
           + f.map(x => `<div class="cprow">${x.acked ? `<span class="sev k" title="Acknowledged: counts as OK until something else is found">Acknowledged</span>` : `<span class="sev ${x.level === "crit" ? "r" : "a"}">${x.level === "crit" ? "Red" : "Amber"}</span>`}<div><b>${esc(x.title)}</b>${x.gone ? ` <small class="muted">(gone again)</small>` : ""}
-            ${cpParts(x)}<small class="muted">Found ${esc(day(x.first))}</small></div>
+            ${cpParts(x)}${cpIp(x)}<small class="muted">Found ${esc(day(x.first))}</small></div>
             <div class="cpbtns"><button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" title="Part of this device's normal from now on">Expected</button>${["wdigest", "access", "state", "web", "ps", "preload", "root"].includes(x.kind) ? "" : ` <button type="button" class="mini edit-only" data-cpexpect="${esc(x.key)}" data-cpall="1" title="Expected on every device: ${esc(x.kind + ":" + x.name)}">Expected everywhere</button>`}</div></div>`).join("")
           + (f.length > 1 ? `<p style="margin:8px 0 0"><button type="button" class="mini edit-only" data-cpexpect="*">All expected</button></p>` : "");
       const counts = Object.entries(cp.counts || {}).filter(([k, n]) => KN[k]).map(([k, n]) => `${n} ${KN[k]}`).join(" · ");
@@ -10796,6 +10796,18 @@ function cpEverywhere(list) {
   return `<details class="cpevery"><summary>Expected on every device (${list.length})</summary>${body}</details>`;
 }
 // A finding's name, path, details and why, one per line (owner 18 Dec); one sentence for the rest
+// A known-bad address (1.148, owner 29 Dec: "lookups on the IP ... where data exists"): what Rollcall found out about it,
+// the list's own page, and other places to look it up (opened in your browser, so they see the address, not Rollcall)
+function cpIp(x) {
+  if (x.kind !== "badip") return "";
+  const ip = encodeURIComponent(x.name), lines = x.ip_lines || [];
+  const links = [x.ref ? `<a href="${esc(x.ref)}" target="_blank" rel="noopener noreferrer">On the list</a>` : "",
+    `<a href="https://www.abuseipdb.com/check/${ip}" target="_blank" rel="noopener noreferrer">AbuseIPDB</a>`,
+    `<a href="https://www.virustotal.com/gui/ip-address/${ip}" target="_blank" rel="noopener noreferrer">VirusTotal</a>`,
+    `<a href="https://www.shodan.io/host/${ip}" target="_blank" rel="noopener noreferrer">Shodan</a>`].filter(Boolean);
+  return `<div class="why cpparts">${lines.length ? lines.map(l => `<div>${esc(l)}</div>`).join("")
+    : `<div class="muted">${x.ip_state === "looking" ? "Looking up what's known about it…" : x.ip_state === "offline" ? "Not looked up: Rollcall is in offline mode." : "Its name and owner aren't published."}</div>`}<div class="muted">More: ${links.join(" · ")}</div></div>`;
+}
 function cpParts(x) {
   const p = x.parts;
   if (!p) return `<div class="why">${esc(x.detail)}</div>`;
