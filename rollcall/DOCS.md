@@ -2643,6 +2643,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `admin_only_changes` | on | **Only admins can make changes** (Who can make changes). Only Home Assistant administrators (and the people listed under Editors) can add, change, pause or delete things. Everyone else can look. |
 | `editors` | `[]` | **Editors** (Who can make changes). Home Assistant usernames of people who aren't administrators but may make changes. |
 | `api_enabled` | off | **API** (API). Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused. |
+| `bad_login_block` | 1 hour | **Refuse an address after repeated bad logins** (API). When one address sends 10 or more wrong agent tokens, enrolment keys or API keys in 10 minutes, Rollcall alerts (on the Home Assistant device's Logins to Rollcall check) and refuses everything from that address for this long, the API included. An approved agent's own address is never refused. Off: it still alerts, but refuses nothing. |
 | **Other** | | |
 | `ingress_only` | on | **Dashboard only through Home Assistant**. Only Home Assistant (its sidebar and ingress) can open Rollcall's dashboard, not other add-ons or containers on Home Assistant's internal network. Turn off only if the dashboard stops opening after an update, and say so on GitHub. |
 | `hosts` | `[]` | **Import devices**. Optional bulk import of devices; see [Adding and editing devices](#adding-and-editing-devices) |
