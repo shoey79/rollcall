@@ -10581,6 +10581,14 @@ class Monitor:
         log.info("%s %d acknowledged item(s) %s the Overview list", who or "Someone", n, "back on" if undo else "dismissed from")
         return n
 
+    @staticmethod
+    def defender_dealt(h: Host, now: float) -> list:
+        """Threats Defender found and dealt with on h in the last 24 hours (1.147): the Defender check is amber for them."""
+        return [d for d in h.agent_history.get("detections") or [] if d.get("_rx", 0) >= now - DAY and d.get("action_success", True)]
+
+    def defender_dealt_ids(self, h: Host, now: float) -> list:
+        return sorted({f"{d.get('threat')}|{d.get('time')}" for d in self.defender_dealt(h, now)})
+
     async def acknowledge_check(self, h: Host, check: str, who: str | None, undo: bool = False) -> None:
         """Acknowledge an agent check that's amber or red (e.g. a reboot that's waiting for a maintenance
         window): it counts as OK while it stays as it is or better, and alerts again if it gets worse or
@@ -10591,7 +10599,9 @@ class Monitor:
             acks.pop(check, None)
         else:
             sv = next((s for s in h.agent_checks if s.key == f"agent_{check}"), None)
-            if check in NO_ACK:
+            if check in NO_ACK and not (check == "defender" and sv and sv.status == AMBER):
+                # (1.147, owner 29 Dec: "no option to acknowledge") amber is threats it dealt with: those can be; red, one
+                # it couldn't remove, is cleared on the device itself
                 raise ValueError("that's cleared on the device itself, e.g. a threat Defender has to remove")
             if check in TIME_ACK_KINDS or check == "agent" or not sv or sv.status not in (AMBER, RED):
                 raise ValueError("that check has nothing to acknowledge")
@@ -10610,6 +10620,8 @@ class Monitor:
                 acks[check]["ids"] = list((agentlib.tls_check(((h.agent_report or {}).get("checks") or {}).get("tls"), "show" if h.weak_tls_ok else str(self.opts.get("agent_weak_tls", "warn"))) or {}).get("ids") or [])
             elif check == "compromise":  # a finding after the acknowledgement alerts again (owner, 13 Dec)
                 acks[check]["ids"] = list((self.compromise_check(h) or {}).get("ids") or [])
+            elif check == "defender":  # another threat found after this alerts again
+                acks[check]["ids"] = self.defender_dealt_ids(h, time.time())
             elif check == "mecm":  # another failed or overdue update alerts again
                 acks[check]["ids"] = list((agentlib.mecm_check(((h.agent_report or {}).get("checks") or {}).get("mecm"), time.time()) or {}).get("ids") or [])
         self._save_agent_settings()
@@ -11289,13 +11301,13 @@ class Monitor:
                     c.update(level=agentlib.OK, detail=f"{c.get('detail') or ''} Not alerted: {skip}.".strip())
         # A threat Defender found and dealt with shows too (1.147, owner 29 Dec: "a green notification ... I never saw it
         # on the dashboard"): the Defender check is amber for a day after it, until acknowledged; one not removed stays red
-        recent = [d for d in h.agent_history.get("detections") or [] if d.get("_rx", 0) >= received - DAY and d.get("action_success", True)]
+        recent = self.defender_dealt(h, received)
         if recent:
             for c in checks:
                 if c.get("key") == "defender" and c.get("level") == agentlib.OK:
                     last = recent[-1]
                     own = any(re.search(r"\\(rollcall|pingmonitor)[^\\]*\\|rollcallagent|pingmonitoragent", str(d.get("resource") or ""), re.I) for d in recent)
-                    c.update(level=agentlib.WARN, ids=sorted({f"{d.get('threat')}|{d.get('time')}" for d in recent}),
+                    c.update(level=agentlib.WARN, ids=self.defender_dealt_ids(h, received),
                              detail=(f"{len(recent)} threat{'s' if len(recent) != 1 else ''} found and dealt with in the last 24 hours, the "
                                      f"latest {last.get('threat')} in {last.get('resource') or 'a file'}"
                                      + ("; that was Rollcall's own agent, so it can't update until that's sorted" if own else "")

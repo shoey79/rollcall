@@ -103,3 +103,43 @@ def test_a_stopped_rollout_shows_across_the_top():
     page = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
     assert 'snap["rollout_stopped"] = [' in src and 'r["state"], r["why"] = "failed", why or' in src
     assert 'id="roStop"' in page and 'document.getElementById("roStop").hidden = !ros.length;' in page and '"roStopGo").addEventListener("click", openAgents)' in page
+
+
+def test_dealt_with_threats_can_be_acknowledged(tmp_path):
+    """Owner, 29 Dec: "I see no option to acknowledge the Defender alerts". Amber (dealt with) can be; a new threat
+    after it alerts again; red (not removed) still can't."""
+    import secrets
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_update_signing_e2e import Addon, call, UI
+    addon = Addon(tmp_path / "addon").start()
+    try:
+        key = addon.enrol_key("windows", addon.agent_url)
+        tok = secrets.token_hex(32)
+        base = {"hostname": "SRV01", "os": "Windows Server 2022", "os_family": "windows", "ips": ["127.0.0.1"]}
+        call(addon.agent_url + "/agent/enrol", {"enrol_key": key, "token": tok, **base})
+        addon.approve_all()
+        auth = {"Authorization": "Bearer " + tok}
+        d = {"mode": "Normal", "antivirus_enabled": True, "realtime": True, "signature_age_days": 0}
+
+        def report(dets):
+            call(addon.agent_url + "/agent/report", {**base, "agent_version": "2.1.29", "checks": {"defender": {**d, "detections": dets}}}, auth)
+
+        def host():
+            return next(x for x in addon.api("/api/status")["hosts"] if x["name"] == "SRV01")
+
+        def defender():
+            return next(c for c in host()["services"] if c["key"] == "agent_defender")
+        report([{"time": "2026-12-29T00:22:52Z", "threat": "HackTool:PowerShell/Example.A", "resource": "file:_C:\\Temp\\a.ps1", "action_success": True}])
+        assert defender()["status"] == "amber"
+        addon.api(f"/api/hosts/{host()['key']}/agent/ack", {"kind": "check", "check": "defender"}, "POST")
+        assert defender()["status"] == "green"
+        report([])                                                                   # nothing new: stays acknowledged
+        assert defender()["status"] == "green"
+        report([{"time": "2026-12-29T01:00:00Z", "threat": "Trojan:Win32/Example", "resource": "file:_C:\\Temp\\b.exe", "action_success": True}])
+        assert defender()["status"] == "amber"                                       # a new one alerts again
+        report([{"time": "2026-12-29T01:05:00Z", "threat": "Trojan:Win32/Example", "resource": "file:_C:\\Temp\\c.exe", "action_success": False}])
+        assert defender()["status"] == "red"
+        st, raw = call(addon.ui + f"/api/hosts/{host()['key']}/agent/ack", {"kind": "check", "check": "defender"}, UI, "POST")
+        assert st == 400 and b"cleared on the device itself" in raw
+    finally:
+        addon.stop()

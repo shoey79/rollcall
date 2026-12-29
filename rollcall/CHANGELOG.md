@@ -13,7 +13,8 @@
   it's dealt with.
 
 - **Threats Defender dealt with show on the dashboard**: the Defender check is amber for a day after one, saying what it
-  was and where, until it's acknowledged (it was only a notification before). Defender blocking Rollcall's own agent is
+  was and where, until it's acknowledged with its **Acknowledge** button (it was only a notification before); a threat
+  found after that turns it amber again. Defender blocking Rollcall's own agent is
   a red alert.
 
 - **A PC with several operating systems looked paused or off while it was up**: its row in the list showed the main

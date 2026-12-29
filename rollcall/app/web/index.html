@@ -2550,6 +2550,8 @@ document.addEventListener("toggle", e => { if (e.target.classList && e.target.cl
 // What Acknowledge does for an alert on the Overview (null: nothing to acknowledge, e.g. not responding)
 const TIME_ACK = ["events", "security", "secrets", "integrity", "domain", "gpochanges", "privileged"];
 const NO_ACK = ["defender"];  // e.g. a threat: cleared on the device itself, then the next report shows it
+// Except Defender amber (1.147): threats it found and dealt with, which can be acknowledged
+function noAck(x) { return NO_ACK.includes(x.key) && !(x.key === "defender" && x.status === "amber"); }
 function ackFor(a) {
   const c = a.check;
   if (!c || a.h.off_schedule) return null;
@@ -2559,7 +2561,7 @@ function ackFor(a) {
   if (c.kind === "ilo") return c.ackable ? {url: "/ilo/ack", body: {all: true}, tip: "Acknowledge what the iLO shows now: it alerts again if anything gets worse, or clears and comes back"} : null;
   if (!c.agent) return null;
   const k = checkKey(c);
-  if (k === "agent" || NO_ACK.includes(k)) return null;
+  if (k === "agent" || noAck({key: k, status: c.status})) return null;
   if (TIME_ACK.includes(k)) return {url: "/agent/ack", body: {kind: k}, tip: "Back to green until something new happens"};
   return {url: "/agent/ack", body: {kind: "check", check: k}, tip: "Counts as OK while it stays like this: alerts again if it gets worse, or clears and comes back"};
 }
@@ -4904,7 +4906,7 @@ function renderDetails(d) {
       : x.key === "integrity" && x.status === "amber" ? `<button type="button" class="mini edit-only ackbtn" data-ack="integrity" title="Back to green until the agent finds another change">Acknowledge</button>`
       : x.key === "domain" && x.status === "amber" && domainNew() ? `<button type="button" class="mini edit-only ackbtn" data-ack="domain" title="Back to green until someone else is added to a privileged group">Acknowledge</button>`
       : x.acked ? `<small>acknowledged: counts as OK ${x.key === "agent_wordpress" ? "until another update or closed plugin turns up" : x.key === "agent_vulns" ? "until another vulnerability turns up" : "while it stays like this"}</small><button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" data-undo="1">Undo</button>`
-      : (x.status === "amber" || x.status === "red") && !TIME_ACK.includes(x.key) && !NO_ACK.includes(x.key) && x.key !== "agent" ? `<button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" title="Counts as OK while it stays like this: alerts again if it gets worse, or clears and comes back">Acknowledge</button>` : ""}</span></div>`).join("")}</div>`);
+      : (x.status === "amber" || x.status === "red") && !TIME_ACK.includes(x.key) && !noAck(x) && x.key !== "agent" ? `<button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" title="Counts as OK while it stays like this: alerts again if it gets worse, or clears and comes back">Acknowledge</button>` : ""}</span></div>`).join("")}</div>`);
   const mem = r.mem_total_mb ? Math.round(100 * (1 - r.mem_free_mb / r.mem_total_mb)) : null, gone = agentGone(d);
   // With the agent service connected: its figures from the last 30 seconds, rather than the last report's
   const lf = d.live_figures, liveTag = lf ? `<small class="muted" title="From the agent service, every 30 seconds (the average over those 30 seconds)">live${lf.at ? ", " + esc(ago(lf.at, Date.now() / 1000)) : ""}</small>` : "";
@@ -12627,7 +12629,7 @@ function devSummaryHtml(d) {
   const bad = (d.checks || []).filter(x => x.status === "red" || x.status === "amber");
   const its = bad.map(x => {
     const j = JUMP[x.key], tab = j ? (TAB_LABEL[j[0]] || j[0].replace(/^./, c => c.toUpperCase())) : "";
-    const ack = !x.acked && !TIME_ACK.includes(x.key) && !NO_ACK.includes(x.key) && x.key !== "agent" && x.key !== "events" && x.key !== "security";
+    const ack = !x.acked && !TIME_ACK.includes(x.key) && !noAck(x) && x.key !== "agent" && x.key !== "events" && x.key !== "security";
     return `<div class="it${x.status === "red" ? " r" : ""}"><i></i><div class="w"><b>${esc(x.label)}</b><small>${esc(x.detail || "")}</small></div>
       ${j && j[0] !== "overview" ? `<button type="button" class="linkish" data-jump="${esc(x.key)}">Open ${esc(tab)}</button>` : ""}
       ${ack ? `<button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(x.key)}" title="Counts as OK while it stays like this: alerts again if it gets worse, or clears and comes back">Acknowledge</button>` : ""}</div>`;
