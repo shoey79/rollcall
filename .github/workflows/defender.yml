@@ -1,0 +1,23 @@
+name: defender-scan
+on:
+  push:
+    branches: [work-defender]
+jobs:
+  scan:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tools/defender/variants.py
+      - name: Defender
+        shell: pwsh
+        run: |
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          try { Update-MpSignature -ErrorAction Stop; "signatures updated" } catch { "signature update failed: $($_.Exception.Message)" }
+          (Get-MpComputerStatus).AntivirusSignatureVersion
+          $mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          foreach ($f in Get-ChildItem defender-scan) {
+            $o = & $mp -Scan -ScanType 3 -File $f.FullName -DisableRemediation 2>&1 | Out-String
+            "=== $($f.Name): exit $LASTEXITCODE"
+            ($o -split "`n" | Where-Object { $_ -match 'Threat|found|no threats|Resources|file:' }) -join "`n"
+          }
+          Get-MpThreatDetection | ForEach-Object { $t = Get-MpThreat -ThreatID $_.ThreatID -ErrorAction SilentlyContinue; "DETECTION: $($t.ThreatName) | $($_.Resources -join '; ')" }
