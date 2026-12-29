@@ -31,7 +31,8 @@
   admins only, with actions turned on, and signed for that host and that VM's exact name. The agent starts only a VM
   Hyper-V lists there under exactly that name (never a wildcard), and says whether it came up within a minute. Scheduled
   actions can do it too ("Start a virtual machine", choosing the VMs), e.g. to start VMs before a backup window. A VM is
-  matched to its host by name, as for "VM on SRV01"; if its Hyper-V name is different, start it from the host's list.
+  matched to its host by name, as for "VM on SRV01"; if its Hyper-V name is different, start it from the host's list. After **Start**, the button says **Starting…** (through the page's refreshes) until the host's agent answers, then
+  **Started ✓**; if it fails, you're told why and the button turns red with the reason.
 
 - **A feature update no longer alerts as down while it runs.** Windows setup restarts a PC several times over an hour or
   two, longer than an ordinary restart is allowed. Once an upgrade from an ISO, the DVD drive or the Installation Assistant

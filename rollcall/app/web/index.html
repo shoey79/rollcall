@@ -4197,19 +4197,58 @@ function renderDetActions() {
 }
 // A VM is started by its Hyper-V host's agent (1.147, owner 29 Dec: "since VMs don't have WoL"), admins with actions on
 function vmCanStart() { return !!(data && data.can_admin && data.actions_on); }
+// A start on its way (owner, 29 Dec: "nothing says it was performed"): the button says so until the host's agent answers,
+// and keeps saying so through the page's refreshes; then "Started" until Hyper-V's next report says it's running
+const VMS = {};   // "hostKey|vm" -> {id, state: sent | done | failed, detail, at}
+function vmBtnState(hostKey, vm, label) {
+  const v = VMS[hostKey + "|" + vm];
+  if (!v) return null;
+  if (v.state === "sent") return {text: "Starting…", dis: true, title: "Sent to its Hyper-V host's agent: waiting for it to answer"};
+  if (v.state === "done") return {text: "Started ✓", dis: true, title: v.detail || ""};
+  return {text: label, dis: false, title: "Last try failed: " + (v.detail || "no answer"), bad: true};
+}
+function vmBtnHtml(hostKey, vm, state, title, why, mini) {
+  const label = state === "Paused" ? "Resume" : "Start", st = vmBtnState(hostKey, vm, label);
+  const t = st ? st.title : why || title, dis = st ? st.dis : !!why;
+  return `<button type="button"${mini ? ` class="mini"` : ""} data-vmstart="${esc(vm)}" data-vmhost="${esc(hostKey)}" data-vmlabel="${label}"${dis ? " disabled" : ""} title="${esc(t)}"${st && st.bad ? ` style="color:var(--bad)"` : ""}>${esc(st ? st.text : label)}</button>`;
+}
 function vmStartBtn(h) {
   const p = h.vm_power;
-  if (!p || !vmCanStart() || !/^(Off|Saved|Paused)$/.test(p.state)) return "";
-  return `<button type="button" data-vmstart="${esc(p.vm)}" data-vmhost="${esc(p.host_key)}"${p.why ? ` disabled title="${esc(p.why)}"` : ` title="Ask ${esc(p.host)}'s agent to start it in Hyper-V (it's ${esc(p.state.toLowerCase())})"`}>${p.state === "Paused" ? "Resume" : "Start"}</button>`;
+  if (!p || !vmCanStart() || !(/^(Off|Saved|Paused)$/.test(p.state) || VMS[p.host_key + "|" + p.vm])) return "";
+  return vmBtnHtml(p.host_key, p.vm, p.state, `Ask ${p.host}'s agent to start it in Hyper-V (it's ${p.state.toLowerCase()})`, p.why, false);
+}
+function vmPaint(hostKey, vm) {
+  for (const b of document.querySelectorAll("[data-vmstart]")) {
+    if (b.dataset.vmhost !== hostKey || b.dataset.vmstart !== vm) continue;
+    const st = vmBtnState(hostKey, vm, b.dataset.vmlabel || "Start");
+    if (!st) continue;
+    b.textContent = st.text; b.disabled = st.dis; b.title = st.title; b.style.color = st.bad ? "var(--bad)" : "";
+  }
+}
+async function vmWatch(hostKey, vm) {
+  const k = hostKey + "|" + vm;
+  for (let i = 0; i < 90 && VMS[k] && VMS[k].state === "sent"; i++) {   // up to about 4 minutes
+    await new Promise(r => setTimeout(r, i < 10 ? 2000 : 3000));
+    const j = await fetch("api/actions?key=" + encodeURIComponent(hostKey)).then(r => r.ok ? r.json() : null).catch(() => null);
+    const it = j && (j.items || []).find(x => x.id === VMS[k].id);
+    if (!it) continue;
+    if (it.state === "done") { VMS[k] = {...VMS[k], state: "done", detail: it.detail}; }
+    else if (["failed", "expired", "cancelled", "refused"].includes(it.state)) { VMS[k] = {...VMS[k], state: "failed", detail: it.detail || it.state}; alert(`${vm} wasn't started: ${it.detail || it.state}`); }
+    vmPaint(hostKey, vm);
+  }
+  if (VMS[k] && VMS[k].state === "sent") { VMS[k] = {...VMS[k], state: "failed", detail: "its host's agent hasn't answered yet: see the host's Actions"}; vmPaint(hostKey, vm); }
+  setTimeout(() => { if (VMS[k] && VMS[k].state !== "sent") { delete VMS[k]; } }, 5 * 60 * 1000);   // by then its host has reported
 }
 async function vmStart(hostKey, vm, b) {
   const host = data.hosts.find(x => x.key === hostKey);
   if (!confirm(`Start ${vm} on ${host ? host.name : "its host"}?`)) return;
-  if (b) { b.disabled = true; b.textContent = "Starting…"; }
+  if (b) { b.disabled = true; b.textContent = "Sending…"; }
   const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key: hostKey, action: "vm_start", mode: "now", hours: 1, vm})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { alert(j.error || noAnswer(r)); if (b) { b.disabled = false; b.textContent = "Start"; } return; }
-  if (b) b.textContent = j.now ? "Starting…" : "Sent";
+  if (!r.ok) { alert(j.error || noAnswer(r)); if (b) { b.disabled = false; b.textContent = b.dataset.vmlabel || "Start"; } return; }
+  VMS[hostKey + "|" + vm] = {id: j.id, state: "sent", at: Date.now()};
+  vmPaint(hostKey, vm);
+  vmWatch(hostKey, vm);
 }
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-vmstart]");
@@ -5452,8 +5491,8 @@ ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [NT AUTHORITY\\SYSTEM];   -- SQL Agen
         + (x.checkpoint_type ? `<br><small class="muted">${esc(x.checkpoint_type)}</small>` : "");
     };
     const hh = data.hosts.find(x => x.key === (d.key || detKey));
-    const vmRowBtn = x => hh && vmCanStart() && actAllowed(hh) && /^(Off|Saved|Paused)$/.test(x.state)
-      ? ` <button type="button" class="mini" data-vmstart="${esc(x.name)}" data-vmhost="${esc(hh.key)}">${x.state === "Paused" ? "Resume" : "Start"}</button>` : "";
+    const vmRowBtn = x => hh && vmCanStart() && actAllowed(hh) && (/^(Off|Saved|Paused)$/.test(x.state) || VMS[hh.key + "|" + x.name])
+      ? " " + vmBtnHtml(hh.key, x.name, x.state, `Start it in Hyper-V (it's ${String(x.state || "").toLowerCase()})`, "", true) : "";
     html += sect("Hyper-V virtual machines", tbl(more ? ["VM", "State", "Up", "CPU", "Memory", "Checkpoints", ""] : ["VM", "State", "Status", ""], c.hyperv.map(x => {
       const bad = /critical/i.test(x.state), on = /running/i.test(x.state);
       if (!more) return `<tr class="${rowCls(bad, "vm", x.name)}"><td>${esc(x.name)}</td><td>${esc(x.state)}</td><td>${esc(x.status)}</td><td>${bad ? ignBtn("vm", x.name) : ""}${vmRowBtn(x)}</td></tr>`;
