@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A PC with several operating systems is listed by the one running, everywhere.** 1.147.0 showed it as up in its
+  row, but it was still listed under "Paused or off" (and counted there on the Overview) while the main entry's OS was
+  off. The quick lists, the Show buttons, the Overview's counts, tab rules on status and sorting by status, uptime,
+  latency, last check and since now all go by the OS that's running
+  ([#31](https://github.com/shoey79/rollcall/issues/31), thanks to [tomvining](https://github.com/tomvining) for the report).
+
 - **New Windows agents are scanned with Microsoft Defender before they go out.** Under Manage > Agents, with automatic
   Windows updates on, choose a device (and a second as a backup) to check each new version first. It fetches the new
   agent, has its own Defender scan it, and deletes it again. If it's clean, the staged rollout starts as usual; if

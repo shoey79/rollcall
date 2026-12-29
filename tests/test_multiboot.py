@@ -242,3 +242,32 @@ def test_the_list_row_is_the_running_os():
     assert "const up = r.uptime_24h;" in row and "stripSegs(r.history, r.history_start)" in row
     assert "${svcChips(r)}" in row and "ago(r.last_check, now)" in row and "ago(r.last_change, now)" in row and "r.latency_ms" in row
     assert 'class="namelink" data-device="${esc(r.key)}"' in row and '<button data-device="${esc(r.key)}"' in row
+
+
+def test_issue31_lists_and_counts_go_by_the_running_os(tmp_path):
+    """GitHub #31 again (tomvining, 1.147.0): the row showed Up, but the PC was still listed under "Paused or off",
+    because the lists, counts, rules and sorting looked at the main entry (an OS that was off)."""
+    import shutil
+    import subprocess
+    page = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+    for bit in ('"q:quiet": {name: "Paused or off", match: h => live(h).status === "maintenance" || !!live(h).off_schedule',
+                '["paused", "Paused or off", h => live(h).status === "maintenance" || !!live(h).off_schedule',
+                'const n = f => hosts.filter(x => f(live(x), x)).length;',
+                'col.val(byRun ? live(a) : a)', 'needsAttention(live(h))'):
+        assert bit in page, bit
+    if not shutil.which("node"):
+        return
+    i = page.index("function bootRunner(h)")
+    funcs = page[i:page.index("function bootLine(h)")]
+    j = page.index("const QF = [")
+    qf = page[j:page.index("];", j) + 2]
+    js = (funcs + "\nconst QUICK = {'q:updates': {match: () => false}}; const alerts = () => [];\n" + qf + """
+const off = {key: "u", status: "maintenance", off_schedule: true, boot: {running: "m"}};
+const mac = {key: "m", status: "green", off_schedule: false};
+var data = {hosts: [off, mac]};
+const paused = QF.find(x => x[0] === "paused")[2];
+console.log(JSON.stringify([paused(off), paused({key: "x", status: "maintenance", off_schedule: true})]));
+""").replace("const data", "var data")
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "[false,true]"

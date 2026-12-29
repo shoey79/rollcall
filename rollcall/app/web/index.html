@@ -1844,7 +1844,8 @@ function setSort(key, dir) {
 
 function compare(a, b) {
   const col = ALL_COLUMNS.find(c => c.key === sort.key) || COLUMNS[0];
-  const va = col.val(a), vb = col.val(b);
+  const byRun = ["status", "uptime", "latency", "check", "since"].includes(col.key);   // as the row shows them (#31)
+  const va = col.val(byRun ? live(a) : a), vb = col.val(byRun ? live(b) : b);
   if (va == null && vb == null) return collator.compare(a.name, b.name);
   if (va == null) return 1;
   if (vb == null) return -1;
@@ -2096,6 +2097,10 @@ function bootRunner(h) {
   const run = h.boot && h.boot.running && h.boot.running !== h.key && data.hosts.find(x => x.key === h.boot.running);
   return run || h;
 }
+// Whether a device is up, down, paused or off, for lists, counts and sorting: a PC with several OSes goes by the one
+// running, as its row does (GitHub #31: an up PC was still listed under "Paused or off")
+const live = h => bootRunner(h);
+const hasAlert = (keys, h) => keys.has(h.key) || keys.has(live(h).key);
 function bootLine(h) {
   if (!h.boot || !h.boot.members) return "";
   const nm = m => esc(m.os || m.name);
@@ -3066,7 +3071,7 @@ function ruleMatch(h, r) {
       const hit = v.split(",").map(x => x.trim().toLowerCase()).filter(Boolean).some(x => n.includes(x)); return r.op === "contains" ? hit : !hit; }
     case "build": { const b = h.agent && h.agent.os_build; if (!b || !/\d/.test(v)) return false;
       return r.op === "below" ? buildCmp(b, v) < 0 : buildCmp(b, v) >= 0; }
-    case "status": return (v === "problem" ? needsAttention(h) : v === "offschedule" ? !!h.off_schedule : h.status === v) === (r.op === "is");
+    case "status": return (v === "problem" ? needsAttention(live(h)) : v === "offschedule" ? !!live(h).off_schedule : live(h).status === v) === (r.op === "is");
     case "role": { const roles = ((h.agent && h.agent.roles) || []).join(" | ").toLowerCase();
       const hit = v.split(",").map(x => x.trim().toLowerCase()).filter(Boolean).some(x => roles.includes(x)); return r.op === "contains" ? hit : !hit; }
     case "check": { const hay = h.services.filter(s => !s.agent).map(s => (s.label + " " + s.target).toLowerCase()).join(" | ");
@@ -3082,10 +3087,10 @@ function ruleMatch(h, r) {
 // Quick lists opened from the Overview's summary tiles: shown as a temporary tab with ×.
 const QUICK = {
   "q:search": {name: "Search", match: h => textMatch(h, document.getElementById("filter").value.trim().toLowerCase()), describe: "Every device matching the search"},
-  "q:up": {name: "Up", match: h => h.status === "green" && !h.off_schedule, describe: "Up and being monitored"},
-  "q:attention": {name: "Need attention", match: h => h.status !== "red" && alerts().some(a => a.h.key === h.key), describe: "Up, but with alerts (down devices are under Down)"},
-  "q:down": {name: "Down", match: h => h.status === "red", describe: "Not responding"},
-  "q:quiet": {name: "Paused or off", match: h => h.status === "maintenance" || !!h.off_schedule, describe: "Paused, or outside their monitoring schedule, so not being alerted"},
+  "q:up": {name: "Up", match: h => live(h).status === "green" && !live(h).off_schedule, describe: "Up and being monitored"},
+  "q:attention": {name: "Need attention", match: h => live(h).status !== "red" && alerts().some(a => a.h.key === h.key || a.h.key === live(h).key), describe: "Up, but with alerts (down devices are under Down)"},
+  "q:down": {name: "Down", match: h => live(h).status === "red", describe: "Not responding"},
+  "q:quiet": {name: "Paused or off", match: h => live(h).status === "maintenance" || !!live(h).off_schedule, describe: "Paused, or outside their monitoring schedule, so not being alerted"},
   "q:agents": {name: "With an agent", match: h => !!h.agent, describe: "Devices with an agent"},
   "q:agentbad": {name: "Agents not reporting", match: h => !!h.agent && h.services.some(s => s.agent && s.key === "agent_agent" && s.status !== "green"), describe: "Agents that are late, not reporting or reporting errors"},
 };
@@ -12489,10 +12494,10 @@ for (const a of ATTENTION) if (!QUICK[a.id]) QUICK[a.id] = {name: a.name, match:
 
 function ovNewHtml(hosts, now, alertsPanel) {
   const list = alerts(), withAlert = new Set(list.map(a => a.h.key));
-  const n = f => hosts.filter(f).length;
+  const n = f => hosts.filter(x => f(live(x), x)).length;
   const paused = n(h => h.status === "maintenance" || h.off_schedule), down = n(h => h.status === "red" && !h.unreachable && !h.off_schedule);
   const unr = n(h => h.unreachable && !h.maint_until && !h.off_schedule);
-  const att = n(h => !(h.status === "maintenance" || h.off_schedule) && h.status !== "red" && !h.unreachable && (PROBLEM.has(h.status) || h.status === "amber" || withAlert.has(h.key)));
+  const att = n((h, m) => !(h.status === "maintenance" || h.off_schedule) && h.status !== "red" && !h.unreachable && (PROBLEM.has(h.status) || h.status === "amber" || hasAlert(withAlert, m)));
   const up = Math.max(0, hosts.length - paused - down - unr - att), total = hosts.length || 1;
   const segs = [["Up, all clear", up, "var(--green)", "q:up"], ["Up, needs attention", att, "var(--amber)", "q:attention"], ["Down", down, "var(--red)", "q:down"],
     ...(unr ? [["Unreachable", unr, "var(--grey)", "q:down"]] : []), ["Paused or off", paused, "var(--blue)", "q:quiet"]];
@@ -12890,11 +12895,11 @@ document.getElementById("pageDesc").addEventListener("click", e => {
 // Show within a tab: narrows what the tab lists without leaving it
 const QF = [
   ["all", "Everything", () => true, ""],
-  ["down", "Down", h => h.status === "red", "down"],
-  ["attention", "Need attention", h => h.status !== "red" && alerts().some(a => a.h.key === h.key), "warn"],
+  ["down", "Down", h => live(h).status === "red", "down"],
+  ["attention", "Need attention", h => live(h).status !== "red" && alerts().some(a => a.h.key === h.key || a.h.key === live(h).key), "warn"],
   ["restart", "Restart needed", h => !!(h.agent && h.agent.pending_reboot), ""],
   ["updates", "Updates waiting", h => QUICK["q:updates"].match(h), ""],
-  ["paused", "Paused or off", h => h.status === "maintenance" || !!h.off_schedule, ""],
+  ["paused", "Paused or off", h => live(h).status === "maintenance" || !!live(h).off_schedule, ""],
 ];
 function qfApply(hosts) {
   if (qfTab !== tabId) { qfTab = tabId; qfil = "all"; }

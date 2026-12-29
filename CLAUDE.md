@@ -121,6 +121,9 @@ agents (staged rollout as usual). So:
   synchronous handle serialised ReadInput's ReadLine with the worker's writes). Also Blank(px) every 5th pixel in the
   worker (owner: black wallpaper called blank), replacing Grab's 49 GetPixel points; page rcUnfull on close, Close and
   "end" (owner: browser stayed full screen). Mono tests Blank; Chrome checked rcUnfull.
+- #31 again (tomvining, 29 Dec: up macOS PC still under "Paused or off"), not yet tested: page live(h) = bootRunner(h)
+  in QUICK q:up/attention/down/quiet, QF down/attention/paused, ovNewHtml counts, ruleMatch status, compare (status,
+  uptime, latency, check, since). tests/test_multiboot.py.
 - Defender scan before rollout (owner, 29 Dec: "1 sounds good"), not yet tested, Windows agent 2.1.38: av_scan action
   (SELF_ONLY, min 2.1.38) Invoke-ActAvScan (fetches /agent/av-candidate, MpCmdRun -Scan -ScanType 3 -DisableRemediation,
   always removed); Monitor rollout state "scanning" when agent_settings av_scan devices set, av_scan_tick (rollout_watch,
