@@ -1,0 +1,105 @@
+"""Faster remote screens (1.147, owner 29 Dec: "can it go higher than 1fps?"): Windows service 1.9.6 sends about 15
+pictures a second, after the first only the parts that changed; Rollcall passes them on, checked, and the page draws
+them where they belong."""
+import asyncio
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "rollcall" / "app"))
+sys.path.insert(0, str(ROOT / "tests"))
+import remote as R  # noqa: E402
+
+PS = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+PAGE = (ROOT / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+
+
+def test_what_may_pass():
+    dk = {"kind": "desktop"}
+    ok = {"type": "remote_patch", "w": 1920, "h": 1080, "pw": 1600, "ph": 900, "p": [[0, 0, 64, 64, "AAAA"], [1536, 832, 64, 68, "BBBB"]]}
+    assert R.clean_out(dk, ok) == {"t": "patch", "w": 1920, "h": 1080, "pw": 1600, "ph": 900, "p": ok["p"]}
+    assert R.clean_out({"kind": "shell"}, ok) is None
+    assert R.clean_out(dk, {**ok, "p": [[1590, 0, 64, 64, "A"]]}) is None            # outside the picture
+    assert R.clean_out(dk, {**ok, "p": [[0, 0, 64, 64]]}) is None
+    assert R.clean_out(dk, {**ok, "p": [[0, 0, 64, 64, "A" * (R.FRAME_MAX + 1)]]}) is None
+    assert R.clean_out(dk, {**ok, "p": []}) is None and R.clean_out(dk, {**ok, "pw": 0}) is None
+
+
+def _fn(name_start, end_marker):
+    i = PS.index(name_start)
+    return PS[i:PS.index(end_marker, i)]
+
+
+@pytest.mark.skipif(not shutil.which("mcs") or not shutil.which("mono"), reason="needs mono")
+def test_only_the_changed_parts(tmp_path):
+    body = PS[PS.index("        const int Tile = 64;"):PS.index("        static System.Drawing.Bitmap cap;")]
+    prog = """using System; using System.IO; using System.Text; using System.Drawing; using System.Runtime.InteropServices;
+class T {
+""" + body + """
+  static void Main() {
+    System.Drawing.Imaging.ImageCodecInfo jpg = null;
+    foreach (var c in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpg = c;
+    var ep = new System.Drawing.Imaging.EncoderParameters(1); ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
+    var a = new Bitmap(300, 200, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+    using (var g = Graphics.FromImage(a)) g.Clear(Color.White);
+    int[] p0 = Pixels(a);
+    Console.WriteLine("same:" + (Changes(a, Pixels(a), p0, 300, 200, jpg, ep, 1920, 1280) == ""));
+    a.SetPixel(70, 10, Color.Black); a.SetPixel(140, 10, Color.Black); a.SetPixel(299, 199, Color.Black);
+    string u = Changes(a, Pixels(a), p0, 300, 200, jpg, ep, 1920, 1280);
+    string[] f = u.Split(' ');
+    var sb = new StringBuilder(f[0] + " " + f[1] + " " + f[2] + " " + f[3] + " " + f[4]);
+    for (int i = 5; i + 4 < f.Length; i += 5) sb.Append(" [" + f[i] + "," + f[i+1] + "," + f[i+2] + "," + f[i+3] + "," + (Convert.FromBase64String(f[i+4])[0] == 0xFF) + "]");
+    Console.WriteLine("parts:" + sb);
+    using (var g = Graphics.FromImage(a)) g.Clear(Color.Red);
+    Console.WriteLine("most:" + (Changes(a, Pixels(a), p0, 300, 200, jpg, ep, 1920, 1280) == null));
+  }
+}"""
+    (tmp_path / "t.cs").write_text(prog)
+    c = subprocess.run(["mcs", "-nologo", f"-out:{tmp_path / 't.exe'}", "-r:System.Drawing.dll", str(tmp_path / "t.cs")], capture_output=True, text=True, timeout=120)
+    assert c.returncode == 0, c.stdout[-2000:]
+    r = subprocess.run(["mono", str(tmp_path / "t.exe")], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-2000:]
+    out = dict(ln.split(":", 1) for ln in r.stdout.strip().splitlines())
+    assert out["same"] == "True" and out["most"] == "True"
+    # x 70 and 140 are tiles 1 and 2 of the top row (run together, 64..192); 299,199 is the last tile (256..300, 192..200)
+    assert out["parts"] == "U 1920 1280 300 200 [64,0,128,64,True] [256,192,44,8,True]", out["parts"]
+
+
+def test_service_and_page():
+    assert 'next = DateTime.UtcNow.AddMilliseconds(66);' in PS and 'r["type"] = "remote_patch"' in PS
+    assert 'Version = "1.9.6"' in PS and "$ServiceVersion = '1.9.6'" in PS
+    assert '<canvas id="rcImg"' in PAGE and 'm.t === "patch"' in PAGE and "function rcDraw(" in PAGE and 'id="rcRate"' in PAGE
+
+
+def test_a_patch_reaches_the_page(tmp_path):
+    import aiohttp
+    from test_agent_service import _setup
+    addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
+    try:
+        call(addon.agent_url + "/agent/report", {**base, "agent_version": "2.1.33", "checks": {}}, auth)
+        hkey = next(h for h in addon.api("/api/status")["hosts"] if h["name"] == "SRV01")["key"]
+        addon.api("/api/settings", {"values": {"remote_control": True}}, "POST")
+
+        async def scenario():
+            async with aiohttp.ClientSession() as s:
+                ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                await ws.send_json({"type": "hello", "service": "1.9.6", "agent": "2.1.33"})
+                await asyncio.sleep(0.5)
+                st, raw = await asyncio.to_thread(call, addon.ui + "/api/remote", {"key": hkey, "kind": "desktop"}, UI, "POST")
+                sid = json.loads(raw)["sid"]
+                assert (await ws.receive_json(timeout=5))["type"] == "remote_open"
+                page = await s.ws_connect(addon.ui.replace("http", "ws") + f"/api/remote/{sid}/ws", headers=UI)
+                await ws.send_json({"type": "remote_ready", "sid": sid, "note": "x"})
+                p = [[64, 0, 128, 64, "/9j/AA=="], [256, 192, 44, 8, "/9j/AB=="]]
+                await ws.send_json({"type": "remote_patch", "sid": sid, "w": 1920, "h": 1080, "pw": 1600, "ph": 900, "p": p})
+                got = [await page.receive_json(timeout=5) for _ in range(2)]
+                assert got[1] == {"t": "patch", "w": 1920, "h": 1080, "pw": 1600, "ph": 900, "p": p}
+                await ws.close()
+        asyncio.run(scenario())
+    finally:
+        addon.stop()

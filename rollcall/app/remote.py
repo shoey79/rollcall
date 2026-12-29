@@ -105,6 +105,23 @@ def clean_out(s: dict, msg: dict) -> dict | None:
         if isinstance(w, int) and isinstance(h, int) and 0 < w <= 16384 and 0 < h <= 16384:
             return {"t": "frame", "jpg": msg["jpg"], "w": w, "h": h}
         return None
+    if kind == "remote_patch" and s["kind"] == "desktop" and isinstance(msg.get("p"), list) and 0 < len(msg["p"]) <= 1000:
+        # The parts of the screen that changed (Windows service 1.9.6): drawn over the last picture at x, y
+        w, h, pw, ph = msg.get("w"), msg.get("h"), msg.get("pw"), msg.get("ph")
+        if not all(isinstance(v, int) and 0 < v <= 16384 for v in (w, h, pw, ph)):
+            return None
+        parts, total = [], 0
+        for it in msg["p"]:
+            if not (isinstance(it, list) and len(it) == 5 and all(isinstance(v, int) for v in it[:4]) and isinstance(it[4], str)):
+                return None
+            x, y, pw_, ph_ = it[:4]
+            if x < 0 or y < 0 or pw_ <= 0 or ph_ <= 0 or x + pw_ > pw or y + ph_ > ph:
+                return None
+            total += len(it[4])
+            if total > FRAME_MAX:
+                return None
+            parts.append([x, y, pw_, ph_, it[4]])
+        return {"t": "patch", "w": w, "h": h, "pw": pw, "ph": ph, "p": parts}
     if kind == "remote_note":   # what the agent sees, e.g. a blank picture (Windows service 1.9.2)
         return {"t": "note", "note": str(msg.get("note") or "")[:300]}
     if kind == "remote_ready":

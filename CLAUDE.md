@@ -79,4 +79,9 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), not yet tested, Windows agent 2.1.33,
+  service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
+  Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h
+  jpeg)..." or "F" (first, page's "full", size change, every 30 s); service -> remote_patch {w,h,pw,ph,p}; remote.py
+  clean_out "patch" (bounds, FRAME_MAX total, <= 1000 parts); page canvas rcImg, rcDraw (in order, createImageBitmap),
+  rcRate. Linux and Mac unchanged (whole pictures). tests/test_remote_fps.py (mono runs Changes on real bitmaps).

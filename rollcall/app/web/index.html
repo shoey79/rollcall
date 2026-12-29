@@ -1267,12 +1267,12 @@ body.home-on #qf{display:none!important}
 .rcout{background:#0b0d10;color:#d6dde6;font:12.5px/1.45 ui-monospace,Consolas,monospace;height:56vh;overflow:auto;padding:10px;margin:0;white-space:pre-wrap;word-break:break-all;border-radius:6px}
 .rcin{display:flex;gap:6px;margin-top:6px}.rcin input{flex:1;font:13px ui-monospace,Consolas,monospace}
 .rcscreen{position:relative;background:#000;border-radius:6px;overflow:hidden;outline:none;display:flex;justify-content:center;align-items:center;min-height:200px}
-.rcscreen img{max-width:100%;max-height:72vh;display:block;cursor:default;user-select:none;-webkit-user-drag:none}
+.rcscreen canvas{max-width:100%;max-height:72vh;display:block;cursor:default;user-select:none;-webkit-user-drag:none}
 .rcscreen:focus{box-shadow:0 0 0 2px var(--accent)}
-.rcscreen:fullscreen img{max-height:100vh}
-.rcscreen img{touch-action:none}
+.rcscreen:fullscreen canvas{max-height:100vh}
+.rcscreen canvas{touch-action:none}
 .rcscreen.zoom{display:block;overflow:auto;max-height:72vh;-webkit-overflow-scrolling:touch}
-.rcscreen.zoom img{max-width:none;max-height:none;width:200%;touch-action:pan-x pan-y}
+.rcscreen.zoom canvas{max-width:none;max-height:none;width:200%;touch-action:pan-x pan-y}
 .rckeys{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.rckeys button{min-width:40px;padding:6px 8px}
 .rckbd{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0}
 /* A phone (owner, 29 Dec: "on a smart phone...needs some improvement"): the whole screen, the picture as big as it goes */
@@ -1284,7 +1284,7 @@ body.home-on #qf{display:none!important}
   .rcdlg #rcTools{display:flex;flex-wrap:wrap;gap:4px}
   .rcout{height:52dvh;font-size:12px}
   .rcin input{font-size:16px}
-  .rcscreen img{max-height:none;width:100%}
+  .rcscreen canvas{max-height:none;width:100%}
   .rcscreen.zoom{max-height:62dvh}
 }
 </style>
@@ -9863,7 +9863,8 @@ async function rcStart(kind) {
       <p class="hint">Each line is run when you press Enter; programs that take over the whole window (editors, top) won't work here. Up and down go through what you've typed.</p>`;
   } else {
     const win = osOf(RC.h) === "windows";
-    body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><img id="rcImg" alt="" draggable="false"><input id="rcKbd" class="rckbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the remote computer"></div>
+    body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><canvas id="rcImg" width="0" height="0"></canvas><input id="rcKbd" class="rckbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the remote computer"></div>
+      <p class="hint muted" id="rcRate" style="margin:4px 0 0"></p>
       <div class="rckeys">${RC_KEYS.filter(k => win || k[1] !== 91).map(([l, vk]) => `<button type="button" class="mini" data-rckey="${vk}">${l}</button>`).join("")}</div>
       <p class="hint">Click the picture to use the mouse and keyboard there. On a phone or tablet: tap to click, press and hold for a right-click, drag with one finger, scroll with two; <b>Keyboard</b> brings up your phone's keyboard, and <b>Zoom</b> makes the picture bigger to move around.${win ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</p>`;
   }
@@ -9876,12 +9877,44 @@ async function rcStart(kind) {
     const st = document.getElementById("rcState");
     if (m.t === "ready") { if (st) st.textContent = `Connected${m.note ? `: ${m.note}` : ""}.${RC.kind === "desktop" ? ` ${RC.h.name}'s user has been told.` : ""}`; const l = document.getElementById("rcLine"); if (l) { l.disabled = false; l.focus(); } }
     else if (m.t === "out") { const o = document.getElementById("rcOut"); if (o) { o.textContent = (o.textContent + m.text).slice(-200000); o.scrollTop = o.scrollHeight; } }
-    else if (m.t === "frame") { const im = document.getElementById("rcImg"); if (im) { im.src = "data:image/jpeg;base64," + m.jpg; RC.w = m.w; RC.hgt = m.h; } if (st && !st.dataset.seen) { st.dataset.seen = 1; } }
+    else if (m.t === "frame") { RC.w = m.w; RC.hgt = m.h; rcDraw([[0, 0, 0, 0, m.jpg]], true, e.data.length); }
+    else if (m.t === "patch") { RC.w = m.w; RC.hgt = m.h; rcDraw(m.p, false, e.data.length); }
     else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
     else if (m.t === "end") { if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
       document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`; }
   };
   ws.onclose = () => { const st = document.getElementById("rcState"); if (st && RC.ws === ws && !/^Ended/.test(st.textContent)) st.textContent = "Disconnected."; if (RC.ws === ws) RC.ws = null; };
+}
+// Pictures in the order they came (1.147, owner 29 Dec: "can it go higher than 1fps?"): the first and every full one sets
+// the picture's size; after that only the parts that changed arrive, drawn over it where they belong
+function rcB64(b) { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+async function rcImage(b64) {
+  const blob = new Blob([rcB64(b64)], {type: "image/jpeg"});
+  if (window.createImageBitmap) return createImageBitmap(blob);
+  const url = URL.createObjectURL(blob), im = new Image();
+  try { im.src = url; await im.decode(); return im; } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
+function rcDraw(parts, whole, bytes) {
+  const now = Date.now();
+  RC.rate = RC.rate || {n: 0, b: 0, t: now};
+  RC.rate.n++; RC.rate.b += bytes || 0;
+  if (now - RC.rate.t >= 1000) {
+    const el = document.getElementById("rcRate");
+    if (el) el.textContent = `${Math.round(RC.rate.n * 1000 / (now - RC.rate.t))} updates/s · ${Math.round(RC.rate.b / 1024 * 1000 / (now - RC.rate.t))} KB/s`;
+    RC.rate = {n: 0, b: 0, t: now};
+  }
+  RC.draw = (RC.draw || Promise.resolve()).then(async () => {
+    const cv = document.getElementById("rcImg"); if (!cv || !cv.getContext) return;
+    const ims = await Promise.all(parts.map(p => rcImage(p[4]).catch(() => null)));
+    const cx = cv.getContext("2d");
+    ims.forEach((im, i) => {
+      if (!im) return;
+      if (whole && (cv.width !== im.width || cv.height !== im.height)) { cv.width = im.width; cv.height = im.height; }
+      if (!cv.width) return;   // a part before the first whole picture: wait for it
+      cx.drawImage(im, parts[i][0], parts[i][1]);
+      if (im.close) im.close();
+    });
+  }).catch(() => {});
 }
 function rcEnd(shown) {
   // (1.147, owner 29 Dec: "Disconnect button feels like a placebo") it ended the session, but the page dropped its

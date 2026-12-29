@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.32'
+$AgentVersion = '2.1.33'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8529,7 +8529,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.5'
+$ServiceVersion = '1.9.6'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8817,10 +8817,10 @@ namespace Rollcall
                     Send(w, "N Couldn't open the screen's desktop (" + (name ?? "?") + ", Windows error " + e + ")");
                     return;
                 }
-                string last = null;
                 int blanks = 0, fails = 0;
                 bool told = false;
-                DateTime next = DateTime.UtcNow;
+                DateTime next = DateTime.UtcNow, key = DateTime.UtcNow;
+                int[] prev = null; int pw = 0, ph = 0;
                 try
                 {
                     while (!stop && !quit)
@@ -8828,42 +8828,119 @@ namespace Rollcall
                         DoInputs();
                         if (DateTime.UtcNow >= next)
                         {
-                            next = DateTime.UtcNow.AddMilliseconds(300);
-                            byte[] data; int vw, vh; bool blank;
+                            // (1.9.6, owner 29 Dec: "can it go higher than 1fps?") up to about 15 pictures a second; after the
+                            // first, only the parts of the screen that changed are sent (64-pixel squares, run together
+                            // along each row), compared pixel for pixel with what was last sent. The whole screen again
+                            // when most of it changed, when the page asks, and every 30 seconds in case anything was missed.
+                            next = DateTime.UtcNow.AddMilliseconds(66);
+                            System.Drawing.Bitmap frame; int vw, vh; bool blank;
                             string err;
-                            if (Grab(jpg, ep, out data, out vw, out vh, out blank, out err))
+                            if (Grab(out frame, out vw, out vh, out blank, out err))
                             {
-                                if (fails >= 10 || !told) { Send(w, "N "); told = true; }   // the picture's back: any old note goes
-                                fails = 0;
-                                string hash;
-                                using (MD5 md = MD5.Create()) hash = Convert.ToBase64String(md.ComputeHash(data));
-                                if (blank) { blanks++; if (blanks == 10) Send(w, "N The picture is blank: this session may be locked with its display off, or disconnected"); }
-                                else if (blanks >= 10) { blanks = 0; Send(w, "N "); }
-                                else blanks = 0;
-                                if (hash != last || full)
+                                using (frame)
                                 {
-                                    last = hash; full = false;
-                                    Send(w, "F " + vw + " " + vh + " " + Convert.ToBase64String(data));
+                                    if (fails >= 10 || !told) { Send(w, "N "); told = true; }   // the picture's back: any old note goes
+                                    fails = 0;
+                                    if (blank) { blanks++; if (blanks == 30) Send(w, "N The picture is blank: this session may be locked with its display off, or disconnected"); }
+                                    else if (blanks >= 30) { blanks = 0; Send(w, "N "); }
+                                    else blanks = 0;
+                                    int fw = frame.Width, fh = frame.Height;
+                                    int[] px = Pixels(frame);
+                                    bool whole = full || prev == null || fw != pw || fh != ph || DateTime.UtcNow >= key;
+                                    string line = whole ? null : Changes(frame, px, prev, fw, fh, jpg, ep, vw, vh);
+                                    if (line == "") { }                       // nothing changed
+                                    else if (line != null) Send(w, line);
+                                    else
+                                    {
+                                        full = false; key = DateTime.UtcNow.AddSeconds(30);
+                                        Send(w, "F " + vw + " " + vh + " " + Jpeg(frame, new System.Drawing.Rectangle(0, 0, fw, fh), jpg, ep));
+                                    }
+                                    prev = px; pw = fw; ph = fh;
                                 }
                             }
                             else if (++fails == 10) Send(w, "N Couldn't capture the screen (" + (name ?? "?") + " desktop): " + err.Replace("\n", " "));
                         }
-                        inputs.WaitOne(30);
+                        int wait = (int)(next - DateTime.UtcNow).TotalMilliseconds;
+                        inputs.WaitOne(Math.Max(1, Math.Min(30, wait)));
                     }
                 }
                 finally { alive = false; CloseDesktop(d); }
             }
         }
 
-        static bool Grab(System.Drawing.Imaging.ImageCodecInfo jpg, System.Drawing.Imaging.EncoderParameters ep, out byte[] data, out int vw, out int vh, out bool blank, out string err)
+        const int Tile = 64;
+
+        static int[] Pixels(System.Drawing.Bitmap b)
         {
-            data = null; blank = false; err = "";
+            System.Drawing.Rectangle r = new System.Drawing.Rectangle(0, 0, b.Width, b.Height);
+            System.Drawing.Imaging.BitmapData bd = b.LockBits(r, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            try
+            {
+                int[] px = new int[b.Width * b.Height];
+                for (int y = 0; y < b.Height; y++)
+                    Marshal.Copy(new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride), px, y * b.Width, b.Width);
+                return px;
+            }
+            finally { b.UnlockBits(bd); }
+        }
+
+        static string Jpeg(System.Drawing.Bitmap b, System.Drawing.Rectangle r, System.Drawing.Imaging.ImageCodecInfo jpg, System.Drawing.Imaging.EncoderParameters ep)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            {
+                if (r.X == 0 && r.Y == 0 && r.Width == b.Width && r.Height == b.Height) b.Save(ms, jpg, ep);
+                else using (System.Drawing.Bitmap part = b.Clone(r, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) part.Save(ms, jpg, ep);
+                return Convert.ToBase64String(ms.ToArray());
+            }
+        }
+
+        // The changed parts as one line: "U <screen w> <screen h> <picture w> <picture h> <x> <y> <w> <h> <jpeg> ...";
+        // "" if nothing changed, null if so much changed that the whole picture is better
+        static string Changes(System.Drawing.Bitmap b, int[] px, int[] prev, int fw, int fh,
+                              System.Drawing.Imaging.ImageCodecInfo jpg, System.Drawing.Imaging.EncoderParameters ep, int vw, int vh)
+        {
+            int tx = (fw + Tile - 1) / Tile, ty = (fh + Tile - 1) / Tile, n = 0;
+            bool[] ch = new bool[tx * ty];
+            for (int j = 0; j < ty; j++)
+                for (int i = 0; i < tx; i++)
+                {
+                    int x0 = i * Tile, y0 = j * Tile, x1 = Math.Min(fw, x0 + Tile), y1 = Math.Min(fh, y0 + Tile);
+                    bool c = false;
+                    for (int y = y0; y < y1 && !c; y++)
+                    {
+                        int o = y * fw;
+                        for (int x = x0; x < x1; x++) if (px[o + x] != prev[o + x]) { c = true; break; }
+                    }
+                    if (c) { ch[j * tx + i] = true; n++; }
+                }
+            if (n == 0) return "";
+            if (n * 2 > tx * ty) return null;
+            StringBuilder sb = new StringBuilder("U " + vw + " " + vh + " " + fw + " " + fh);
+            for (int j = 0; j < ty; j++)
+                for (int i = 0; i < tx; i++)
+                {
+                    if (!ch[j * tx + i]) continue;
+                    int k = i;
+                    while (k + 1 < tx && ch[j * tx + k + 1]) k++;
+                    int x0 = i * Tile, y0 = j * Tile;
+                    System.Drawing.Rectangle r = new System.Drawing.Rectangle(x0, y0, Math.Min(fw, (k + 1) * Tile) - x0, Math.Min(fh, y0 + Tile) - y0);
+                    sb.Append(' ').Append(r.X).Append(' ').Append(r.Y).Append(' ').Append(r.Width).Append(' ').Append(r.Height).Append(' ').Append(Jpeg(b, r, jpg, ep));
+                    i = k;
+                }
+            return sb.ToString();
+        }
+
+        static System.Drawing.Bitmap cap;   // reused from one picture to the next while the screen's size stays the same
+        static bool Grab(out System.Drawing.Bitmap frame, out int vw, out int vh, out bool blank, out string err)
+        {
+            frame = null; blank = false; err = "";
             int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
             vw = GetSystemMetrics(78); vh = GetSystemMetrics(79);
             if (vw <= 0 || vh <= 0) return false;
             try
             {
-                using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(vw, vh))
+                if (cap == null || cap.Width != vw || cap.Height != vh) { if (cap != null) cap.Dispose(); cap = new System.Drawing.Bitmap(vw, vh, System.Drawing.Imaging.PixelFormat.Format32bppRgb); }
+                System.Drawing.Bitmap bmp = cap;
                 {
                     using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp))
                     {
@@ -8883,23 +8960,14 @@ namespace Rollcall
                             System.Drawing.Color px = bmp.GetPixel(vw * sx / 8, vh * sy / 8);
                             if (px.R > 8 || px.G > 8 || px.B > 8) blank = false;
                         }
-                    System.Drawing.Bitmap send = bmp;
-                    if (vw > 1600)
+                    // The caller's own copy, at most 1600 wide (bilinear, not high quality: it's done up to 15 times a second)
+                    int sw = Math.Min(1600, vw), sh = sw == vw ? vh : (int)((long)vh * 1600 / vw);
+                    frame = new System.Drawing.Bitmap(sw, sh, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                    using (System.Drawing.Graphics g2 = System.Drawing.Graphics.FromImage(frame))
                     {
-                        int sw = 1600, sh = (int)((long)vh * 1600 / vw);
-                        send = new System.Drawing.Bitmap(sw, sh);
-                        using (System.Drawing.Graphics g2 = System.Drawing.Graphics.FromImage(send))
-                        {
-                            g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-                            g2.DrawImage(bmp, 0, 0, sw, sh);
-                        }
+                        if (sw == vw) g2.DrawImageUnscaled(bmp, 0, 0);
+                        else { g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear; g2.DrawImage(bmp, 0, 0, sw, sh); }
                     }
-                    using (MemoryStream ms = new MemoryStream())
-                    {
-                        send.Save(ms, jpg, ep);
-                        data = ms.ToArray();
-                    }
-                    if (send != bmp) send.Dispose();
                 }
                 return true;
             }
@@ -9033,7 +9101,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.5";
+        public const string Version = "1.9.6";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -9948,6 +10016,27 @@ namespace Rollcall
                         Dictionary<string, object> r = new Dictionary<string, object>();
                         r["type"] = "remote_frame"; r["sid"] = rs.Sid; r["w"] = w; r["h"] = h; r["jpg"] = f[3];
                         Reply(r);
+                    }
+                }
+                else if (line.StartsWith("U "))   // only what changed (1.9.6): screen size, picture size, then x y w h jpeg each
+                {
+                    string[] f = line.Split(' ');
+                    int sw, sh, pw, ph;
+                    if (f.Length >= 10 && (f.Length - 5) % 5 == 0 && int.TryParse(f[1], out sw) && int.TryParse(f[2], out sh) && int.TryParse(f[3], out pw) && int.TryParse(f[4], out ph))
+                    {
+                        List<object> parts = new List<object>();
+                        for (int i = 5; i + 4 < f.Length; i += 5)
+                        {
+                            int x, y, w, h;
+                            if (!int.TryParse(f[i], out x) || !int.TryParse(f[i + 1], out y) || !int.TryParse(f[i + 2], out w) || !int.TryParse(f[i + 3], out h)) { parts = null; break; }
+                            parts.Add(new object[] { x, y, w, h, f[i + 4] });
+                        }
+                        if (parts != null)
+                        {
+                            Dictionary<string, object> r = new Dictionary<string, object>();
+                            r["type"] = "remote_patch"; r["sid"] = rs.Sid; r["w"] = sw; r["h"] = sh; r["pw"] = pw; r["ph"] = ph; r["p"] = parts;
+                            Reply(r);
+                        }
                     }
                 }
                 else if (line.StartsWith("E ")) { RemoteEnd(rs, line.Substring(2)); return; }

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Faster remote screens on Windows** (Windows agent 2.1.33, service 1.9.6). The picture now updates up to about 15
+  times a second, up from about 1 to 3. After the first picture, only the parts of the screen that changed are sent, so
+  typing or moving a window sends a little rather than the whole screen each time. The whole screen is sent again when
+  most of it changed, and every 30 seconds in case anything was missed. The page draws each part where it belongs, and
+  shows how many updates a second are arriving and how much data that is.
+
 ## 1.147.0 - 2026-12-29
 
 - **Windows release names beside the build**, such as 26H2, 24H2 or 1809, on a device's page and in the device list's
