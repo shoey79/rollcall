@@ -64,7 +64,7 @@ def test_rollcall_takes_the_newest_list(tmp_path, monkeypatch):
 def test_the_action_and_agent():
     assert A.ACTIONS["bl_backup"] == ("Back up BitLocker key to AD", ("now",)) and A.ACTION_MIN["bl_backup"] == "2.1.18"
     assert "bl_backup" in A.OS_ACTIONS["windows"] and "bl_backup" not in A.ONE_AT_A_TIME
-    assert "$AgentVersion = '2.1.37'" in AGENT and AGENT.isascii() and "'bl_backup' { Invoke-ActBitLockerBackup $next }" in AGENT
+    assert "$AgentVersion = '2.1.38'" in AGENT and AGENT.isascii() and "'bl_backup' { Invoke-ActBitLockerBackup $next }" in AGENT
     act = AGENT[AGENT.index("function Invoke-ActBitLockerBackup($A) {"):AGENT.index("function Invoke-ActNetFix($A) {")]
     for part in ("BackupRecoveryInformationToActiveDirectory", "BackupRecoveryInformationToCloudDomain", "ProtectKeyWithNumericalPassword",
                  "AzureAdJoined", "KeyProtectorType = [uint32]3"):

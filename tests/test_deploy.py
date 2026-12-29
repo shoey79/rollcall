@@ -348,7 +348,7 @@ def test_your_own_installers(mon, tmp_path, monkeypatch):
 
 def test_agent_side_and_page():
     agent = (APP / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
-    assert "$AgentVersion = '2.1.37'" in agent and "pkg_install     = @('now', 'idle', 'warn')" in agent
+    assert "$AgentVersion = '2.1.38'" in agent and "pkg_install     = @('now', 'idle', 'warn')" in agent
     assert agent.isascii()
     assert "'^rollcall:p[0-9a-f]{10}$'" in agent and "TRANSFORMS=`\"$mstFile`\"" in agent
     assert "@('TRANSFORMS', 'PATCH') -contains" in agent and "if ($r.state -ne 'waiting' -and $x.props) { $x.props = '' }" in agent

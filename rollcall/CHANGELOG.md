@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **New Windows agents are scanned with Microsoft Defender before they go out.** Under Manage > Agents, with automatic
+  Windows updates on, choose a device (and a second as a backup) to check each new version first. It fetches the new
+  agent, has its own Defender scan it, and deletes it again. If it's clean, the staged rollout starts as usual; if
+  Defender flags it, no device is sent it and you're told why. If neither device can scan it within 30 minutes (off,
+  another antivirus, an older agent), the rollout carries on and says it wasn't scanned. Needs Windows agent 2.1.38 on
+  the scanning device.
+
+- **Mac remote control: the mouse and keyboard work on older macOS.** On macOS 10.15 the helper stopped with
+  "unsupported type encoding" on the first mouse move. It now passes the pointer position in a form every version
+  accepts, and scrolls with the newer call where there is one. macOS agent 1.2.7; the helper app is rebuilt, so macOS
+  may ask for Accessibility for it again.
+
 - **Remote screen: the picture updates without moving the mouse** (Windows agent 2.1.37, service 1.9.9). The screen helper
   reads the mouse and keys and sends pictures over the same pipe. Windows did one at a time on it, so each picture waited
   until the next mouse movement or key press. Now it does both at once.

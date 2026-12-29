@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.37'
+$AgentVersion = '2.1.38'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -5212,7 +5212,7 @@ function Save-PinnedFile([string]$Uri, [string]$Token, [string]$Dest, [int]$Time
     } finally { $resp.Close() }
 }
 
-function Get-RollcallIso([string]$Dest) {
+function Get-RollcallIso([string]$Dest, [string]$Path = '/agent/fu-iso') {
     # The Windows ISO uploaded to Rollcall (2.1.25), as Get-RollcallPackage fetches your installers: only over
     # Rollcall's HTTPS, with this agent's token. The caller checks its SHA-256. Returns '' or why not.
     $st = Read-State
@@ -5222,7 +5222,7 @@ function Get-RollcallIso([string]$Dest) {
     if (-not $script:TlsPinNow -and $st.tls -and -not $st.tls.off -and $st.tls.pin -and $st.tls.port -gt 0) { $script:TlsPinNow = [string]$st.tls.pin; $script:TlsPortNow = [int]$st.tls.port }
     $last = 'no address of Rollcall over HTTPS'
     foreach ($base in @(Get-ServerList | Where-Object { $_ -like 'https://*' })) {
-        $uri = "$base/agent/fu-iso"
+        $uri = "$base$Path"
         try {
             if (Test-PinnedUrl $uri) {
                 $code = Save-PinnedFile $uri ([string]$st.token) $Dest
@@ -5518,6 +5518,7 @@ $ActionList = @{
     shutdown        = @('idle', 'warn')
     fu_disc         = @('idle', 'now')
     vm_start        = @('now')
+    av_scan         = @('now')
     chrome_update   = @('later', 'warn', 'idle')
     edge_update     = @('later', 'warn', 'idle')
     defender_update = @('now')
@@ -7046,6 +7047,7 @@ function Invoke-RollcallActions {
                         'shutdown' { Invoke-ActRestart $next -Shutdown }
                         'fu_disc' { Invoke-ActFeatureDisc $next }
                         'vm_start' { Invoke-ActVmStart $next }
+                        'av_scan' { Invoke-ActAvScan $next }
                         'chrome_update' { Invoke-ActBrowserUpdate $next 'Google Chrome' }
                         'edge_update' { Invoke-ActBrowserUpdate $next 'Microsoft Edge' }
                         'defender_update' { Invoke-ActDefenderUpdate $next }
@@ -7766,6 +7768,43 @@ function Invoke-ActVmStart($A) {
     do { Start-Sleep -Seconds 2; $st = [string](Get-VM -Id $v.Id -ErrorAction SilentlyContinue).State } while ($st -ne 'Running' -and (Get-Date) -lt $end)
     if ($st -ne 'Running') { return @{ state = 'failed'; detail = "Asked Hyper-V to start $name, but after a minute it's $st" } }
     return @{ state = 'done'; detail = "Started $name$(if ($was -eq 'Saved') { ' (from its saved state)' } elseif ($was -eq 'Paused') { ' (resumed)' })" }
+}
+
+function Invoke-ActAvScan($A) {
+    # 2.1.38 (owner, 29 Dec: Defender quarantined agent 2.1.28 on the first device; "1 sounds good"): before a new
+    # Windows agent goes to anyone, Rollcall has one chosen device scan it with its own Microsoft Defender. The new
+    # agent is fetched from Rollcall (never run), written to Windows' Temp folder, given a few seconds for real-time
+    # protection, then scanned with MpCmdRun without anything being removed. "Threat: ..." stops the rollout;
+    # "Can't scan: ..." has Rollcall try the other device.
+    $mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+    if (-not (Test-Path -LiteralPath $mp)) { return @{ state = 'failed'; detail = "Can't scan: Microsoft Defender isn't on this computer" } }
+    $st = $null; try { $st = Get-MpComputerStatus -ErrorAction Stop } catch { }
+    if ($st -and (-not $st.AntivirusEnabled -or ($st.AMRunningMode -and [string]$st.AMRunningMode -ne 'Normal'))) {
+        return @{ state = 'failed'; detail = "Can't scan: Microsoft Defender isn't the active antivirus here ($([string]$st.AMRunningMode))" }
+    }
+    $f = Join-Path $env:windir ("Temp\RollcallAgent-candidate-{0}.ps1" -f ([guid]::NewGuid().ToString('N').Substring(0, 8)))
+    $start = Get-Date
+    try {
+        $why = Get-RollcallIso $f '/agent/av-candidate'
+        if ($why -match 'virus|potentially unwanted') { return @{ state = 'failed'; detail = "Threat: Microsoft Defender stopped the new agent being saved ($why)" } }
+        if ($why) { return @{ state = 'failed'; detail = "Can't scan: couldn't fetch the new agent ($why)" } }
+        Start-Sleep -Seconds 5
+        $gone = -not (Test-Path -LiteralPath $f)
+        $code = -1
+        if (-not $gone) {
+            & $mp -Scan -ScanType 3 -File $f -DisableRemediation | Out-Null
+            $code = $LASTEXITCODE
+        }
+        $hit = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -ge $start.AddSeconds(-5) -and (@($_.Resources) -join ' ') -match 'RollcallAgent-candidate' })
+        $names = @($hit | ForEach-Object { try { (Get-MpThreat -ThreatID $_.ThreatID -ErrorAction Stop).ThreatName } catch { "threat $($_.ThreatID)" } }) | Select-Object -Unique
+        if ($gone -or $code -eq 2 -or $hit.Count) {
+            $n = $(if ($names) { $names -join ', ' } else { 'a threat' })
+            return @{ state = 'failed'; detail = "Threat: Microsoft Defender found $n in the new agent$(if ($gone) { ' (real-time protection removed it)' })" }
+        }
+        if ($code -ne 0) { return @{ state = 'failed'; detail = "Can't scan: MpCmdRun ended with code $code" } }
+        $defs = $(if ($st) { " (definitions $([string]$st.AntivirusSignatureVersion))" } else { '' })
+        return @{ state = 'done'; detail = "Clean: Microsoft Defender found nothing in the new agent$defs" }
+    } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
 }
 
 function Invoke-ActBitLockerBackup($A) {

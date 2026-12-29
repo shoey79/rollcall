@@ -6753,6 +6753,8 @@ class Monitor:
                     h = self.hosts.get(agent["host_key"])
                     if h and not h.maint_until:   # shut down on purpose: paused until it's back, so it doesn't alert as down
                         await self.start_maintenance(h, 30 * 24 * 60, False, a.get("by") or "an admin", "Shut down from Rollcall")
+                if a["action"] == "av_scan" and a["state"] in actlib.FINAL:
+                    await self.av_scan_result(agent, a)
                 if a["state"] == "done" and fu_setup_started(a):
                     h = self.hosts.get(agent["host_key"])
                     if h and not h.maint_until:   # setup restarts it several times: paused until it's back on a new build
@@ -10001,6 +10003,8 @@ class Monitor:
         if not r or r.get("version") != latest:
             r = ro[os_name] = {"version": latest, "state": "waiting", "pilot": None, "pilot_name": None,
                                "chosen": None, "sent": None, "done": None, "skip": []}
+            if os_name == "windows" and [k for k in ((self.agent_settings.get("av_scan") or {}).get("devices") or []) if k in getattr(self, "hosts", {})]:   # scanned by Defender before anyone has it (1.148)
+                r.update(state="scanning", scan_tried=[], scan_why=[], scan_started=time.time())
             self._save_agent_settings()
         return r
 
@@ -10008,7 +10012,7 @@ class Monitor:
         r, now = self.rollout(os_name, latest), time.time()
         if r["state"] == "ok":
             return True
-        if r["state"] == "failed":
+        if r["state"] in ("failed", "scanning"):
             return False
         if r["state"] == "testing" and r["pilot"] != agent["id"]:
             if r.get("sent") and now - r["sent"] > self.ROLLOUT_WAIT:
@@ -10031,6 +10035,71 @@ class Monitor:
             log.info("%s agent %s: trying it on %s first", os_title(os_name), latest, agent.get("hostname"))
             return True
         return r["pilot"] == agent["id"]
+
+    # -- the new Windows agent scanned by Defender before it goes out (1.148, owner 29 Dec: Defender quarantined agent
+    # 2.1.28 on the first device; "1 sounds good"): one device chosen under Agents, then the other, fetches the new
+    # agent and scans it with its own Microsoft Defender. Clean: the staged rollout starts. A threat: it stops, and
+    # admins are told. Neither device able to scan within its time: the rollout carries on, saying it wasn't scanned.
+    AV_SCAN_WAIT = 30 * 60   # a device has this long to answer
+
+    def av_scan_devices(self) -> list[str]:
+        return [k for k in ((self.agent_settings.get("av_scan") or {}).get("devices") or []) if k in self.hosts][:2]
+
+    def av_scan_tick(self, os_name: str, r: dict, now: float) -> None:
+        aid = r.get("scan_action")
+        if aid:
+            a = next((x for x in self.actions.items if x["id"] == aid), None)
+            if a and a["state"] not in actlib.FINAL and now - float(r.get("scan_at") or now) < self.AV_SCAN_WAIT:
+                return
+            if a and a["state"] not in actlib.FINAL:
+                self.actions.cancel(aid, now)
+            r["scan_tried"].append(r.get("scan_key")); r["scan_why"].append(f"{r.get('scan_on')}: didn't answer in time")
+            r["scan_action"] = None
+        for key in self.av_scan_devices():
+            if key in r["scan_tried"]:
+                continue
+            h = self.hosts[key]
+            ag = self.agents.agents.get(h.agent_id or "") if h.agent_id else None
+            why = "no agent" if not ag else actlib.why_not(ag, "av_scan")
+            if not why and agent_os_key(ag, h.agent_report) != "windows":
+                why = "not a Windows agent"
+            if why:
+                r["scan_tried"].append(key); r["scan_why"].append(f"{h.name}: {why}")
+                continue
+            a = self.actions.add(key, "av_scan", "now", 0, 1, "Rollcall", now)
+            r.update(scan_action=a["id"], scan_key=key, scan_on=h.name, scan_agent=ag["id"], scan_at=now)
+            self._save_agent_settings()
+            log.info("Windows agent %s: having Microsoft Defender on %s scan it before it goes out", r["version"], h.name)
+            return
+        why = "; ".join(r["scan_why"]) or "no device chosen"
+        r.update(state="waiting", scan=f"Not scanned ({why})", scan_action=None)
+        self._save_agent_settings()
+        log.warning("Windows agent %s wasn't scanned by Defender before going out (%s): rolling it out as usual", r["version"], why)
+
+    async def av_scan_result(self, agent: dict, a: dict) -> None:
+        r = (self.agent_settings.get("rollout") or {}).get("windows")
+        if not r or r.get("state") != "scanning" or r.get("scan_action") != a["id"]:
+            return
+        detail = str(a.get("detail") or "")
+        if a["state"] == "done":
+            r.update(state="waiting", scan=f"{r.get('scan_on')}: {detail}", scan_action=None)
+            self._save_agent_settings()
+            log.info("Windows agent %s: %s on %s, so it goes out", r["version"], detail, r.get("scan_on"))
+        elif detail.startswith("Threat:"):
+            r.update(state="failed", why=f"Microsoft Defender on {r.get('scan_on')} flagged it: {detail[7:].strip()}", scan_action=None,
+                     scan=f"{r.get('scan_on')}: {detail}")
+            self._save_agent_settings()
+            msg = (f"Before Windows agent {r['version']} went to any device, Microsoft Defender on {r.get('scan_on')} scanned it and "
+                   f"flagged it: {detail[7:].strip()}. No agent has been sent it. Under Manage > Agents you can choose Update the rest "
+                   f"once you're sure it's a false alarm.")
+            log.warning("%s", msg)
+            await self.notify("⚠️ Windows agent update stopped by Defender", msg, "ping_monitor_rollout_windows", cat="updates")
+        else:   # couldn't scan there: the other device
+            why = detail.removeprefix("Can't scan:").strip() or a["state"]
+            r["scan_tried"].append(r.get("scan_key")); r["scan_why"].append(f"{r.get('scan_on')}: {why}")
+            r["scan_action"] = None
+            self._save_agent_settings()
+            self.av_scan_tick("windows", r, time.time())
 
     def _rollout_has_servers(self, os_name: str) -> bool:
         """Any device with this kind of agent that isn't a workstation (Macs never are)."""
@@ -10270,6 +10339,8 @@ class Monitor:
         for os_name, r in list((self.agent_settings.get("rollout") or {}).items()):
             if r.get("state") == "testing" and r.get("sent") and now - r["sent"] > self.ROLLOUT_WAIT:
                 self._rollout_failed(os_name, r)
+            if r.get("state") == "scanning":
+                self.av_scan_tick(os_name, r, now)
 
     UPDATE_GRACE = 90   # a report this long after fetching an update should come from the new version
 
@@ -14650,6 +14721,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             "rollout": {k: v for k, v in (monitor.agent_settings.get("rollout") or {}).items()
                         if v.get("version") == (_linux_script_version() if k == "linux" else _script_version())},
             "servers": monitor.agent_settings.get("servers") or {},
+            # Defender scans a new Windows agent first, on these (1.148): the chosen ones and the Windows devices to choose from
+            "av_scan": {"devices": monitor.av_scan_devices(),
+                        "choices": sorted(({"key": h.key, "name": h.name} for h in monitor.hosts.values()
+                                           if h.agent_id and not h.removed and agent_os_key(st.agents.get(h.agent_id) or {}, h.agent_report) == "windows"),
+                                          key=lambda x: x["name"].lower())},
             "internal_networks": monitor.internal_networks(),
             "suggested_networks": await _suggested_networks(),
             "tls": _tls_info(),
@@ -14899,6 +14975,16 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         monitor._save_agent_settings()
         log.info("Automatic %s agent updates %s", os_title(os_name), "on" if au[os_name] else "off")
         return web.json_response({"auto_update": au})
+
+    async def agents_av_scan(req):
+        """Which Windows devices scan a new agent with Defender before it goes out (1.148): up to two, in order."""
+        body = await req.json()
+        keys = [str(k) for k in (body.get("devices") or []) if str(k) in monitor.hosts][:2]
+        keys = list(dict.fromkeys(keys))
+        monitor.agent_settings["av_scan"] = {"devices": keys}
+        monitor._save_agent_settings()
+        log.info("New Windows agents are scanned with Defender first on: %s", ", ".join(monitor.hosts[k].name for k in keys) or "no device")
+        return web.json_response({"av_scan": {"devices": keys}})
 
     async def agents_rollout(req):
         body = await req.json()
@@ -16499,6 +16585,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_post("/api/agents/rotate-key", editor_only(agents_rotate))
     app.router.add_get("/api/agents/script", editor_only(agents_script))
     app.router.add_post("/api/agents/auto-update", editor_only(agents_auto_update))
+    app.router.add_post("/api/agents/av-scan", admin_only(agents_av_scan))
     app.router.add_post("/api/agents/rollout", editor_only(agents_rollout))
     app.router.add_post("/api/agents/servers", editor_only(agents_servers))
     app.router.add_post("/api/agents/networks", editor_only(agents_networks))
@@ -17339,6 +17426,24 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             log.warning("Couldn't sign the apps for the agent to read: %s", err)
         return web.json_response(resp)
 
+    async def av_candidate(req):
+        """The new Windows agent, for the device scanning it with Defender before it goes out (1.148): only the agent
+        Rollcall asked, while that scan is on. The same script an update would send, to save and scan, never to run."""
+        auth = req.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        state, agent = store.lookup(token)
+        if state != "approved":
+            return web.json_response({"error": "unknown agent"}, status=401)
+        if _arrived_via(req) not in ("https", "own_cert"):
+            return web.json_response({"error": "only over Rollcall's HTTPS"}, status=403)
+        r = (monitor.agent_settings.get("rollout") or {}).get("windows") or {}
+        if r.get("state") != "scanning" or r.get("scan_agent") != agent["id"] or not r.get("scan_action"):
+            return web.json_response({"error": "no scan asked of this agent"}, status=404)
+        server = ",".join(monitor.agent_servers()) or f"https://{req.host}"
+        body = build_agent_script("windows", server, store.enrol_key, False, getattr(monitor, "tls_public_port", AGENT_HTTPS_PORT))
+        log.info("Sending %s the new Windows agent to scan with Defender", agent.get("hostname"))
+        return web.Response(body=body, content_type="application/octet-stream")
+
     async def update(req):
         """A newer agent for an approved agent that has been offered one.
 
@@ -17567,6 +17672,7 @@ def build_agent_app(monitor: Monitor) -> web.Application:
     app.router.add_get("/agent/tls-state", tls_state)
     app.router.add_post("/agent/router-update", router_update)
     app.router.add_get("/agent/update", update)
+    app.router.add_get("/agent/av-candidate", av_candidate)   # the new Windows agent, scanned before it goes out (1.148)
     app.router.add_get("/agent/package/{pid}/{part}", package)   # your own installers (1.146)
     app.router.add_get("/agent/fu-iso", fu_iso_file)   # the Windows ISO for in-place upgrades (1.147)
     app.router.add_get("/agent/live", live)

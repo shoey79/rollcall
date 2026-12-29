@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.6"
+AGENT_VERSION="1.2.7"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -696,7 +696,7 @@ var D={0:29,1:18,2:19,3:20,4:21,5:23,6:22,7:26,8:28,9:25};for(var dd in D){K[48+
 # the agent's own folder and moved in (a rename doesn't follow links), and what the app leaves is read only if it's a
 # plain file.
 RC_APP="$DIR/Rollcall Remote.app"
-RC_APP_VER=1
+RC_APP_VER=2
 rc_app_js() {
     printf '%s\n' 'ObjC.import("CoreGraphics");ObjC.import("AppKit");ObjC.import("ApplicationServices");ObjC.import("Foundation");'
     printf '%s\n' "$remote_keys"
@@ -720,9 +720,9 @@ function run(){
    fm.removeItemAtPathError(dir+"/"+nm,null);
    var f=$.NSScreen.mainScreen.frame,W=f.size.width,H=f.size.height;
    (r["in"]||[]).forEach(function(m){var e=m.ev||{};try{
-    if(e.t==="m"){var p=$.CGPointMake(e.x*W,e.y*H),t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
+    if(e.t==="m"){var p={x:e.x*W,y:e.y*H},t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
      $.CGEventPost($.kCGHIDEventTap,$.CGEventCreateMouseEvent(null,t,p,b));}
-    else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateScrollWheelEvent(null,1,1,e.dy));}
+    else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,($.CGEventCreateScrollWheelEvent2?$.CGEventCreateScrollWheelEvent2(null,1,1,e.dy,0,0):$.CGEventCreateScrollWheelEvent(null,1,1,e.dy)));}
     else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
     else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
    }catch(x){if(!said){said=true;wr(dir+"/err",String(x));}}});
@@ -848,9 +848,9 @@ remote_session() {   # remote_session SID KIND BY
                     launchctl asuser "$(rc_uid)" osascript -l JavaScript -e 'ObjC.import("CoreGraphics");ObjC.import("AppKit");'"$remote_keys"'
 function run(a){var r=JSON.parse(a[0]),f=$.NSScreen.mainScreen.frame,W=f.size.width,H=f.size.height,se=null;
 (r["in"]||[]).forEach(function(m){var e=m.ev||{};try{
- if(e.t==="m"){var p=$.CGPointMake(e.x*W,e.y*H),t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
+ if(e.t==="m"){var p={x:e.x*W,y:e.y*H},t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
   $.CGEventPost($.kCGHIDEventTap,$.CGEventCreateMouseEvent(null,t,p,b));}
- else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateScrollWheelEvent(null,1,1,e.dy));}
+ else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,($.CGEventCreateScrollWheelEvent2?$.CGEventCreateScrollWheelEvent2(null,1,1,e.dy,0,0):$.CGEventCreateScrollWheelEvent(null,1,1,e.dy)));}
  else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
  else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
 }catch(x){if(!r.err)r.err=String(x);}});return r.err||"";}' "$(cat "$TMP.reply")" > "$TMP.rerr" 2>&1

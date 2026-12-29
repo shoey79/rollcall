@@ -77,6 +77,8 @@ ACTIONS = {
     # 1.147 (owner, 29 Dec: "since VMs don't have WoL, can I power them on via RC if the Hyper-V host is running the
     # agent?"): asked of the Hyper-V host, for one of the VMs its own report lists, by name (signed)
     "vm_start": ("Start a virtual machine", ("now",)),
+    # 1.148 (owner, 29 Dec): Rollcall's own, before a new Windows agent goes out: Defender on a chosen device scans it
+    "av_scan": ("Scan the new agent with Microsoft Defender", ("now",)),
 }
 APP_FIELDS = ("app", "version", "url", "sha256", "itype", "args", "proc")
 UNINSTALL_FIELDS = ("app", "version", "code", "arch")
@@ -88,7 +90,7 @@ NO_UNDO = ("secure_boot",)   # once Windows has applied the certificates to the 
 ACTION_MIN: dict = {"gp_refresh": "2.1.0", "net_fix": "2.1.0", "sfc_scan": "2.1.0", "sc_install": "2.1.0", "laps_rotate": "2.1.3",
                          "app_uninstall": "2.1.12", "app_install": "2.1.12", "wp_update": "2.1.13", "pkg_install": "2.1.15", "wol_on": "2.1.16", "bl_backup": "2.1.18",
                          "tls_harden": "2.1.21", "tls_undo": "2.1.21", "fu_install": "2.1.22", "fu_iso": "2.1.26", "shutdown": "2.1.28", "fu_disc": "2.1.28",
-                         "vm_start": "2.1.31"}
+                         "vm_start": "2.1.31", "av_scan": "2.1.38"}
 ACTION_MIN_LINUX: dict = {"shutdown": "2.0.8"}   # the Linux agent's own version numbers   # fu_iso: 2.1.26 checks the ISO keeps apps and files first
 VM_ACTIONS = ("vm_start",)   # name one VM on a Hyper-V host: from the VM's page or the host's VM list, never the menu
 VM_STATES = ("Off", "Saved", "Paused")   # what Start can start (Paused is resumed)
@@ -107,7 +109,7 @@ MIN_LINUX = MIN_AGENT
 # Which agents do which: Linux has updates (apt, dnf or zypper; security-only too) and restart; Windows the rest
 OS_ACTIONS = {"windows": ("updates_scan", "updates_install", "restart", "chrome_update", "edge_update", "defender_update", "defender_scan", "app_update", "fix_on", "fix_undo", "ad_sync", "dc_health",
                           "rdweb_test", "rdweb_publish", "gp_refresh", "net_fix", "sfc_scan", "sc_install", "laps_rotate", "app_uninstall", "app_install", "wp_update",
-                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown", "fu_disc", "vm_start"),
+                          "pkg_install", "wol_on", "bl_backup", "tls_harden", "tls_undo", "fu_install", "fu_iso", "shutdown", "fu_disc", "vm_start", "av_scan"),
               "linux": ("updates_scan", "updates_install", "updates_security", "restart", "shutdown")}
 
 
@@ -122,7 +124,7 @@ def has_windows_laps(report: dict | None) -> bool:
 ONE_AT_A_TIME = ("app_update", "fu_install", "fu_iso", "fu_disc", "fix_on", "fix_undo", "ad_sync", "dc_health", "rdweb_test", "rdweb_publish", "sfc_scan", "sc_install",
                  "app_uninstall", "app_install", "wp_update", "pkg_install")
 SOFTWARE_ONLY = ("app_uninstall", "app_install", "wp_update", "pkg_install")   # only from a device's Software list (it names one program there), never on many devices
-SELF_ONLY = ("sc_install",)
+SELF_ONLY = ("sc_install", "av_scan")   # sent by Rollcall itself, never from the Actions menu
 GROUP_ONLY = ("pkg_install",)   # only sent by a deployment group (1.146), never asked for by hand   # only offered through Self Service (it names one update the computer's own Software Center offers)
 RDWEB_ONLY = ("rdweb_test", "rdweb_publish")   # only offered on a server whose agent reports the RD web client
 

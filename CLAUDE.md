@@ -121,6 +121,15 @@ agents (staged rollout as usual). So:
   synchronous handle serialised ReadInput's ReadLine with the worker's writes). Also Blank(px) every 5th pixel in the
   worker (owner: black wallpaper called blank), replacing Grab's 49 GetPixel points; page rcUnfull on close, Close and
   "end" (owner: browser stayed full screen). Mono tests Blank; Chrome checked rcUnfull.
+- Defender scan before rollout (owner, 29 Dec: "1 sounds good"), not yet tested, Windows agent 2.1.38: av_scan action
+  (SELF_ONLY, min 2.1.38) Invoke-ActAvScan (fetches /agent/av-candidate, MpCmdRun -Scan -ScanType 3 -DisableRemediation,
+  always removed); Monitor rollout state "scanning" when agent_settings av_scan devices set, av_scan_tick (rollout_watch,
+  AV_SCAN_WAIT 30 min, backup), av_scan_result (receive_report): clean -> waiting, Threat -> failed + notify, else next;
+  route /agent/av-candidate (only the scanning agent); /api/agents/av-scan (admin); page avScanHtml, rolloutHtml
+  scanning. tests/test_av_scan_rollout.py.
+- Mac remote input on Catalina (owner, 29 Dec: osascript "NSGetSizeAndAlignment(): unsupported type encoding spec 'G'"),
+  not yet tested, macOS agent 1.2.7, RC_APP_VER 2: {x,y} instead of $.CGPointMake (both the app and the osascript
+  path), CGEventCreateScrollWheelEvent2 when present (the old one is variadic).
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), 1.148.0-test.1 (suite + CI passed 29 Dec), Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h
