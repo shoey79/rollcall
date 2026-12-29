@@ -63,7 +63,7 @@ def test_wired_in_and_the_agent_says_why():
     assert re.search(pat, r"file:_C:\ProgramData\Rollcall\RollcallAgent.ps1.new", re.I) and not re.search(pat, r"C:\Users\x\Downloads\tool.exe", re.I)
     ps = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
     assert "$ueFile = Join-Path $DataPath 'update-error.json'" in ps and "$report.update_error = [ordered]@{" in ps
-    assert "$AgentVersion = '2.1.31'" in ps and "$ServiceVersion = '1.9.4'" in ps
+    assert "$AgentVersion = '2.1.32'" in ps and "$ServiceVersion = '1.9.5'" in ps
 
 
 def test_a_dealt_with_threat_shows_on_the_dashboard(tmp_path):

@@ -251,6 +251,10 @@ agents (staged rollout as usual). So:
 - Defender detections beside Microsoft Defender (owner, 29 Dec: "apart from each other"), not yet tested: renderDetails
   detsHtml() called inside the Defender block (or at the old place if there's no Defender section).
   tests/test_defender_sections_together.py.
+- Remote screen "The handle is invalid" (owner, 29 Dec: "Some load fine, some don't"), not yet tested, Windows agent
+  2.1.32, service 1.9.5: ScreenHelper.Run watches InputDesktopName() (GetUserObjectInformation UOI_NAME) and starts a new
+  Worker thread (SetThreadDesktop once, DoInputs + Grab) when it changes; Send() locks the pipe and sends a note once;
+  "N Couldn't open the screen's desktop (<name>, Windows error n)". Untested on a real locked PC.
 - Feature update after the eKB (owner, 28 Dec: on 26H2, Start said "GE24H2, GE25H2: ... (CpuFms)"), same test build,
   Windows agent 2.1.27 (tested): verdicts for the running version or older are skipped (agentlib fu_newer,
   agent Test-FuNewer, by (year, half)); nothing newer known and no package: "Nothing to do: ... the newest version".

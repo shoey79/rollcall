@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Remote screen: "Couldn't capture the screen: The handle is invalid"** (Windows agent 2.1.32, service 1.9.5). The
+  screen helper moved its one thread between the user's desktop and the sign-in or lock screen's, which Windows refuses
+  once a thread has used the screen, so a PC that was locked, or locked while connected, sent nothing. Now a fresh
+  thread takes over on whichever desktop has the keyboard, each time it changes. If even that fails, the note under the
+  picture says which desktop and the Windows error.
+
 - **Defender's detections sit with Microsoft Defender** on a device's Security tab, rather than further down.
 
 - **No false "service hasn't been rebuilt" warning after an agent update.** A Windows agent rebuilds its service just

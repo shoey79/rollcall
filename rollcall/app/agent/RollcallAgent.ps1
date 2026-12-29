@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.31'
+$AgentVersion = '2.1.32'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8529,7 +8529,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.4'
+$ServiceVersion = '1.9.5'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8753,58 +8753,106 @@ namespace Rollcall
             r.IsBackground = true; r.Start();
             // The display on (1.9.3, owner 29 Dec: black until a key was pressed: it had gone to sleep), and kept on while connected
             SetThreadExecutionState(0x80000000 | 0x00000002);   // ES_CONTINUOUS | ES_DISPLAY_REQUIRED
-            AttachInputDesktop();
             try { INPUT nudge = new INPUT(); nudge.type = 0; nudge.u.mi.dwFlags = 0x0001; SendInput(1, new INPUT[] { nudge }, Marshal.SizeOf(typeof(INPUT))); } catch { }
             System.Drawing.Imaging.ImageCodecInfo jpg = null;
             foreach (System.Drawing.Imaging.ImageCodecInfo c in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpg = c;
             System.Drawing.Imaging.EncoderParameters ep = new System.Drawing.Imaging.EncoderParameters(1);
             ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
-            string last = null;
-            int blanks = 0, fails = 0;
-            DateTime next = DateTime.UtcNow;
-            try
+            // (1.9.5, owner 29 Dec: "Couldn't capture the screen: The handle is invalid") the picture and the input come
+            // from a thread of their own on the desktop that has the keyboard (the user's, or the sign-in and lock
+            // screen's). A thread can only move to another desktop while it has nothing on it, so when the desktop
+            // changes, a new thread takes over rather than the old one trying to move.
+            Worker cur = null;
+            while (!stop)
             {
-                while (!stop)
+                string dn = InputDesktopName();
+                if (cur == null || !cur.alive || (dn != null && dn != cur.name))
                 {
-                    AttachInputDesktop();
-                    DoInputs();
-                    if (DateTime.UtcNow >= next)
-                    {
-                        next = DateTime.UtcNow.AddMilliseconds(300);
-                        byte[] data; int vw, vh; bool blank;
-                        string err;
-                        if (Grab(jpg, ep, out data, out vw, out vh, out blank, out err))
-                        {
-                            fails = 0;
-                            string hash;
-                            using (MD5 md = MD5.Create()) hash = Convert.ToBase64String(md.ComputeHash(data));
-                            if (blank) { blanks++; if (blanks == 10) { w.Write("N The picture is blank: this session may be locked with its display off, or disconnected\n"); w.Flush(); } }
-                            else if (blanks >= 10) { blanks = 0; w.Write("N \n"); w.Flush(); }
-                            else blanks = 0;
-                            if (hash != last || full)
-                            {
-                                last = hash; full = false;
-                                w.Write("F " + vw + " " + vh + " " + Convert.ToBase64String(data) + "\n");
-                                w.Flush();
-                            }
-                        }
-                        else if (++fails == 10) { w.Write("N Couldn't capture the screen: " + err.Replace("\n", " ") + "\n"); w.Flush(); }
-                    }
-                    inputs.WaitOne(30);
+                    if (cur != null) cur.quit = true;
+                    Worker nw = new Worker(); nw.name = dn; nw.w = w; nw.jpg = jpg; nw.ep = ep;
+                    Thread wt = new Thread(delegate() { nw.Run(); }); wt.IsBackground = true; wt.Start();
+                    if (cur != null && !cur.alive && cur.failed) Thread.Sleep(2000);   // couldn't attach: not in a tight loop
+                    cur = nw;
                 }
+                Thread.Sleep(400);
             }
-            catch (IOException) { }
-            stop = true;
             try { if (bar != null) bar.Invoke(new System.Windows.Forms.MethodInvoker(delegate { bar.Close(); })); } catch { }
         }
 
-        static void AttachInputDesktop()
+        static string lastNote = "";
+        static void Send(StreamWriter w, string line)
         {
-            // The desktop that has the keyboard now (the sign-in screen or UAC's, when they're up)
-            IntPtr d = OpenInputDesktop(0, false, 0x10000000);
-            if (d == IntPtr.Zero) return;
-            if (SetThreadDesktop(d)) { if (desk != IntPtr.Zero) CloseDesktop(desk); desk = d; }
-            else CloseDesktop(d);
+            lock (w)
+            {
+                if (line.StartsWith("N ")) { if (line == lastNote) return; lastNote = line; }
+                try { w.Write(line + "\n"); w.Flush(); } catch (IOException) { stop = true; } catch (ObjectDisposedException) { stop = true; }
+            }
+        }
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h, int index, StringBuilder buf, int len, out int need);
+        static string InputDesktopName()
+        {
+            IntPtr d = OpenInputDesktop(0, false, 0x0001);   // DESKTOP_READOBJECTS: just its name
+            if (d == IntPtr.Zero) return null;
+            try { StringBuilder b = new StringBuilder(256); int need; return GetUserObjectInformation(d, 2, b, 512, out need) ? b.ToString() : null; }
+            finally { CloseDesktop(d); }
+        }
+
+        class Worker
+        {
+            public volatile bool quit, alive = true, failed;
+            public string name;
+            public StreamWriter w;
+            public System.Drawing.Imaging.ImageCodecInfo jpg;
+            public System.Drawing.Imaging.EncoderParameters ep;
+
+            public void Run()
+            {
+                IntPtr d = OpenInputDesktop(0, false, 0x10000000);
+                if (d == IntPtr.Zero || !SetThreadDesktop(d))
+                {
+                    int e = Marshal.GetLastWin32Error();
+                    if (d != IntPtr.Zero) CloseDesktop(d);
+                    failed = true; alive = false;
+                    Send(w, "N Couldn't open the screen's desktop (" + (name ?? "?") + ", Windows error " + e + ")");
+                    return;
+                }
+                string last = null;
+                int blanks = 0, fails = 0;
+                bool told = false;
+                DateTime next = DateTime.UtcNow;
+                try
+                {
+                    while (!stop && !quit)
+                    {
+                        DoInputs();
+                        if (DateTime.UtcNow >= next)
+                        {
+                            next = DateTime.UtcNow.AddMilliseconds(300);
+                            byte[] data; int vw, vh; bool blank;
+                            string err;
+                            if (Grab(jpg, ep, out data, out vw, out vh, out blank, out err))
+                            {
+                                if (fails >= 10 || !told) { Send(w, "N "); told = true; }   // the picture's back: any old note goes
+                                fails = 0;
+                                string hash;
+                                using (MD5 md = MD5.Create()) hash = Convert.ToBase64String(md.ComputeHash(data));
+                                if (blank) { blanks++; if (blanks == 10) Send(w, "N The picture is blank: this session may be locked with its display off, or disconnected"); }
+                                else if (blanks >= 10) { blanks = 0; Send(w, "N "); }
+                                else blanks = 0;
+                                if (hash != last || full)
+                                {
+                                    last = hash; full = false;
+                                    Send(w, "F " + vw + " " + vh + " " + Convert.ToBase64String(data));
+                                }
+                            }
+                            else if (++fails == 10) Send(w, "N Couldn't capture the screen (" + (name ?? "?") + " desktop): " + err.Replace("\n", " "));
+                        }
+                        inputs.WaitOne(30);
+                    }
+                }
+                finally { alive = false; CloseDesktop(d); }
+            }
         }
 
         static bool Grab(System.Drawing.Imaging.ImageCodecInfo jpg, System.Drawing.Imaging.EncoderParameters ep, out byte[] data, out int vw, out int vh, out bool blank, out string err)
@@ -8985,7 +9033,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.4";
+        public const string Version = "1.9.5";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
