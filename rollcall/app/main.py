@@ -9260,6 +9260,11 @@ class Monitor:
             why = "Windows LAPS doesn't manage its password"
         if not why and action in actlib.PHYSICAL_ONLY and (h.agent_report or {}).get("virtual"):
             why = "it's a virtual machine"
+        if not why and action in ("fu_install", "fu_iso", "fu_disc"):
+            fu = ((h.agent_report or {}).get("checks") or {}).get("featureupd")
+            latest = agentlib.fu_up_to_date(fu)
+            if latest and not (action == "fu_disc" and agentlib.fu_disc_newer(fu)):
+                why = "nothing to upgrade to: " + latest
         return why
 
     def schedules(self) -> list:
@@ -11627,7 +11632,8 @@ class Monitor:
                 "live": self.live_view(h),
                 "ip_change": self.ip_change(h),
                 "sent_to": rec.get("sent_to"), "source_ip": rec.get("source_ip"), "forwarded_for": rec.get("forwarded_for"),
-                "roles": r.get("roles") or [], "os": r.get("os"), "os_build": r.get("os_build") or r.get("os_version_id"), "os_release": oslife.release(r), "uptime_s": r.get("uptime_s"),
+                "roles": r.get("roles") or [], "os": r.get("os"), "os_build": r.get("os_build") or r.get("os_version_id"), "os_release": oslife.release(r),
+                "fu_latest": agentlib.fu_up_to_date((r.get("checks") or {}).get("featureupd")), "uptime_s": r.get("uptime_s"),
                 # Before the first report, the OS comes from the enrolment request.
                 "os_family": r.get("os_family") or ((self.agents.agents.get(h.agent_id) if self.agents else None) or {}).get("os_family") or "windows",
                 "load": r.get("load"),
@@ -13199,6 +13205,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             why = "Windows LAPS doesn't manage its password (legacy LAPS rotates only when its expiry passes)"
         if not why and body.get("action") in actlib.PHYSICAL_ONLY and (h.agent_report or {}).get("virtual"):
             why = "it's a virtual machine: its host starts it, not Wake-on-LAN"
+        if not why and body.get("action") in ("fu_install", "fu_iso", "fu_disc"):   # already on the newest (owner, 29 Dec)
+            why = monitor.action_why_not(h, a, str(body.get("action")))
         if not why and body.get("action") in actlib.GROUP_ONLY:
             why = "that's only sent by a deployment group"
         if not why and body.get("action") in actlib.SELF_ONLY:

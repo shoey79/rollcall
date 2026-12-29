@@ -79,6 +79,10 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
+- Nothing to upgrade to (owner, 29 Dec: a 26H2 PC still offered the feature update), not yet tested: agentlib
+  fu_up_to_date (Win11, assessed, no strictly newer verdict, no eKB) and fu_disc_newer (disc build); Monitor.action_why_not
+  refuses fu_install / fu_iso / fu_disc (disc allowed when newer), also in actions_send; _agent_summary "fu_latest"; page
+  hides the buttons, lists only newer versions. tests/test_fu_up_to_date.py.
 - Faster remote screens (owner, 29 Dec: "can it go higher than 1fps?"), not yet tested, Windows agent 2.1.33,
   service 1.9.6: helper Worker grabs every 66 ms (Grab -> reused 32bpp cap, a copy at most 1600 wide), Pixels (LockBits),
   Changes (64-px tiles vs the last sent pixels, runs per tile row; "" none, null over half) -> "U sw sh pw ph (x y w h

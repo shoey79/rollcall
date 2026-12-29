@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **No feature update offered to a PC that's already on the newest Windows.** When Windows knows of nothing newer than
+  the version a Windows 11 PC is running, and no enablement package applies, its Feature update section says "Nothing to
+  upgrade to" instead of offering Start the feature update, an ISO or its DVD drive, and Rollcall refuses those actions
+  if asked anyway. A newer Windows in its DVD drive can still be used. The table of versions lists only ones newer than
+  the PC's own, leaving out its own and older versions and Windows' entries without a version.
+
 - **Faster remote screens on Windows** (Windows agent 2.1.33, service 1.9.6). The picture now updates up to about 15
   times a second, up from about 1 to 3. After the first picture, only the parts of the screen that changed are sent, so
   typing or moving a window sends a little rather than the whole screen each time. The whole screen is sent again when

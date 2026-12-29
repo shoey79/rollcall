@@ -5075,7 +5075,11 @@ function renderDetails(d) {
   const FU = (r.checks || {}).featureupd;
   if (FU && FU.version) {
     const fchk = (d.checks || []).find(x => x.key === "featureupd"), pol = FU.policy || {};
-    const tgt = (FU.targets || []).map(t => {
+    // Only versions newer than its own (owner, 29 Dec: 24H2, 25H2 and its own 26H2 were listed on 26H2, and "UNV")
+    const fuV = v => { const m = /(\d\d)H([12])$/i.exec(String(v || "")); return m ? +m[1] * 2 + +m[2] : null; };
+    const fuCur = FU.build >= 22000 ? fuV(FU.version) : null, latest = (d.agent || {}).fu_latest || "";
+    const discNewer = FU.disc && /^10\.0\.(\d+)/.test(FU.disc.version || "") && +/^10\.0\.(\d+)/.exec(FU.disc.version)[1] > (FU.build || 0);
+    const tgt = (FU.targets || []).filter(t => fuCur === null || (fuV(t.name) !== null ? fuV(t.name) > fuCur : (t.red && !/^none$/i.test(t.red)) || (t.hold && !/^none$/i.test(t.hold)))).map(t => {
       const bits = [t.red && !/^none$/i.test(t.red) ? `doesn't meet: ${t.red}` : "", t.hold && !/^none$/i.test(t.hold) ? `safeguard hold ${t.hold}${t.hold_reason && !/^none$/i.test(t.hold_reason) ? ` (${t.hold_reason})` : ""}` : "", t.full ? "not enough space" : ""].filter(Boolean);
       return `<tr><td>${esc(t.name)}${t.dest ? ` <small class="muted">build ${esc(t.dest)}</small>` : ""}</td><td>${esc(t.verdict || "—")}</td><td>${bits.length ? `<b>${esc(bits.join("; "))}</b>` : "Nothing in the way"}</td></tr>`;
     });
@@ -5087,10 +5091,14 @@ function renderDetails(d) {
       + `<div class="kv"><div><span>Running</span>Windows ${FU.build >= 22000 ? "11" : "10"} ${esc(({core: "Home", coresinglelanguage: "Home", professional: "Pro", professionaleducation: "Pro Education", professionalworkstation: "Pro for Workstations", enterprise: "Enterprise", education: "Education", iotenterprise: "IoT Enterprise"})[String(FU.edition || "").toLowerCase()] || FU.edition || "")} ${esc(FU.version)}${FU.build ? ` <small class="muted">build ${FU.build}</small>` : ""}</div>`
       + `<div><span>Free space</span>${FU.free_gb != null ? `${FU.free_gb} GB` : "—"}</div><div><span>TPM</span>${esc(FU.tpm || "—")}</div><div><span>Secure Boot</span>${FU.secure_boot == null ? "—" : FU.secure_boot ? "On" : "<b>Off</b>"}</div>`
       + `<div style="grid-column:1/-1"><span>Update policies</span>${polRows.length ? polRows.join("<br>") : "None that hold it back"}</div></div>`
-      + (tgt.length ? tbl(["Newer version", "Windows' verdict", "In the way"], tgt) : `<p class="hint">Windows hasn't assessed this PC for a newer version yet.</p>`)
-      + `<p class="hint" style="margin:6px 0 0">${actBtn(null, "fu_install", "Start the feature update…")}${fuTip}</p>`
+      + (tgt.length ? tbl(["Newer version", "Windows' verdict", "In the way"], tgt)
+        : latest ? "" : `<p class="hint">Windows hasn't assessed this PC for a newer version yet.</p>`)
+      // Up to date: nothing to start (only a newer Windows in its DVD drive can still be used)
+      + (latest ? `<p class="hint" style="margin:6px 0 0">Nothing to upgrade to: ${esc(latest)}.</p>`
+          + (discNewer ? `<p class="hint" style="margin:6px 0 0">Windows setup ${esc(FU.disc.version)} is in its DVD drive (${esc(FU.disc.drive)}), newer than this: ${actBtn(null, "fu_disc", "Upgrade from its DVD drive…")}</p>` : "")
+        : `<p class="hint" style="margin:6px 0 0">${actBtn(null, "fu_install", "Start the feature update…")}${fuTip}</p>`
       + `<div id="fuIso" class="hint" style="margin:6px 0 0">${fuIsoHtml()}</div>`
-      + `<p class="hint" style="margin:6px 0 0">${FU.disc ? `Windows setup ${esc(FU.disc.version)} is in its DVD drive (${esc(FU.disc.drive)}): ${actBtn(null, "fu_disc", "Upgrade from its DVD drive…")}` : "Or insert a Windows ISO in its DVD drive (a virtual machine's, in the host's settings): it shows here at its next report, to upgrade from without uploading it."}<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The same checks as an ISO from the media library: setup must be signed by Microsoft, in the PC's language and with its edition, and setup's own compatibility scan must pass; then an upgrade that keeps apps and files, with <code>AllowUpgradesWithUnsupportedTPMOrCPU</code> set. Nothing is copied to the PC, so it needs only about 20 GB free.</span></button></p>`);
+      + `<p class="hint" style="margin:6px 0 0">${FU.disc ? `Windows setup ${esc(FU.disc.version)} is in its DVD drive (${esc(FU.disc.drive)}): ${actBtn(null, "fu_disc", "Upgrade from its DVD drive…")}` : "Or insert a Windows ISO in its DVD drive (a virtual machine's, in the host's settings): it shows here at its next report, to upgrade from without uploading it."}<button type="button" class="tip" aria-label="More about this">i<span class="tiptext">The same checks as an ISO from the media library: setup must be signed by Microsoft, in the PC's language and with its edition, and setup's own compatibility scan must pass; then an upgrade that keeps apps and files, with <code>AllowUpgradesWithUnsupportedTPMOrCPU</code> set. Nothing is copied to the PC, so it needs only about 20 GB free.</span></button></p>`));
   }
   // The Configuration Manager client (Windows agent 1.0.69): updates deployed to it, and its maintenance windows
   const MC = (r.checks || {}).mecm;

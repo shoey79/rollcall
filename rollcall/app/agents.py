@@ -411,6 +411,28 @@ def fu_newer(target, version) -> bool:
     return a is None or b is None or a > b
 
 
+def fu_up_to_date(fu) -> str:
+    """Why a PC has no feature update to install (owner, 29 Dec: on 26H2, "this should not be an option to even execute
+    if the machine is already up to date"), '' if it may have one: Windows 11, assessed by Windows, with no version
+    newer than its own among Windows' verdicts (ones without a version, such as "UNV", don't count) and no enablement
+    package for it."""
+    if not isinstance(fu, dict) or (fu.get("build") or 0) < 22000 or _fu_ver(fu.get("version")) is None:
+        return ""
+    targets = [t for t in fu.get("targets") or [] if isinstance(t, dict)]
+    if not targets or fu_ekb(fu):
+        return ""
+    cur = _fu_ver(fu.get("version"))
+    if any((_fu_ver(t.get("name")) or (0, 0)) > cur for t in targets):
+        return ""
+    return f"Windows 11 {fu['version']} is the newest version Windows knows of for this PC"
+
+
+def fu_disc_newer(fu) -> bool:
+    """Whether the Windows setup in its DVD drive is newer than what's running (by build: 10.0.26200.x over 26100)."""
+    m = re.match(r"10\.0\.(\d+)", str(((fu or {}).get("disc") or {}).get("version") or ""))
+    return bool(m) and int(m.group(1)) > int((fu or {}).get("build") or 0)
+
+
 def _set(x: str) -> bool:
     return bool(x) and x.strip().lower() not in ("none", "")
 
