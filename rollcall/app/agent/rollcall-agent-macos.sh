@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.2.7"
+AGENT_VERSION="1.2.8"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -686,6 +686,27 @@ remote_keys='var K={8:51,9:48,13:36,16:56,17:59,18:58,20:57,27:53,32:49,33:116,3
 var A={a:0,s:1,d:2,f:3,h:4,g:5,z:6,x:7,c:8,v:9,b:11,q:12,w:13,e:14,r:15,y:16,t:17,o:31,u:32,i:34,p:35,l:37,j:38,k:40,n:45,m:46};
 for(var ch in A){K[ch.toUpperCase().charCodeAt(0)]=A[ch];}
 var D={0:29,1:18,2:19,3:20,4:21,5:23,6:22,7:26,8:28,9:25};for(var dd in D){K[48+Number(dd)]=D[dd];}'
+# Posting the mouse and keys (1.2.7, owner 29 Dec on macOS 10.15: "NSGetSizeAndAlignment(): unsupported type encoding
+# spec 'G'"): the script bridge there can't pass or return a point or rectangle, so nothing here does. The screen size
+# comes as two numbers, and the event calls are bound by hand with the point as two doubles, which is how a point of two
+# doubles is passed anyway (in two floating-point registers, on Intel and Apple silicon alike).
+remote_post='ObjC.import("CoreGraphics");var RCB=false;try{
+ObjC.bindFunction("CGEventCreateMouseEvent",["void *",["void *","int","double","double","int"]]);
+ObjC.bindFunction("CGEventCreateKeyboardEvent",["void *",["void *","int","bool"]]);
+ObjC.bindFunction("CGEventCreateScrollWheelEvent2",["void *",["void *","int","int","int","int","int"]]);
+ObjC.bindFunction("CGEventPost",["void",["int","void *"]]);
+ObjC.bindFunction("CFRelease",["void",["void *"]]);
+ObjC.bindFunction("CGMainDisplayID",["int",[]]);
+ObjC.bindFunction("CGDisplayPixelsWide",["long",["int"]]);
+ObjC.bindFunction("CGDisplayPixelsHigh",["long",["int"]]);RCB=true;}catch(x){}
+function rcSize(){var d=$.CGMainDisplayID();return [Number($.CGDisplayPixelsWide(d)),Number($.CGDisplayPixelsHigh(d))];}
+function rcPost(ev){if(ev){$.CGEventPost(0,ev);$.CFRelease(ev);}}
+function rcEvent(e,W,H){
+ if(e.t==="m"){var t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
+  rcPost($.CGEventCreateMouseEvent(null,t,e.x*W,e.y*H,b));return true;}
+ if(e.t==="w"){rcPost($.CGEventCreateScrollWheelEvent2(null,1,1,Math.round(e.dy)||0,0,0));return true;}
+ if(e.t==="k"&&K[e.vk]!==undefined){rcPost($.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));return true;}
+ return false;}'
 # The mouse and keyboard come from a small app of Rollcall's own (1.2.6, owner 29 Dec: "Maybe build this helper"): macOS
 # only lets a program it trusts with Accessibility send them, and for the agent that would be /bin/sh (launchd runs it),
 # which would let any shell script control the Mac. "Rollcall Remote" is made here by macOS's own osacompile, once (kept
@@ -696,10 +717,10 @@ var D={0:29,1:18,2:19,3:20,4:21,5:23,6:22,7:26,8:28,9:25};for(var dd in D){K[48+
 # the agent's own folder and moved in (a rename doesn't follow links), and what the app leaves is read only if it's a
 # plain file.
 RC_APP="$DIR/Rollcall Remote.app"
-RC_APP_VER=2
+RC_APP_VER=3
 rc_app_js() {
     printf '%s\n' 'ObjC.import("CoreGraphics");ObjC.import("AppKit");ObjC.import("ApplicationServices");ObjC.import("Foundation");'
-    printf '%s\n' "$remote_keys"
+    printf '%s\n' "$remote_keys" "$remote_post"
     cat <<'JS'
 function rd(p){var s=$.NSString.stringWithContentsOfFileEncodingError(p,4,null);return s.isNil()?"":s.js;}
 function wr(p,t){$(t).writeToFileAtomicallyEncodingError(p,true,4,null);}
@@ -718,12 +739,10 @@ function run(){
   names.forEach(function(nm){
    var r;try{r=JSON.parse(rd(dir+"/"+nm));}catch(x){r={};}
    fm.removeItemAtPathError(dir+"/"+nm,null);
-   var f=$.NSScreen.mainScreen.frame,W=f.size.width,H=f.size.height;
+   if(!RCB){if(!said){said=true;wr(dir+"/err","this Mac can't send mouse or key events from a script");}return;}
+   var sz=rcSize(),W=sz[0],H=sz[1];
    (r["in"]||[]).forEach(function(m){var e=m.ev||{};try{
-    if(e.t==="m"){var p={x:e.x*W,y:e.y*H},t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
-     $.CGEventPost($.kCGHIDEventTap,$.CGEventCreateMouseEvent(null,t,p,b));}
-    else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,($.CGEventCreateScrollWheelEvent2?$.CGEventCreateScrollWheelEvent2(null,1,1,e.dy,0,0):$.CGEventCreateScrollWheelEvent(null,1,1,e.dy)));}
-    else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
+    if(rcEvent(e,W,H)){}
     else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
    }catch(x){if(!said){said=true;wr(dir+"/err",String(x));}}});
   });
@@ -758,7 +777,10 @@ rc_app_start() {   # rc_app_start UID: its folder, then the app, as that user; "
     mkdir -p -m 755 "$DIR/rcui" && chown root:wheel "$DIR/rcui" && chmod 755 "$DIR/rcui"
     rcd="$DIR/rcui/$name"; rm -rf "${rcd:?}"; mkdir -m 700 "$rcd" || { rcd=""; return; }
     chown "$1" "$rcd"; : > "$TMP.alive"; rc_put alive "$TMP.alive"
-    if ! rc_app_make || ! launchctl asuser "$1" open -g -j "$RC_APP" >/dev/null 2>&1; then rm -rf "${rcd:?}"; rcd=""; return; fi
+    if ! rc_app_make; then log "WARN Remote screen: couldn't make the Rollcall Remote app ($(command -v osacompile >/dev/null 2>&1 && echo "osacompile failed" || echo "no osacompile")), so the mouse and keyboard go through osascript"; rm -rf "${rcd:?}"; rcd=""; return; fi
+    if ! launchctl asuser "$1" open -g -j "$RC_APP" > "$TMP.open" 2>&1; then
+        log "WARN Remote screen: couldn't start the Rollcall Remote app ($(head -c 200 "$TMP.open" | tr -d '\000-\037')), so the mouse and keyboard go through osascript"; rm -rf "${rcd:?}"; rcd=""; return
+    fi
     i=0; while [ $i -lt 30 ] && [ -z "$(rc_file ax)" ]; do sleep 0.2; i=$((i + 1)); done
     if [ "$(rc_file ax)" != yes ]; then
         [ "$(wc -c < "$TMP.ro")" -gt 1 ] && printf ',' >> "$TMP.ro"
@@ -845,13 +867,11 @@ remote_session() {   # remote_session SID KIND BY
                     [ "$(rc_file ax)" = yes ] || ax_was_no=1
                 else
                 # The mouse and keys, as the signed-in user: one script for all that came in this time
-                    launchctl asuser "$(rc_uid)" osascript -l JavaScript -e 'ObjC.import("CoreGraphics");ObjC.import("AppKit");'"$remote_keys"'
-function run(a){var r=JSON.parse(a[0]),f=$.NSScreen.mainScreen.frame,W=f.size.width,H=f.size.height,se=null;
+                    launchctl asuser "$(rc_uid)" osascript -l JavaScript -e "$remote_keys"'
+'"$remote_post"'
+function run(a){var r=JSON.parse(a[0]),se=null;if(!RCB)return "this Mac cannot send mouse or key events from a script";var sz=rcSize(),W=sz[0],H=sz[1];
 (r["in"]||[]).forEach(function(m){var e=m.ev||{};try{
- if(e.t==="m"){var p={x:e.x*W,y:e.y*H},t=5,b=0;if("b" in e){b=e.b===1?1:e.b===2?2:0;t=b===0?(e.d?1:2):b===1?(e.d?3:4):(e.d?25:26);}
-  $.CGEventPost($.kCGHIDEventTap,$.CGEventCreateMouseEvent(null,t,p,b));}
- else if(e.t==="w"){$.CGEventPost($.kCGHIDEventTap,($.CGEventCreateScrollWheelEvent2?$.CGEventCreateScrollWheelEvent2(null,1,1,e.dy,0,0):$.CGEventCreateScrollWheelEvent(null,1,1,e.dy)));}
- else if(e.t==="k"&&K[e.vk]!==undefined){$.CGEventPost($.kCGHIDEventTap,$.CGEventCreateKeyboardEvent(null,K[e.vk],!!e.d));}
+ if(rcEvent(e,W,H)){}
  else if(e.t==="text"){se=se||Application("System Events");se.keystroke(String(e.s));}
 }catch(x){if(!r.err)r.err=String(x);}});return r.err||"";}' "$(cat "$TMP.reply")" > "$TMP.rerr" 2>&1
                 fi

@@ -16,10 +16,11 @@
   the scanning device.
 
 - **Mac remote control: the mouse and keyboard work on older macOS.** On macOS 10.15 the helper stopped with
-  "unsupported type encoding" on the first mouse move. It now passes the pointer position in a form every version
-  accepts, and scrolls with the newer call where there is one. The helper app's signature is also no longer broken by a file
-  added after signing, which could stop macOS trusting it with Accessibility. macOS agent 1.2.7; the helper app is rebuilt, so macOS
-  may ask for Accessibility for it again.
+  "unsupported type encoding" on the first mouse move: the script bridge there can't pass a screen point or rectangle.
+  It now reads the screen size as plain numbers and calls the mouse, key and scroll functions directly, with the
+  pointer position as two numbers. The helper app's signature is also no longer broken by a file added after signing,
+  which could stop macOS trusting it with Accessibility, and if the app can't be made or started the agent log says
+  why. macOS agent 1.2.8; the helper app is rebuilt, so macOS may ask for Accessibility for it again.
 
 - **Remote screen: the picture updates without moving the mouse** (Windows agent 2.1.37, service 1.9.9). The screen helper
   reads the mouse and keys and sends pictures over the same pipe. Windows did one at a time on it, so each picture waited
