@@ -88,6 +88,9 @@
 
 - **A shorter description** on the add-on's card in Home Assistant, so it isn't cut off.
 
+- **The Edit window fits.** A long choice in Management controller or Checked from (a controller's full name, say) made
+  its box wider than the window, with a scroll bar. Each box now keeps to its column.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

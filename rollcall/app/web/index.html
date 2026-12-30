@@ -197,8 +197,11 @@ dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 26px)}
    on scrolling the page once a window's content reaches its end). */
 html:has(dialog[open]),html:has(dialog[open]) body{overflow:hidden;overscroll-behavior:none}
 dialog{overscroll-behavior:contain}
-.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
-.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600}
+.fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:14px}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600;min-width:0}
+/* (1.149, owner 30 Dec: Edit's Management controller and Checked from overhung, with a scroll bar) a list is as wide as its
+   longest choice: keep it to its column */
+.field select{min-width:0;max-width:100%;text-overflow:ellipsis}
 .field input,.field select,.custom input{font:inherit;font-size:14px;font-weight:400;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text)}
 .field input:focus,.field select:focus,.custom input:focus{outline:2px solid color-mix(in srgb,var(--accent) 50%,transparent);border-color:var(--accent)}
 fieldset{border:none;padding:0;margin:0 0 14px}
@@ -286,7 +289,7 @@ details.pgroup[open]>.presets{margin-bottom:10px}
   .svcs{justify-content:flex-end;max-width:220px;margin-left:auto}
   .toolbar{flex-wrap:wrap;align-items:center}
   .toolbar input[type=search]{flex:1 1 100%;max-width:none}
-  .fields{grid-template-columns:1fr}
+  .fields{grid-template-columns:minmax(0,1fr)}
   .presets{grid-template-columns:1fr}
 }
 .svc.agentsum{cursor:pointer;border-style:dashed}

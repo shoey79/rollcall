@@ -152,3 +152,6 @@ agents (staged rollout as usual). So:
   decommissioned, monthly report), rollcall/README.md, DOCS intro and contents; DOCS new sections Home Assistant itself,
   Security score, Lockdown; ack reasons, decommissioned, remote minimise/rejoin, unused API keys, repeated bad logins,
   Supervisor reads. GitHub repo description: owner to change (settings writes refused from here).
+- Edit window fits (owner, 30 Dec: Management controller and Checked from overhung, scroll bar), not yet tested: .fields
+  minmax(0,1fr) columns, .field min-width:0, .field select max-width:100%. Looked at in Chrome (demo, wide and phone, long
+  choices). tests/test_edit_fields_fit.py.
