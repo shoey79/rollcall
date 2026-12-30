@@ -13207,6 +13207,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 if isinstance(data, dict) and data.get("t") == "min":   # minimised or restored: how long it waits if the page goes
                     s["min"] = data.get("v") is True
                     continue
+                if isinstance(data, dict) and data.get("t") == "snd" and data.get("on") is True and not s.get("snd"):
+                    s["snd"] = True   # in the log and the device's list of sessions: who listened to its sound
+                    h = monitor.hosts.get(s["key"])
+                    log.info("%s turned on the sound of the remote screen session on %s", s["by"], h.name if h else s["key"])
                 fwd = rclib.clean_in(s, data)
                 if fwd and s["state"] != "ended":
                     s["last"] = time.time()

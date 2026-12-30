@@ -99,6 +99,10 @@
   is 1000) showed as failed, though it had updated. When an installer ends with a code other than Windows' usual ones,
   the agent now checks whether Windows lists the new version, and counts it as done if so (Windows agent 2.1.41).
 
+- **Sound in remote screen sessions.** A **Sound** button in the remote window plays what's on the computer's speakers
+  in your browser (never its microphone), off until you press it. Whoever is signed in is told, and the session's entry
+  says it was used. Windows (agent 2.1.42, service 1.9.12) and Linux (agent 2.0.9, with `parec`); not on a Mac.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

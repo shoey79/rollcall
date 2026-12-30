@@ -161,3 +161,11 @@ agents (staged rollout as usual). So:
 - Installers with their own codes (owner, 30 Dec: Veeam Agent "ended with code 1000", Veeam's success), not yet tested,
   Windows agent 2.1.41: Invoke-ActAppUpdate, after a code other than 0/3010/1641, Test-AppNowAt (machine-wide Uninstall
   entry by name, Test-SameVersion) counts it done. tests/test_installer_own_codes.py.
+- Remote sound (owner, 30 Dec: "give it a go for Windows and Linux"), not yet tested, Windows agent 2.1.42 / service
+  1.9.12, Linux agent 2.0.9: ScreenHelper Sound (WASAPI loopback of the default render device, COM interop by hand,
+  mixdown + box filter + linear resample to 16 kHz mono s16, "A <b64>" lines per 100 ms), ReadInput "snd", banner ", and
+  can hear its sound"; service "A " -> remote_audio. Linux RemoteSession.sound (parec @DEFAULT_MONITOR@ as the user via
+  runuser, read_sound 3200-byte pieces, notify), read_shell TypeError race. remote.py clean_in snd, clean_out
+  remote_audio (AUDIO_MAX, AUDIO_RATES), log_entry sound; main logs it. Page rcSndWhy/rcSound/rcPlay (0.2 s behind,
+  reset when behind or >0.8 s ahead), snd off on (re)join, "with sound" in earlier sessions. Not heard on a real PC yet.
+  tests/test_remote_sound.py.

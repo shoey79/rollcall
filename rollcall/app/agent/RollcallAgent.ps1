@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.41'
+$AgentVersion = '2.1.42'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8595,7 +8595,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.11'
+$ServiceVersion = '1.9.12'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8809,6 +8809,7 @@ namespace Rollcall
         static readonly AutoResetEvent inputs = new AutoResetEvent(false);
         static IntPtr desk = IntPtr.Zero;
         static System.Windows.Forms.Form bar;
+        static StreamWriter w0;   // to the service, for the sound thread
 
         public static void Run(string name, string by)
         {
@@ -8824,6 +8825,7 @@ namespace Rollcall
             StreamWriter w = new StreamWriter(pipe, Encoding.ASCII, 1 << 16);
             Thread t = new Thread(delegate() { Banner(by); });
             t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start();
+            w0 = w;
             Thread r = new Thread(delegate() { ReadInput(pipe); });
             r.IsBackground = true; r.Start();
             // The display on (1.9.3, owner 29 Dec: black until a key was pressed: it had gone to sleep), and kept on while connected
@@ -9165,6 +9167,13 @@ namespace Rollcall
                     if (Str(ev, "t") == "full") { full = true; lastScreens = ""; continue; }
                     if (Str(ev, "t") == "scr") { pick = (int)Num(ev, "n"); full = true; continue; }   // which screen (1.9.7): -1 all
                     if (Str(ev, "t") == "ack") { Acked((long)Num(ev, "n")); continue; }              // drawn by the page (1.9.8)
+                    if (Str(ev, "t") == "snd")   // sound on or off (1.9.12)
+                    {
+                        bool want = Str(ev, "on") == "True";
+                        if (want && !sndOn) { sndOn = true; Thread st = new Thread(delegate() { Sound(w0); }); st.IsBackground = true; st.Start(); }
+                        else if (!want) sndOn = false;
+                        continue;
+                    }
                     if (Str(ev, "t") == "q") { int v = (int)Num(ev, "v"); if (v >= -1 && v < LW.Length) { qMode = v; if (v >= 0) level = v; full = true; lastQ = ""; } continue; }
                     lock (inq) { if (inq.Count < 1000) inq.Enqueue(ev); }
                     inputs.Set();
@@ -9233,11 +9242,135 @@ namespace Rollcall
             }
         }
 
+        // Sound (1.9.12, owner 30 Dec: "How difficult would it be to get Audio passing through the remote session?"):
+        // what's playing on the computer's speakers (Windows' own loopback recording of the default output, never a
+        // microphone), only while the page asks for it. 16 kHz mono, 16-bit, sent a tenth of a second at a time.
+        [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorCo { }
+        [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMMDeviceEnumerator
+        {
+            [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
+            [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice dev);
+        }
+        [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMMDevice
+        {
+            [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr prm, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+        }
+        [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IAudioClient
+        {
+            [PreserveSig] int Initialize(int share, int flags, long buffer, long period, IntPtr format, IntPtr session);
+            [PreserveSig] int GetBufferSize(out uint frames);
+            [PreserveSig] int GetStreamLatency(out long lat);
+            [PreserveSig] int GetCurrentPadding(out uint pad);
+            [PreserveSig] int IsFormatSupported(int share, IntPtr format, out IntPtr closest);
+            [PreserveSig] int GetMixFormat(out IntPtr format);
+            [PreserveSig] int GetDevicePeriod(out long def, out long min);
+            [PreserveSig] int Start();
+            [PreserveSig] int Stop();
+            [PreserveSig] int Reset();
+            [PreserveSig] int SetEventHandle(IntPtr ev);
+            [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+        }
+        [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IAudioCaptureClient
+        {
+            [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong pos, out ulong qpc);
+            [PreserveSig] int ReleaseBuffer(uint frames);
+            [PreserveSig] int GetNextPacketSize(out uint frames);
+        }
+        static volatile bool sndOn;
+        const int SND_RATE = 16000, SND_CHUNK = 1600;   // a tenth of a second
+        static void HR(int hr, string what) { if (hr < 0) throw new Exception(what + " (0x" + hr.ToString("X8") + ")"); }
+        static void Sound(StreamWriter w)
+        {
+            IAudioClient ac = null; IntPtr fmt = IntPtr.Zero;
+            try
+            {
+                IMMDeviceEnumerator en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+                IMMDevice dev;
+                if (en.GetDefaultAudioEndpoint(0, 0, out dev) != 0 || dev == null) throw new Exception("it has no speakers or other sound output turned on");
+                Guid iac = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"); object o;
+                HR(dev.Activate(ref iac, 23, IntPtr.Zero, out o), "couldn't open its sound output");
+                ac = (IAudioClient)o;
+                HR(ac.GetMixFormat(out fmt), "couldn't read its sound format");
+                int tag = (ushort)Marshal.ReadInt16(fmt, 0), ch = Marshal.ReadInt16(fmt, 2), rate = Marshal.ReadInt32(fmt, 4), bits = Marshal.ReadInt16(fmt, 14);
+                bool flt = tag == 3 || (tag == 0xFFFE && Marshal.ReadInt32(fmt, 24) == 3);
+                bool pcm = tag == 1 || (tag == 0xFFFE && Marshal.ReadInt32(fmt, 24) == 1);
+                if (ch < 1 || rate < 8000 || !((flt && bits == 32) || (pcm && (bits == 16 || bits == 32)))) throw new Exception("its sound format isn't one Rollcall reads");
+                HR(ac.Initialize(0, 0x00020000, 10000000, 0, fmt, IntPtr.Zero), "couldn't listen to its sound output");   // shared, loopback, a second's buffer
+                Guid icc = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
+                HR(ac.GetService(ref icc, out o), "couldn't listen to its sound output");
+                IAudioCaptureClient cc = (IAudioCaptureClient)o;
+                HR(ac.Start(), "couldn't start listening");
+                double step = (double)rate / SND_RATE, next = 0, idx = 0;
+                int win = Math.Max(1, (int)Math.Round(step));
+                float[] hist = new float[win]; float sum = 0, prev = 0; int hi = 0;
+                short[] outb = new short[SND_CHUNK]; int on = 0;
+                float[] fb = new float[0]; short[] sb = new short[0]; int[] ib = new int[0];
+                while (sndOn && !stop)
+                {
+                    Thread.Sleep(20);
+                    uint pk;
+                    while (sndOn && cc.GetNextPacketSize(out pk) == 0 && pk > 0)
+                    {
+                        IntPtr data; uint frames, flags; ulong p1, p2;
+                        if (cc.GetBuffer(out data, out frames, out flags, out p1, out p2) != 0) break;
+                        int n = (int)frames * ch;
+                        bool silent = (flags & 2) != 0;
+                        if (!silent)
+                        {
+                            if (flt) { if (fb.Length < n) fb = new float[n]; Marshal.Copy(data, fb, 0, n); }
+                            else if (bits == 16) { if (sb.Length < n) sb = new short[n]; Marshal.Copy(data, sb, 0, n); }
+                            else { if (ib.Length < n) ib = new int[n]; Marshal.Copy(data, ib, 0, n); }
+                        }
+                        for (int f = 0; f < frames; f++)
+                        {
+                            float x = 0;
+                            if (!silent)
+                            {
+                                for (int c = 0; c < ch; c++) { int k = f * ch + c; x += flt ? fb[k] : bits == 16 ? sb[k] / 32768f : ib[k] / 2147483648f; }
+                                x /= ch;
+                            }
+                            // An average over the last few samples before taking every third or so: no whistle from what's too high to send
+                            sum += x - hist[hi]; hist[hi] = x; hi = (hi + 1) % win;
+                            float y = sum / win;
+                            while (next <= idx)
+                            {
+                                float v = prev + (y - prev) * (float)(1 - (idx - next));
+                                int iv = (int)(Math.Max(-1f, Math.Min(1f, v)) * 32767);
+                                outb[on++] = (short)iv;
+                                if (on == SND_CHUNK)
+                                {
+                                    byte[] bytes = new byte[SND_CHUNK * 2];
+                                    Buffer.BlockCopy(outb, 0, bytes, 0, bytes.Length);
+                                    Send(w, "A " + Convert.ToBase64String(bytes));
+                                    on = 0;
+                                }
+                                next += step;
+                            }
+                            prev = y; idx += 1;
+                        }
+                        cc.ReleaseBuffer(frames);
+                        if (idx > 1e9) { idx -= 1e9; next -= 1e9; }
+                    }
+                }
+            }
+            catch (Exception e) { Send(w, "N No sound: " + e.Message); }
+            finally
+            {
+                sndOn = false;
+                try { if (ac != null) ac.Stop(); } catch { }
+                if (fmt != IntPtr.Zero) Marshal.FreeCoTaskMem(fmt);
+            }
+        }
+
         static void Banner(string by)
         {
             try
             {
-                BannerForm f = new BannerForm(by + " (IT) is connected to this screen through Rollcall");
+                BannerForm f = new BannerForm(by + " (IT) is connected to this screen through Rollcall");   // "and can hear its sound" while sound is on
                 bar = f;
                 System.Windows.Forms.Application.Run(f);
             }
@@ -9252,6 +9385,7 @@ namespace Rollcall
                 ShowInTaskbar = false; TopMost = true; Opacity = 0.92;
                 BackColor = System.Drawing.Color.FromArgb(185, 28, 28);
                 System.Windows.Forms.Label l = new System.Windows.Forms.Label();
+                string plain = text; bool heard = false;
                 l.Text = text; l.AutoSize = true; l.ForeColor = System.Drawing.Color.White;
                 l.Font = new System.Drawing.Font("Segoe UI", 10f, System.Drawing.FontStyle.Bold);
                 l.Padding = new System.Windows.Forms.Padding(14, 6, 14, 6);
@@ -9264,7 +9398,16 @@ namespace Rollcall
                     Location = new System.Drawing.Point(wa.Left + (wa.Width - Width) / 2, wa.Top);
                 };
                 System.Windows.Forms.Timer keep = new System.Windows.Forms.Timer();
-                keep.Interval = 2000; keep.Tick += delegate { TopMost = false; TopMost = true; if (stop) Close(); };
+                keep.Interval = 2000; keep.Tick += delegate
+                {
+                    TopMost = false; TopMost = true; if (stop) Close();
+                    if (heard != sndOn)   // whoever is signed in can see when they're being heard as well as seen
+                    {
+                        heard = sndOn; l.Text = heard ? plain + ", and can hear its sound" : plain;
+                        System.Drawing.Rectangle wa = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+                        Location = new System.Drawing.Point(wa.Left + (wa.Width - Width) / 2, wa.Top);
+                    }
+                };
                 keep.Start();
             }
             protected override bool ShowWithoutActivation { get { return true; } }
@@ -9282,7 +9425,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.11";
+        public const string Version = "1.9.12";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -10224,6 +10367,7 @@ namespace Rollcall
                 else if (line.StartsWith("E ")) { RemoteEnd(rs, line.Substring(2)); return; }
                 else if (line.StartsWith("N ")) RemoteSend(rs.Sid, "remote_note", "note", line.Substring(2));   // what the helper sees
                 else if (line.StartsWith("S ")) RemoteSend(rs.Sid, "remote_screens", "screens", line.Substring(2));   // its screens (1.9.7)
+                else if (line.StartsWith("A ")) { Dictionary<string, object> r = new Dictionary<string, object>(); r["type"] = "remote_audio"; r["sid"] = rs.Sid; r["pcm"] = line.Substring(2); r["rate"] = 16000; Reply(r); }   // sound (1.9.12)
             }
             if (!rs.Closed) RemoteEnd(rs, "The screen helper stopped");
         }

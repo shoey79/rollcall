@@ -57,7 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.8"
+AGENT_VERSION = "2.0.9"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -3608,6 +3608,8 @@ class RemoteSession:
         self.stop = live.threading.Event()
         self.proc, self.fd, self.full = None, None, True
         self.env = None
+        self.x = None          # (display, xauthority, user, uid) of the desktop shown
+        self.snd = None        # parec, while the page listens to the sound (2.0.9)
 
     def out(self, msg):
         self.live.send({**msg, "sid": self.sid})
@@ -3650,6 +3652,7 @@ class RemoteSession:
                 self.out({"type": "remote_end", "why": xa})
                 return False
             self.env = {**os.environ, "DISPLAY": disp, **({"XAUTHORITY": xa} if xa else {})}
+            self.x = (disp, xa, user, uid)
             if not shutil.which("xdotool") or not (shutil.which("import") or shutil.which("ffmpeg")):
                 self.out({"type": "remote_end", "why": "It needs xdotool, and ImageMagick or ffmpeg, to show the screen (e.g. apt install xdotool imagemagick)"})
                 return False
@@ -3667,7 +3670,7 @@ class RemoteSession:
                         break
                     continue
                 data = os.read(self.fd, 65536)
-            except OSError:
+            except (OSError, TypeError):   # TypeError: closed meanwhile (its fd is None)
                 break
             if not data:
                 break
@@ -3725,6 +3728,8 @@ class RemoteSession:
         t = ev.get("t")
         if t == "full":
             self.full = True
+        elif t == "snd":
+            self.sound(ev.get("on") is True)
         elif t == "m":
             w, h = self.size()
             if w and h:
@@ -3741,8 +3746,63 @@ class RemoteSession:
         elif t == "text":
             self.xdo("type", "--delay", "8", "--", str(ev.get("s") or "")[:2000])
 
+    def sound(self, on):
+        """What's playing on the desktop's speakers (2.0.9, owner 30 Dec: audio through the remote session): the sound
+        server's monitor of its default output, never a microphone, recorded as the signed-in user: 16 kHz mono 16-bit."""
+        if not on:
+            self.sound_off()
+            return
+        if self.snd or not self.x:
+            return
+        if not shutil.which("parec"):
+            self.out({"type": "remote_note", "note": "No sound: it needs parec (e.g. apt install pulseaudio-utils)"})
+            return
+        disp, _xa, user, uid = self.x
+        cmd = ["parec", "--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=100"]
+        if user and user != "root":
+            cmd = ["runuser", "-u", user, "--", "env", "XDG_RUNTIME_DIR=/run/user/%s" % uid] + cmd
+        try:
+            self.snd = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        except OSError as err:
+            self.out({"type": "remote_note", "note": "No sound: %s" % err})
+            return
+        self.tell_users("%s (IT) can now hear this computer's sound through Rollcall." % self.by)
+        self.live.threading.Thread(target=self.read_sound, args=(self.snd,), daemon=True).start()
+
+    def read_sound(self, p):
+        chunk = 3200   # a tenth of a second
+        buf = b""
+        while not self.stop.is_set() and self.snd is p:
+            try:
+                data = p.stdout.read1(chunk) if hasattr(p.stdout, "read1") else p.stdout.read(chunk)
+            except (OSError, ValueError):
+                break
+            if not data:
+                break
+            buf += data
+            while len(buf) >= chunk:
+                self.out({"type": "remote_audio", "pcm": base64.b64encode(buf[:chunk]).decode(), "rate": 16000})
+                buf = buf[chunk:]
+        if self.snd is p and not self.stop.is_set():
+            err = b""
+            try:
+                err = p.stderr.read(300) or b""
+            except (OSError, ValueError):
+                pass
+            self.snd = None
+            self.out({"type": "remote_note", "note": "No sound: %s" % (err.decode(errors="replace").strip().splitlines() or ["its sound server didn't answer"])[-1][:200]})
+
+    def sound_off(self):
+        p, self.snd = self.snd, None
+        if p and p.poll() is None:
+            try:
+                os.killpg(p.pid, 9)
+            except OSError:
+                pass
+
     def close(self, why=""):
         self.stop.set()
+        self.sound_off()
         if self.proc and self.proc.poll() is None:
             try:
                 os.killpg(self.proc.pid, 9)

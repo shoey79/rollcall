@@ -10050,7 +10050,7 @@ async function rcOpen(h) {
     return m ? `<button type="button" class="rcpick" data-rcjoin="${esc(m.sid)}" data-rckind="${k}" data-rcvia="${esc(m.via || "ws")}" style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}: rejoin</b><br><small class="muted">Your session from ${esc(new Date(m.started * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))} is still open</small></button>`
       : `<button type="button" class="rcpick" data-rcgo="${k}"${st[k] ? " disabled" : ""} style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}</b><br><small class="muted">${esc(st[k] || sub)}</small></button>`; };
   document.getElementById("rcBody").innerHTML = `<div style="display:flex;flex-wrap:wrap">${btn("shell", "Command line", osOf(h) === "windows" ? "PowerShell, as the computer's own account (SYSTEM)" : "A shell, as root")}${btn("desktop", "Screen", "See the screen, and use the mouse and keyboard")}</div>
-    ${(st.log || []).length ? `<h4 style="margin:10px 0 4px">Earlier sessions</h4>` + tbl(["When", "What", "Who", "For", ""], st.log.slice(0, 10).map(x => `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td><td>${x.kind === "shell" ? "Command line" : "Screen"}</td><td>${esc(x.by)}</td><td>${esc(rcDur(x.secs))}</td><td><small class="muted">${esc(x.why)}</small></td></tr>`)) : ""}`;
+    ${(st.log || []).length ? `<h4 style="margin:10px 0 4px">Earlier sessions</h4>` + tbl(["When", "What", "Who", "For", ""], st.log.slice(0, 10).map(x => `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td><td>${x.kind === "shell" ? "Command line" : "Screen"}</td><td>${esc(x.by)}</td><td>${esc(rcDur(x.secs))}</td><td><small class="muted">${esc(x.why)}${x.sound ? " · with sound" : ""}</small></td></tr>`)) : ""}`;
 }
 function rcDur(s) { return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
 function rcSend(m) { if (RC.ws && RC.ws.readyState === 1) RC.ws.send(JSON.stringify(m)); }
@@ -10061,6 +10061,7 @@ async function rcStart(kind) {
   rcAttach(kind, j);
 }
 function rcAttach(kind, j) {
+  rcSoundOff();
   RC.kind = kind; RC.sid = j.sid; RC.hist = []; RC.hi = 0; RC.screens = null; RC.pick = -1; RC.q = null; RC.drawn = 0; RC.acked = 0;
   document.getElementById("rcDlg").classList.toggle("rcdesk", kind === "desktop");
   const body = document.getElementById("rcBody");
@@ -10073,12 +10074,14 @@ function rcAttach(kind, j) {
     body.innerHTML = wait + `<p class="hint old" id="rcNote" hidden></p><div class="rcscreen" id="rcScreen" tabindex="0"><canvas id="rcImg" width="0" height="0"></canvas><input id="rcKbd" class="rckbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the remote computer"></div>
       <div class="rckeys"><span id="rcScreens"></span><span id="rcQual"></span>${RC_KEYS.filter(k => win || k[1] !== 91).map(([l, vk]) => `<button type="button" class="mini" data-rckey="${vk}">${l}</button>`).join("")}<span class="muted" id="rcRate" style="margin-left:auto;font-size:12px"></span><button type="button" class="tip" aria-label="How to use it">i<span class="tiptext">Click the picture to use the mouse and keyboard there. On a phone or tablet: tap to click, press and hold for a right-click, drag with one finger, scroll with two; <b>Keyboard</b> brings up your phone's keyboard, and <b>Zoom</b> makes the picture bigger to move around.${win ? " For the sign-in or lock screen, use the <b>Ctrl+Alt+Del</b> button below (pressing them on your keyboard goes to your own computer)." : ""}</span></button></div>`;
   }
-  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `${RC_TOUCH() ? `<button type="button" data-rckbd>Keyboard</button> ` : ""}<button type="button" data-rczoom>Zoom</button> <button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
+  document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `${RC_TOUCH() ? `<button type="button" data-rckbd>Keyboard</button> ` : ""}<button type="button" data-rczoom>Zoom</button> <button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) !== "macos" ? `<button type="button" data-rcsnd aria-pressed="false"${rcSndWhy() ? ` disabled title="${esc(rcSndWhy())}"` : ` title="Hear what's playing on its speakers (never its microphone). Whoever is signed in is told."`}>Sound</button> ` : ""}${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
   if (kind === "desktop") rcScreensPaint();
   document.getElementById("rcMin").hidden = false;
   const u = new URL(`api/remote/${encodeURIComponent(j.sid)}/ws`, location.href);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   const ws = RC.ws = new WebSocket(u);
+  // A page that rejoins starts with the sound off, whatever the last one had
+  ws.onopen = () => { if (kind === "desktop" && osOf(RC.h) !== "macos" && !rcSndWhy()) rcSend({t: "snd", on: false}); };
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     const st = document.getElementById("rcState");
@@ -10088,11 +10091,46 @@ function rcAttach(kind, j) {
     else if (m.t === "patch") { RC.w = m.w; RC.hgt = m.h; rcDraw(m.p, false, e.data.length, m.n); }
     else if (m.t === "quality") { RC.q = m; rcQualityPaint(); }
     else if (m.t === "screens") { RC.pick = m.pick; RC.screens = m.sizes || []; rcScreensPaint(); }
-    else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
-    else if (m.t === "end") { rcUnfull(); rcMinGone(`Ended: ${m.why}`); if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
+    else if (m.t === "audio") rcPlay(m);
+    else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } if (/^No sound/.test(m.note || "")) rcSoundOff(); }
+    else if (m.t === "end") { rcSoundOff(); rcUnfull(); rcMinGone(`Ended: ${m.why}`); if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
       document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`; }
   };
   ws.onclose = () => { const st = document.getElementById("rcState"); if (RC.ws === ws) rcMinGone("Disconnected"); if (st && RC.ws === ws && !/^Ended/.test(st.textContent)) st.textContent = "Disconnected."; if (RC.ws === ws) RC.ws = null; };
+}
+// Sound (1.149, owner 30 Dec: "How difficult would it be to get Audio passing through the remote session?"): what's
+// playing on its speakers, a tenth of a second at a time (16-bit mono), played a fifth of a second behind so a late
+// piece doesn't leave a gap. Windows service 1.9.12 and Linux agent 2.0.9; not on a Mac (it has no way to record it).
+function rcSndWhy() {
+  const a = ag(RC.h), os = osOf(RC.h);
+  if (os === "windows") return cmpVer(a.service_version || "0", "1.9.12") >= 0 ? "" : "Sound needs Windows agent 2.1.42 (service 1.9.12); it updates itself";
+  if (os === "linux") return cmpVer(a.version || "0", "2.0.9") >= 0 ? "" : "Sound needs Linux agent 2.0.9; it updates itself";
+  return "A Mac has no way to share its sound";
+}
+function rcSndPaint() {
+  const b = document.querySelector("#rcDlg [data-rcsnd]"); if (!b) return;
+  b.textContent = RC.snd ? "Sound on" : "Sound"; b.setAttribute("aria-pressed", RC.snd ? "true" : "false"); b.classList.toggle("on", !!RC.snd);
+}
+function rcSound(on) {
+  if (on) {
+    try { RC.actx = RC.actx || new (window.AudioContext || window.webkitAudioContext)(); RC.actx.resume(); }
+    catch (e) { return alert("This browser can't play sound here"); }
+    RC.sndAt = 0; RC.snd = true;
+    const n = document.getElementById("rcNote"); if (n && /^No sound/.test(n.textContent)) n.hidden = true;
+  } else { RC.snd = false; if (RC.actx) { RC.actx.close().catch(() => {}); RC.actx = null; } }
+  rcSend({t: "snd", on: !!on});
+  rcSndPaint();
+}
+function rcSoundOff() { if (RC.snd || RC.actx) { RC.snd = false; if (RC.actx) { RC.actx.close().catch(() => {}); RC.actx = null; } rcSndPaint(); } }
+function rcPlay(m) {
+  if (!RC.snd || !RC.actx) return;
+  const b = rcB64(m.pcm), n = b.length >> 1; if (!n) return;
+  const dv = new DataView(b.buffer, b.byteOffset, n * 2), buf = RC.actx.createBuffer(1, n, m.rate || 16000), ch = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;
+  const src = RC.actx.createBufferSource(); src.buffer = buf; src.connect(RC.actx.destination);
+  const now = RC.actx.currentTime;
+  if (RC.sndAt < now + 0.03 || RC.sndAt > now + 0.8) RC.sndAt = now + 0.2;   // fell behind, or too far ahead: start afresh
+  src.start(RC.sndAt); RC.sndAt += buf.duration;
 }
 // Pictures in the order they came (1.147, owner 29 Dec: "can it go higher than 1fps?"): the first and every full one sets
 // the picture's size; after that only the parts that changed arrive, drawn over it where they belong
@@ -10161,6 +10199,7 @@ function rcEnd(shown) {
   // (1.147, owner 29 Dec: "Disconnect button feels like a placebo") it ended the session, but the page dropped its
   // connection before the word came back, so nothing changed on screen: now it says so at once
   const had = !!RC.ws;
+  rcSoundOff();
   rcSend({t: "close"}); if (RC.ws) RC.ws.close(); RC.ws = null;
   document.getElementById("rcMin").hidden = true;
   if (RC.min) { RC.min = false; document.getElementById("rcMinBar").hidden = true; }
@@ -10194,6 +10233,7 @@ document.getElementById("rcDlg").addEventListener("click", e => {
     if (document.fullscreenElement) document.exitFullscreen(); else if (f && f.requestFullscreen) f.requestFullscreen().catch(() => {});
   }
   else if (b.dataset.rcscr !== undefined) { rcSend({t: "scr", n: +b.dataset.rcscr}); RC.pick = +b.dataset.rcscr; rcScreensPaint(); }
+  else if (b.hasAttribute("data-rcsnd")) rcSound(!RC.snd);
   else if (b.hasAttribute("data-rcpaste")) { const t = prompt("Text to type on the remote computer:"); if (t) rcSend({t: "text", s: t.slice(0, 2000)}); }
   else if (b.id === "rcClose") { rcUnfull(); rcEnd(false); document.getElementById("rcDlg").close(); }
 });

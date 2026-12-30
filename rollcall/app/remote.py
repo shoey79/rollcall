@@ -29,6 +29,8 @@ MAX_SESSIONS = 10
 FRAME_MAX = 2 * 1024 * 1024    # one screen picture (base64), as it arrives from the agent
 IN_MAX = 64 * 1024             # what the page sends in one go
 KEEP_LOG = 30
+AUDIO_MAX = 64 * 1024             # base64 of one piece of sound
+AUDIO_RATES = (8000, 16000, 22050, 24000)
 MIN_GRACE = 300                # a minimised session waits this long for its opener to come back (1.149)
 
 
@@ -98,6 +100,8 @@ def clean_in(s: dict, msg: dict) -> dict | None:
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "ack", "n": msg["n"]}}   # drawn up to here (1.9.8)
     if t == "q" and isinstance(msg.get("v"), int) and not isinstance(msg.get("v"), bool) and -1 <= msg["v"] <= 4:
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "q", "v": msg["v"]}}     # picture quality, -1 Auto (1.9.8)
+    if t == "snd" and msg.get("on") in (True, False):   # the computer's sound on or off (Windows service 1.9.12, Linux agent 2.0.9)
+        return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "snd", "on": msg["on"]}}
     if t == "full":   # a whole picture now (a new viewer)
         return {"type": "remote_in", "sid": s["sid"], "ev": {"t": "full"}}
     return None
@@ -144,6 +148,11 @@ def clean_out(s: dict, msg: dict) -> dict | None:
     if kind == "remote_quality" and s["kind"] == "desktop":   # "<mode> <level>": Auto is -1 (Windows service 1.9.8)
         m = re.fullmatch(r"(-1|[0-4]) ([0-4])", str(msg.get("quality") or ""))
         return {"t": "quality", "mode": int(m.group(1)), "level": int(m.group(2))} if m else None
+    if kind == "remote_audio" and s["kind"] == "desktop":   # a tenth of a second of sound: 16-bit mono PCM, base64
+        pcm, rate = msg.get("pcm"), msg.get("rate")
+        if isinstance(pcm, str) and 0 < len(pcm) <= AUDIO_MAX and re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", pcm) and rate in AUDIO_RATES:
+            return {"t": "audio", "pcm": pcm, "rate": rate}
+        return None
     if kind == "remote_note":   # what the agent sees, e.g. a blank picture (Windows service 1.9.2)
         return {"t": "note", "note": str(msg.get("note") or "")[:300]}
     if kind == "remote_ready":
@@ -155,4 +164,5 @@ def clean_out(s: dict, msg: dict) -> dict | None:
 
 def log_entry(s: dict, now: float | None = None) -> dict:
     now = time.time() if now is None else now
-    return {"kind": s["kind"], "by": s["by"], "at": int(s["started"]), "secs": int(now - s["started"]), "why": s.get("why") or ""}
+    return {"kind": s["kind"], "by": s["by"], "at": int(s["started"]), "secs": int(now - s["started"]), "why": s.get("why") or "",
+            **({"sound": True} if s.get("snd") else {})}

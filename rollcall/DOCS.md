@@ -2190,6 +2190,13 @@ screen for as long as it lasts; on Linux a notification when it starts and ends;
 every 5 minutes. A **command line** isn't shown to them; it's in Rollcall's log and the device's list like any other
 session. The device's **Remote** window lists its earlier sessions: who, when, for how long and how each ended.
 
+**Sound** (Windows agent 2.1.42 with service 1.9.12, Linux agent 2.0.9): hear what's playing on the computer's speakers,
+in your browser, about a fifth of a second behind the picture. It's off until you press it, and only ever what's playing,
+never a microphone. While it's on, the red bar on Windows says the computer can be heard as well as seen, and on Linux
+the signed-in user gets a notification. Rollcall's log and the device's list of sessions say it was used. On Linux it
+needs `parec` (`pulseaudio-utils`), which works with PulseAudio and PipeWire. A Mac has no built-in way to share its
+sound, so there's no button there.
+
 **Minimise** (beside the window's close button) puts the session in a bar at the bottom right, so you can look at
 alerts or another device and **Restore** it as it was. If the page goes away (you go to another part of Home Assistant,
 or reload), the session waits 5 minutes if it was minimised, otherwise 30 seconds; the device's **Remote** button then

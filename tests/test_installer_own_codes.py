@@ -42,4 +42,4 @@ $r -join ','
 def test_used_after_an_unknown_code():
     i = PS.index('if ($code -eq 3010 -or $code -eq 1641) { return @{ state = \'done\'; detail = "Installed $name $([string]$A.version); it needs')
     assert "Test-AppNowAt $name ([string]$A.version)" in PS[i:i + 600]
-    assert "$AgentVersion = '2.1.41'" in PS
+    assert "$AgentVersion = '2.1.42'" in PS
