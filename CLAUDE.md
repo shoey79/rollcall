@@ -145,3 +145,5 @@ agents (staged rollout as usual). So:
   minimise/restore, s["min"] makes remote_tick wait rclib.MIN_GRACE (300 s) not 30. tests/test_remote_rejoin.py.
 - Search by release (owner, 30 Dec: "25h2" found nothing), not yet tested: search.fields "OS release" (oslife.release),
   page textMatch hay os_build/os_release. tests/test_search_release.py.
+- Shorter add-on description (owner, 30 Dec: "can the text be shortened" on the add-on card), not yet tested: config.yaml
+  description only.

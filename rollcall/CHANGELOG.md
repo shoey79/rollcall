@@ -86,6 +86,8 @@
 - **Search finds Windows releases.** Searching for a release such as "25H2" found nothing, as search looked only at the
   build number it comes from. It now looks at the release too.
 
+- **A shorter description** on the add-on's card in Home Assistant, so it isn't cut off.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).
