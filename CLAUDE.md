@@ -95,9 +95,9 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Browser updates "as of its last report" (owner, 30 Dec: a PC off 8 days showed Chrome up to date), not yet tested:
+- Browser updates "as of its last report" (owner, 30 Dec: a PC off 8 days showed Chrome up to date), 1.150.0-test.1 (suite + CI passed 30 Dec):
   page asOf note when d.received is over a day old. tests/test_browser_as_of.py.
-- Security review R149 (owner, 30 Dec, report "Rollcall 1.149.0 Security Review"), not yet tested: R149-01 av_scan
+- Security review R149 (owner, 30 Dec, report "Rollcall 1.149.0 Security Review"), 1.150.0-test.1 (suite + CI passed 30 Dec): R149-01 av_scan
   "must" (page data-avmust), av_scan_tick state "held" + notify, _rollout_allows refuses held, agents_rollout retry from
   held rescans; R149-02 no trusted-address exemption (bad_login), guard token_ok lets an approved agent's bearer token
   past a refused address (not enrol, not the API), req.remote only; R149-03 rcsec MAX_ADDRESSES/MAX_ALERTS eviction
