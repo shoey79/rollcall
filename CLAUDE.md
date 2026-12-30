@@ -147,3 +147,8 @@ agents (staged rollout as usual). So:
   page textMatch hay os_build/os_release. tests/test_search_release.py.
 - Shorter add-on description (owner, 30 Dec: "can the text be shortened" on the add-on card), not yet tested: config.yaml
   description only.
+- Descriptions brought up to date (owner, 30 Dec: "review all text that describes Rollcall on GH"), not yet tested
+  (docs only): README.md (macOS agent, remote control, scheduled actions, security score, lockdown, Home Assistant itself,
+  decommissioned, monthly report), rollcall/README.md, DOCS intro and contents; DOCS new sections Home Assistant itself,
+  Security score, Lockdown; ack reasons, decommissioned, remote minimise/rejoin, unused API keys, repeated bad logins,
+  Supervisor reads. GitHub repo description changed directly (not in the repo).

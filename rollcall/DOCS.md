@@ -1,14 +1,16 @@
 # Rollcall (Home Assistant add-on)
 
-*Who's up, and how are they doing?* (Formerly **Ping Monitor**.)
+*Who's up, and how are they doing?*
 
 Rollcall pings your devices on a schedule and checks the services running on them. It can also:
 
 - read switches, NAS units and UPSs over **SNMP**;
 - collect their **syslog** messages;
 - show what Home Assistant already knows about a device, through a **linked Home Assistant device**;
-- look inside Windows and Linux servers with an **agent**: disks, services, containers, backups, logs, security and more;
-- ask an agent to do something from a fixed list: install updates, restart, update a browser or app, turn on a fix (**actions from Rollcall**, off by default).
+- look inside Windows, Linux and Mac computers with an **agent**: disks, services, containers, backups, logs, security and more;
+- ask an agent to do something from a fixed list: install updates, restart, update a browser or app, turn on a fix, now or on a schedule (**actions from Rollcall**, off by default);
+- open a command line or the screen on an agent's device (**remote control**, off by default);
+- score each device's security, and your estate's, by area, and watch **Home Assistant itself**.
 
 Every device gets one of these states:
 
@@ -28,13 +30,13 @@ You get a dashboard in the Home Assistant sidebar, a sensor for every device and
 1. [Quick start](#quick-start)
 2. [Using the dashboard](#using-the-dashboard): the layout, Overview, tabs, Details, adding devices, discovering devices, icons
 3. [Checks](#checks): how status works, presets, custom checks, certificates, SIP, other addresses, Home Assistant sensors
-4. [Watching devices](#watching-devices): SNMP (Cisco and Juniper too), syslog, HPE iLO, VMware, OPNsense, Jellyfin, Plex, Sonarr, Radarr, SABnzbd and Ombi, Starlink, linked Home Assistant devices (Pi-hole, myenergi), upstream devices
+4. [Watching devices](#watching-devices): SNMP (Cisco and Juniper too), syslog, HPE iLO, VMware, OPNsense, Jellyfin, Plex, Sonarr, Radarr, SABnzbd and Ombi, Starlink, linked Home Assistant devices (Pi-hole, myenergi), upstream devices, [Home Assistant itself](#home-assistant-itself)
 5. [Windows agent](#windows-agent)
 6. [Linux agent](#linux-agent) (with Proxmox), [OpenWrt agent](#openwrt-agent), [pfSense, OPNsense and FreeBSD agent](#pfsense-opnsense-and-freebsd-agent) and [macOS agent](#macos-agent)
 7. [Known vulnerabilities](#known-vulnerabilities): CVE alerts for Windows, Linux, other Windows programs and WordPress, [WordPress sites](#wordpress-sites), and [offline use](#offline-use)
-8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens, the compromise check, actions from Rollcall, deployment groups
-9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging, pausing, backup windows, schedules
-10. [Administration](#administration): settings, what's new, who can change things, the API, the database, export and import, hints for errors, security
+8. [Agent addresses and updates](#agent-addresses-and-updates): HTTPS, updates, messages to users' screens, the compromise check, actions from Rollcall, remote control, deployment groups
+9. [Alerts and quiet times](#alerts-and-quiet-times): notifications, email, acknowledging (with a reason), pausing, decommissioned devices, backup windows, schedules
+10. [Administration](#administration): settings, what's new, who can change things, the [security score](#security-score), [lockdown](#lockdown), the API, the database, export and import, hints for errors, security
 11. [Reference](#reference): every option, ports, sensors and events, files
 12. [Troubleshooting](#troubleshooting)
 
@@ -947,6 +949,23 @@ This adds a **Home Assistant** check and a **Home Assistant** tab in Details, in
 
 Keep the **Pi-hole** preset ticked as well. It checks DNS and the admin page directly, so you still hear about a dead Pi-hole even if Home Assistant is down.
 
+### Home Assistant itself
+
+Rollcall adds **Home Assistant** as a device of its own the first time it starts (1.149; if you remove it, it isn't added
+again). It isn't pinged; its checks read what Home Assistant and its Supervisor report:
+
+- **Updates:** Home Assistant Core, OS, Supervisor, add-ons and anything else with an update entity that's waiting. A
+  skipped version doesn't count.
+- **Supervisor:** whether the Supervisor says the system is healthy and supported, and any problems it has found.
+- **Backups:** how old the newest backup is (amber after 2 days, red after 7), whether automatic backups are set up,
+  whether they're kept only on this machine, and whether they're encrypted. If you back Home Assistant up some other way
+  (with the virtual machine it runs on, say), **Acknowledge** it with **Doesn't apply here**.
+- **Add-on protection:** add-ons running with protection mode off. Where the Supervisor won't say, it's grey, not amber.
+- **Logins to Rollcall:** repeated wrong agent tokens, enrolment keys and API keys from one address (see [Add-on security](#add-on-security)).
+- **API keys:** keys not used for 90 days.
+
+These checks count towards the [security score](#security-score), and can be acknowledged with a reason like any other.
+
 ---
 
 ## Windows agent
@@ -1092,6 +1111,14 @@ The installer isn't code-signed, so Windows SmartScreen may say "Windows protect
 - **A list of things** (Vulnerabilities, and WordPress's updates and closed plugins): it remembers exactly what was acknowledged. Something new, such as another update or a newer version of one already waiting, alerts again even though the check is no worse. Fixing some of them only makes it quieter.
 - **Not responding**, or a service check that fails (a port or web page): nothing to acknowledge. Pause the device instead.
 - **Defender:** a threat is cleared on the device itself; the next agent report then clears the alert. There's no Acknowledge for it.
+
+**Why you're acknowledging it** (1.149): you're asked to choose a reason, with a note if you like (shown with it):
+
+- **Doesn't apply here**: counts as passed, in the [security score](#security-score) too.
+- **Held back on purpose** (e.g. an update you're keeping off for a line-of-business app): no alerts, and it doesn't lower the score.
+- **Accepted risk or fixing it later**: no alerts, but it still counts against the score.
+
+Whichever you choose, it comes back by itself if the check gets worse, clears and comes back, or finds something new.
 
 Acknowledging doesn't send a notification. **N acknowledged**, under the alerts, lists what's acknowledged, who did it and when, each with **Undo**. Event-type acknowledgements drop off that list after 24 hours. Ones you don't need to see, e.g. passwords in files that have to stay, can be **Dismiss**ed (or **Dismiss all**): they stay acknowledged but disappear from the Overview. If the problem comes back or gets worse, it alerts again as usual. Only Home Assistant admins and Rollcall editors can acknowledge.
 
@@ -2130,7 +2157,8 @@ and the next one waited for.
 **Manage → Monthly report** (admins) makes a PDF for a month: uptime (each device with time down, worst first, with its
 outages and the longest), patching and backups (devices whose check was red for part of the month or isn't OK now, and
 for how much of the month it wasn't red), feature updates, certificates due within 60 days, known vulnerabilities, the
-actions from Rollcall that finished, and changes to devices' Administrators groups.
+actions from Rollcall that finished, changes to devices' Administrators groups, and the [security score](#security-score)
+(overall, each area, and the devices with the lowest).
 
 History is kept for a week by default (Settings), so a few minutes after midnight each day that's finished is rolled up
 for the report: the month's figures don't depend on how long history is kept. The first time, it goes back as far as
@@ -2157,11 +2185,16 @@ It goes through the agent's own connection to Rollcall: nothing on the device li
 The agent service must be on (a Mac's picks a session up within 30 seconds). Each session is opened by a message
 Rollcall signs for that one device, with an expiry, and only the admin who opened it can use it.
 
-For the **screen**, whoever is signed in is told when a session starts and ends. A **command line** isn't shown to
-them; it's in Rollcall's log and the device's list like any other session. On Windows a red bar shows at the top of the screen while
-it's on; on macOS a notification repeats every 5 minutes. The device's **Remote** window lists its earlier sessions: who,
-when, for how long and how each ended. A session ends when the page is closed, after 30 minutes with nothing done, or
-after 8 hours.
+For the **screen**, whoever is signed in can see that a session is on: on Windows a red bar across the top of the
+screen for as long as it lasts; on Linux a notification when it starts and ends; on macOS a notification that repeats
+every 5 minutes. A **command line** isn't shown to them; it's in Rollcall's log and the device's list like any other
+session. The device's **Remote** window lists its earlier sessions: who, when, for how long and how each ended.
+
+**Minimise** (beside the window's close button) puts the session in a bar at the bottom right, so you can look at
+alerts or another device and **Restore** it as it was. If the page goes away (you go to another part of Home Assistant,
+or reload), the session waits 5 minutes if it was minimised, otherwise 30 seconds; the device's **Remote** button then
+offers to **rejoin** it. Only the admin who opened a session can rejoin it. A session ends when you disconnect, when the
+page doesn't come back in that time, after 30 minutes with nothing done, or after 8 hours.
 
 What each needs:
 - **Windows** (agent 2.1.28, service 1.9.0): nothing more. The screen is the console session's, including the sign-in
@@ -2290,6 +2323,10 @@ Mail.Send lets the app send as any mailbox in the organisation. To limit it to R
 
 Some amber states clear themselves after a while. **Acknowledge** clears them now. A new occurrence still alerts.
 
+You're asked why (1.149): **Doesn't apply here**, **Held back on purpose** or **Accepted risk or fixing it later**, with a
+note if you like. The reason decides how it counts in the [security score](#security-score); see
+[Acknowledging alerts](#windows-agent) for what each does, and what each kind of check remembers.
+
 - **Syslog alerts**: in the Logs tab or on the Overview.
 - **Agent Events and Security**: on the check's card or at the top of its tab, including Security's red for a burst of failed logons. **Undo** puts it back. For security events that are expected every time, use a [security filter](#security-filters) instead.
 - **An SNMP device's restart**: in the SNMP tab or on the Overview.
@@ -2314,6 +2351,7 @@ Choose **Pause** on a row, or in Details, before rebooting or working on a machi
 - If it never appeared to go down or restart, it resumes quietly at the time limit.
 - **Resume** ends the pause early.
 - **No time limit: paused until I resume it**: for a device that's being rebuilt, moved or taken out of service. It stays paused, through any restarts, until someone presses **Resume**, and is listed as **Paused**, "no time limit", until then.
+- **Decommissioned: alert me if it ever comes back online** (with no time limit): for a device that's been switched off for good, or is waiting to be removed. It stays paused with the reason "Decommissioned", and if it ever answers again (after a power cut turns it back on, say) you get a red alert once, with when it was last patched if it has an agent. It's an alert each time it comes back, until it's resumed or removed.
 - **Stay paused through restarts until I resume it**: for updates that restart more than once. It stays paused however many times it goes down and comes back, until **Resume** or the time limit. If it's down at the time limit, you're alerted.
 - Each device's page lists its last pauses under **Pauses**: when, who, why, and how each ended (resumed, back up, or the time limit). A patching tool can pause and resume devices through the [API](#api).
 
@@ -2413,6 +2451,34 @@ The add-on reads Home Assistant's user list to find out who's an admin. If it ca
 
 To hide the panel from some non-admins, remove it from their sidebar under their **Profile → Change the order and hide items from the sidebar**. That only hides it; anyone who can sign in could still open the view-only page by URL.
 
+### Security score
+
+The Overview's **Security** section (1.149) scores your estate out of 100, overall and in seven areas: **Updates**,
+**Antivirus**, **Disk encryption**, **Accounts and passwords**, **Network and TLS**, **Backups** and the **Compromise
+check**. Each device's score is the share of its security checks that pass, and the estate's is all of them together.
+The ring and bars are green at 90 or more, amber at 70 or more, and red below that. Choose an area to see the devices
+and the **biggest gaps** in it.
+
+- **Only the checks a device can do count.** A Mac isn't marked down for BitLocker, or Linux for Defender: a check that
+  isn't in a device's report isn't counted. Grey checks (not checked yet, or unknown) don't count either.
+- **Acknowledging** with a reason (see [Acknowledging](#acknowledging)): **Doesn't apply here** and **Held back
+  on purpose** count as passed; **Accepted risk or fixing it later** still counts against it.
+- **Security** is also a column you can add to any tab, and the [monthly report](#monthly-report) has each month's
+  scores and the devices that need the most work.
+
+### Lockdown
+
+**Manage → Lockdown** (admins, 1.149) is for when something looks wrong and you want time to look. For 1, 6 or 24
+hours it turns off:
+
+- **Remote control:** open sessions end now, and no new ones can start.
+- **Actions:** nothing new is sent; ones sent but not started are withdrawn; scheduled actions skip their runs.
+- **The API:** every key is refused, read only ones too.
+
+Monitoring, alerts and agent reports carry on as normal. A red chip at the top of the dashboard shows it's on, and how
+long is left; admins can end it early there. When it ends, each thing goes back to how it was. Starting and ending it
+go in Rollcall's log and to your alerts, with who did it.
+
 ### API
 
 Other programs (Grafana, a script, another dashboard) can read Rollcall's devices and alerts, and a patching tool can pause and resume devices. Turn on **API** under **Settings → Dashboard and access** and make a key there: it's shown once, kept only as a fingerprint, and listed with what it can do, who made it and when it was last used, with **Remove**. A key is **Read only** or **Read and pause**.
@@ -2431,6 +2497,8 @@ Other programs (Grafana, a script, another dashboard) can read Rollcall's device
   curl -X POST https://<Home Assistant>:<agent HTTPS port>/api/v1/pause -H "Authorization: Bearer rc_..." \
        -H "Content-Type: application/json" -d '{"devices": ["SRV01", "SRV02"], "minutes": 180, "reason": "patching"}'
   ```
+- **Unused keys:** a key not used for 90 days (or never used, and made that long ago) is flagged in the list, with **Remove both…** to take them away together, and on [Home Assistant itself](#home-assistant-itself)'s API keys check.
+- During a [lockdown](#lockdown) every key is refused, read only ones too.
 - Its Swagger page is at `/api/v1/docs` (served by Rollcall, nothing from the internet), and the OpenAPI description at `/api/v1/openapi.json`.
 
 ### The database
@@ -2485,7 +2553,8 @@ Rollcall runs with the least access it needs, which gives it Home Assistant's to
 - **No extra privileges.** Ping uses unprivileged ICMP sockets, which Docker allows by default, so the add-on doesn't need `NET_RAW`. If a system doesn't allow them, Rollcall says so in its log and on the dashboard, and checks whether each host is up over TCP instead: a host counts as up if any common port (or one of its check ports) answers, even by refusing the connection.
 - **AppArmor profile** (`apparmor.txt`): no mounting, no tracing other processes, and no capabilities beyond ordinary file ownership.
 - **Ingress:** the dashboard is only reachable through Home Assistant, with Home Assistant's login.
-- **Supervisor API** with the default (lowest) role, only to read the add-on's own details, restart it after an import, and update its own options (from **Manage → Settings**).
+- **Supervisor API** with the default (lowest) role, to read the add-on's own details, restart it after an import, update its own options (from **Manage → Settings**), and read what [Home Assistant itself](#home-assistant-itself) reports (Supervisor health, backups and add-ons). It never changes anything there.
+- **Repeated bad logins** (1.149): 10 or more wrong agent tokens, enrolment keys or API keys from one address within 10 minutes is an alert, on Home Assistant itself's **Logins to Rollcall** check, and the address is refused (API reads included) for the time in **Settings → Dashboard and access → API → Refuse an address after repeated bad logins**: off, 15 minutes, 1 hour (the default) or 24 hours. **Settings → Dashboard and access**, under the API, lists refused addresses with **Let it in again**. An approved agent's own address is never refused. The count is kept in memory, so a restart starts it afresh.
 - **Home Assistant API:** reading states, devices and users, sending notifications, and pressing a linked device's buttons or switches when an admin asks.
 
 ---
