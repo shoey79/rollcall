@@ -1291,7 +1291,7 @@ body.home-on #qf{display:none!important}
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="actTitle">Actions</h2><div class="sub">Ask this device's agent to do one of a fixed list of things. Each is signed for this device only, and listed below with who asked.</div></div>
     <div class="dlg-body" id="actBody"><p class="empty-note">Loading…</p></div>
-    <div class="dlg-foot"><div><button type="button" id="actRefresh" title="Read this device's actions again now">Refresh</button> <small class="muted" id="actWhen"></small></div><div><button class="primary">Close</button></div></div>
+    <div class="dlg-foot"><div><button type="button" id="actRefresh" title="Read this device's actions again now">Refresh</button> <small class="muted" id="actWhen"></small></div><div><button id="actClose">Close</button><span id="actGoSlot"></span></div></div>
   </form>
 </dialog>
 <dialog id="dpDlg" class="wide">
@@ -10979,6 +10979,7 @@ function actBtn(h, action, label) {
 async function actOpen(h, pick) {
   actHost = h; actPick = pick || actPick; actLast = "";
   document.getElementById("actTitle").textContent = `Actions on ${h.name}`;
+  document.getElementById("actGoSlot").innerHTML = ""; document.getElementById("actClose").classList.add("primary");   // until it's drawn for this device
   const dlg = document.getElementById("actDlg");
   if (!dlg.open) dlg.showModal();
   await actLoad();
@@ -11039,6 +11040,9 @@ function actHistHtml() {
 }
 function actRender() {
   const box = document.getElementById("actBody"), a = actInfo, h = actHost;
+  // The chosen action's button is on the bar at the bottom, beside Close (1.149, owner 30 Dec)
+  const slot = document.getElementById("actGoSlot"), close = document.getElementById("actClose");
+  slot.innerHTML = ""; close.classList.add("primary");
   if (!a.enabled) {
     box.innerHTML = `<p class="empty-note">Actions are turned off. An admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>
       <p class="hint">They're off by default: with them on, anyone who is a Rollcall admin can restart these devices or install updates on them.</p>`;
@@ -11068,8 +11072,9 @@ function actRender() {
       ${actPick === "fu_iso" ? `<div class="fields"><label class="field">ISO from the media library<select id="actMedia">${(ML.items || []).map(x => `<option value="${esc(x.id)}"${x.id === fuIsoPick ? " selected" : ""}>${esc(x.name)} (${mlGb(x.size)})</option>`).join("") || `<option value="">None yet: add one under Manage → Media library</option>`}</select></label></div>` : ""}
       <div class="fields"><label class="field">If it can't be done by then, give up after<select id="actHours">${a.hours.map(x => `<option value="${x}"${x === 24 ? " selected" : ""}>${x < 24 ? `${x} hour${x > 1 ? "s" : ""}` : `${x / 24} day${x > 24 ? "s" : ""}`}</option>`).join("")}</select></label></div>
       <p class="hint">${a.live ? `${esc(h.name)}'s agent service is connected: it starts within a minute.` : `It starts at ${esc(h.name)}'s next report (within 5 minutes).`} Updates can take a while; how far it got shows below.</p>
-      ${actLast ? `<p class="hint okc">${esc(actLast)}</p>` : ""}
-      <div style="display:flex;justify-content:flex-end"><button type="button" class="primary" id="actSend">${esc(it.label)}</button></div>`;
+      ${actLast ? `<p class="hint okc">${esc(actLast)}</p>` : ""}`;
+    slot.innerHTML = ` <button type="button" class="primary" id="actSend">${esc(it.label)}</button>`;
+    close.classList.remove("primary");
   }
   box.innerHTML = sect("What to do", `<div class="actpick">${pick}</div>` + form) + hist;
 }
@@ -11087,7 +11092,7 @@ async function actCode(action, keys, what) {
   if (typed.trim() !== j.code) { alert("That number didn't match, so nothing was sent."); return null; }
   return {ticket: j.ticket, code: typed.trim()};
 }
-document.getElementById("actBody").addEventListener("click", async e => {
+document.getElementById("actDlg").addEventListener("click", async e => {   // the body, and the button on the bar
   const b = e.target.closest("button"); if (!b) return;
   const post = async (url, body) => {
     const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});

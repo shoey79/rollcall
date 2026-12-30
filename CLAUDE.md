@@ -181,3 +181,6 @@ agents (staged rollout as usual). So:
 - Settings jump shows the heading (owner, 30 Dec: WireGuard settings opened below its heading), not yet tested:
   openSettings scrolls the .st-sec when the setting is its first, else the setting less 60 px. Looked at in Chrome
   (demo). tests/test_settings_jump.py.
+- Actions button on the bar (owner, 30 Dec), not yet tested: actDlg footer actClose + actGoSlot; actRender fills the
+  slot (Close loses primary while it's there), actOpen clears it; click listener on actDlg. Looked at in Chrome (demo).
+  tests/test_actions_footer.py.

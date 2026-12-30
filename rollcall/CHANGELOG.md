@@ -115,6 +115,9 @@
 - **Settings open at the heading.** Opening Settings at one setting (Open WireGuard settings, say) now shows its section's
   heading too, instead of starting just below it.
 
+- **The Actions window's button is on its bottom bar.** The button for the chosen action (Restart, Install updates and
+  so on) is now beside Close, instead of at the end of the form.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).
