@@ -20,10 +20,16 @@ def test_api(tmp_path):
     key, digest = apiv1.new_key()
     m.agent_settings["api_keys"] = [{"id": "k1", "name": "Grafana", "hash": digest, "made": 1}]
     app = web_app = main.build_agent_app(m)
+    real = main._arrived_via
 
     async def go():
         out = {}
         async with TestClient(TestServer(web_app)) as c:
+            m.opts["api_enabled"] = True
+            r = await c.get("/api/v1/devices", headers={"Authorization": f"Bearer {key}"})   # (review S5) plain HTTP
+            out["plain"] = (r.status, await r.text())
+            m.opts["api_enabled"] = False
+            mp.setattr(main, "_arrived_via", lambda req: "https")   # as over Rollcall's HTTPS port from here on
             out["off"] = (await c.get("/api/v1/devices", headers={"Authorization": f"Bearer {key}"})).status
             m.opts["api_enabled"] = True
             out["nokey"] = (await c.get("/api/v1/devices")).status
@@ -40,6 +46,8 @@ def test_api(tmp_path):
         return out
     o = asyncio.run(go())
     mp.undo()
+    assert main._arrived_via is real
+    assert o["plain"][0] == 403 and "only over HTTPS" in o["plain"][1]
     assert o["off"] == 401 and o["nokey"] == 401 and o["bad"] == 401
     assert o["devices"][0] == 200 and '"SRV01"' in o["devices"][1] and "s3cret" not in o["devices"][1] and "community" not in o["devices"][1]
     assert o["one"] == 200 and o["post"] == 405 and o["spec"] == "3.0.3" and o["docs"] == 200

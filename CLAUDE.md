@@ -102,3 +102,14 @@ agents (staged rollout as usual). So:
   held rescans; R149-02 no trusted-address exemption (bad_login), guard token_ok lets an approved agent's bearer token
   past a refused address (not enrol, not the API), req.remote only; R149-03 rcsec MAX_ADDRESSES/MAX_ALERTS eviction
   (never a refused one), MANY alert over MANY_LIMIT. Settings text, DOCS. tests/test_rcsec.py, test_av_scan_rollout.py.
+- Second security review (owner, 30 Dec, "Rollcall 1.149: security and code review", S1-S11; owner's choices: S1 require
+  HTTPS, S2 keep and warn, S4 alert + log commands without secrets, S5 HTTPS only + alert on big pauses), not yet
+  tested, Windows agent 2.1.43 / service 1.9.13, Linux agent 2.0.10, macOS agent 1.3.1: S1 live tls recorded
+  (live_open/live_post), remote_why refuses, remote_to_agent/remote_from_agent end on plain HTTP, remote_poll refuses,
+  Mac opening only in a TLS reply; agents liveTls / self.tls / live_tls + RC_TLS_ONLY. S2 csp no unsafe-eval, page
+  confirm once a session per device (WEB_OK), webproxy docstring. S3 update_host clears SNMP community, iLO password and
+  v3 passwords when moved (the edit route already refused). S4 notify on remote_start (level event, cat security),
+  rclib.redact/record_input/at_password_prompt/_ASKS, cmds in log_entry (CMD_KEEP 50), Earlier sessions details. S5
+  guard 403 for /api/v1 over plain HTTP, apiv1 BIG_PAUSE alert, docstring. S6 offline sha256 + code_of, checked on
+  import, X-Bundle-Code. S7 wgremote private folder. S10 DOCS antivirus section. Tests moved to the HTTPS port (call()
+  takes https URLs). tests/test_remote_audit.py, test_webproxy_warn.py, test_offline.py, test_wgremote.py, others.

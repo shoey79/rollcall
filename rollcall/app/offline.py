@@ -2,9 +2,15 @@
 a Rollcall that has the internet and imported on one that hasn't (an airgapped network).
 
 Only that data is in a bundle: no devices, settings, keys or anything about the network it came from.
+
+Checked (1.150, review S6): the manifest lists every file's SHA-256, and import refuses a bundle whose files don't match
+it or that holds files it doesn't list. That catches damage, not someone who rewrites the manifest too, so the bundle
+also has a code (from all its files' SHA-256s) that both Rollcalls show: compare the two, and a bundle altered on the way
+shows a different one. It isn't signed: the Rollcall importing it has never had the other one's key to check it with.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -21,6 +27,20 @@ WINGET_NAME = "winget/source2.msix"
 BADLIST_NAME = "known-bad.json"   # the compromise check's known-bad addresses and files (1.131)
 
 
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def code_of(sums: dict) -> str:
+    """The bundle's code, from every file's SHA-256: e.g. 3F2A-91C0-7D4E-B815, to compare by eye on both Rollcalls."""
+    h = hashlib.sha256("".join(f"{k} {v}\n" for k, v in sorted(sums.items())).encode()).hexdigest()[:16].upper()
+    return "-".join(h[i:i + 4] for i in range(0, 16, 4))
+
+
 def export_bundle(dest: Path, vuln_dir: Path, winget: Path, winget_meta: dict, made_by: str = "", badlist: Path | None = None) -> dict:
     """Write the bundle to dest. Returns what's in it."""
     files = sorted(p for p in vuln_dir.rglob("*") if p.is_file() and VULN_FILES.match(p.relative_to(vuln_dir).as_posix())) if vuln_dir.exists() else []
@@ -34,6 +54,12 @@ def export_bundle(dest: Path, vuln_dir: Path, winget: Path, winget_meta: dict, m
                           "osv_mode": meta.get("osv_mode"), "files": len(files)},
                 "winget": {"fetched": winget_meta.get("fetched"), "size": winget.stat().st_size} if winget.exists() else None,
                 "badlist": _badlist_summary(badlist)}
+    sums = {"vulns/" + p.relative_to(vuln_dir).as_posix(): _sha256(p) for p in files}
+    if winget.exists():
+        sums[WINGET_NAME] = _sha256(winget)
+    if badlist is not None and badlist.exists():
+        sums[BADLIST_NAME] = _sha256(badlist)
+    manifest["sha256"], manifest["code"] = sums, code_of(sums)
     tmp = dest.with_suffix(".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, indent=1))
@@ -104,18 +130,28 @@ def import_bundle(src: Path, vuln_dir: Path, winget: Path, winget_meta_path: Pat
             if not ((rel and VULN_FILES.match(rel)) or i.filename in (WINGET_NAME, BADLIST_NAME)):
                 raise ValueError(f"Unexpected file in the bundle: {i.filename[:80]}")
             names.append(i)
+        sums = manifest.get("sha256")
+        if sums is not None:   # (1.150) every file listed, and nothing more; checked as it's unpacked
+            if not isinstance(sums, dict) or {i.filename for i in names} != set(sums):
+                raise ValueError("The bundle's files don't match its list: it may have been changed or damaged")
+        got_sums = {}
         stage = vuln_dir.parent / (vuln_dir.name + ".import")
         shutil.rmtree(stage, ignore_errors=True)
         try:
             for i in names:
                 out = stage / i.filename
                 out.parent.mkdir(parents=True, exist_ok=True)
+                hs = hashlib.sha256()
                 with z.open(i) as r, open(out, "wb") as w:  # counted as unpacked, whatever the zip claims
                     while chunk := r.read(1 << 20):
                         total += len(chunk)
                         if total > MAX_BYTES:
                             raise ValueError("The bundle is too big to be a Rollcall offline data file")
+                        hs.update(chunk)
                         w.write(chunk)
+                got_sums[i.filename] = hs.hexdigest()
+                if sums is not None and sums.get(i.filename) != got_sums[i.filename]:
+                    raise ValueError(f"{i.filename[:80]} doesn't match the bundle's list: it may have been changed or damaged")
             got_vulns = (stage / "vulns" / "meta.json").exists()
             if got_vulns:
                 old = vuln_dir.parent / (vuln_dir.name + ".old")
@@ -135,5 +171,6 @@ def import_bundle(src: Path, vuln_dir: Path, winget: Path, winget_meta_path: Pat
                 badlist.write_text(json.dumps(clean_badlist((stage / BADLIST_NAME).read_bytes())))
         finally:
             shutil.rmtree(stage, ignore_errors=True)
-    manifest["imported"] = {"at": int(time.time()), "vulns": got_vulns, "winget": got_winget, "badlist": got_bad}
+    manifest["imported"] = {"at": int(time.time()), "vulns": got_vulns, "winget": got_winget, "badlist": got_bad,
+                            "checked": sums is not None, "code": code_of(got_sums)}
     return manifest

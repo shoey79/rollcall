@@ -128,11 +128,18 @@ $wg = Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'
 if (-not (Test-Path $wg)) {
     Write-Host 'Installing WireGuard for Windows...'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $setup = Join-Path $env:TEMP 'wireguard-installer.exe'
-    (New-Object Net.WebClient).DownloadFile('""" + WG_INSTALLER + r"""', $setup)
-    $sig = Get-AuthenticodeSignature $setup
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'WireGuard LLC') { throw "The WireGuard download isn't signed by WireGuard LLC: not run" }
-    Start-Process $setup -ArgumentList '/S' -Wait
+    # (1.150, review S7) downloaded into a new folder only SYSTEM and Administrators can change, then checked and run
+    # from there: nothing else can swap the file between the check and the run
+    $tmp = Join-Path $env:ProgramData ('Rollcall\wg-setup-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    icacls $tmp /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
+    try {
+        $setup = Join-Path $tmp 'wireguard-installer.exe'
+        (New-Object Net.WebClient).DownloadFile('""" + WG_INSTALLER + r"""', $setup)
+        $sig = Get-AuthenticodeSignature $setup
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)CN="?WireGuard LLC"?(,|$)') { throw "The WireGuard download isn't signed by WireGuard LLC: not run" }
+        Start-Process $setup -ArgumentList '/S' -Wait
+    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     for ($i = 0; $i -lt 30 -and -not (Test-Path $wg); $i++) { Start-Sleep 2 }
     if (-not (Test-Path $wg)) { throw 'WireGuard did not install' }
 }

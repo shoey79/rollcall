@@ -2775,6 +2775,9 @@ class Monitor:
         old_op_base = h.op_url or opnlib.default_url(h.host)
         old_px_base = h.px_url or pxlib.default_url(h.host)
         old_un_base = self.unifi_base(h)
+        # (review S3) the SNMP community and iLO password are only sent where they were given: a new address (another
+        # machine) needs them entered again, here as well as in the browser's form, as for the integrations below
+        moved = str(entry["host"] or "").strip().lower().rstrip(".") != str(h.host or "").strip().lower().rstrip(".")
         if entry["host"] != h.host:
             h.host, h.ip, h.failures = entry["host"], None, 0
         h.name = entry["name"]
@@ -2789,8 +2792,14 @@ class Monitor:
         h.startup_grace = _grace_minutes(entry.get("grace"))
         h.critical = bool(entry.get("critical")) and not h.no_alerts
         h.voice = bool(entry.get("voice")) and not h.no_alerts
-        if entry.get("snmp_community"):  # blank keeps the one already set
+        if entry.get("snmp_community"):  # blank keeps the one already set (but not for another address)
             h.snmp_community = entry["snmp_community"]
+        elif moved and h.snmp_community:
+            h.snmp_community = ""
+            log.info("%s: address changed, so its SNMP community was cleared", h.name)
+        if moved and h.ilo_pass and not entry.get("ilo_pass"):
+            h.ilo_pass, h.ilo_polled, h.ilo_result = "", None, None
+            log.info("%s: address changed, so its iLO password was cleared", h.name)
         if "ilo_user" in entry:
             pw = entry.get("ilo_pass") or h.ilo_pass  # blank keeps the one already set
             if (entry["ilo_user"], pw) != (h.ilo_user, h.ilo_pass):
@@ -2917,8 +2926,8 @@ class Monitor:
             h.snmp_version = entry["snmp_version"]
             if h.snmp_version == "3":
                 new = dict(entry["snmp_v3"])
-                for k in ("auth_pass", "priv_pass"):  # blank keeps the one already set
-                    if k not in new and h.snmp_v3.get(k):
+                for k in ("auth_pass", "priv_pass"):  # blank keeps the one already set (not for another address, review S3)
+                    if k not in new and h.snmp_v3.get(k) and not moved:
                         new[k] = h.snmp_v3[k]
                 h.snmp_v3 = new
         self._apply_syslog(h, entry)
@@ -7455,14 +7464,15 @@ class Monitor:
         if h and not h.checking:
             h.next_due = 0
 
-    async def live_open(self, agent: dict, ws: web.WebSocketResponse) -> None:
+    async def live_open(self, agent: dict, ws: web.WebSocketResponse, tls: bool = False) -> None:
         old = self.live_ws.get(agent["id"])
         if old is not None and old is not ws:
             await old.close(code=4000, message=b"replaced by a newer connection")
         now = time.time()
         prev = self.live.get(agent["id"]) or {}
         self.live_ws[agent["id"]] = ws
-        self.live[agent["id"]] = {"via": "ws", "connected": True, "since": now, "seen": now, "status": prev.get("status") or {}}
+        self.live[agent["id"]] = {"via": "ws", "connected": True, "since": now, "seen": now, "status": prev.get("status") or {},
+                                  "tls": bool(tls)}   # over Rollcall's HTTPS (review S1): remote control needs it
         if agentlive.state(prev, now)[0] != "live":
             log.info("%s: agent service connected%s", agent.get("hostname"),
                      " again" if prev else "")
@@ -7512,7 +7522,7 @@ class Monitor:
             if h:  # look again once it has been gone long enough to count
                 h.next_due = min(h.next_due, rec["lost_at"] + agentlive.LOST_AMBER + 1)
 
-    def live_post(self, agent: dict, msg: dict) -> dict:
+    def live_post(self, agent: dict, msg: dict, tls: bool = False) -> dict:
         """A service that can't keep a WebSocket open posts its status every minute instead."""
         now = time.time()
         prev = self.live.get(agent["id"]) or {}
@@ -7523,7 +7533,7 @@ class Monitor:
             # Keep what's built up between posts: the live graph's readings, the next report's average, when a run
             # was last asked for. 1.130 kept only the status, so the Live graph never had more than one point.
             rec = {"via": "post", "connected": False, "since": now if fresh else prev.get("since", now), "seen": now,
-                   "status": prev.get("status") or {},
+                   "status": prev.get("status") or {}, "tls": bool(tls),
                    **{k: prev[k] for k in ("acc", "recent", "run_at") if k in prev}}
             self.live[agent["id"]] = rec
             if fresh:
@@ -7537,7 +7547,8 @@ class Monitor:
             rec["recent"] = agentlive.add_recent(rec.get("recent"), rec["status"], now)
         asked = self.live_run_asked.pop(agent["id"], 0)
         out = {"ok": True, "run": bool(asked and now - asked < 300)}
-        opening = [x["open_msg"] for x in self.remote.values() if x["agent_id"] == agent["id"] and x["state"] == "opening" and x.get("open_msg")]
+        opening = [x["open_msg"] for x in self.remote.values() if x["agent_id"] == agent["id"] and x["state"] == "opening" and x.get("open_msg")
+                   and tls]   # only over HTTPS (review S1)
         if opening:
             out["remote"] = opening   # a Mac's service (1.2.3): a session to open; it then polls /agent/remote
         if self.mac_logs_wanted(agent["id"], now):
@@ -9695,6 +9706,9 @@ class Monitor:
             return "Its agent service isn't connected just now (it needs the agent service on, and connected)", None
         if os_key == "macos" and agentlive.state(self.live.get(agent["id"]), time.time())[0] != "live":
             return "Its agent service hasn't been heard from in the last few minutes", None
+        if not (self.live.get(agent["id"]) or {}).get("tls"):
+            # (review S1) on plain HTTP what's typed and shown could be read, or a session taken over, on the way
+            return "Its agent service is connected over plain HTTP: remote control needs Rollcall's HTTPS (Manage, Agents)", None
         if sum(1 for x in self.remote.values() if x["state"] != "ended") >= rclib.MAX_SESSIONS:
             return f"There are already {rclib.MAX_SESSIONS} sessions open", None
         if kind == "desktop" and any(x["key"] == h.key and x["kind"] == "desktop" and x["state"] != "ended" for x in self.remote.values()):
@@ -9711,9 +9725,17 @@ class Monitor:
         s["open_msg"] = rclib.open_message(s, actlib.device_tag(agent.get("token_hash")), SIGNER.sign)
         self.remote = {k: v for k, v in self.remote.items() if v["state"] != "ended" or time.time() - v["last"] < 300}
         self.remote[s["sid"]] = s
-        log.info("%s opened a remote %s on %s", s["by"], "command line" if kind == "shell" else "screen session", h.name)
+        what = "command line" if kind == "shell" else "screen session"
+        log.info("%s opened a remote %s on %s", s["by"], what, h.name)
         if via == "ws":
             await self.remote_to_agent(s, s["open_msg"])
+        # (review S4) everyone who gets alerts is told at once: someone has a command line (SYSTEM or root) or the screen
+        try:
+            await self.notify(f"🖥 Remote {what}: {h.name}", f"{s['by']} opened a remote {what} on {h.name} through Rollcall."
+                              + (" Each command typed is kept with the session, without passwords." if kind == "shell" else ""),
+                              f"ping_monitor_remote_{s['sid']}", level="event", cat="security")
+        except Exception:  # noqa: BLE001 - a notification that can't be sent doesn't stop the session
+            log.exception("Couldn't send the remote session alert")
         return s
 
     async def remote_to_agent(self, s: dict, msg: dict) -> None:
@@ -9725,6 +9747,9 @@ class Monitor:
         ws = self.live_ws_for(h) if h else None
         if ws is None:
             await self.remote_end(s, "Its agent service disconnected", tell_agent=False)
+            return
+        if not (self.live.get(s["agent_id"]) or {}).get("tls"):   # reconnected over plain HTTP mid-session (review S1)
+            await self.remote_end(s, "Its agent service reconnected over plain HTTP", tell_agent=False)
             return
         try:
             await ws.send_json(msg)
@@ -9743,6 +9768,9 @@ class Monitor:
     async def remote_from_agent(self, agent: dict, msg: dict) -> None:
         s = self.remote.get(str(msg.get("sid") or ""))
         if not s or s["agent_id"] != agent["id"] or s["state"] == "ended":
+            return
+        if s["via"] == "ws" and not (self.live.get(agent["id"]) or {}).get("tls"):   # only over HTTPS (review S1)
+            await self.remote_end(s, "Its agent service reconnected over plain HTTP", tell_agent=False)
             return
         out = rclib.clean_out(s, msg)
         if not out:
@@ -13301,6 +13329,11 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                     h = monitor.hosts.get(s["key"])
                     log.info("%s turned on the sound of the remote screen session on %s", s["by"], h.name if h else s["key"])
                 fwd = rclib.clean_in(s, data)
+                if fwd and s["state"] != "ended" and s["kind"] == "shell" and isinstance(fwd.get("text"), str):
+                    # (review S4) each command typed, for the record: redacted, nothing typed at a password prompt
+                    hn = (monitor.hosts.get(s["key"]).name if monitor.hosts.get(s["key"]) else s["key"])
+                    for c in rclib.record_input(s, fwd["text"]):
+                        log.info("Remote command line on %s by %s: %s", hn, s["by"], c)
                 if fwd and s["state"] != "ended":
                     s["last"] = time.time()
                     await monitor.remote_to_agent(s, fwd)
@@ -14600,9 +14633,10 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         except OSError as err:
             path.unlink(missing_ok=True)
             return web.json_response({"error": f"Couldn't make the bundle: {err}"}, status=500)
-        log.info("Offline data bundle exported by %s", user.get("display") or "someone")
+        log.info("Offline data bundle exported by %s (code %s)", user.get("display") or "someone", m.get("code"))
         name = "rollcall-offline-data-" + time.strftime("%Y-%m-%d", time.gmtime(m["made"])) + ".zip"
-        resp = web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"', "Content-Type": "application/zip"})
+        resp = web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"', "Content-Type": "application/zip",
+                                               "X-Bundle-Code": m.get("code", "")})   # to compare on the other Rollcall (review S6)
         asyncio.get_running_loop().call_later(600, lambda: path.unlink(missing_ok=True))
         return resp
 
@@ -18081,12 +18115,12 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             if (req.content_length or 0) > agentlive.POST_MAX:
                 return web.json_response({"error": "too big"}, status=413)
             body = await read_json(req)
-            return web.json_response(monitor.live_post(agent, body))
+            return web.json_response(monitor.live_post(agent, body, _arrived_via(req) in ("https", "own_cert")))
         ws = web.WebSocketResponse(heartbeat=agentlive.KEEPALIVE, max_msg_size=agentlive.MAX_MSG)
         if not ws.can_prepare(req).ok:
             return web.json_response({"error": "expected a WebSocket"}, status=400)
         await ws.prepare(req)
-        await monitor.live_open(agent, ws)
+        await monitor.live_open(agent, ws, _arrived_via(req) in ("https", "own_cert"))
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
@@ -18109,6 +18143,8 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         state, agent = store.lookup(token)
         if state != "approved":
             return web.json_response({"error": "unknown agent"}, status=401)
+        if _arrived_via(req) not in ("https", "own_cert"):   # (review S1) a session's traffic only over HTTPS
+            return web.json_response({"open": False, "in": [], "why": "remote control needs Rollcall's HTTPS"})
         body = await read_json(req)
         sess = monitor.remote.get(str((body or {}).get("sid") or ""))
         if not sess or sess["agent_id"] != agent["id"]:
@@ -18139,6 +18175,9 @@ def build_agent_app(monitor: Monitor) -> web.Application:
             return web.json_response({"error": "too many wrong logins from this address; try again later"}, status=429)
         if path.startswith("/api/v1") and monitor.locked_down(now):
             return web.json_response({"error": "Rollcall is in lockdown: the API is off for now"}, status=503)
+        if path.startswith("/api/v1") and _arrived_via(req) not in ("https", "own_cert"):
+            # (review S5) a key sent over plain HTTP could be read on the way: the API answers only over HTTPS
+            return web.json_response({"error": "The API answers only over HTTPS: use Rollcall's HTTPS port (Manage, Agents)"}, status=403)
         try:
             resp = await handler(req)
             status = resp.status

@@ -20,6 +20,12 @@ HOSTS = [{"id": "srv01", "name": "SRV01", "host": "srv01.contoso.local", "checks
          {"id": "pc01", "name": "PC01", "host": "192.168.1.20", "checks": []}]
 
 
+@pytest.fixture(autouse=True)
+def _over_https(monkeypatch):
+    """The API answers only over Rollcall's HTTPS (review S5): these talk to it as if they'd come in on that port."""
+    monkeypatch.setattr(main, "_arrived_via", lambda req: "https")
+
+
 @pytest.fixture
 def mon(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "PAUSES_PATH", tmp_path / "pauses.json")
@@ -167,3 +173,23 @@ def test_the_api_can_pause_until_resumed(mon):
     assert o[0][0] == 200 and o[0][1]["until"] is None and o[0][1]["hold"] is True
     assert o[1][1]["maint_open"] is True and m.hosts["srv01"].maint_open
     assert "until_resumed" in json.dumps(apiv1.openapi("http://x"))
+
+
+def test_big_or_open_ended_pauses_alert(mon):
+    """(review S5) a pause with no time limit, of a group or all, or of BIG_PAUSE devices or more, alerts; a short
+    pause of one device doesn't."""
+    m = mon
+    m.opts["api_enabled"] = True
+    told = []
+
+    async def notify(title, msg, tag=None, **kw):
+        told.append((title, msg))
+    m.notify = notify
+    rw, rw_h = apiv1.new_key()
+    m.agent_settings["api_keys"] = [{"id": "k3", "name": "PatchTool", "hash": rw_h, "made": 1, "can": "pause"}]
+    o = run_api(m, [("POST", "/api/v1/devices/SRV01/pause", rw, {"minutes": 30})])
+    assert o[0][0] == 200 and told == []
+    o = run_api(m, [("POST", "/api/v1/devices/SRV01/pause", rw, {"until_resumed": True})])
+    assert o[0][0] == 200 and len(told) == 1 and "PatchTool paused 1 device" in told[0][0] and "no time limit" in told[0][1]
+    o = run_api(m, [("POST", "/api/v1/pause", rw, {"all": True, "minutes": 60})])
+    assert o[0][0] == 200 and len(told) == 2 and "Remove the key" in told[1][1]

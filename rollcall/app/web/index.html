@@ -3972,7 +3972,8 @@ document.getElementById("offExport").addEventListener("click", async e => {
     const name = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "rollcall-offline-data.zip";
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    note.textContent = `Downloaded ${name} (${(blob.size / 1048576).toFixed(1)} MB).`;
+    const code = r.headers.get("X-Bundle-Code") || "";
+    note.textContent = `Downloaded ${name} (${(blob.size / 1048576).toFixed(1)} MB).${code ? ` Its code is ${code}: the Rollcall you import it on shows the same code if it arrived unchanged.` : ""}`;
   } catch (err) { note.textContent = "Export failed (" + err.message + ")."; }
   b.disabled = false;
 });
@@ -3992,7 +3993,8 @@ document.getElementById("offImport").addEventListener("click", async e => {
     st.textContent = "Checking the file…";
     const r = await fetch(`api/offline/import?upload=${id}`, {method: "POST"}), d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || `import failed (${r.status})`);
-    st.textContent = `Imported data made ${dateOf(d.bundle.made)}.`;
+    const im = d.bundle.imported || {};
+    st.textContent = `Imported data made ${dateOf(d.bundle.made)}. ${im.checked ? `Every file matched its list. Its code is ${im.code}: check it's the same as the one shown where it was made.` : "It was made by an older Rollcall, so its files have no checksums to check."}`;
     offLoad();
   } catch (err) { st.textContent = err.message; }
   e.target.disabled = false;
@@ -4819,7 +4821,13 @@ function webBtns(h) {
 }
 document.getElementById("detActions").addEventListener("click", e => {
   const w = e.target.closest("[data-web]");
-  if (w) { window.open(w.dataset.web, "_blank", "noopener"); return; }
+  if (w) {
+    // (1.150, review S2) the device's own page runs at Home Assistant's address: asked once a session for each device
+    const k = "rollcall.webok." + w.dataset.web, seen = (() => { try { return sessionStorage.getItem(k); } catch (er) { return WEB_OK.has(k) ? "1" : null; } })();
+    if (!seen && !confirm("This page comes from the device itself, and runs at Home Assistant's address in your browser.\n\nOpen it only for a device you trust: a compromised or hostile device's page could read your Home Assistant sign-in.\n\nOpen it?")) return;
+    try { sessionStorage.setItem(k, "1"); } catch (er) { WEB_OK.add(k); }
+    window.open(w.dataset.web, "_blank", "noopener"); return;
+  }
   const b = e.target.closest("[data-rdp]");
   if (!b) return;
   const a = document.createElement("a");
@@ -10062,6 +10070,7 @@ async function manyHistory() {
 // ---- Remote control (1.147, owner 28 Dec) ----
 // A command line, or the screen with the mouse and keyboard, through the agent's connection to Rollcall. The page talks
 // to Rollcall over a WebSocket; Rollcall passes it on to the agent's own, for the one session it signed.
+const WEB_OK = new Set();   // device pages already agreed to open, where the browser keeps no session storage
 const RC = {h: null, ws: null, kind: "", sid: "", hist: [], hi: 0, last: 0, w: 0, hgt: 0};
 async function rcOpen(h) {
   if (RC.min && RC.ws) {   // one session at a time: the minimised one comes back, or ends first for another device
@@ -10082,7 +10091,7 @@ async function rcOpen(h) {
     return m ? `<button type="button" class="rcpick" data-rcjoin="${esc(m.sid)}" data-rckind="${k}" data-rcvia="${esc(m.via || "ws")}" style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}: rejoin</b><br><small class="muted">Your session from ${esc(new Date(m.started * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))} is still open</small></button>`
       : `<button type="button" class="rcpick" data-rcgo="${k}"${st[k] ? " disabled" : ""} style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}</b><br><small class="muted">${esc(st[k] || sub)}</small></button>`; };
   document.getElementById("rcBody").innerHTML = `<div style="display:flex;flex-wrap:wrap">${btn("shell", "Command line", osOf(h) === "windows" ? "PowerShell, as the computer's own account (SYSTEM)" : "A shell, as root")}${btn("desktop", "Screen", "See the screen, and use the mouse and keyboard")}</div>
-    ${(st.log || []).length ? `<h4 style="margin:10px 0 4px">Earlier sessions</h4>` + tbl(["When", "What", "Who", "For", ""], st.log.slice(0, 10).map(x => `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td><td>${x.kind === "shell" ? "Command line" : "Screen"}</td><td>${esc(x.by)}</td><td>${esc(rcDur(x.secs))}</td><td><small class="muted">${esc(x.why)}${x.sound ? " · with sound" : ""}</small></td></tr>`)) : ""}`;
+    ${(st.log || []).length ? `<h4 style="margin:10px 0 4px">Earlier sessions</h4>` + tbl(["When", "What", "Who", "For", ""], st.log.slice(0, 10).map(x => `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td><td>${x.kind === "shell" ? ((x.cmds || []).length ? `<details><summary>Command line (${x.cmds.length} command${x.cmds.length === 1 ? "" : "s"})</summary><pre class="rcout" style="max-height:200px;margin:4px 0 0;font-size:12px">${esc(x.cmds.map(c => c.cmd).join("\n"))}</pre></details>` : "Command line") : "Screen"}</td><td>${esc(x.by)}</td><td>${esc(rcDur(x.secs))}</td><td><small class="muted">${esc(x.why)}${x.sound ? " · with sound" : ""}</small></td></tr>`)) : ""}`;
 }
 function rcDur(s) { return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
 function rcSend(m) { if (RC.ws && RC.ws.readyState === 1) RC.ws.send(JSON.stringify(m)); }

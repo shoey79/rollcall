@@ -139,3 +139,54 @@ def test_offline_downloads_nothing(tmp_path, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(m.vulns_loop(first_wait=0))
     assert m.offline()
+
+
+def _rezip(src: Path, dest: Path, change=None, add=None, manifest=None):
+    with zipfile.ZipFile(src) as a, zipfile.ZipFile(dest, "w") as b:
+        for n in a.namelist():
+            data = a.read(n)
+            if n == "manifest.json" and manifest is not None:
+                data = json.dumps(manifest(json.loads(data))).encode()
+            if n == change:
+                data = data + b" "
+            b.writestr(n, data)
+        if add:
+            b.writestr(add, b"{}")
+
+
+def test_checksums_and_code(tmp_path):
+    """(review S6, 1.150) every file's SHA-256 is in the manifest and checked; the code matches on both sides."""
+    src = tmp_path / "a" / "vulns"
+    vuln_data(src, ["CVE-2026-0001"])
+    wg = tmp_path / "a" / "winget.msix"
+    wg.write_bytes(b"msix bytes")
+    bundle = tmp_path / "bundle.zip"
+    m = off.export_bundle(bundle, src, wg, {"fetched": 1764000200}, "1.150.0")
+    assert set(m["sha256"]) == {"vulns/meta.json", "vulns/kev.json", "vulns/msrc/2026-Nov.json", "vulns/osv/debian-index.json", "winget/source2.msix"}
+    assert len(m["code"]) == 19 and m["code"].count("-") == 3
+
+    def dest(n):
+        return tmp_path / f"b{n}" / "vulns", tmp_path / f"b{n}" / "w.msix", tmp_path / f"b{n}" / "w.json"
+    info = off.import_bundle(bundle, *dest(1))
+    assert info["imported"]["checked"] is True and info["imported"]["code"] == m["code"]
+    changed = tmp_path / "changed.zip"
+    _rezip(bundle, changed, change="vulns/kev.json")
+    with pytest.raises(ValueError, match="doesn't match"):
+        off.import_bundle(changed, *dest(2))
+    assert not dest(2)[0].exists()                                           # nothing put in place
+    extra = tmp_path / "extra.zip"
+    _rezip(bundle, extra, add="vulns/msrc/2026-Dec.json")
+    with pytest.raises(ValueError, match="don't match its list"):
+        off.import_bundle(extra, *dest(3))
+    # Changed and its list rewritten to match: imported, but its code isn't the one shown where it was made
+    import hashlib
+    rewritten = tmp_path / "rewritten.zip"
+    with zipfile.ZipFile(bundle) as a:
+        kev = a.read("vulns/kev.json") + b" "
+    _rezip(bundle, rewritten, change="vulns/kev.json",
+           manifest=lambda mf: {**mf, "sha256": {**mf["sha256"], "vulns/kev.json": hashlib.sha256(kev).hexdigest()}})
+    assert off.import_bundle(rewritten, *dest(4))["imported"]["code"] != m["code"]
+    # Made by an older Rollcall (no list): imported, saying it wasn't checked
+    old = tmp_path / "old.zip"
+    _rezip(bundle, old, manifest=lambda mf: {k: v for k, v in mf.items() if k not in ("sha256", "code")})
+    assert off.import_bundle(old, *dest(5))["imported"]["checked"] is False

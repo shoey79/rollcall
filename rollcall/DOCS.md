@@ -1026,6 +1026,24 @@ When installed by double-clicking, it ends on a **Rollcall agent installed** scr
 
 The installer isn't code-signed, so Windows SmartScreen may say "Windows protected your PC" (choose **More info → Run anyway**). You can sign it yourself after downloading, with `signtool`. Many email systems block .msi attachments, so share it with a link instead.
 
+### Antivirus and endpoint security
+
+The Windows agent captures the screen for remote control, sends keys and mouse moves, and builds its service and the
+Self Service tray program from source on each PC, so some security products flag it (Microsoft Defender once took agent
+2.1.28 for a keylogger). Rollcall has new Windows agents scanned by Defender on a device you choose before they go out
+(Manage → Agents). If your antivirus or EDR quarantines it, allow these rather than turning protection off (1.150):
+
+- `C:\ProgramData\Rollcall\`: the agent (`RollcallAgent.ps1`), its settings and logs, and the service it builds
+  (`RollcallService.exe`, service name `RollcallAgent`, "Rollcall Agent service").
+- `C:\Program Files\Rollcall\RollcallTray.exe`: the Self Service tray program, where Self Service is on.
+- `C:\ProgramData\Rollcall Self Service\`: Self Service's per-user requests.
+- The scheduled tasks **Rollcall Agent**, **Rollcall Agent (actions)** and **Rollcall Agent (system file check)**,
+  which run `powershell.exe` with the agent script as SYSTEM.
+
+The script and the programs it builds aren't code-signed, so allow them by path (and, if your product supports it, by
+the agent's SHA-256, which changes with each version). Rollcall's own updates are signed with its key, and the agent
+won't run an update that isn't.
+
 ### What it checks
 
 | Check | Goes amber | Goes red (and alerts) |
@@ -1566,7 +1584,7 @@ A Windows or Linux device with the [agent service](#agent-service) on can check 
 - **Certificates and HPE iLO (agent service 1.5.0, Linux agent 1.0.31):** a relayed device's certificate checks (old TLS and weak ciphers included) and its iLO health are read from the relay too: the relay opens the TLS connection on its network and passes back the certificate, or the iLO's answer to Rollcall's request. Certificates on STARTTLS mail and FTP ports aren't relayed yet.
 - **What it accepts:** a relay only checks when Rollcall has made it one: it pings, connects to ports, asks for web pages' status, sends UDP only to the SNMP port (for devices with an SNMP check), and opens TCP or TLS connections only to its devices' certificate ports and an iLO's HTTPS port. Other add-on specific checks (SIP, VMware, OPNsense, Plex/Jellyfin, Fire TV, Starlink) are still done from Home Assistant, so need it to be reachable.
 - The relay's details (**Agent → Agent service**) list the devices it checks.
-- **A device's web page (Windows agent service 1.8.1, Linux agent 1.0.36):** for a relayed device whose page you can only reach on its network, such as a printer at a customer's site. An administrator sets **Web page through its agent** in its Edit to the ports allowed (e.g. `443` or `80,443`; blank is off). Its details then have a **Web page** button, which opens the page in a new tab. Each request is signed by Rollcall for that relay with the exact address, so the relay only fetches that device's address on those ports. Links, forms and redirects are rewritten to come back through Rollcall, and the device's cookies are kept in your browser under that device's page only. The page's own headers (such as a login token) are passed on; Home Assistant's and Rollcall's own cookies and headers never are. The page can't call Rollcall's own API. Its certificate is usually self-signed, so any is accepted, but Rollcall remembers the first and logs a warning if it changes. Each opening is logged. Simple device pages (printers, switches, UPS cards) work; some large script-heavy ones may not. Pages up to 5 MB.
+- **A device's web page (Windows agent service 1.8.1, Linux agent 1.0.36):** for a relayed device whose page you can only reach on its network, such as a printer at a customer's site. An administrator sets **Web page through its agent** in its Edit to the ports allowed (e.g. `443` or `80,443`; blank is off). Its details then have a **Web page** button, which opens the page in a new tab. Each request is signed by Rollcall for that relay with the exact address, so the relay only fetches that device's address on those ports. Links, forms and redirects are rewritten to come back through Rollcall, and the device's cookies are kept in your browser under that device's page only. The page's own headers (such as a login token) are passed on; Home Assistant's and Rollcall's own cookies and headers never are. The page can't call Rollcall's own API. It isn't in an origin of its own, though: it runs at Rollcall's address, which under Home Assistant is Home Assistant's own, so its scripts could read what your browser keeps for Home Assistant (your sign-in among it). Rollcall asks before you first open a device's page each session (1.150): open pages only of devices you trust. Its certificate is usually self-signed, so any is accepted, but Rollcall remembers the first and logs a warning if it changes. Each opening is logged. Simple device pages (printers, switches, UPS cards) work; some large script-heavy ones may not. Pages up to 5 MB.
 
 ### Agents on PCs you don't look after (WireGuard)
 
@@ -2184,7 +2202,10 @@ device's page has a **Remote** button (admins only) with two choices:
   that lets a service send it is turned on only for that moment, then put back).
 
 It goes through the agent's own connection to Rollcall: nothing on the device listens for it, and no ports are opened.
-The agent service must be on (a Mac's picks a session up within 30 seconds). Each session is opened by a message
+The agent service must be on (a Mac's picks a session up within 30 seconds), and connected over **Rollcall's HTTPS**
+(1.150): over plain HTTP, what's typed and shown could be read, or a session taken over, by someone on the way, so
+neither Rollcall nor the agent (Windows service 1.9.13, Linux agent 2.0.10, macOS agent 1.3.1) opens one, and a session
+ends if its agent reconnects over plain HTTP. Turn HTTPS on under **Manage → Agents**. Each session is opened by a message
 Rollcall signs for that one device, with an expiry, and only the admin who opened it can use it.
 
 For the **screen**, whoever is signed in can see that a session is on: on Windows a red bar across the top of the
@@ -2198,6 +2219,15 @@ never a microphone. While it's on, the red bar on Windows says the computer can 
 the signed-in user gets a notification. Rollcall's log and the device's list of sessions say it was used. On Linux it
 needs `parec` (`pulseaudio-utils`), which works with PulseAudio and PipeWire. A Mac has no built-in way to share its
 sound, so there's no button there.
+
+**On record** (1.150): everyone who gets Rollcall's alerts is told on their phone when a command line or screen session
+opens, who opened it and on which device (and in the daily email). Each command typed on a command line is kept with the
+session (the device's **Remote** window, Earlier sessions) and in Rollcall's log, without passwords: a line typed at a
+password prompt, or after a command that asks for one (`Read-Host`, `sudo`, `ssh`, `runas`...), isn't kept at all;
+in the rest, anything that looks like a password, key or token is replaced with `***` (`-Password x`, `password=x`, a
+quoted value given to a variable, `net user NAME PASSWORD`, `user:password@`, long key-like strings), and a line that
+builds a password from plain text (`ConvertTo-SecureString`) isn't kept. A screen session's keys and pasted text are
+never recorded. The 50 most recent commands are kept with each session.
 
 **Minimise** (beside the window's close button) puts the session in a bar at the bottom right, so you can look at
 alerts or another device and **Restore** it as it was. If the page goes away (you go to another part of Home Assistant,
@@ -2506,7 +2536,8 @@ go in Rollcall's log and to your alerts, with who did it.
 
 Other programs (Grafana, a script, another dashboard) can read Rollcall's devices and alerts, and a patching tool can pause and resume devices. Turn on **API** under **Settings → Dashboard and access** and make a key there: it's shown once, kept only as a fingerprint, and listed with what it can do, who made it and when it was last used, with **Remove**. A key is **Read only** or **Read and pause**.
 
-- It's on the agent port, so programs don't need a Home Assistant sign-in: `/api/v1/devices`, `/api/v1/devices/{key}` with its `history`, `software` and `vulnerabilities`, and `/api/v1/alerts`, sent with `Authorization: Bearer rc_…`. A device read over SNMP also lists its interfaces' `addresses`.
+- It's on Rollcall's HTTPS agent port only (1.150): a key sent over plain HTTP could be read on the way, so the API
+  refuses it there with 403. Programs don't need a Home Assistant sign-in: `/api/v1/devices`, `/api/v1/devices/{key}` with its `history`, `software` and `vulnerabilities`, and `/api/v1/alerts`, sent with `Authorization: Bearer rc_…`. A device read over SNMP also lists its interfaces' `addresses`.
 - 120 requests a minute per key. Answers are built from a fixed list of fields, so passwords, tokens and keys never leave.
 - A device can be named by Rollcall's key for it, or its name, host name or address (`SRV01`, `srv01.contoso.local` or `10.0.1.5`).
 - **Pausing** (read and pause keys only; nothing else can be changed through the API), e.g. at the start and end of a patching window:
@@ -2515,6 +2546,8 @@ Other programs (Grafana, a script, another dashboard) can read Rollcall's device
   - `{"until_resumed": true}` in place of `minutes`: no time limit, paused until resumed (also through restarts).
   - The time limit is 1 to 1440 minutes (default `maintenance_minutes`). An API pause stays paused through restarts until it's resumed or reaches the time limit; send `"hold": false` to have it resume by itself once the device is back, like the dashboard's Pause.
   - The device shows "Paused by <key name>: <reason>", and the pause is listed under its **Pauses**.
+  - A pause with no time limit, of a group or all, or of 5 devices or more, alerts everyone who gets alerts (1.150), so a
+    stolen key can't quietly silence monitoring.
 
   ```
   curl -X POST https://<Home Assistant>:<agent HTTPS port>/api/v1/pause -H "Authorization: Bearer rc_..." \
@@ -2692,7 +2725,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `compromise_check` | on | **Compromise check** (Compromise check). Windows agents list the ways an intruder stays in (services, scheduled tasks, Run keys, startup folders, WMI subscriptions, debugger entries) and the protections one switches off; anything new since each device's normal is listed until marked Expected. Read only. |
 | `threatfox_api_key` |  | **abuse.ch Auth-Key (ThreatFox)** (Compromise check). Optional. The compromise check matches devices' connections and firewall logs with abuse.ch's Feodo Tracker list of botnet controllers (free, no key). With a free abuse.ch Auth-Key, ThreatFox's addresses from the last week are added. Stored with the add-on's settings and never shown again. |
 | `agent_actions` | off | **Actions from Rollcall** (Actions from Rollcall). Lets admins ask a Windows agent device to do one of a fixed list of things from its page: check for or install updates, restart, update Chrome or Edge, update Defender or run a quick scan. Each is signed and for that one device only. Off by default. |
-| `remote_control` | off | **Remote control** (Actions from Rollcall). Lets admins open a command line, or see the screen and use the mouse and keyboard, on a Windows, Linux or Mac agent device from its page, through the agent's own connection to Rollcall (nothing is opened on the device's network). For the screen, whoever is signed in is told when it starts and sees a banner while it's on; a command line isn't shown to them. Each session is signed for that one device, and who connected, when and for how long is kept. Off by default. |
+| `remote_control` | off | **Remote control** (Actions from Rollcall). Lets admins open a command line, or see the screen and use the mouse and keyboard, on a Windows, Linux or Mac agent device from its page, through the agent's own connection to Rollcall (nothing is opened on the device's network), only when that connection is over Rollcall's HTTPS. For the screen, whoever is signed in is told when it starts and sees a banner while it's on; a command line isn't shown to them. Each session is signed for that one device, and who connected, when and for how long is kept. Off by default. |
 | **Vulnerabilities and software** | | |
 | `vuln_checks` | on | **Vulnerability alerts** (Vulnerability alerts). Check Windows builds and Linux packages against public lists of known vulnerabilities (CVEs), downloaded daily: Microsoft's security updates, OSV.dev for Linux, and CISA's list of exploited vulnerabilities. Amber when one scores at or above the level below; red when one is known to be exploited. |
 | `vuln_min_score` | 9 | **Vulnerability score to alert on (CVSS)** (Vulnerability alerts). Vulnerabilities scoring this much or more out of 10 go amber. 9 means "critical"; 7 includes "high" too. Known-exploited ones always count. |
@@ -2734,7 +2767,7 @@ Set these under **Manage → Settings** on the dashboard, or in the add-on's **C
 | `log_level` | info | **Log level** (Rollcall's own log and troubleshooting). How much the add-on writes to its Log tab. "info" is right for everyday use; "debug" helps when troubleshooting. |
 | `admin_only_changes` | on | **Only admins can make changes** (Who can make changes). Only Home Assistant administrators (and the people listed under Editors) can add, change, pause or delete things. Everyone else can look. |
 | `editors` | `[]` | **Editors** (Who can make changes). Home Assistant usernames of people who aren't administrators but may make changes. |
-| `api_enabled` | off | **API** (API). Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused. |
+| `api_enabled` | off | **API** (API). Turns on the API on Rollcall's HTTPS agent port (not plain HTTP), at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused. |
 | `bad_login_block` | 1 hour | **Refuse an address after repeated bad logins** (API). When one address sends 10 or more wrong agent tokens, enrolment keys or API keys in 10 minutes, Rollcall alerts (on the Home Assistant device's Logins to Rollcall check) and refuses everything from that address for this long, the API included. An approved agent behind that address (an office's shared address, say) still gets in with its own token. Off: it still alerts, but refuses nothing. |
 | **Other** | | |
 | `ingress_only` | on | **Dashboard only through Home Assistant**. Only Home Assistant (its sidebar and ingress) can open Rollcall's dashboard, not other add-ons or containers on Home Assistant's internal network. Turn off only if the dashboard stops opening after an update, and say so on GitHub. |

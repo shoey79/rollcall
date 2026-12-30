@@ -81,9 +81,9 @@ def test_status_is_cleaned():
 
 
 # -- 2. the add-on, with a stand-in service ------------------------------------------------------------------------
-def _setup(tmp_path, extra_env=None):
+def _setup(tmp_path, extra_env=None, https=False):
     from test_update_signing_e2e import UI, Addon, call
-    addon = Addon(tmp_path / "addon").start(extra_env={"PM_LIVE_TIMES": "6,3,8", **(extra_env or {})})
+    addon = Addon(tmp_path / "addon", https=https).start(extra_env={"PM_LIVE_TIMES": "6,3,8", **(extra_env or {})})
     key = addon.enrol_key("windows", addon.agent_url)
     tok = secrets.token_hex(32)
     base = {"hostname": "SRV01", "os": "Microsoft Windows Server 2022 Standard", "os_family": "windows",

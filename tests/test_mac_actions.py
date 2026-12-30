@@ -153,4 +153,4 @@ def test_expired_and_withdrawn(mac):
 def test_wired_into_the_agent():
     assert 'actions_due\n    build_report > "$TMP.body"' in MAC and "             actions_reply\n" in MAC
     assert "    act_go\n    rm -f \"$TMP\".*" in MAC and "    actions_part\n" in MAC and "act_soon; }; then" in MAC
-    assert 'AGENT_VERSION="1.3.0"' in MAC
+    assert 'AGENT_VERSION="1.3.1"' in MAC

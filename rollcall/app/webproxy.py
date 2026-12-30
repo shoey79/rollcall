@@ -1,9 +1,13 @@
 """A device's own web page through an agent on its network (1.135, owner 15 Dec: printers on a customer's network).
 
 Rollcall asks the device's relay (an agent service there) to fetch each request, signed for that relay with the exact
-address, and rewrites the page so its links come back through Rollcall. The page is served sandboxed (its own origin,
-limited by its Content-Security-Policy). The device's cookies are kept in the person's own browser under that device's
-path only (renamed "rcw.<name>"), so the page's scripts can read them as they expect, and only they are sent to it. Most simple device pages (printers, switches, UPS cards) work; ones built as large script
+address, and rewrites the page so its links come back through Rollcall. The page is NOT in an origin of its own: it's
+served from Rollcall's address, which under Home Assistant's ingress is Home Assistant's own origin (review S2, 1.150).
+Its Content-Security-Policy limits what it fetches, frames and posts to its own path through Rollcall (so not Rollcall's
+or Home Assistant's API) and doesn't allow eval, but its own scripts run, and could read what the browser keeps for that
+origin. So the page warns before a device's page is first opened: open only pages of devices you trust. The device's
+cookies are kept in the person's own browser under that device's path only (renamed "rcw.<name>"), so the page's
+scripts can read them as they expect, and only they are sent to it. Most simple device pages (printers, switches, UPS cards) work; ones built as large script
 apps may not.
 """
 from __future__ import annotations
@@ -32,7 +36,7 @@ def csp(prefix: str, site: str = "") -> str:
     """The page may only talk to, frame and post back to its own path through Rollcall, not Rollcall's own API.
     site is the browser's scheme and host (e.g. https://ha.example.local:8123): paths need it; without it 'self'."""
     p = (site + prefix.rstrip("/") + "/") if re.fullmatch(r"https?://[A-Za-z0-9.\-:\[\]]{1,260}", site or "") else "'self'"
-    return (f"default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src {p}; frame-src {p}; "
+    return (f"default-src 'self' 'unsafe-inline' data: blob:; connect-src {p}; frame-src {p}; "   # no eval (review S2)
             f"form-action {p}; base-uri {p}; worker-src 'none'")
 
 

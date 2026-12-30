@@ -81,7 +81,8 @@ def test_guard_counts_refuses_and_closes_the_api_in_lockdown():
     rcsec_lock = [False]
     src = (ROOT / "rollcall" / "app" / "main.py").read_text()
     body = src.split("    @web.middleware\n    async def guard(req, handler):", 1)[1].split("\n    app = web.Application(", 1)[0]
-    ns = {"web": web, "time": main.time, "monitor": m}
+    via = ["https"]
+    ns = {"web": web, "time": main.time, "monitor": m, "_arrived_via": lambda req: via[0]}
     tok = src.split("    def token_ok(req, path: str) -> bool:", 1)[1].split("\n    @web.middleware", 1)[0]
     exec("def token_ok(req, path: str) -> bool:" + tok.replace("\n    ", "\n"), ns)
     exec("@web.middleware\nasync def guard(req, handler):" + body.replace("\n    ", "\n"), ns)
@@ -107,6 +108,9 @@ def test_guard_counts_refuses_and_closes_the_api_in_lockdown():
             assert (await c.get("/api/v1/hosts", headers={"Authorization": "Bearer " + good})).status == 429   # not the API
             m.bad_logins.let_in("127.0.0.1")
             assert (await c.get("/api/v1/hosts")).status == 200
+            via[0] = "http"
+            assert (await c.get("/api/v1/hosts")).status == 403          # (review S5) not over plain HTTP
+            via[0] = "https"
             rcsec_lock[0] = True
             assert (await c.get("/api/v1/hosts")).status == 503          # lockdown
     asyncio.run(go())

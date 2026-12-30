@@ -1,12 +1,16 @@
 """An API for other programs (1.135, #25, thanks to Tom): read, and pause/resume (1.138, #26).
 
-GET only, on the agent port (so other programs don't need Home Assistant's sign-in), with API keys made in Settings
+On the agent port (so other programs don't need Home Assistant's sign-in), over Rollcall's HTTPS only (1.150, review S5:
+a key sent over plain HTTP could be read on the way, so the API refuses it there), with API keys made in Settings
 (Dashboard and access). Keys are kept only as their SHA-256; each can be removed, and when it was last used is shown.
 Never passwords, tokens or keys: every answer is built from a fixed list of fields, not passed through. Rate-limited.
 Swagger's page (bundled, nothing from the internet) at /api/v1/docs, the OpenAPI description at /api/v1/openapi.json.
 
 Pausing (#26): a key made as "read and pause" can also pause and resume devices, e.g. from a patching tool at the start
-and end of its window. Nothing else can be changed through the API. The pause is shown as "Paused by <key name>".
+and end of its window. Nothing else can be changed through the API. The pause is shown as "Paused by <key name>". A
+pause with a time limit ends within a day at most; one with until_resumed has no time limit (1.139). Either way, a pause
+of BIG_PAUSE devices or more, of a group or all, or with no time limit, alerts everyone who gets alerts (1.150, review S5):
+a stolen key can't quietly silence the estate.
 """
 from __future__ import annotations
 
@@ -25,7 +29,8 @@ PREFIX = "rc_"
 RATE = 120            # requests a minute per key
 MAX_KEYS = 50
 SWAGGER = Path(__file__).parent / "web" / "swagger"
-MAX_MINUTES = 1440    # a pause always ends: at most a day, like the dashboard's
+MAX_MINUTES = 1440    # a time limit is at most a day, like the dashboard's; until_resumed has none, and alerts
+BIG_PAUSE = 5         # pausing this many devices or more at once alerts
 MAX_DEVICES = 1000
 log = logging.getLogger("rollcall")
 
@@ -262,6 +267,15 @@ def add_routes(app: web.Application, monitor) -> None:
                 out.append({"key": h.key, "name": h.name, "until": None if h.maint_open else int(h.maint_until), "hold": h.maint_hold})
         log.info("API key %r paused %d device(s) %s%s", k.get("name"), len(out), "with no time limit" if minutes == 0 else f"for {minutes} min",
                  f": {reason}" if reason else "")
+        if out and (minutes == 0 or len(out) >= BIG_PAUSE or b.get("all") is True or b.get("group")):
+            names = ", ".join(d["name"] for d in out[:5]) + (f" and {len(out) - 5} more" if len(out) > 5 else "")
+            try:
+                await monitor.notify(f"⏸ API key {k.get('name') or ''} paused {len(out)} device{'s' if len(out) != 1 else ''}",
+                                     f"{names}: {'with no time limit' if minutes == 0 else f'for {minutes} minutes'}"
+                                     f"{f' ({reason})' if reason else ''}. Not you? Remove the key in Settings, API, and resume them.",
+                                     "ping_monitor_api_pause", level="event", cat="security")
+            except Exception:  # noqa: BLE001 - the pause has happened; an alert that can't be sent doesn't undo it
+                log.exception("Couldn't send the API pause alert")
         return out
 
     async def do_resume(k: dict, found: list) -> list:

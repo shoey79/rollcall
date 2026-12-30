@@ -32,3 +32,21 @@ def test_a_new_address_needs_the_passwords_again(tmp_path):
         assert st == 200
     finally:
         a.stop()
+
+
+def test_update_host_itself_drops_them_for_another_address(tmp_path, monkeypatch):
+    """(review S3, 1.150) the edit route already asks again; update_host itself doesn't keep them for a new address
+    either, whoever calls it."""
+    import asyncio
+    sys.path.insert(0, str(ROOT / "rollcall" / "app"))
+    from test_ip_change_and_acks import monitor
+    m_, _ = monitor(tmp_path, monkeypatch, [{"id": "srv", "name": "SRV01", "host": "192.168.1.20", "checks": ["snmp:device"]}])
+    h = m_.hosts["srv"]
+    h.snmp_community, h.ilo_user, h.ilo_pass = "made-up-comm", "admin", "made-up-pw"
+    entry = m_._entry(h)
+    asyncio.run(m_.update_host(h, dict(entry, host="192.168.1.20")))
+    assert h.snmp_community == "made-up-comm" and h.ilo_pass == "made-up-pw"     # same address: kept
+    entry = m_._entry(h)
+    entry.pop("ilo_pass", None); entry.pop("snmp_community", None)
+    asyncio.run(m_.update_host(h, dict(entry, host="192.168.1.99")))
+    assert not h.snmp_community and not h.ilo_pass                                # another address: dropped

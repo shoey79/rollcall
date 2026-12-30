@@ -13,6 +13,21 @@
     refused like any other, and its approved agents still get in with their own tokens.
   - Bad-login tracking is bounded (at most 5,000 addresses, never dropping one it's refusing), and wrong logins spread
     over many addresses alert as one.
+  - **Remote control only over HTTPS.** Rollcall and the agents (Windows service 1.9.13, Linux agent 2.0.10, macOS
+    agent 1.3.1) open a remote session only when the agent service is connected over Rollcall's HTTPS, and a session
+    ends if it reconnects over plain HTTP: on plain HTTP, what's typed and shown could be read, or a session taken over.
+  - **Remote sessions on record.** Opening a command line or screen session alerts everyone who gets alerts. Each
+    command typed on a command line is kept with the session and in Rollcall's log, without passwords: nothing typed at
+    a password prompt is kept, and passwords, keys and tokens in a command are replaced with ***. A screen session's keys
+    are never recorded.
+  - **The API only over HTTPS**, and a pause with no time limit, of a group or all, or of 5 devices or more, alerts.
+  - **Device web pages**: no eval, and a warning before a device's own page is first opened, as it runs at Home
+    Assistant's address.
+  - **Offline data bundles** list every file's SHA-256, checked on import, with a code shown on both Rollcalls to
+    compare.
+  - The WireGuard kit downloads WireGuard's installer into a folder only administrators can change, and checks and runs
+    it from there. A device's SNMP v3 passwords, like its community and iLO password, aren't kept for a new address.
+  - Documentation: what to allow in antivirus and endpoint security for the Windows agent.
 
 ## 1.149.0 - 2026-12-30
 

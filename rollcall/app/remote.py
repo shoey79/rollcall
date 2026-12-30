@@ -162,7 +162,86 @@ def clean_out(s: dict, msg: dict) -> dict | None:
     return None
 
 
+# -- what's typed on a command line, for the record (1.150, review S4; owner 30 Dec: "ensuring that if passwords or
+# sensitive data is entered, that it is not stored in Rollcall") ---------------------------------------------------------
+# Only command lines are recorded, never a screen session's keys or pasted text. A line typed at a password prompt is
+# never kept at all, and in the rest anything that looks like a password, key or token is replaced with ***.
+CMD_KEEP = 50       # commands kept with each session
+CMD_MAX = 200       # characters of each
+_PROMPT = re.compile(r"(?i)(pass(word|phrase)?|passwd|pin|secret|token|api ?key|credential|otp|verification code|key)\b[^\n]{0,60}[:?>]\s*$"
+                     r"|password for [^\n]{0,60}:\s*$|\(y/n\)\s*$(?!)")
+_SECRET_WORDS = r"pass(?:word|wd|phrase)?|pwd|pw|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|key|credential|cred|auth|bearer|sas"
+_RULES = [
+    # -Password x, --password=x, -p:x and the like (PowerShell and command-line switches)
+    (re.compile(r"(?i)(?<![\w-])(-{1,2}(?:\w*(?:%s)\w*|p)\b[\s=:]+)(\"[^\"]*\"|'[^']*'|\([^)]*\)|\S+)" % _SECRET_WORDS), r"\1***"),
+    # password=x, Password: x, $pass = "x", "token":"x" (connection strings, variables, JSON)
+    (re.compile(r"""(?i)(\$?["']?\b(?:%s)\w*["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s;&,]+)""" % _SECRET_WORDS), r"\1***"),
+    # any quoted value given to a variable ($p = "x"): it could be a password, so it isn't kept either
+    (re.compile(r"""(\$[\w:]+\s*=\s*)("[^"]*"|'[^']*')"""), r'\1"***"'),
+    # ConvertTo-SecureString "x" -AsPlainText
+    (re.compile(r"(?i)(ConvertTo-SecureString\s+(?:-String\s+)?)(\"[^\"]*\"|'[^']*'|\S+)"), r"\1***"),
+    # net user NAME PASSWORD (not a switch such as /add or the * that asks for it)
+    (re.compile(r"(?i)(\bnet(?:\.exe)?\s+user\s+(?:\"[^\"]*\"|\S+)\s+)(?![/*])(\"[^\"]*\"|\S+)"), r"\1***"),
+    # user:password@ in an address, and curl -u user:password
+    (re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s]+@", re.I), r"\1***@"),
+    (re.compile(r"(?i)(\s-u\s+[^:\s]+:)\S+"), r"\1***"),
+    # mysql -pPASSWORD
+    (re.compile(r"(?i)(\bmysql\w*\b.*?\s-p)(?!\s)(\S+)"), r"\1***"),
+    # Authorization: Bearer x, and long opaque strings that are likely keys or tokens
+    (re.compile(r"(?i)(\bbearer\s+)\S+"), r"\1***"),
+    (re.compile(r"(?<![\w/\\.-])[A-Za-z0-9+/_=-]{32,}(?![\w/\\.-])"), "***"),
+]
+_WHOLE = re.compile(r"(?i)\|\s*(chpasswd|passwd\s+--stdin)|ConvertTo-SecureString|-AsPlainText|\bReset-ComputerMachinePassword\b"
+                    r"|\bSecureString\b|\bNetworkCredential\b")
+
+
+# a command that may ask for a password with no prompt shown (Read-Host -AsSecureString over a redirected shell): the
+# next line isn't kept either
+_ASKS = re.compile(r"(?i)\bRead-Host\b|\bGet-Credential\b|\brunas\b|\bsudo\b|\bsu\b|\bpasswd\b|\bssh\b|\bscp\b|\bsftp\b"
+                   r"|\bmysql\w*\b.*\s-p\s*$|\bpsql\b|\bkinit\b|\bftp\b|\btelnet\b|\bopenssl\b|\bgpg\b|\bcmdkey\b")
+
+
+def at_password_prompt(output_tail: str) -> bool:
+    """The command line's last output is asking for a password (or similar): what's typed next isn't kept."""
+    return bool(_PROMPT.search((output_tail or "")[-200:]))
+
+
+def redact(line: str) -> str:
+    """A typed command, for the record, with passwords, keys and tokens replaced by ***."""
+    t = str(line or "").replace("\r", "").strip()[:2000]
+    if _WHOLE.search(t):
+        cmd = t.split()[0] if t.split() else ""
+        return f"{cmd[:40]} … (not recorded: it sets a password)"
+    for rx, rep in _RULES:
+        t = rx.sub(rep, t)
+    return t[:CMD_MAX]
+
+
+def record_input(s: dict, text: str, now: float | None = None) -> list:
+    """What the page typed on a command line: each finished line, redacted, kept with the session. Returns the lines to
+    log. A line typed while a password prompt was showing is kept only as "(typed at a password prompt)"."""
+    if s.get("kind") != "shell" or not isinstance(text, str):
+        return []
+    now = time.time() if now is None else now
+    pend = s.get("typing", "") + text
+    out = []
+    while "\n" in pend:
+        line, pend = pend.split("\n", 1)
+        if not line.strip():
+            continue
+        hidden = at_password_prompt(s.get("buf", "")) or s.pop("hide_next", False)
+        shown = "(typed at a password prompt: not recorded)" if hidden else redact(line)
+        if not hidden and _ASKS.search(line):
+            s["hide_next"] = True
+        cmds = s.setdefault("cmds", [])
+        if len(cmds) < CMD_KEEP:
+            cmds.append({"at": int(now), "cmd": shown})
+        out.append(shown)
+    s["typing"] = pend[-4000:]
+    return out
+
+
 def log_entry(s: dict, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     return {"kind": s["kind"], "by": s["by"], "at": int(s["started"]), "secs": int(now - s["started"]), "why": s.get("why") or "",
-            **({"sound": True} if s.get("snd") else {})}
+            **({"sound": True} if s.get("snd") else {}), **({"cmds": list(s["cmds"])} if s.get("cmds") else {})}

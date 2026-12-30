@@ -72,14 +72,14 @@ class T {
 
 def test_service_and_page():
     assert 'next = DateTime.UtcNow.AddMilliseconds(66);' in PS and 'r["type"] = "remote_patch"' in PS
-    assert 'Version = "1.9.12"' in PS and "$ServiceVersion = '1.9.12'" in PS
+    assert 'Version = "1.9.13"' in PS and "$ServiceVersion = '1.9.13'" in PS
     assert '<canvas id="rcImg"' in PAGE and 'm.t === "patch"' in PAGE and "function rcDraw(" in PAGE and 'id="rcRate"' in PAGE
 
 
 def test_a_patch_reaches_the_page(tmp_path):
     import aiohttp
     from test_agent_service import _setup
-    addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
+    addon, tok, base, auth, reply, UI, call = _setup(tmp_path, https=True)
     try:
         call(addon.agent_url + "/agent/report", {**base, "agent_version": "2.1.33", "checks": {}}, auth)
         hkey = next(h for h in addon.api("/api/status")["hosts"] if h["name"] == "SRV01")["key"]
@@ -87,7 +87,7 @@ def test_a_patch_reaches_the_page(tmp_path):
 
         async def scenario():
             async with aiohttp.ClientSession() as s:
-                ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                ws = await s.ws_connect(f"wss://127.0.0.1:{addon.https_port}/agent/live", headers=auth, ssl=False)
                 await ws.send_json({"type": "hello", "service": "1.9.6", "agent": "2.1.33"})
                 await asyncio.sleep(0.5)
                 st, raw = await asyncio.to_thread(call, addon.ui + "/api/remote", {"key": hkey, "kind": "desktop"}, UI, "POST")

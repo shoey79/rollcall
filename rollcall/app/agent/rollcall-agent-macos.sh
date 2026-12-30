@@ -20,7 +20,7 @@
 # The first report asks to join; approve it in the Rollcall dashboard (Manage > Agents).
 # Downloaded from the dashboard, the add-on's address and enrolment key are already filled in.
 
-AGENT_VERSION="1.3.0"
+AGENT_VERSION="1.3.1"
 SERVER="__PM_SERVER__"
 ENROL_KEY="__PM_ENROL_KEY__"
 IGNORE_CERT=0
@@ -727,6 +727,7 @@ live_send() {   # live_send FILE [SECONDS] [PATH]: post it to the first address 
     code=000; secs=${2:-20}; path=${3:-/agent/live}
     for SRV in $(addresses); do
         CA=""; case "$SRV" in https://*:"$(cat "$TLSPORT" 2>/dev/null)") CA="$PEM" ;; esac
+        [ -n "$RC_TLS_ONLY" ] && ! live_tls && continue   # a remote session's posts: only over checked HTTPS (1.3.1)
         set -- -sS -o "$TMP.reply" -w '%{http_code}' -m "$secs" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" --data-binary "@$1"
         [ "$IGNORE_CERT" = 1 ] && set -- "$@" -k
         [ -n "$CA" ] && set -- "$@" --cacert "$CA"
@@ -734,6 +735,9 @@ live_send() {   # live_send FILE [SECONDS] [PATH]: post it to the first address 
         [ -n "$code" ] && [ "$code" != 000 ] && break
         code=000
     done
+}
+live_tls() {   # $SRV is HTTPS whose certificate is checked (Rollcall's own, pinned, or not ignored)
+    case "$SRV" in https://*) [ -n "$CA" ] || [ "$IGNORE_CERT" != 1 ] ;; *) false ;; esac
 }
 live_bye() {
     reason=shutdown; [ -f "$DIR/live_stopping" ] && reason=stopped
@@ -755,6 +759,9 @@ rc_tell() {   # a notification to whoever is at the screen
     launchctl asuser "$u" osascript -e "display notification \"$t\" with title \"Rollcall\" sound name \"Ping\"" </dev/null >/dev/null 2>&1
 }
 remote_spawn() {   # each session named in the reply: checked, then run in the background
+    # Only when that reply came over checked HTTPS (1.3.1, review S1): on plain HTTP what's typed and shown could be
+    # read, or a session taken over, by anyone on the way
+    if ! live_tls; then log "WARN A remote session wasn't opened: the agent service is connected over plain HTTP; remote control needs Rollcall's HTTPS"; return 0; fi
     osascript -l JavaScript -e 'function run(a){var r=JSON.parse(a[0]),o=[];(r.remote||[]).forEach(function(m){o.push($.NSString.alloc.initWithUTF8String(String(m.p)).dataUsingEncoding($.NSUTF8StringEncoding).base64EncodedStringWithOptions(0).js+" "+String(m.sig).replace(/[^A-Za-z0-9+\/=]/g,""))});return o.join("\n")}' "$(cat "$TMP.reply")" 2>/dev/null > "$TMP.rlist"
     tag=$(printf '%s' "$token" | { openssl dgst -sha256 2>/dev/null || shasum -a 256; } | awk '{print ($NF == "-" ? $1 : $NF)}' | cut -c1-16)
     while read -r p64 sig; do
@@ -1111,7 +1118,7 @@ case "$1" in
     --uninstall) uninstall ;;
     --report) build_report; echo ;;
     --live) live ;;
-    --remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ] && remote_session "$2" "$3" "$4" ;;   # started by the service, for a session it checked
+    --remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ] && RC_TLS_ONLY=1 remote_session "$2" "$3" "$4" ;;   # started by the service, for a session it checked
     "") take_lock && send ;;
     *) sed -n '2,/^$/p' "$0"; exit 1 ;;
 esac

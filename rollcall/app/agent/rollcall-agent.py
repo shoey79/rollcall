@@ -57,7 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT_VERSION = "2.0.9"
+AGENT_VERSION = "2.0.10"
 SERVER = "__PM_SERVER__"
 ENROL_KEY = "__PM_ENROL_KEY__"
 # The public half of Rollcall's own signing key, built in when the script is downloaded: agent updates and the
@@ -4338,6 +4338,8 @@ class Live:
             self.request_run("Rollcall asked for the checks now", False)
         elif m.get("type") == "remote_open":
             pm, why = self.signed_probe(m, b"rollcall-remote/1\n")
+            if pm is not None and not getattr(self, "tls", False):
+                pm, why = None, "the agent service is connected over plain HTTP; remote control needs Rollcall's HTTPS"
             if pm is None or pm.get("kind") not in ("shell", "desktop") or not re.fullmatch(r"[0-9a-f]{32}", str(pm.get("sid") or "")):
                 log("WARN A remote session wasn't opened: %s" % (why or "not a session"))
                 if isinstance(m.get("p"), str):
@@ -4418,6 +4420,8 @@ class Live:
 
     def session(self, srv):
         url = srv.rstrip("/") + "/agent/live"
+        # Over HTTPS whose certificate is checked or pinned (2.0.10, review S1): only then do remote sessions open
+        self.tls = srv.startswith("https://") and (pinned(srv) or not self.conf.get("ignore_cert"))
         ws = _WebSocket(url, self.state["token"], bool(self.conf.get("ignore_cert")))
         self.ws = ws
         log("Connected to " + srv)

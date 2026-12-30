@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.42'
+$AgentVersion = '2.1.43'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8595,7 +8595,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.12'
+$ServiceVersion = '1.9.13'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -9425,7 +9425,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.12";
+        public const string Version = "1.9.13";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -9587,9 +9587,12 @@ namespace Rollcall
             }
         }
 
+        volatile bool liveTls;   // this connection is over HTTPS (1.9.13): remote sessions open only then
+
         void RunWebSocket(LiveConfig c, string srv)
         {
             Uri u = new Uri(srv.TrimEnd('/') + "/agent/live");
+            liveTls = u.Scheme == "https";
             Uri wsUri = new Uri((u.Scheme == "https" ? "wss" : "ws") + "://" + u.Authority + u.PathAndQuery);
             ClientWebSocket sock = new ClientWebSocket();
             try
@@ -10210,6 +10213,9 @@ namespace Rollcall
         {
             string why;
             Dictionary<string, object> pm = SignedFor(c, m, out why, "rollcall-remote/1\n");
+            // Only over HTTPS (1.9.13, review S1): on plain HTTP what's typed and shown could be read, or a session taken over,
+            // by anyone on the way
+            if (pm != null && !liveTls) { pm = null; why = "the agent service is connected over plain HTTP; remote control needs Rollcall's HTTPS"; }
             string sid = pm != null ? Text(pm, "sid") : "", kind = pm != null ? Text(pm, "kind") : "";
             bool okSid = sid.Length == 32;
             foreach (char ch in sid) if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) okSid = false;

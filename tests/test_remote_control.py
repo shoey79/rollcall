@@ -59,6 +59,7 @@ def test_linux_agent_shell(tmp_path, monkeypatch):
     sent = []
     lv.send = lambda m: sent.append(m)
     sid = secrets.token_hex(16)
+    lv.tls = True   # connected over Rollcall's HTTPS (2.0.10, review S1): see the end for plain HTTP
 
     def opener(kind="shell", prefix=b"rollcall-remote/1\n", device=None, sid=sid):
         s = {"sid": sid, "kind": kind, "by": "Admin", "device": device or mod.device_tag("t" * 64), "expires": int(time.time() + 60)}
@@ -91,13 +92,19 @@ def test_linux_agent_shell(tmp_path, monkeypatch):
     lv.handle(json.dumps(opener("desktop", sid=sid2)))
     assert sent == [{"type": "remote_end", "why": "Nobody is signed in to a desktop (X11) on it: the command line works", "sid": sid2}] and not lv.remote
     assert mod.rc_keysym(65) == "a" and mod.rc_keysym(13) == "Return" and mod.rc_keysym(113) == "F2"
+    # Over plain HTTP: not opened
+    sent.clear()
+    lv.tls = False
+    sid3 = secrets.token_hex(16)
+    lv.handle(json.dumps(opener(sid=sid3)))
+    assert not lv.remote and sent and "plain HTTP" in sent[0]["why"]
 
 
 def test_through_the_add_on(tmp_path):
     import aiohttp
     from test_agent_service import _setup, signing_key
     from test_linux_service import _load
-    addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
+    addon, tok, base, auth, reply, UI, call = _setup(tmp_path, https=True)
     try:
         call(addon.agent_url + "/agent/report", {**base, "agent_version": "2.1.28", "checks": {}}, auth)
         hkey = next(h for h in addon.api("/api/status")["hosts"] if h["name"] == "SRV01")["key"]
@@ -113,7 +120,14 @@ def test_through_the_add_on(tmp_path):
 
         async def scenario():
             async with aiohttp.ClientSession() as s:
-                ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                # (review S1) its service on plain HTTP: no session
+                plain = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                await plain.send_json({"type": "hello", "service": "1.9.0", "agent": "2.1.28"})
+                await asyncio.sleep(0.5)
+                st, raw = await asyncio.to_thread(call, addon.ui + "/api/remote", {"key": hkey, "kind": "shell"}, UI, "POST")
+                assert st == 400 and b"plain HTTP" in raw, raw
+                await plain.close()
+                ws = await s.ws_connect(f"wss://127.0.0.1:{addon.https_port}/agent/live", headers=auth, ssl=False)
                 await ws.send_json({"type": "hello", "service": "1.9.0", "agent": "2.1.28"})
                 await asyncio.sleep(0.5)
                 st, raw = await asyncio.to_thread(call, addon.ui + "/api/remote", {"key": hkey, "kind": "shell"}, UI, "POST")
@@ -142,6 +156,7 @@ def test_through_the_add_on(tmp_path):
                 assert (await page.receive_json(timeout=5))["t"] == "end"
                 state = await asyncio.to_thread(addon.api, f"/api/remote?key={hkey}")
                 assert state["open"] == [] and state["log"][0]["kind"] == "shell" and state["log"][0]["by"] == "admin"
+                assert [c["cmd"] for c in state["log"][0]["cmds"]] == ["hostname"]    # (review S4) on record
                 await ws.close()
         asyncio.run(scenario())
         log = (tmp_path / "addon" / "addon.log").read_text()
@@ -154,8 +169,9 @@ def test_a_mac_polls(tmp_path):
     """A Mac's service has no WebSocket: the session is named in the reply to its status, and then it polls."""
     import aiohttp
     from test_update_signing_e2e import Addon, call, UI
-    addon = Addon(tmp_path / "addon").start()
+    addon = Addon(tmp_path / "addon", https=True).start()
     try:
+        tls = f"https://127.0.0.1:{addon.https_port}"
         key = addon.enrol_key("linux", addon.agent_url)
         tok = secrets.token_hex(32)
         mac = {"hostname": "MAC01", "os": "macOS 15.1 (24B83)", "os_family": "linux", "agent_kind": "sh", "platform": "macos", "ips": ["127.0.0.1"]}
@@ -168,30 +184,35 @@ def test_a_mac_polls(tmp_path):
         st, raw = call(addon.ui + "/api/remote", {"key": hkey, "kind": "shell"}, UI, "POST")
         assert st == 400 and b"hasn't been heard from" in raw
         call(addon.agent_url + "/agent/live", {"type": "status", "cpu": 5, "mem": 30, "up_s": 100, "service": "1.2.3"}, auth)
+        st, raw = call(addon.ui + "/api/remote", {"key": hkey, "kind": "shell"}, UI, "POST")
+        assert st == 400 and b"plain HTTP" in raw                                        # (review S1) its status on plain HTTP
+        call(tls + "/agent/live", {"type": "status", "cpu": 5, "mem": 30, "up_s": 100, "service": "1.2.3"}, auth)
         r = addon.api("/api/remote", {"key": hkey, "kind": "shell"}, "POST")
         assert r["via"] == "poll"
         sid = r["sid"]
-        st, raw = call(addon.agent_url + "/agent/live", {"type": "status", "cpu": 5, "mem": 30, "up_s": 130, "service": "1.2.3"}, auth)
+        st, raw = call(tls + "/agent/live", {"type": "status", "cpu": 5, "mem": 30, "up_s": 130, "service": "1.2.3"}, auth)
         opened = json.loads(raw)["remote"]
         assert len(opened) == 1 and json.loads(opened[0]["p"])["sid"] == sid and opened[0]["sig"]
         # Another agent can't poll this session
-        st, raw = call(addon.agent_url + "/agent/remote", {"sid": sid, "out": []}, {"Authorization": "Bearer " + "0" * 64})
+        st, raw = call(tls + "/agent/remote", {"sid": sid, "out": []}, {"Authorization": "Bearer " + "0" * 64})
         assert st == 401
+        st, raw = call(addon.agent_url + "/agent/remote", {"sid": sid, "out": []}, auth)   # its own, but on plain HTTP
+        assert st == 200 and json.loads(raw)["open"] is False
 
         async def scenario():
             async with aiohttp.ClientSession() as s:
-                await asyncio.to_thread(call, addon.agent_url + "/agent/remote", {"sid": sid, "out": [{"type": "remote_ready", "note": "zsh, as root"}]}, auth)
+                await asyncio.to_thread(call, tls + "/agent/remote", {"sid": sid, "out": [{"type": "remote_ready", "note": "zsh, as root"}]}, auth)
                 page = await s.ws_connect(addon.ui.replace("http", "ws") + f"/api/remote/{sid}/ws", headers=UI)
                 assert (await page.receive_json(timeout=5))["t"] == "ready"
                 await page.send_json({"text": "sw_vers\n"})
                 await asyncio.sleep(0.3)
-                st, raw = await asyncio.to_thread(call, addon.agent_url + "/agent/remote", {"sid": sid, "out": [{"type": "remote_out", "text": "ProductName: macOS\n"}]}, auth)
+                st, raw = await asyncio.to_thread(call, tls + "/agent/remote", {"sid": sid, "out": [{"type": "remote_out", "text": "ProductName: macOS\n"}]}, auth)
                 got = json.loads(raw)
                 assert got["open"] is True and got["in"] == [{"type": "remote_in", "sid": sid, "text": "sw_vers\n"}]
                 assert await page.receive_json(timeout=5) == {"t": "out", "text": "ProductName: macOS\n"}
                 await page.send_json({"t": "close"})
                 await asyncio.sleep(0.3)
-                st, raw = await asyncio.to_thread(call, addon.agent_url + "/agent/remote", {"sid": sid, "out": []}, auth)
+                st, raw = await asyncio.to_thread(call, tls + "/agent/remote", {"sid": sid, "out": []}, auth)
                 got = json.loads(raw)
                 assert got["open"] is False and got["in"] == [{"type": "remote_close", "sid": sid}]
         asyncio.run(scenario())
@@ -203,12 +224,12 @@ def test_windows_and_mac_agents():
     app = ROOT / "rollcall" / "app" / "agent"
     ps = (app / "RollcallAgent.ps1").read_text(encoding="utf-8")
     ps.encode("ascii")
-    assert "$ServiceVersion = '1.9.12'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
+    assert "$ServiceVersion = '1.9.13'" in ps and 'SignedFor(c, m, out why, "rollcall-remote/1\\n")' in ps
     assert '"--screen" && args[1].StartsWith("RollcallScreen-")' in ps and "WellKnownSidType.LocalSystemSid" in ps   # the pipe: SYSTEM only
     assert 'if (rs.Kind == "desktop") TellUsers(' not in ps and "the red bar at the top says who's connected" in ps and "has connected to this computer's command line" not in ps
     assert "RemoteEndAll();" in ps and "'System.Drawing.dll', 'System.Windows.Forms.dll'" in ps
     mac = (app / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
-    assert 'AGENT_VERSION="1.3.0"' in mac
+    assert 'AGENT_VERSION="1.3.1"' in mac
     assert "signed \"$TMP.rs\" \"$sig\"" in mac and "it was for another computer" in mac and "it had expired" in mac
     assert '--remote) [ "$(id -u)" = 0 ] && [ -e "$DIR/remote/$2" ]' in mac      # only a session the service checked
     assert 'rm -f "${d:?}/${sid:?}"' in mac
@@ -255,7 +276,7 @@ def test_a_screen_picture_reaches_the_page(tmp_path):
     import aiohttp
     import base64
     from test_agent_service import _setup
-    addon, tok, base, auth, reply, UI, call = _setup(tmp_path)
+    addon, tok, base, auth, reply, UI, call = _setup(tmp_path, https=True)
     try:
         call(addon.agent_url + "/agent/report", {**base, "agent_version": "2.1.30", "checks": {}}, auth)
         hkey = next(h for h in addon.api("/api/status")["hosts"] if h["name"] == "SRV01")["key"]
@@ -263,7 +284,7 @@ def test_a_screen_picture_reaches_the_page(tmp_path):
 
         async def scenario():
             async with aiohttp.ClientSession() as s:
-                ws = await s.ws_connect(addon.agent_url.replace("http", "ws") + "/agent/live", headers=auth)
+                ws = await s.ws_connect(f"wss://127.0.0.1:{addon.https_port}/agent/live", headers=auth, ssl=False)
                 await ws.send_json({"type": "hello", "service": "1.9.2", "agent": "2.1.30"})
                 await asyncio.sleep(0.5)
                 st, raw = await asyncio.to_thread(call, addon.ui + "/api/remote", {"key": hkey, "kind": "desktop"}, UI, "POST")
@@ -305,3 +326,13 @@ def test_mac_input_through_its_own_app():
     assert 'mv -f "$d/.rc.$$" "$rcd/$1"' in mac and '[ -f "$rcd/$1" ] && [ ! -L "$rcd/$1" ]' in mac
     assert 'case "$name" in ""|*[!A-Za-z0-9._-]*)' in mac and 'mkdir -m 700 "$rcd"' in mac
     assert "The mouse and keyboard need Accessibility for Rollcall Remote" in mac
+
+
+def test_agents_open_sessions_only_over_https():
+    """(review S1) each agent refuses a signed session that reaches it over plain HTTP, and a Mac's session posts only
+    over checked HTTPS."""
+    ps = (ROOT / "rollcall" / "app" / "agent" / "RollcallAgent.ps1").read_text(encoding="utf-8")
+    mac = (ROOT / "rollcall" / "app" / "agent" / "rollcall-agent-macos.sh").read_text(encoding="utf-8")
+    assert 'liveTls = u.Scheme == "https";' in ps and "if (pm != null && !liveTls) { pm = null;" in ps
+    assert "if ! live_tls; then log \"WARN A remote session wasn't opened" in mac
+    assert 'RC_TLS_ONLY=1 remote_session' in mac and '[ -n "$RC_TLS_ONLY" ] && ! live_tls && continue' in mac

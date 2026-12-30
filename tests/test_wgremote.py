@@ -79,3 +79,14 @@ def test_make_and_remove_through_rollcall(tmp_path):
     saved = str(m.agent_settings.get("wg_pcs"))
     assert len(listed["pcs"]) == 1 and "PrivateKey" not in saved and "pre_shared" not in saved
     assert gone == 200 and after["pcs"] == []
+
+
+def test_installer_checked_and_run_from_a_private_folder():
+    """(review S7, 1.150) a new folder only SYSTEM and Administrators can change, the same path checked and run, and the
+    signer's name matched as a whole."""
+    s = W.INSTALL_PS1
+    assert "Join-Path $env:TEMP 'wireguard-installer.exe'" not in s
+    i = s.index("wg-setup-")
+    block = s[i:i + 900]
+    assert block.index("icacls $tmp /inheritance:r") < block.index("DownloadFile(") < block.index("Get-AuthenticodeSignature $setup") < block.index("Start-Process $setup")
+    assert "CN=\"?WireGuard LLC\"?(,|$)" in block and "Remove-Item -LiteralPath $tmp" in block

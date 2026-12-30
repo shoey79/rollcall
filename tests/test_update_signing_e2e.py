@@ -61,8 +61,10 @@ def free_port():
 def call(url, data=None, headers=None, method=None, timeout=30):
     req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None,
                                  headers={"Content-Type": "application/json", **(headers or {})}, method=method)
+    # Rollcall's own HTTPS in a test: its certificate is made for the run, so it isn't checked here
+    ctx = __import__("ssl")._create_unverified_context() if url.startswith("https://") else None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
