@@ -73,6 +73,11 @@
   whoever did it, and an alert says so: "jsmith was unlocked by CONTOSO\admin; it was locked out at 08:00 from MAC01".
   Unlocks alert wherever lockouts do, with nothing to change in Settings.
 
+- **IP range rules find devices that aren't pinged.** A device checked only through Home Assistant (one that doesn't
+  answer ping, say) never has its IP resolved, so a tab's "IP range is in" rule, and named IP ranges, missed it even
+  when it was added by its IP address. They now use that address when there's no resolved IP, and the IP column shows
+  it instead of a dash.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

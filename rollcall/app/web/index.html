@@ -1850,6 +1850,11 @@ let data = null;
 
 // Column definitions. `val` returns the sort key; null/undefined always sorts last.
 const ipNum = ip => ip ? ip.split(".").reduce((n, o) => n * 256 + (+o || 0), 0) : null;
+// The device's address for IP rules: the one Rollcall resolved, else the address it was added with when that's an IP
+// (owner, 30 Dec: Echo devices checked only through Home Assistant, as they don't answer ping, have no resolved IP, so
+// "IP range is in" never matched them)
+const IP4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+const ipOf = h => IP4.test(h.ip || "") ? h.ip : IP4.test(String(h.host || "").trim()) ? String(h.host).trim() : "";
 const COLUMNS = [
   {key: "status",  label: "Status",       val: h => ORDER[h.status]},
   {key: "name",    label: "Name",         val: h => h.name, text: true},
@@ -2178,7 +2183,7 @@ function rowHtml(h, now) {
       <td data-label="Name"><div class="namewrap">${iconHtml(h)}<div><div class="name"><button type="button" class="namelink" data-device="${esc(r.key)}" title="Open details">${esc(h.name)}</button>${h.no_alerts ? ` <span class="quiet" title="Never alerts: notifications are off for this device">🔕</span>` : h.critical ? ` <span class="quiet" title="Critical: its alerts sound even when the phone is on silent">🚨</span>` : ""}</div>${sub[0] ? `<div class="model" title="${esc(sub[1])}">${esc(sub[0])}</div>` : ""}${bootLine(h)}${h.schedule_text ? `<div class="sched" title="Monitoring schedule">🕘 ${esc(h.schedule_text)}</div>` : ""}${mgmtLine(h)}${searchWhy(h)}${showHost ? `<div class="host">${esc(h.host)}</div>` : ""}${h.agent && h.agent.ip_change ? `<div class="host old" title="Its agent now reports ${esc(h.agent.ip_change.ips.join(", "))}: open it to switch or keep this address">⚠ agent reports ${esc(h.agent.ip_change.suggested)}</div>` : ""}${svcChips(r)}</div></div></td>
       ${colKeysFor(tabId).map(k => {
         const cell = {
-          ip: () => `<td data-label="IP address" class="mono">${esc(h.ip || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>`,
+          ip: () => `<td data-label="IP address" class="mono">${esc(ipOf(h) || "—")}${h.ip_range ? `<small class="iprange" title="Named IP range (Settings, Display)">${esc(h.ip_range)}</small>` : ""}</td>`,
           uptime: () => `<td data-label="Uptime (24h)"><div><span class="num ${upClass(up)}">${up == null ? "—" : up.toFixed(up === 100 ? 0 : 2) + "%"}</span>
         <div class="strip" title="Last 24 hours, 30 min per bar">${strip}</div></div></td>`,
           latency: () => `<td data-label="Latency" class="num">${r.check_by === "ha" ? `<span class="muted" title="Checked by its Home Assistant app reporting, not by ping">${r.ha_seen ? "report " + ago(r.ha_seen, data.now) : "no report"}</span>` : r.check_by === "agent" || r.via_agent ? `<span class="muted" title="${r.check_by === "agent" ? "Checked by its agent reporting in, not by ping" : "Not answering ping, but up because its agent is reporting"}">${r.agent && r.agent.last_seen ? "report " + ago(r.agent.last_seen, data.now) : "agent"}</span>` : r.latency_ms == null ? "—" : r.latency_ms + " ms"}</td>`,
@@ -3120,7 +3125,7 @@ function ruleMatch(h, r) {
     case "name": return textTest(r.op, [h.name], v);
     case "address": return textTest(r.op, [h.host, h.ip], v);
     case "ip": {
-      const n = ipNum(h.ip); const hit = n != null && ipRanges(v).some(([lo, hi]) => n >= lo && n <= hi);
+      const ip = ipOf(h), n = ip ? ipNum(ip) : null; const hit = n != null && ipRanges(v).some(([lo, hi]) => n >= lo && n <= hi);
       return r.op === "in" ? hit : !hit;
     }
     case "os": return (osOf(h) === v) === (r.op === "is");

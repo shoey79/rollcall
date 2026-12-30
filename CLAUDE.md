@@ -137,3 +137,6 @@ agents (staged rollout as usual). So:
   _alert_notables 4767 message with lockout_before (latest 4740 for that account, any device); overview.signins unlocks
   ("unlocked" count, top rows unlocked_by/unlocked_at; a later lockout counts again); page card tag, SEC_NAMES 4767.
   tests/test_unlock.py.
+- IP rules by the added address (owner, 30 Dec: Echo devices checked only via Home Assistant, as they don't answer ping,
+  weren't in an "IP range is in" tab), not yet tested: page IP4/ipOf (resolved IP, else host when it's an IPv4) in the
+  ip rule and the IP column; main _ipv4_or_none for name_of (both snapshot places). tests/test_ip_rule_host.py.

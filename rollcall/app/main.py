@@ -155,6 +155,13 @@ SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN")
 LOG_BUFFER = addonlog.Buffer()
 HA_API = os.environ.get("PM_HA_API", "http://supervisor/core/api")
 SUPERVISOR_API = os.environ.get("PM_SUPERVISOR_API", "http://supervisor")
+def _ipv4_or_none(text) -> str | None:
+    """The address a device was added with, when it's an IPv4 address: for one with no resolved IP (checked only
+    through Home Assistant, say), so named IP ranges still place it (1.149)."""
+    t = str(text or "").strip()
+    return t if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", t) else None
+
+
 HA_WS = os.environ.get("PM_HA_WS", "ws://supervisor/core/websocket")
 SUPERVISOR_API = os.environ.get("PM_SUPERVISOR_API", "http://supervisor")   # Home Assistant itself as a device (1.149)
 
@@ -12357,7 +12364,7 @@ class Monitor:
                 "icon": ICONS[h.status],
                 "host": h.host,
                 "ip": h.ip,
-                "ip_range": self.ip_ranges().name_of(h.ip),
+                "ip_range": self.ip_ranges().name_of(h.ip or _ipv4_or_none(h.host)),
                 "uptime_24h": self.uptime_24h(h.key),
                 "latency_ms": h.latency,
                 "consecutive_failures": h.failures,
@@ -12488,7 +12495,7 @@ class Monitor:
                 "starlink_dish": h.sl_dish, "starlink_dish_name": h.sl_dish_name, "starlink": h.sl_data,
                 "snmp_version": h.snmp_version, "icon": h.icon, "model": h.model, "subtitle": h.subtitle, "group": h.group, "check_by": h.check_by, "ha_quiet_hours": h.ha_quiet_hours, "ha_seen": h.ha_seen, "via_agent": h.via_agent, "backup_note": h.backup_note, "live_hold": h.live_hold, "relay": h.relay,
                 "relay_name": (self.hosts[h.relay].name if h.relay in self.hosts else h.relay) if h.relay else "",
-                "ip_range": ranges.name_of(h.ip), "parent": h.parent if h.parent in self.hosts else "", "unreachable": h.unreachable,
+                "ip_range": ranges.name_of(h.ip or _ipv4_or_none(h.host)), "parent": h.parent if h.parent in self.hosts else "", "unreachable": h.unreachable,
                 "upstream_down": self.hosts[h.upstream_down].name if h.upstream_down in self.hosts else None,
                 "alert_held": bool(h.alert_held),
                 "snmp_v3": {"user": h.snmp_v3.get("user", ""), "auth": h.snmp_v3.get("auth"), "priv": h.snmp_v3.get("priv"),
