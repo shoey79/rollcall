@@ -133,15 +133,15 @@ agents (staged rollout as usual). So:
   acking pictures, so the 30-minute idle limit doesn't close it; a minimised command line does after 30 idle minutes.
   Looked at in Chrome (demo, stand-in socket).
 - Unlocks (owner, 30 Dec: locked out by the iMac's Outlook, "unlocks should also flag and be set against this alert"),
-  not yet tested: agentlib.security_alert_ids (4767 alerts wherever 4740 does) in agents and main's two uses;
+  1.149.0-test.5 (suite + CI passed 30 Dec): agentlib.security_alert_ids (4767 alerts wherever 4740 does) in agents and main's two uses;
   _alert_notables 4767 message with lockout_before (latest 4740 for that account, any device); overview.signins unlocks
   ("unlocked" count, top rows unlocked_by/unlocked_at; a later lockout counts again); page card tag, SEC_NAMES 4767.
   tests/test_unlock.py.
 - IP rules by the added address (owner, 30 Dec: Echo devices checked only via Home Assistant, as they don't answer ping,
-  weren't in an "IP range is in" tab), not yet tested: page IP4/ipOf (resolved IP, else host when it's an IPv4) in the
+  weren't in an "IP range is in" tab), 1.149.0-test.5 (suite + CI passed 30 Dec): page IP4/ipOf (resolved IP, else host when it's an IPv4) in the
   ip rule and the IP column; main _ipv4_or_none for name_of (both snapshot places). tests/test_ip_rule_host.py.
 - Rejoin a remote session (owner, 30 Dec: minimised, left Rollcall, came back, "Someone is already on its screen"),
-  not yet tested: /api/remote "open" has mine/via; page rcAttach, data-rcjoin "rejoin" button; page sends {t:"min"} on
+  1.149.0-test.5 (suite + CI passed 30 Dec): /api/remote "open" has mine/via; page rcAttach, data-rcjoin "rejoin" button; page sends {t:"min"} on
   minimise/restore, s["min"] makes remote_tick wait rclib.MIN_GRACE (300 s) not 30. tests/test_remote_rejoin.py.
 - Search by release (owner, 30 Dec: "25h2" found nothing), not yet tested: search.fields "OS release" (oslife.release),
   page textMatch hay os_build/os_release. tests/test_search_release.py.
