@@ -78,6 +78,11 @@
   when it was added by its IP address. They now use that address when there's no resolved IP, and the IP column shows
   it instead of a dash.
 
+- **Rejoin your own remote session.** If the page went away during a session (a minimised one, left for another part of
+  Home Assistant, say), coming back said "Someone is already on its screen". The device's Remote window now offers to
+  rejoin a session you opened yourself (no one else can), and a minimised session waits 5 minutes for you to come
+  back, instead of 30 seconds.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

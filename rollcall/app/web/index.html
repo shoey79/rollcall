@@ -10041,7 +10041,11 @@ async function rcOpen(h) {
   let st;
   try { const r = await fetch(`api/remote?key=${encodeURIComponent(h.key)}`, {cache: "no-store"}); st = await r.json(); if (!r.ok) throw new Error(st.error || r.status); }
   catch (e) { document.getElementById("rcBody").innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
-  const btn = (k, label, sub) => `<button type="button" class="rcpick" data-rcgo="${k}"${st[k] ? " disabled" : ""} style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}</b><br><small class="muted">${esc(st[k] || sub)}</small></button>`;
+  // A session this person already has open on it (the page was left or reloaded, 1.149): rejoined, not refused
+  const mine = k => (st.open || []).find(x => x.mine && x.kind === k);
+  const btn = (k, label, sub) => { const m = mine(k);
+    return m ? `<button type="button" class="rcpick" data-rcjoin="${esc(m.sid)}" data-rckind="${k}" data-rcvia="${esc(m.via || "ws")}" style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}: rejoin</b><br><small class="muted">Your session from ${esc(new Date(m.started * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))} is still open</small></button>`
+      : `<button type="button" class="rcpick" data-rcgo="${k}"${st[k] ? " disabled" : ""} style="text-align:left;padding:10px 14px;margin:0 8px 8px 0"><b>${label}</b><br><small class="muted">${esc(st[k] || sub)}</small></button>`; };
   document.getElementById("rcBody").innerHTML = `<div style="display:flex;flex-wrap:wrap">${btn("shell", "Command line", osOf(h) === "windows" ? "PowerShell, as the computer's own account (SYSTEM)" : "A shell, as root")}${btn("desktop", "Screen", "See the screen, and use the mouse and keyboard")}</div>
     ${(st.log || []).length ? `<h4 style="margin:10px 0 4px">Earlier sessions</h4>` + tbl(["When", "What", "Who", "For", ""], st.log.slice(0, 10).map(x => `<tr><td>${esc(new Date(x.at * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</td><td>${x.kind === "shell" ? "Command line" : "Screen"}</td><td>${esc(x.by)}</td><td>${esc(rcDur(x.secs))}</td><td><small class="muted">${esc(x.why)}</small></td></tr>`)) : ""}`;
 }
@@ -10051,6 +10055,9 @@ async function rcStart(kind) {
   const r = await fetch("api/remote", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key: RC.h.key, kind})});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return alert(j.error || noAnswer(r));
+  rcAttach(kind, j);
+}
+function rcAttach(kind, j) {
   RC.kind = kind; RC.sid = j.sid; RC.hist = []; RC.hi = 0; RC.screens = null; RC.pick = -1; RC.q = null; RC.drawn = 0; RC.acked = 0;
   document.getElementById("rcDlg").classList.toggle("rcdesk", kind === "desktop");
   const body = document.getElementById("rcBody");
@@ -10171,6 +10178,7 @@ const RC_BTN = {0: 0, 1: 2, 2: 1};   // browser buttons (left, middle, right) to
 document.getElementById("rcDlg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.rcgo) rcStart(b.dataset.rcgo);
+  else if (b.dataset.rcjoin) rcAttach(b.dataset.rckind, {sid: b.dataset.rcjoin, via: b.dataset.rcvia});
   else if (b.dataset.rcctrl) rcSend({ctrl: "c"});
   else if (b.hasAttribute("data-rccad")) { rcSend({t: "cad"}); document.getElementById("rcScreen").focus(); }
   else if (b.dataset.rckey) { const vk = +b.dataset.rckey; rcSend({t: "k", vk, d: true}); rcSend({t: "k", vk, d: false}); }
@@ -10191,12 +10199,14 @@ document.getElementById("rcDlg").addEventListener("click", e => {
 function rcUnfull() { const f = document.fullscreenElement; if (f && f.closest && f.closest("#rcDlg") && document.exitFullscreen) document.exitFullscreen().catch(() => {}); }
 document.getElementById("rcDlg").addEventListener("close", () => { rcUnfull(); if (!RC.min) rcEnd(false); });
 // Minimise: the window goes, the session stays (pictures keep arriving and being drawn), and a bar at the bottom right
-// brings it back or ends it. Leaving the page still ends it.
+// brings it back or ends it. Leaving the page keeps it 5 minutes (30 seconds if not minimised), to be rejoined from the
+// device's Remote button by the person who opened it.
 function rcMinimise() {
   if (!RC.ws) return;
   RC.min = true; rcUnfull();
   document.getElementById("rcMinTxt").textContent = `${RC.kind === "desktop" ? "Screen" : "Command line"}: ${RC.h.name}`;
   const bar = document.getElementById("rcMinBar"); bar.classList.remove("ended"); bar.hidden = false;
+  rcSend({t: "min", v: true});   // if the page goes now, Rollcall keeps the session 5 minutes for it to be rejoined
   document.getElementById("rcMinEnd").hidden = false;
   document.getElementById("rcDlg").close();
 }
@@ -10204,7 +10214,7 @@ function rcRestore() {
   const dlg = document.getElementById("rcDlg");
   document.getElementById("rcMinBar").hidden = true;
   if (!dlg.open) dlg.showModal();
-  RC.min = false;
+  RC.min = false; rcSend({t: "min", v: false});
   const sc = document.getElementById("rcScreen") || document.getElementById("rcLine"); if (sc) sc.focus();
 }
 function rcMinGone(why) {   // the session ended while minimised: the bar says so, and opens it to show why

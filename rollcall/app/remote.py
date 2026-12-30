@@ -29,6 +29,7 @@ MAX_SESSIONS = 10
 FRAME_MAX = 2 * 1024 * 1024    # one screen picture (base64), as it arrives from the agent
 IN_MAX = 64 * 1024             # what the page sends in one go
 KEEP_LOG = 30
+MIN_GRACE = 300                # a minimised session waits this long for its opener to come back (1.149)
 
 
 def _ver(v) -> tuple:

@@ -9718,7 +9718,9 @@ class Monitor:
                 await self.remote_end(s, "8 hours is the longest a session lasts")
             elif now - s["last"] > rclib.IDLE_SECS:
                 await self.remote_end(s, "Nothing happened for 30 minutes")
-            elif not s["viewers"] and now - s.get("left", s["started"]) > 30 and s["state"] == "open":
+            elif not s["viewers"] and now - s.get("left", s["started"]) > (rclib.MIN_GRACE if s.get("min") else 30) and s["state"] == "open":
+                # (1.149, owner 30 Dec: minimised, left Rollcall, came back, and "someone is already on its screen") a
+                # minimised session waits longer for its opener to come back and rejoin it
                 await self.remote_end(s, "The page was closed")
 
     # -- Monthly report (1.147, owner 26 Dec list item 5) ------------------------------------------------------------------
@@ -13166,9 +13168,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         h = monitor.hosts.get(req.query.get("key") or "")
         if not h:
             raise web.HTTPNotFound()
+        user = await access.who(req)
+        uid = str(user.get("id") or user.get("name") or "")
         return web.json_response({"on": bool(monitor.remote_on()),
                                   "shell": monitor.remote_why(h, "shell")[0], "desktop": monitor.remote_why(h, "desktop")[0],
-                                  "open": [{"sid": x["sid"], "kind": x["kind"], "by": x["by"], "started": int(x["started"])}
+                                  # "mine": this person opened it, so the page can rejoin it (only its opener can)
+                                  "open": [{"sid": x["sid"], "kind": x["kind"], "by": x["by"], "started": int(x["started"]),
+                                            "mine": x["uid"] == uid, "via": x["via"]}
                                            for x in monitor.remote.values() if x["key"] == h.key and x["state"] != "ended"],
                                   "log": (monitor.agent_settings["hosts"].get(h.key) or {}).get("remote_log") or []})
 
@@ -13198,6 +13204,9 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 if isinstance(data, dict) and data.get("t") == "close":
                     await monitor.remote_end(s, f"{s['by']} disconnected")
                     break
+                if isinstance(data, dict) and data.get("t") == "min":   # minimised or restored: how long it waits if the page goes
+                    s["min"] = data.get("v") is True
+                    continue
                 fwd = rclib.clean_in(s, data)
                 if fwd and s["state"] != "ended":
                     s["last"] = time.time()

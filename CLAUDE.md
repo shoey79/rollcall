@@ -140,3 +140,6 @@ agents (staged rollout as usual). So:
 - IP rules by the added address (owner, 30 Dec: Echo devices checked only via Home Assistant, as they don't answer ping,
   weren't in an "IP range is in" tab), not yet tested: page IP4/ipOf (resolved IP, else host when it's an IPv4) in the
   ip rule and the IP column; main _ipv4_or_none for name_of (both snapshot places). tests/test_ip_rule_host.py.
+- Rejoin a remote session (owner, 30 Dec: minimised, left Rollcall, came back, "Someone is already on its screen"),
+  not yet tested: /api/remote "open" has mine/via; page rcAttach, data-rcjoin "rejoin" button; page sends {t:"min"} on
+  minimise/restore, s["min"] makes remote_tick wait rclib.MIN_GRACE (300 s) not 30. tests/test_remote_rejoin.py.
