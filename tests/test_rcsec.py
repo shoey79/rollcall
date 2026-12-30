@@ -54,18 +54,17 @@ def test_spread_out_attempts_never_alert():
     assert not any(b.record("10.0.1.20", "api", NOW + i * 120, 60) for i in range(30))   # one every 2 minutes
 
 
-def test_api_keys_alone_amber_trusted_and_off_never_refused():
+def test_api_keys_alone_amber_shared_address_refused_and_off_never_refused():
     b = R.BadLogins()
     for i in range(11):
         b.record("10.0.1.20", "api", NOW + i, 60)
-    for i in range(10):
-        b.record("10.0.1.21", "agent", NOW + i, 60, trusted=True)    # an approved agent's address
+    for i in range(10):   # an address an approved agent also uses (an office's NAT): refused too now (review R149-02);
+        b.record("10.0.1.21", "agent", NOW + i, 60, trusted=True)    # its approved agents are let in by their tokens
     for i in range(10):
         b.record("10.0.1.22", "enrol", NOW + i, 0)                   # the setting is off
-    assert b.refused("10.0.1.20", NOW + 20) and not b.refused("10.0.1.21", NOW + 20) and not b.refused("10.0.1.22", NOW + 20)
+    assert b.refused("10.0.1.20", NOW + 20) and b.refused("10.0.1.21", NOW + 20) and not b.refused("10.0.1.22", NOW + 20)
     level, detail = R.logins_check([a for a in b.current(NOW + 20) if a["ip"] == "10.0.1.20"], NOW + 20)
     assert level == "warn" and "11 wrong API keys" in detail
-    assert "approved agent's address" in R.logins_check([a for a in b.current(NOW + 20) if a["ip"] == "10.0.1.21"], NOW + 20)[1]
     assert R.logins_check([], NOW)[0] == "ok"
     b.tidy(NOW + R.BAD_KEEP + 7200)
     assert not b.current(NOW + R.BAD_KEEP + 7200)
@@ -74,13 +73,17 @@ def test_api_keys_alone_amber_trusted_and_off_never_refused():
 def test_guard_counts_refuses_and_closes_the_api_in_lockdown():
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
-    m = types.SimpleNamespace(bad_logins=R.BadLogins(), agent_settings={}, hits=[])
+    good = "g" * 64
+    m = types.SimpleNamespace(bad_logins=R.BadLogins(), agent_settings={}, hits=[],
+                              agents=types.SimpleNamespace(lookup=lambda t: ("approved", {}) if t == good else (None, None)))
     m.locked_down = lambda now=None: rcsec_lock[0]
     m.bad_login = lambda ip, kind, now: (m.hits.append(kind), m.bad_logins.record(ip, kind, now, 60))
     rcsec_lock = [False]
     src = (ROOT / "rollcall" / "app" / "main.py").read_text()
     body = src.split("    @web.middleware\n    async def guard(req, handler):", 1)[1].split("\n    app = web.Application(", 1)[0]
     ns = {"web": web, "time": main.time, "monitor": m}
+    tok = src.split("    def token_ok(req, path: str) -> bool:", 1)[1].split("\n    @web.middleware", 1)[0]
+    exec("def token_ok(req, path: str) -> bool:" + tok.replace("\n    ", "\n"), ns)
     exec("@web.middleware\nasync def guard(req, handler):" + body.replace("\n    ", "\n"), ns)
 
     async def unknown(req):
@@ -98,6 +101,10 @@ def test_guard_counts_refuses_and_closes_the_api_in_lockdown():
                 assert (await c.post("/agent/report")).status == 401
             assert m.hits == ["agent"] * 10
             assert (await c.get("/api/v1/hosts")).status == 429          # refused, the API too
+            # (review R149-02) an approved agent behind the same address still gets in by its own token; a wrong one doesn't
+            assert (await c.post("/agent/report", headers={"Authorization": "Bearer " + good})).status == 401   # past the guard
+            assert (await c.post("/agent/report", headers={"Authorization": "Bearer " + "x" * 64})).status == 429
+            assert (await c.get("/api/v1/hosts", headers={"Authorization": "Bearer " + good})).status == 429   # not the API
             m.bad_logins.let_in("127.0.0.1")
             assert (await c.get("/api/v1/hosts")).status == 200
             rcsec_lock[0] = True
@@ -240,3 +247,22 @@ def test_ha_checks_can_be_acknowledged():
     assert "svc:backups" not in m.agent_settings["hosts"]["ha"]["check_acks"]
     assert R.ha_addons([{"slug": "a", "name": "A"}])[0] == "unread"   # Supervisor wouldn't say: greyed, not amber
     assert 'data-ackcheck="${esc(a.ackcheck)}"' in PAGE and 's.kind === "hasys" ? "" : s.target' in PAGE
+
+
+def test_tracking_is_bounded_and_spread_attempts_alert(monkeypatch):
+    """(review R149-03) many addresses can't grow it without limit; a refused address is never dropped to make room;
+    wrong logins spread over many addresses alert as one."""
+    monkeypatch.setattr(R, "MAX_ADDRESSES", 50)
+    monkeypatch.setattr(R, "MANY_LIMIT", 120)
+    b = R.BadLogins()
+    for i in range(10):
+        b.record("10.0.1.99", "agent", NOW + i, 60)                  # refused
+    got = []
+    for n in range(200):                                              # 200 addresses, one wrong token each
+        a = b.record(f"192.168.1.{n % 250}.{n}", "agent", NOW + 20 + n, 60)
+        if a:
+            got.append(a)
+    assert len(b.hits) <= 50 and b.refused("10.0.1.99", NOW + 300)
+    assert [a["ip"] for a in got] == [R.MANY]                          # one alert for the spread-out attempt
+    level, detail = R.logins_check([b.alerts[R.MANY]], NOW + 300)
+    assert level == "crit" and "from many addresses" in detail and not b.refused(R.MANY, NOW + 300)

@@ -4370,13 +4370,13 @@ class Monitor:
     def bad_login(self, ip: str, kind: str, now: float) -> None:
         """One wrong agent token, enrolment key or API key (1.149). Ten from one address in ten minutes: an alert, through
         the Home Assistant device's Logins to Rollcall check, and the address refused for the setting's time."""
-        trusted = any(a.get("source_ip") == ip for a in self.agents.agents.values()) if self.agents else False
-        a = self.bad_logins.record(ip, kind, now, self.BLOCK_MIN.get(str(self.opts.get("bad_login_block") or "1 hour"), 60), trusted)
+        # (review R149-02) no address is exempt for having an approved agent behind it: a shared address (an office's
+        # NAT) is refused like any other, and its approved agents are still let in by their own tokens (the guard)
+        a = self.bad_logins.record(ip, kind, now, self.BLOCK_MIN.get(str(self.opts.get("bad_login_block") or "1 hour"), 60))
         if not a:
             return
-        log.warning("Repeated bad logins: %s from %s in %d minutes%s", rcsec.bad_words(a), ip, rcsec.BAD_WINDOW // 60,
-                    f"; refused until {datetime.fromtimestamp(a['until'], TZ).strftime('%H:%M')}" if a.get("until") else
-                    ("; an approved agent's address, so not refused" if trusted else ""))
+        log.warning("Repeated bad logins: %s from %s in %d minutes%s", rcsec.bad_words(a), a["ip"], rcsec.BAD_WINDOW // 60,
+                    f"; refused until {datetime.fromtimestamp(a['until'], TZ).strftime('%H:%M')}" if a.get("until") else "")
         for h in self.hosts.values():   # the check says so straight away, not at its next turn
             if any(c == "hasys:logins" for c in h.checks or []):
                 h.next_due = min(h.next_due, now)
@@ -10305,7 +10305,7 @@ class Monitor:
         r, now = self.rollout(os_name, latest), time.time()
         if r["state"] == "ok":
             return True
-        if r["state"] in ("failed", "scanning"):
+        if r["state"] in ("failed", "scanning", "held"):
             return False
         if r["state"] == "testing" and r["pilot"] != agent["id"]:
             if r.get("sent") and now - r["sent"] > self.ROLLOUT_WAIT:
@@ -10365,6 +10365,19 @@ class Monitor:
             log.info("Windows agent %s: having Microsoft Defender on %s scan it before it goes out", r["version"], h.name)
             return
         why = "; ".join(r["scan_why"]) or "no device chosen"
+        if (self.agent_settings.get("av_scan") or {}).get("must"):
+            # (review R149-01) set as a gate: held until a scan comes back clean, or an admin lets it go
+            r.update(state="held", scan=f"Not scanned ({why})", scan_action=None)
+            self._save_agent_settings()
+            log.warning("Windows agent %s couldn't be scanned by Defender (%s): held until it's scanned or an admin lets it go", r["version"], why)
+            try:   # admins are told, as for one Defender flagged
+                asyncio.get_running_loop().create_task(self.notify(
+                    "⏸ Windows agent update held: not scanned", f"Windows agent {r['version']} couldn't be scanned with Microsoft Defender "
+                    f"({why}), so it hasn't been sent to any device. Manage, Agents: Scan again, or Send it anyway.",
+                    "ping_monitor_rollout_windows", cat="updates"))
+            except RuntimeError:
+                pass
+            return
         r.update(state="waiting", scan=f"Not scanned ({why})", scan_action=None)
         self._save_agent_settings()
         log.warning("Windows agent %s wasn't scanned by Defender before going out (%s): rolling it out as usual", r["version"], why)
@@ -15114,7 +15127,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                         if v.get("version") == (_linux_script_version() if k == "linux" else _script_version())},
             "servers": monitor.agent_settings.get("servers") or {},
             # Defender scans a new Windows agent first, on these (1.148): the chosen ones and the Windows devices to choose from
-            "av_scan": {"devices": monitor.av_scan_devices(),
+            "av_scan": {"devices": monitor.av_scan_devices(), "must": bool((monitor.agent_settings.get("av_scan") or {}).get("must")),
                         "choices": sorted(({"key": h.key, "name": h.name} for h in monitor.hosts.values()
                                            if h.agent_id and not h.removed and agent_os_key(st.agents.get(h.agent_id) or {}, h.agent_report) == "windows"),
                                           key=lambda x: x["name"].lower())},
@@ -15396,10 +15409,14 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         body = await req.json()
         keys = [str(k) for k in (body.get("devices") or []) if str(k) in monitor.hosts][:2]
         keys = list(dict.fromkeys(keys))
-        monitor.agent_settings["av_scan"] = {"devices": keys}
+        old = monitor.agent_settings.get("av_scan") or {}
+        must = body.get("must") is True if "must" in body else bool(old.get("must"))
+        monitor.agent_settings["av_scan"] = {"devices": keys, **({"must": True} if must else {})}
         monitor._save_agent_settings()
-        log.info("New Windows agents are scanned with Defender first on: %s", ", ".join(monitor.hosts[k].name for k in keys) or "no device")
-        return web.json_response({"av_scan": {"devices": keys}})
+        user = await access.who(req)
+        log.info("New Windows agents are scanned with Defender first on: %s%s (by %s)", ", ".join(monitor.hosts[k].name for k in keys) or "no device",
+                 "; held if they can't be scanned" if must else "; sent anyway if they can't be scanned", user.get("display") or "an admin")
+        return web.json_response({"av_scan": {"devices": keys, "must": must}})
 
     async def agents_rollout(req):
         body = await req.json()
@@ -15410,6 +15427,8 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         r = monitor.rollout(os_name, latest)
         if action == "go":
             r.update(state="ok", done=time.time())
+        elif r.get("state") == "held":   # the Defender scan again, on the chosen devices (review R149-01)
+            r.update(state="scanning", scan_tried=[], scan_why=[], scan_started=time.time(), scan=None, scan_action=None)
         else:  # try again, on a different device
             r.update(state="waiting", skip=(r.get("skip") or []) + ([r["pilot"]] if r.get("pilot") else []),
                      pilot=None, pilot_name=None, chosen=None, sent=None, waiting_since=time.time())
@@ -18100,12 +18119,23 @@ def build_agent_app(monitor: Monitor) -> web.Application:
         q, sess["inq"] = sess["inq"], []
         return web.json_response({"open": sess["state"] != "ended", "in": q})
 
+    def token_ok(req, path: str) -> bool:
+        """An approved agent's own request, by its token: let in even from a refused address (review R149-02), so the
+        agents behind an office's shared address keep reporting while whoever is guessing there is refused. Enrolment
+        and the API aren't: only an agent already approved."""
+        if not path.startswith("/agent/") or path == "/agent/enrol" or not monitor.agents:
+            return False
+        auth = req.headers.get("Authorization") or ""
+        token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+        return bool(token) and monitor.agents.lookup(token)[0] == "approved"
+
     @web.middleware
     async def guard(req, handler):
         """Repeated bad logins (1.149): an address refused after too many is refused here, the API included; every wrong
         agent token, enrolment key and API key is counted. During a lockdown the API answers no one."""
+        # req.remote: the connection's own address, never a forwarded header someone could set (review R149-02)
         now, ip, path = time.time(), req.remote or "", req.path
-        if monitor.bad_logins.refused(ip, now):
+        if monitor.bad_logins.refused(ip, now) and not token_ok(req, path):
             return web.json_response({"error": "too many wrong logins from this address; try again later"}, status=429)
         if path.startswith("/api/v1") and monitor.locked_down(now):
             return web.json_response({"error": "Rollcall is in lockdown: the API is off for now"}, status=503)

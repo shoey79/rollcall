@@ -331,7 +331,7 @@ configuration:
     description: "Tick the apps found on your devices that the winget catalogue knows, or add winget IDs (e.g. VideoLAN.VLC). Empty: VLC, 7-Zip, Notepad++, Firefox, Zoom, Adobe Reader, Java, WinSCP, PuTTY, WinRAR and the Visual C++ runtimes (x64 and x86)."
   bad_login_block:
     name: Refuse an address after repeated bad logins
-    description: "When one address sends 10 or more wrong agent tokens, enrolment keys or API keys in 10 minutes, Rollcall alerts (on the Home Assistant device's Logins to Rollcall check) and refuses everything from that address for this long, the API included. An approved agent's own address is never refused. Off: it still alerts, but refuses nothing."
+    description: "When one address sends 10 or more wrong agent tokens, enrolment keys or API keys in 10 minutes, Rollcall alerts (on the Home Assistant device's Logins to Rollcall check) and refuses everything from that address for this long, the API included. An approved agent behind that address (an office's shared address, say) still gets in with its own token. Off: it still alerts, but refuses nothing."
   api_enabled:
     name: API
     description: "Turns on the API on the agent port, at /api/v1 (its page: /api/v1/docs). Each program needs a key from API keys below: read only, or read and pause. Off: every API request is refused."

@@ -9248,12 +9248,14 @@ function renderAgents() {
 function avScanHtml(av) {
   av = av || {devices: [], choices: []};
   const sel = (n) => `<select data-avscan="${n}"><option value="">${n ? "No second device" : "No scan"}</option>${(av.choices || []).map(c => `<option value="${esc(c.key)}"${(av.devices || [])[n] === c.key ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>`;
-  return `<p class="row-inline" style="margin-top:6px">Scan a new version with Microsoft Defender first, on ${sel(0)} then ${sel(1)}${more("Before a new Windows agent goes to any device, the device chosen here fetches it and scans it with its own Microsoft Defender (the second if the first is off or can't). If Defender flags it, the update stops and you're told; nothing has been sent. Choose a device that's usually on, with Defender as its antivirus and agent 2.1.38 or later.")}</p>`;
+  return `<p class="row-inline" style="margin-top:6px">Scan a new version with Microsoft Defender first, on ${sel(0)} then ${sel(1)}${more("Before a new Windows agent goes to any device, the device chosen here fetches it and scans it with its own Microsoft Defender (the second if the first is off or can't). If Defender flags it, the update stops and you're told; nothing has been sent. Choose a device that's usually on, with Defender as its antivirus and agent 2.1.38 or later.")}</p>
+    ${(av.devices || []).length ? `<p class="row-inline" style="margin-top:4px">If neither can scan it <select data-avmust><option value=""${av.must ? "" : " selected"}>send it anyway, saying it wasn't scanned</option><option value="1"${av.must ? " selected" : ""}>hold it until it's scanned, or I let it go</option></select></p>` : ""}`;
 }
 document.addEventListener("change", async e => {
-  const s = e.target.closest("select[data-avscan]"); if (!s) return;
+  const s = e.target.closest("select[data-avscan], select[data-avmust]"); if (!s) return;
   const devices = [...document.querySelectorAll("select[data-avscan]")].sort((x, y) => x.dataset.avscan - y.dataset.avscan).map(x => x.value).filter(Boolean);
-  const r = await fetch("api/agents/av-scan", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({devices})});
+  const m = document.querySelector("select[data-avmust]");
+  const r = await fetch("api/agents/av-scan", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({devices, ...(m ? {must: m.value === "1"} : {})})});
   if (!r.ok) alert("That didn't work (" + r.status + ")");
 });
 function rolloutHtml(os, r) {
@@ -9261,6 +9263,9 @@ function rolloutHtml(os, r) {
   const t = s => s ? new Date(s * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
   const who = `<b>${esc(r.pilot_name || "a device")}</b>`;
   const scan = r.scan ? `<p class="hint">Defender scan: ${esc(r.scan)}</p>` : "";
+  if (r.state === "held") return `<div class="ackbar"><span>⏸ Version ${esc(r.version)} is held: it couldn't be scanned with Microsoft Defender (${esc((r.scan || "").replace(/^Not scanned \(|\)$/g, ""))}), and new agents are set to wait for a scan.</span>
+    <span class="edit-only"><button type="button" class="mini" data-rollout="${os}" data-act="retry" title="Ask the chosen devices to scan it again">Scan again</button>
+    <button type="button" class="mini" data-rollout="${os}" data-act="go" title="Send it without a scan">Send it anyway</button></span></div>`;
   if (r.state === "scanning") return `<p class="hint">Version ${esc(r.version)}: being scanned with Microsoft Defender on <b>${esc(r.scan_on || "the chosen device")}</b> before it goes to any device.</p>`;
   if (r.state === "failed" && /^Microsoft Defender/.test(r.why || "")) return `<div class="ackbar"><span>⚠ Version ${esc(r.version)} wasn't sent to any device: ${esc(r.why)}.</span>
     <span class="edit-only"><button type="button" class="mini" data-rollout="${os}" data-act="go" title="Send it anyway: only once you're sure it's a false alarm">Update the rest</button></span></div>`;
@@ -9274,7 +9279,7 @@ function rolloutHtml(os, r) {
 }
 document.getElementById("agBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-rollout]"); if (!b) return;
-  if (b.dataset.act === "go" && !confirm("Send this version to every agent, even though the first device hasn't reported on it?")) return;
+  if (b.dataset.act === "go" && !confirm(b.textContent === "Send it anyway" ? "Send this version to every agent without a Defender scan?" : "Send this version to every agent, even though the first device hasn't reported on it?")) return;
   b.disabled = true;
   const r = await fetch("api/agents/rollout", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({os: b.dataset.rollout, action: b.dataset.act})});

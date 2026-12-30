@@ -97,3 +97,8 @@ agents (staged rollout as usual). So:
 
 - Browser updates "as of its last report" (owner, 30 Dec: a PC off 8 days showed Chrome up to date), not yet tested:
   page asOf note when d.received is over a day old. tests/test_browser_as_of.py.
+- Security review R149 (owner, 30 Dec, report "Rollcall 1.149.0 Security Review"), not yet tested: R149-01 av_scan
+  "must" (page data-avmust), av_scan_tick state "held" + notify, _rollout_allows refuses held, agents_rollout retry from
+  held rescans; R149-02 no trusted-address exemption (bad_login), guard token_ok lets an approved agent's bearer token
+  past a refused address (not enrol, not the API), req.remote only; R149-03 rcsec MAX_ADDRESSES/MAX_ALERTS eviction
+  (never a refused one), MANY alert over MANY_LIMIT. Settings text, DOCS. tests/test_rcsec.py, test_av_scan_rollout.py.

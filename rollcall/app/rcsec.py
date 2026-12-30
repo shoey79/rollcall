@@ -46,6 +46,10 @@ def keys_check(keys: list, now: float) -> tuple:
 BAD_WINDOW = 600          # 10 minutes
 BAD_LIMIT = 10            # this many from one address in BAD_WINDOW is an alert
 BAD_KEEP = 24 * 3600      # an alert stays on the check this long after its last attempt
+MAX_ADDRESSES = 5000     # at most this many addresses tracked at once (review R149-03): the oldest quiet ones go first
+MAX_ALERTS = 1000
+MANY = "(many addresses)"   # wrong logins spread over many addresses (review R149-03): alerted, nothing to refuse
+MANY_LIMIT = 300         # this many from all addresses together in BAD_WINDOW
 BLOCK_CHOICES = (0, 15, 60, 1440)   # minutes an address is refused for: off, 15 min, 1 hour (default), 24 hours
 KIND_WORDS = {"agent": ("wrong agent token", "wrong agent tokens"), "enrol": ("wrong enrolment key", "wrong enrolment keys"),
               "api": ("wrong API key", "wrong API keys")}
@@ -57,29 +61,68 @@ class BadLogins:
     def __init__(self):
         self.hits: dict[str, list] = {}       # address -> [(time, kind)], the last BAD_WINDOW
         self.alerts: dict[str, dict] = {}     # address -> {"first", "last", "n", "kinds": {kind: n}, "until"}
+        self.all: list = []                   # every attempt's (time, kind), the last BAD_WINDOW: for MANY
 
     def record(self, ip: str, kind: str, now: float, block_min: int, trusted: bool = False) -> dict | None:
-        """One bad attempt. Returns the alert when this one takes the address over BAD_LIMIT (once per alert)."""
+        """One bad attempt. Returns the alert when this one takes the address over BAD_LIMIT (once per alert), or when
+        attempts from every address together go over MANY_LIMIT. `trusted` is kept for callers but no longer exempts an
+        address (review R149-02): an approved agent is let in by its token instead (see token_ok in the guard)."""
         if not ip or kind not in KIND_WORDS:
             return None
+        self.all = [x for x in self.all if now - x[0] < BAD_WINDOW][-(MANY_LIMIT * 4):] + [(now, kind)]
+        if ip not in self.hits and len(self.hits) >= MAX_ADDRESSES:
+            self._evict(now)
         h = [x for x in self.hits.get(ip, []) if now - x[0] < BAD_WINDOW] + [(now, kind)]
         self.hits[ip] = h[-200:]
+        many = self._many(now)
         a = self.alerts.get(ip)
         if a and now - a["last"] < BAD_WINDOW:   # the same burst: counted on
             a["last"], a["n"] = now, a["n"] + 1
             a["kinds"][kind] = a["kinds"].get(kind, 0) + 1
-            if block_min and not trusted:
+            if block_min:
                 a["until"] = max(a.get("until") or 0, now + block_min * 60)
-            return None
+            return many
         if len(h) < BAD_LIMIT:
-            return None
+            return many
         kinds: dict[str, int] = {}
         for _, k in h:
             kinds[k] = kinds.get(k, 0) + 1
         a = {"ip": ip, "first": h[0][0], "last": now, "n": len(h), "kinds": kinds,
-             "until": (now + block_min * 60) if block_min and not trusted else 0, "trusted": trusted}
-        self.alerts[ip] = a
+             "until": (now + block_min * 60) if block_min else 0}
+        self._keep(ip, a, now)
         return a
+
+    def _many(self, now: float) -> dict | None:
+        """Wrong logins from every address together over MANY_LIMIT: a spread-out attempt. One alert per burst."""
+        if len(self.all) < MANY_LIMIT:
+            return None
+        a = self.alerts.get(MANY)
+        kinds: dict[str, int] = {}
+        for _, k in self.all:
+            kinds[k] = kinds.get(k, 0) + 1
+        if a and now - a["last"] < BAD_WINDOW:
+            a.update(last=now, n=len(self.all), kinds=kinds)
+            return None
+        a = {"ip": MANY, "first": self.all[0][0], "last": now, "n": len(self.all), "kinds": kinds, "until": 0}
+        self._keep(MANY, a, now)
+        return a
+
+    def _keep(self, ip: str, a: dict, now: float) -> None:
+        if ip not in self.alerts and len(self.alerts) >= MAX_ALERTS:
+            # the oldest that isn't refusing anyone goes; refused addresses stay refused
+            quiet = [k for k, v in self.alerts.items() if not self.refused(k, now)]
+            if quiet:
+                self.alerts.pop(min(quiet, key=lambda k: self.alerts[k]["last"]), None)
+        self.alerts[ip] = a
+
+    def _evict(self, now: float) -> None:
+        """Make room: expired addresses first, then the oldest quiet tenth (never one being refused)."""
+        for k in [k for k, v in self.hits.items() if not v or now - v[-1][0] >= BAD_WINDOW]:
+            self.hits.pop(k, None)
+        if len(self.hits) >= MAX_ADDRESSES:
+            old = sorted((k for k in self.hits if not self.refused(k, now)), key=lambda k: self.hits[k][-1][0])
+            for k in old[:max(1, MAX_ADDRESSES // 10)]:
+                self.hits.pop(k, None)
 
     def refused(self, ip: str, now: float) -> bool:
         a = self.alerts.get(ip)
@@ -120,8 +163,8 @@ def logins_check(alerts: list, now: float, tz=None) -> tuple:
         s = f"{bad_words(a)} from {a['ip']} ({hm(a['first'])} to {hm(a['last'])})"
         if a.get("until") and now < a["until"]:
             s += f", refused until {hm(a['until'])} (Settings, API, lets it in again)"
-        elif a.get("trusted"):
-            s += ", an approved agent's address, so not refused"
+        if a["ip"] == MANY:
+            s = f"{bad_words(a)} from many addresses ({hm(a['first'])} to {hm(a['last'])})"
         bits.append(s)
     level = "crit" if any(set(a["kinds"]) - {"api"} for a in alerts) else "warn"
     return level, "; ".join(bits)

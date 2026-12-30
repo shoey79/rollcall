@@ -135,3 +135,29 @@ def test_agent_scans_and_always_removes():
     assert "/agent/av-candidate" in body and "-DisableRemediation" in body
     assert "finally" in body and "Remove-Item" in body
     assert "'av_scan' { Invoke-ActAvScan" in AGENT_PS1
+
+
+def test_held_when_it_must_be_scanned(monkeypatch):
+    """(review R149-01) set as a gate: neither device able to scan it holds the update, and admins are told; Scan again
+    asks the devices again, and only an admin's Send it anyway lets it go unscanned."""
+    monkeypatch.setattr(main, "_script_version", lambda: NEW, raising=False)
+    monkeypatch.setattr(main.time, "time", lambda: 1000.0)
+    m = fake_monitor()
+    m.agent_settings["av_scan"]["must"] = True
+
+    async def go():
+        offer(m, 1)
+        r = m.agent_settings["rollout"]["windows"]
+        m.av_scan_tick("windows", r, 1000.0)
+        answer_async = m.actions.items[-1]
+        answer_async.update(state="failed", detail="Can't scan: Microsoft Defender isn't this device's antivirus")
+        await m.av_scan_result(m.agents.agents["a1"], answer_async)
+        m.av_scan_tick("windows", r, 1000.0 + M.AV_SCAN_WAIT + 1)
+        await asyncio.sleep(0)
+        return r
+    r = asyncio.run(go())
+    assert r["state"] == "held" and r["scan"].startswith("Not scanned")
+    assert offer(m, 2) is False and offer(m, 1) is False               # nobody gets it
+    assert m.notes and "held" in m.notes[-1][0]
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text()
+    assert 'elif r.get("state") == "held":' in src and 'r.update(state="scanning", scan_tried=[]' in src

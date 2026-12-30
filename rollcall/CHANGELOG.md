@@ -5,6 +5,15 @@
 - **Browser updates say how old they are.** For a device that hasn't reported for over a day, Browser updates says
   that what's installed is as of its last report (when, and how long ago), while Latest is today's.
 
+- **Security review follow-ups.**
+  - New agents scanned by Defender first can be held when neither device can scan them: If neither can scan it, hold
+    it until it's scanned, or I let it go. Held, nobody gets it, admins are told, and Agents offers Scan again or Send
+    it anyway (the default still sends it, saying it wasn't scanned).
+  - An address with an approved agent behind it is no longer exempt from being refused after repeated bad logins: it's
+    refused like any other, and its approved agents still get in with their own tokens.
+  - Bad-login tracking is bounded (at most 5,000 addresses, never dropping one it's refusing), and wrong logins spread
+    over many addresses alert as one.
+
 ## 1.149.0 - 2026-12-30
 
 - **Restart and shut down a Mac from Rollcall** (macOS agent 1.3.0). A Mac's Actions now offer Restart and Shut down,
