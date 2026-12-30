@@ -167,20 +167,20 @@ agents (staged rollout as usual). So:
   can hear its sound"; service "A " -> remote_audio. Linux RemoteSession.sound (parec @DEFAULT_MONITOR@ as the user via
   runuser, read_sound 3200-byte pieces, notify), read_shell TypeError race. remote.py clean_in snd, clean_out
   remote_audio (AUDIO_MAX, AUDIO_RATES), log_entry sound; main logs it. Page rcSndWhy/rcSound/rcPlay (0.2 s behind,
-  reset when behind or >0.8 s ahead), snd off on (re)join, "with sound" in earlier sessions. Not heard on a real PC yet.
+  reset when behind or >0.8 s ahead), snd off on (re)join, "with sound" in earlier sessions. Heard on a real Windows PC (owner, 30 Dec).
   tests/test_remote_sound.py.
-- Vulnerability acks and updates (owner, 30 Dec: Chrome CVE 9.6 still acknowledged after an update), not yet tested:
+- Vulnerability acks and updates (owner, 30 Dec: Chrome CVE 9.6 still acknowledged after an update), 1.149.0-test.8 (suite + CI passed 30 Dec):
   ack "vers" (_vuln_versions: "<what>=<installed>"), vulns check "vers", _vuln_updated in the ack-drop test (an ack
   without vers carries on). DOCS note. tests/test_thirdparty.py.
 - Usual restarts (owner, 30 Dec: a DVR restarts at 18:00 nightly, ~90 s, and alerts; "detect patterns and know when it
-  may next go down"), not yet tested: routine.py (learn daily/weekly from ovlib.outages min_s 30, 30 s-15 min, within
+  may next go down"), 1.149.0-test.8 (suite + CI passed 30 Dec): routine.py (learn daily/weekly from ovlib.outages min_s 30, 30 s-15 min, within
   5 min, >=4 days and 70%; weekly >=3 weeks; due from 2 min early; hold_secs 2x longest + 3 min, max 30; words,
   next_at). main routines_of (hourly cache, store.rows over history_days), routine_due (ping/auto only, routine_off),
   hold in the backup_note block, routine_view in details, set_routine_off, POST /api/hosts/{key}/routine (editor).
   Page "Usual restarts" section, data-routine button, row wording. DOCS section. tests/test_routine.py.
-- Settings jump shows the heading (owner, 30 Dec: WireGuard settings opened below its heading), not yet tested:
+- Settings jump shows the heading (owner, 30 Dec: WireGuard settings opened below its heading), 1.149.0-test.8 (suite + CI passed 30 Dec):
   openSettings scrolls the .st-sec when the setting is its first, else the setting less 60 px. Looked at in Chrome
   (demo). tests/test_settings_jump.py.
-- Actions button on the bar (owner, 30 Dec), not yet tested: actDlg footer actClose + actGoSlot; actRender fills the
+- Actions button on the bar (owner, 30 Dec), 1.149.0-test.8 (suite + CI passed 30 Dec): actDlg footer actClose + actGoSlot; actRender fills the
   slot (Close loses primary while it's there), actOpen clears it; click listener on actDlg. Looked at in Chrome (demo).
   tests/test_actions_footer.py.
