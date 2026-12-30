@@ -109,6 +109,7 @@ import schedules as schedlib
 import report as replib
 import remote as rclib
 import thirdparty as tplib
+import routine as rtlib
 import plex as pxlib
 import starlink as sllib
 import unifi as unlib
@@ -4030,8 +4031,13 @@ class Monitor:
                 if not why:   # or during an Action1 automation that may restart it (1.121)
                     a1 = self.a1_restart_label(h, h.fail_since or now)
                     why = f"Action1: {a1}" if a1 else None
+                hold = BACKUP_HOLD
+                if not why:   # or at the time it usually restarts (1.149, owner 30 Dec: a DVR restarts at 18:00 every night)
+                    r = self.routine_due(h, h.fail_since or now, now)
+                    if r:
+                        why, hold = f"its usual restart ({rtlib.words(r)})", rtlib.hold_secs(r)
                 h.backup_note = why or ""
-                if why and new == RED and now - (h.fail_since or now) < BACKUP_HOLD:
+                if why and new == RED and now - (h.fail_since or now) < hold:
                     new = AMBER
 
             if h.relay and h.relay_down:
@@ -8102,6 +8108,52 @@ class Monitor:
         now = now or time.time()
         wins = bwlib.windows(self.bw, vk, now)
         return wins, bwlib.usual(wins, now)
+
+    # -- Usual restarts (1.149, owner 30 Dec: "detect patterns and know when it may next go down") ---------------------
+    def routine_off(self, h: Host) -> bool:
+        return bool((self.agent_settings["hosts"].get(h.key) or {}).get("routine_off"))
+
+    def routines_of(self, h: Host, now: float) -> list:
+        """Its usual restarts, learnt from its history: worked out at most once an hour."""
+        cache = self.__dict__.setdefault("_routines", {})
+        hit = cache.get(h.key)
+        if hit and now - hit[0] < 3600:
+            return hit[1]
+        since = now - max(7, int(self.opts.get("history_days") or 7)) * DAY
+        try:
+            rows = self.store.rows(h.key, since)
+        except sqlite3.Error:
+            rows = []
+        found = []
+        if rows:
+            start = max(since, rows[0][0])
+            found = rtlib.learn(ovlib.outages(rows, now, start, min_s=rtlib.SHORT_MIN), start, now, TZ)
+        cache[h.key] = (now, found)
+        return found
+
+    def routine_due(self, h: Host, t: float, now: float) -> dict | None:
+        """The usual restart it went quiet at t for, while it's still within its usual length (and some)."""
+        if self.routine_off(h) or h.check_by not in ("auto", "ping"):
+            return None
+        r = rtlib.due(self.routines_of(h, now), t, TZ)
+        return r if r and now - t < rtlib.hold_secs(r) else None
+
+    def routine_view(self, h: Host) -> dict | None:
+        now = time.time()
+        rs = self.routines_of(h, now)
+        if not rs and not self.routine_off(h):
+            return None
+        return {"off": self.routine_off(h), "items": [{"words": rtlib.words(r), "next": int(rtlib.next_at(r, now, TZ)),
+                                                        "seen": r["seen"], "of": r["of"], "every": r["every"]} for r in rs]}
+
+    def set_routine_off(self, h: Host, off: bool, who: str | None) -> None:
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        if off:
+            hs["routine_off"] = True
+        else:
+            hs.pop("routine_off", None)
+        self._save_agent_settings()
+        log.info("%s: usual restarts %s by %s", h.name, "not expected" if off else "expected again", who or "someone")
 
     def backup_label(self, h: Host, t: float, now: float | None = None) -> str | None:
         """Why a device was being backed up at time t ("File servers backup"), or None."""
@@ -12336,6 +12388,7 @@ class Monitor:
                 "action1": self.a1_matches().get(h.key),
                 "action1_auto": self.a1_automations(h),
                 "backup": self.backup_view(h),
+                "routine": self.routine_view(h),
                 "pauses": self.pauses_for(h.key)[:10],
                 "self_service": self.self_service_view(h),
                 # Every service it has, and which are watched: for everyone (Settings), here, or picked automatically
@@ -15878,6 +15931,16 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                                   "ignore": h.ilo_ignore, "every": monitor.ILO_EVERY,
                                   "status": svc.status if svc else None, "detail": svc.detail if svc else None})
 
+    async def host_routine(req):
+        """{"off": true}: its usual restarts alert like any other outage; false: expected again (1.149)."""
+        h = monitor.hosts.get(req.match_info["key"])
+        if not h:
+            raise web.HTTPNotFound()
+        body = await _json_body(req)
+        user = await access.who(req)
+        monitor.set_routine_off(h, body.get("off") is True, user.get("display") or user.get("name"))
+        return web.json_response({"ok": True, "routine": monitor.routine_view(h)})
+
     async def host_ilo_ack(req):
         """Acknowledge an iLO problem (e.g. a drive that's on order): it stops counting while it's there
         and no worse. {what, undo}, or {all: true} for everything it shows now (the Overview)."""
@@ -16837,6 +16900,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
     app.router.add_get("/api/hosts/{key}/readings/available", host_readings)
     app.router.add_get("/api/hosts/{key}/starlink/map", host_starlink_map)
     app.router.add_post("/api/hosts/{key}/ilo/ack", editor_only(host_ilo_ack))
+    app.router.add_post("/api/hosts/{key}/routine", editor_only(host_routine))
     app.router.add_post("/api/hosts/{key}/ilo/ignore", editor_only(host_ilo_ignore))
     app.router.add_post("/api/hosts/{key}/vmware/ignore", editor_only(host_vmware_ignore))
     app.router.add_post("/api/hosts/{key}/agent/vuln-skip", editor_only(host_vuln_skip))

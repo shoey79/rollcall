@@ -2364,6 +2364,20 @@ Choose **Pause** on a row, or in Details, before rebooting or working on a machi
 
 Paused time doesn't count towards uptime, and pauses survive an add-on restart. An agent isn't flagged for not reporting while its server is paused, and gets a full `agent_stale_minutes` after the pause ends. To pause a whole tab at once, see [Tabs](#tabs).
 
+### Usual restarts
+
+Some devices restart by themselves at the same time every day or week (a DVR or router on a timer, say). Rollcall
+finds these in each device's history (1.149): short outages, from 30 seconds to 15 minutes, that start within about 5
+minutes of the same time on most days (at least 4 days, and 7 in 10 of those it has history for), or on the same day
+each week for at least 3 weeks (history kept longer than the default week).
+
+When the device then stops answering, from 2 minutes before its usual time, it stays amber ("Didn't reply at its usual
+restart") instead of alerting. If it's still down after its longest restart so far, twice over, plus 3 minutes (30
+minutes at most), it alerts as usual. A miss at any other time alerts as before. The device's page lists what was found,
+**Usual restarts**, with when it's next due. **Alert on these too** turns it off for that device; **Expect them again**
+turns it back on. It's for devices checked by ping. The outage still counts towards uptime, as the device really was
+down.
+
 ### Backup windows
 
 ![A file server's Backup window section: its last backup and its usual time](https://raw.githubusercontent.com/shoey79/rollcall/main/docs/images/backup-window.png)

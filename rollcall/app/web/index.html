@@ -2543,6 +2543,7 @@ function alerts() {
           : h.status === "red" ? (h.mgmt && h.mgmt.power === "off" ? `Its ${h.mgmt.kind || "iDRAC"}, ${h.mgmt.name}, says it's powered off`
             : `No reply from ${h.ip || h.host}${h.agent && h.check_by !== "ping" ? h.agent.last_seen ? `, and no agent report since ${ago(h.agent.last_seen, data.now)}` : "" : ""}${h.mgmt && h.mgmt.power === "on" ? `; its ${h.mgmt.kind || "iDRAC"} says it's powered on (hung, or off the network)` : ""}`)
           : h.backup_note && h.backup_note.startsWith("Action1: ") ? `Didn't reply during Action1's "${h.backup_note.slice(9)}", which may restart it; re-checking, and only alerting if it isn't back soon after`
+          : h.backup_note && h.backup_note.startsWith("its usual restart") ? `Didn't reply at ${esc(h.backup_note)}; re-checking, and only alerting if it isn't back after its usual time`
           : h.backup_note ? `Didn't reply while it's being backed up (${h.backup_note}); re-checking, and only alerting if it isn't back soon after` : "Didn't reply to the last check; re-checking",
         since: h.last_change});
       if (h.status === "red") continue;  // its checks are down with it
@@ -5277,6 +5278,13 @@ function renderDetails(d) {
       ${B.vm && B.vm.toLowerCase() !== (d.name || "").toLowerCase() ? `<div><span>In Veeam as</span>${esc(B.vm)}</div>` : ""}</div>
       <p class="hint">From the Veeam server's Rollcall agent: each job's start and when this VM's part of it finished. While it's being backed up (and for 15 minutes after), what its snapshot causes is expected: a missed ping stays amber for up to 20 minutes instead of alerting, and disk resets, VSS warnings, clock jumps, SQL Server's frozen writes, DFS-R losing its partners for a moment and a busy CPU are labelled "during backup" and don't alert. Anything still wrong after that alerts as usual.</p>`);
   }
+  // Usual restarts (1.149, owner 30 Dec: a DVR restarts at 18:00 every night): learnt from its history
+  if (d.routine) {
+    const R = d.routine, dm = t => new Date(t * 1000).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+    html += sect("Usual restarts", `${R.items.length ? `<div class="kv">${R.items.map(r => `<div><span>${r.every === "week" ? "Weekly" : "Daily"}</span>${esc(r.words[0].toUpperCase() + r.words.slice(1))} <small class="muted">(seen ${r.seen} of the last ${r.of} ${r.every === "week" ? "weeks" : "days"}; next ${esc(dm(r.next))})</small></div>`).join("")}</div>` : `<p class="empty-note">None found in its history.</p>`}
+      <p class="hint">${R.off ? "Not expected: these alert like any other outage." : "Found in its history: short outages at about the same time each day, or each week. If it stops answering then, it stays amber instead of alerting; if it isn't back after its usual time (and a few minutes more), it alerts as usual."}
+      ${data && data.can_edit === true ? ` <button type="button" class="mini" data-routine="${esc(d.key)}" data-off="${R.off ? "" : "1"}">${R.off ? "Expect them again" : "Alert on these too"}</button>` : ""}</p>`);
+  }
   // Its last pauses (#26, 1.138): who, why, and how each ended
   if (d.self_service) {   // 1.141
     const sv = d.self_service;
@@ -7121,6 +7129,16 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = "Acknowledge"; return; }
   setTimeout(load, 2500);
   setTimeout(() => detMode === "snmp" ? openSnmp(detKey) : detMode === "overview" ? openOverview(detKey) : null, 2500);
+}, true);
+// Usual restarts (1.149): alert on them too, or expect them again
+document.getElementById("detBody").addEventListener("click", async e => {
+  const b = e.target.closest("[data-routine]");
+  if (!b || !detKey) return;
+  e.stopPropagation(); b.disabled = true;
+  const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/routine", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({off: !!b.dataset.off})});
+  if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }
+  openDetails(detKey);
 }, true);
 // Ignore an SNMP problem on this device for good (e.g. a server that's often off), or stop ignoring it
 document.getElementById("detBody").addEventListener("click", async e => {

@@ -172,3 +172,9 @@ agents (staged rollout as usual). So:
 - Vulnerability acks and updates (owner, 30 Dec: Chrome CVE 9.6 still acknowledged after an update), not yet tested:
   ack "vers" (_vuln_versions: "<what>=<installed>"), vulns check "vers", _vuln_updated in the ack-drop test (an ack
   without vers carries on). DOCS note. tests/test_thirdparty.py.
+- Usual restarts (owner, 30 Dec: a DVR restarts at 18:00 nightly, ~90 s, and alerts; "detect patterns and know when it
+  may next go down"), not yet tested: routine.py (learn daily/weekly from ovlib.outages min_s 30, 30 s-15 min, within
+  5 min, >=4 days and 70%; weekly >=3 weeks; due from 2 min early; hold_secs 2x longest + 3 min, max 30; words,
+  next_at). main routines_of (hourly cache, store.rows over history_days), routine_due (ping/auto only, routine_off),
+  hold in the backup_note block, routine_view in details, set_routine_off, POST /api/hosts/{key}/routine (editor).
+  Page "Usual restarts" section, data-routine button, row wording. DOCS section. tests/test_routine.py.

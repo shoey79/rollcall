@@ -107,6 +107,11 @@
   a program updated to a version that still had one of them (one fixed only in a later release) stayed acknowledged.
   It now remembers each program's version too: once a program is updated, anything it still has alerts again.
 
+- **Usual restarts are learnt.** A device that restarts by itself at the same time each day (a DVR at 18:00, say) or
+  each week is found from its history. A miss then stays amber instead of alerting, and alerts only if it isn't back
+  after its usual length. The device's page shows what was found and when it's next due, with a switch to alert on
+  them anyway.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).
