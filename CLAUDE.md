@@ -117,14 +117,13 @@ agents (staged rollout as usual). So:
   ha_backups wording (_where); hasys_check(part, now, h, s) + _hasys_read, acks "svc:<key>" (na -> info/grey, else OK;
   goes when worse or clear), acknowledge_check hasys branch; "unread" -> info for add-on protection; page att ackcheck,
   Undo in Checks, no "hasys …" target.
-- Overview boxes (owner, 30 Dec: "put boxes around each section"; the Device/Security/Biggest gaps box "looks off"), not
-  yet tested: .ov-sec border/padding/background; sechd/secrow columns minmax(120px,240px) 80px 1fr; no device table when
+- Overview boxes (owner, 30 Dec: "put boxes around each section"; the Device/Security/Biggest gaps box "looks off"), 1.149.0-test.3 (suite + CI passed 30 Dec): .ov-sec border/padding/background; sechd/secrow columns minmax(120px,240px) 80px 1fr; no device table when
   every device passes (the line goes under the bars); .secring full width on phones. Looked at in Chrome (demo, wide and
   phone). Ring and bars coloured by score (owner: "instead of blue ... can that be green?"): >=90 green, >=70 amber, else red.
 - Decommissioned (owner, 30 Dec: a server thought off for decom came back after a power cut, 15 months unpatched; "maybe
-  a decom option could exist too"), not yet tested: pause route decom (open-ended, hold, reason "Decommissioned"),
+  a decom option could exist too"), 1.149.0-test.3 (suite + CI passed 30 Dec): pause route decom (open-ended, hold, reason "Decommissioned"),
   Monitor.decom_of/set_decom (agent_settings hosts[key]["decom"] {at, by, back}), decom_watch in the paused branch
   (red critical alert once per return, last_patch), cleared by _end_pause; page pauseDecom box. tests/test_decom.py.
-- No remote message box (owner, 30 Dec: "the popup box is rather annoying ... the red banner ... stays"), not yet tested,
+- No remote message box (owner, 30 Dec: "the popup box is rather annoying ... the red banner ... stays"), 1.149.0-test.3 (suite + CI passed 30 Dec),
   Windows agent 2.1.39, service 1.9.10: TellUsers calls on desktop connect and disconnect removed (BannerForm stays;
   Mac and Linux notifications unchanged). test_agent_service reads the service version from the script.
