@@ -243,6 +243,15 @@ def _when(v) -> float | None:
         return None
 
 
+def _where(agent: str) -> str:
+    """A backup location in words: this machine, Home Assistant Cloud, or the location's own name."""
+    if agent in LOCAL_AGENTS:
+        return "this machine"
+    if agent.startswith("cloud."):
+        return "Home Assistant Cloud"
+    return agent.split(".", 1)[-1].replace("_", " ")
+
+
 def ha_backups(info: dict | None, config: dict | None, now: float) -> tuple:
     """Home Assistant's backup integration (backup/info, backup/config/info): automatic, recent, encrypted in every
     location, and kept somewhere other than this machine."""
@@ -258,24 +267,22 @@ def ha_backups(info: dict | None, config: dict | None, now: float) -> tuple:
     agents = newest.get("agents") or {}
     off = [a for a in agents if a not in LOCAL_AGENTS]
     plain = [a for a, v in agents.items() if isinstance(v, dict) and v.get("protected") is False]
+    days = "today" if age < 1 else f"{int(age)} day{'s' if int(age) != 1 else ''} ago"
     bad, level = [], "ok"
-    if age > BACKUP_RED_DAYS:
-        bad.append(f"the newest is {int(age)} days old")
-        level = "crit"
-    elif age > BACKUP_AMBER_DAYS:
-        bad.append(f"the newest is {int(age)} days old")
-        level = "warn"
+    if age > BACKUP_AMBER_DAYS:
+        bad.append(f"the newest backup is from {days}")
+        level = "crit" if age > BACKUP_RED_DAYS else "warn"
     if not auto:
         bad.append("automatic backups aren't set up")
-        level = level if level == "crit" else "warn"
     if not off:
-        bad.append("only on this machine: add a backup location elsewhere (a NAS, cloud storage or Home Assistant Cloud)")
-        level = level if level == "crit" else "warn"
+        bad.append("backups are kept only on this machine (add a location elsewhere: a NAS, cloud storage or Home Assistant Cloud)")
     if plain:
-        bad.append("not encrypted in " + ", ".join(a.split(".", 1)[-1] for a in plain))
+        bad.append("not encrypted on " + ", ".join(_where(a) for a in plain))
+    if bad:
         level = level if level == "crit" else "warn"
-    good = f"newest {'today' if age < 1 else f'{int(age)} day' + ('s' if int(age) != 1 else '') + ' ago'}, in {len(agents)} location{'s' if len(agents) != 1 else ''}"
-    return level, (good[0].upper() + good[1:] + (": " + "; ".join(bad) if bad else ", automatic and encrypted"))
+        text = "; ".join(bad)
+        return level, text[0].upper() + text[1:]
+    return "ok", f"Newest {days}, on {', '.join(_where(a) for a in agents)}; automatic and encrypted"
 
 
 def ha_addons(addons: list | None, self_slug: str = "") -> tuple:

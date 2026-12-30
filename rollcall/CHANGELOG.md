@@ -21,6 +21,9 @@
   - **Add-on protection**: add-ons with Protection mode off.
   - **Logins to Rollcall** and **API keys**: below.
 
+  Their alerts say what needs attention ("Home Assistant: Backups needs attention"), not that something isn't
+  responding.
+
 - **Repeated bad logins to Rollcall.** 10 or more wrong agent tokens, enrolment keys or API keys from one address in 10
   minutes turn the Home Assistant device's Logins to Rollcall check red (amber for API keys alone, often an old key left
   in a script), so it alerts like any other check. That address is then refused for 1 hour, the API included; Settings,

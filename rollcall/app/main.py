@@ -5347,6 +5347,16 @@ class Monitor:
             if self.opts["notify_recovery"]:
                 await self.notify(f"🟢 {h.name}: OK again", f"{h.name}: {s.detail}.", tag, cat=cat)
             return
+        if new == RED and s.kind == "hasys":   # Home Assistant itself (1.149): a state to fix, not something not answering
+            msg = f"{h.name}, {s.label}: {s.detail}."
+            await self.notify(f"🔴 {h.name}: {s.label} needs attention", msg, tag, critical=h.critical, cat=cat)
+            await self.persist(tag, f"Rollcall: {h.name} {s.label} needs attention", msg)
+            return
+        if old == RED and new == GREEN and s.kind == "hasys":
+            await self.dismiss(tag)
+            if self.opts["notify_recovery"]:
+                await self.notify(f"🟢 {h.name}: {s.label} OK again", f"{h.name}, {s.label}: {s.detail}.", tag, cat=cat)
+            return
         if new == RED and s.kind == "ha":
             msg = f"{s.label} on {h.name} is {s.detail} ({s.entity})."
             await self.notify(f"🟠 {h.name}: {s.label} {str(s.detail).split(' (')[0]}", msg, tag, critical=h.critical, cat=cat)

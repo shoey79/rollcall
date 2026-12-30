@@ -160,12 +160,12 @@ def test_ha_backups():
     cfg = {"config": {"automatic_backups_configured": True, "schedule": {"recurrence": "daily"}}}
     local = {"backups": [{"date": iso(NOW - 6 * 3600), "agents": {"hassio.local": {"protected": True}}}]}
     level, detail = R.ha_backups(local, cfg, NOW)
-    assert level == "warn" and "only on this machine" in detail
+    assert level == "warn" and detail == "Backups are kept only on this machine (add a location elsewhere: a NAS, cloud storage or Home Assistant Cloud)"
     good = {"backups": [{"date": iso(NOW - 6 * 3600), "agents": {"hassio.local": {"protected": True}, "cloud.cloud": {"protected": True}}}]}
-    assert R.ha_backups(good, cfg, NOW) == ("ok", "Newest today, in 2 locations, automatic and encrypted")
+    assert R.ha_backups(good, cfg, NOW) == ("ok", "Newest today, on this machine, Home Assistant Cloud; automatic and encrypted")
     plain = {"backups": [{"date": iso(NOW - 3 * DAY), "agents": {"cloud.cloud": {"protected": False}}}]}
     level, detail = R.ha_backups(plain, {"config": {}}, NOW)
-    assert level == "warn" and "3 days old" in detail and "automatic backups aren't set up" in detail and "not encrypted in cloud" in detail
+    assert level == "warn" and "from 3 days ago" in detail and "not encrypted on Home Assistant Cloud" in detail and detail.count("3 days") == 1
     old = {"backups": [{"date": iso(NOW - 9 * DAY), "agents": {"cloud.cloud": {"protected": True}}}]}
     assert R.ha_backups(old, cfg, NOW)[0] == "crit" and R.ha_backups({"backups": []}, cfg, NOW)[0] == "crit"
     assert R.ha_backups(None, None, NOW)[0] == "warn"
@@ -204,3 +204,11 @@ def test_page_has_them():
     for bit in ('id="ldBtn"', 'id="ldChip"', "function ldPaint()", 'id="ackDlg"', "function ackAsk(", "data-apistale",
                 "data-letin", "function ovSecHtml(hosts)", '{key: "security", label: "Security"'):
         assert bit in PAGE, bit
+
+
+def test_ha_alert_wording():
+    src = (ROOT / "rollcall" / "app" / "main.py").read_text()
+    assert 'f"🔴 {h.name}: {s.label} needs attention"' in src and 'if new == RED and s.kind == "hasys":' in src
+    lvl, detail = R.ha_backups({"backups": [{"date": iso(NOW - 63 * DAY), "agents": {"hassio.local": {"protected": False}}}]}, {"config": {}}, NOW)
+    assert lvl == "crit" and detail == ("The newest backup is from 63 days ago; automatic backups aren't set up; backups are kept only on this "
+                                        "machine (add a location elsewhere: a NAS, cloud storage or Home Assistant Cloud); not encrypted on this machine")
