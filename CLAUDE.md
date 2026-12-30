@@ -117,3 +117,7 @@ agents (staged rollout as usual). So:
   ha_backups wording (_where); hasys_check(part, now, h, s) + _hasys_read, acks "svc:<key>" (na -> info/grey, else OK;
   goes when worse or clear), acknowledge_check hasys branch; "unread" -> info for add-on protection; page att ackcheck,
   Undo in Checks, no "hasys …" target.
+- Overview boxes (owner, 30 Dec: "put boxes around each section"; the Device/Security/Biggest gaps box "looks off"), not
+  yet tested: .ov-sec border/padding/background; sechd/secrow columns minmax(120px,240px) 80px 1fr; no device table when
+  every device passes (the line goes under the bars); .secring full width on phones. Looked at in Chrome (demo, wide and
+  phone).

@@ -50,7 +50,8 @@
   the devices with the most to fix; click an area for its devices and gaps. Only checks a device can do count, so a
   Mac is never marked down for BitLocker. A check acknowledged as not applying, or held back on purpose, counts as
   passed. Also a Security column for any device list, and the score with its areas and the lowest devices in the
-  monthly report, against last month's.
+  monthly report, against last month's. Each part of the Overview now sits in its own box, so it's clear where one ends and the next
+  starts.
 
 ## 1.148.0 - 2026-12-29
 
