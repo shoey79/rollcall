@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.40'
+$AgentVersion = '2.1.41'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -6312,6 +6312,30 @@ function Get-RollcallPackage([string]$Path, [string]$Dest) {
     return $last
 }
 
+function Test-SameVersion([string]$Have, [string]$Want) {
+    # 13.0.1.1009 is 13.0.1.1009.0; a listing can also leave off the build (13.0.1 for 13.0.1.1009)
+    $n = { param($v) ((([string]$v).Trim() -replace '^[vV]', '') -replace '(\.0+)+$', '') }
+    $h = & $n $Have; $w = & $n $Want
+    if (-not $h -or -not $w) { return $false }
+    return ($h -eq $w -or $w.StartsWith("$h.") -or $h.StartsWith("$w."))
+}
+
+function Test-AppNowAt([string]$Name, [string]$Version) {
+    # Whether Windows lists a program of this name (for the whole computer) at this version, once its installer is done
+    if (-not $Name -or -not $Version) { return $false }
+    Start-Sleep -Seconds 5
+    try {
+        $want = $Name.ToLower()
+        foreach ($a in @(Get-InstalledApps)) {
+            if ($a.scope -ne 'machine' -or $a.gone) { continue }
+            $have = ([string]$a.name).ToLower()
+            if ($have.Length -lt 4 -or -not ($have.Contains($want) -or $want.Contains($have))) { continue }
+            if (Test-SameVersion ([string]$a.version) $Version) { return $true }
+        }
+    } catch { }
+    return $false
+}
+
 function Invoke-ActAppUpdate($A) {
     # An app's newer version from its publisher (1.0.98, owner 15 Dec): the installer Rollcall named and signed, only
     # over https, only if its SHA-256 matches, run silently as SYSTEM. idle: once the app isn't open; warn: tell
@@ -6371,6 +6395,9 @@ function Invoke-ActAppUpdate($A) {
         $code = $p.ExitCode
         if ($code -eq 0) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version)" } }
         if ($code -eq 3010 -or $code -eq 1641) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version); it needs a restart to finish" } }
+        # An installer with codes of its own (2.1.40, owner 30 Dec: Veeam Agent updated, but "ended with code 1000",
+        # which is Veeam's code for success): what Windows now lists decides, not the code
+        if (Test-AppNowAt $name ([string]$A.version)) { return @{ state = 'done'; detail = "Installed $name $([string]$A.version) (its installer ended with code $code, its own way of saying so)" } }
         return @{ state = 'failed'; detail = "The installer ended with code $code" }
     } finally { Remove-TreeSafe $tmpDir }
 }

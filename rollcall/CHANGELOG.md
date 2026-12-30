@@ -95,6 +95,10 @@
   only its top left part: the sign-in screen was off centre, and its password box cut off. The screen is now captured
   at its real size (Windows agent 2.1.40, service 1.9.11).
 
+- **Installers with codes of their own.** An app whose installer reports success with its own exit code (Veeam Agent's
+  is 1000) showed as failed, though it had updated. When an installer ends with a code other than Windows' usual ones,
+  the agent now checks whether Windows lists the new version, and counts it as done if so (Windows agent 2.1.41).
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

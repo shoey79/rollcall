@@ -46,7 +46,7 @@ def test_the_agent_folds_them_per_minute():
     assert "$k = $p[0].TimeCreated.ToString('yyyyMMddHHmm')" in sec
     assert "what = 'Audit policy re-applied by Group Policy'" in sec and "gp = $true; count = [int]$g.n" in sec
     assert "if ($rest.Count -lt 300) { [void]$rest.Add($e) }" in sec   # the bursts don't use up the 300
-    assert "$AgentVersion = '2.1.40'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.41'" in AGENT and AGENT.isascii()
 
 
 def test_the_page_says_what_the_line_is():

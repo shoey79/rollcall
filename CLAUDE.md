@@ -158,3 +158,6 @@ agents (staged rollout as usual). So:
 - Remote screen with display scaling (owner, 30 Dec: a laptop's sign-in screen off centre, cut off), not yet tested,
   Windows agent 2.1.40, service 1.9.11: ScreenHelper.Run calls SetProcessDpiAwarenessContext(-4) (else SetProcessDPIAware)
   before anything else, so GetSystemMetrics/CopyFromScreen/SendInput are in real pixels. test_remote_fps.py.
+- Installers with their own codes (owner, 30 Dec: Veeam Agent "ended with code 1000", Veeam's success), not yet tested,
+  Windows agent 2.1.41: Invoke-ActAppUpdate, after a code other than 0/3010/1641, Test-AppNowAt (machine-wide Uninstall
+  entry by name, Test-SameVersion) counts it done. tests/test_installer_own_codes.py.
