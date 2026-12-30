@@ -95,16 +95,16 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Mac restart and shut down (owner, 29 Dec: "can shutdown and restart options be added to the MAC side?"), not yet
-  tested, macOS agent 1.3.0: actions.py is_mac / agent_os "macos", OS_ACTIONS macos (restart, shutdown), MIN_MAC 1.3.0;
+- Mac restart and shut down (owner, 29 Dec: "can shutdown and restart options be added to the MAC side?"), 1.149.0-test.1 (suite + CI incl. real Mac passed
+  30 Dec), macOS agent 1.3.0: actions.py is_mac / agent_os "macos", OS_ACTIONS macos (restart, shutdown), MIN_MAC 1.3.0;
   agent ACTS file (tab separated, root only), act_bad (modes, warn, expiry, openssl over actlib.signed_text with
   sha256(token)[:16]), actions_reply (JXA parse, seen list, warning via rc_tell), actions_due before build_report (done
   first, then act_go shutdown -r/-h now after the report), actions_part (actions_done), live loop runs a report when
   act_soon. tests/test_mac_actions.py (real openssl key, osascript via node).
-- Get more from Rollcall (owner, 29 Dec: "probably more to add there now"), not yet tested: checklist.py report, schedules,
+- Get more from Rollcall (owner, 29 Dec: "probably more to add there now"), 1.149.0-test.1 (suite + CI incl. real Mac passed 30 Dec): checklist.py report, schedules,
   deploy, remote, api, avscan rows (NEW_IN), actions row wording; page ckgo opens schBtn / dpBtn / repBtn.
   tests/test_checklist.py.
-- Security additions 1-6 (owner, 29 Dec, from security-check-ha; mock-ups approved with changes), not yet tested:
+- Security additions 1-6 (owner, 29 Dec, from security-check-ha; mock-ups approved with changes), 1.149.0-test.1 (suite + CI incl. real Mac passed 30 Dec):
   rcsec.py (stale_keys/keys_check, BadLogins/logins_check, lockdown_on, ACK_REASONS, AREAS/device_score/overall, ha_*);
   main: check kind "hasys:<part>" (HA_SELF_CHECKS, hasys_check, HomeAssistant.supervisor, ha_self_add once in run());
   agent app guard middleware (counts 401/403, refuses, API 503 in lockdown), bad_login, opts bad_login_block;
