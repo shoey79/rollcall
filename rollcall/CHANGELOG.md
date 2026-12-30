@@ -63,6 +63,11 @@
   connects to the screen or disconnects; the red bar at the top still shows who's connected, for as long as they are
   (Windows agent 2.1.39, service 1.9.10).
 
+- **Minimise a remote session.** The remote window has a Minimise button while connected: the window goes, the session
+  stays, and a bar at the bottom right (Screen: PC01, Restore, Disconnect) brings it back as it was or ends it, so you
+  can look at alerts or other devices in between. Opening the remote window on the same device restores it; on another
+  device, Rollcall asks before ending the first. If the session ends while minimised, the bar says so.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

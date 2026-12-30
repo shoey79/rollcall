@@ -127,3 +127,8 @@ agents (staged rollout as usual). So:
 - No remote message box (owner, 30 Dec: "the popup box is rather annoying ... the red banner ... stays"), 1.149.0-test.3 (suite + CI passed 30 Dec),
   Windows agent 2.1.39, service 1.9.10: TellUsers calls on desktop connect and disconnect removed (BannerForm stays;
   Mac and Linux notifications unchanged). test_agent_service reads the service version from the script.
+- Minimise remote (owner, 30 Dec: "can it be minimised so I can review alerts etc, and then restored without losing the
+  session?"), not yet tested: page rcMin button (shown while connected), RC.min, rcMinimise/rcRestore/rcMinGone, #rcMinBar
+  (Restore, Disconnect), close listener skips rcEnd when minimised, rcOpen restores or asks. A minimised screen keeps
+  acking pictures, so the 30-minute idle limit doesn't close it; a minimised command line does after 30 idle minutes.
+  Looked at in Chrome (demo, stand-in socket).

@@ -1309,11 +1309,16 @@ body.home-on #qf{display:none!important}
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="rcTitle">Remote</h2><div class="sub" id="rcSub">Through its agent's own connection to Rollcall. For the screen, whoever is signed in is told, and sees a banner while you're connected; a command line isn't shown to them.</div></div>
     <div class="dlg-body" id="rcBody"><p class="empty-note">Loading…</p></div>
-    <div class="dlg-foot"><div id="rcTools"></div><div><button type="button" id="rcClose" class="primary">Close</button></div></div>
+    <div class="dlg-foot"><div id="rcTools"></div><div><button type="button" id="rcMin" hidden title="Keep the session open while you look round Rollcall: the bar at the bottom brings it back">Minimise</button> <button type="button" id="rcClose" class="primary">Close</button></div></div>
   </form>
 </dialog>
+<div id="rcMinBar" class="rcminbar" hidden role="status"><span class="dot green"></span><span id="rcMinTxt">Remote</span>
+  <button type="button" class="mini primary" id="rcRestore">Restore</button><button type="button" class="mini danger" id="rcMinEnd">Disconnect</button></div>
 <style>
 .rcdlg{width:min(1400px,96vw);max-width:96vw}
+/* Minimised (owner, 30 Dec: "can it be minimised so I can review alerts etc, and then restored without losing the session?") */
+.rcminbar{position:fixed;right:18px;bottom:18px;z-index:60;display:flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:13px}
+.rcminbar.ended .dot{background:var(--muted)}
 /* A screen fills the window (owner, 29 Dec: "should also fill the available space"), and full screen takes the buttons with it */
 .rcdlg.rcdesk{width:96vw;height:94vh;max-height:94vh}
 .rcdlg.rcdesk form,.rcdlg form:fullscreen{display:flex;flex-direction:column;height:100%}
@@ -10018,6 +10023,11 @@ async function manyHistory() {
 // to Rollcall over a WebSocket; Rollcall passes it on to the agent's own, for the one session it signed.
 const RC = {h: null, ws: null, kind: "", sid: "", hist: [], hi: 0, last: 0, w: 0, hgt: 0};
 async function rcOpen(h) {
+  if (RC.min && RC.ws) {   // one session at a time: the minimised one comes back, or ends first for another device
+    if (RC.h && RC.h.key === h.key) return rcRestore();
+    if (!confirm(`End the remote session on ${RC.h.name} first?`)) return;
+    rcEnd(false);
+  }
   RC.h = h;
   document.getElementById("rcTitle").textContent = `Remote: ${h.name}`;
   const dlg = document.getElementById("rcDlg"); if (!dlg.open) dlg.showModal();
@@ -10049,6 +10059,7 @@ async function rcStart(kind) {
   }
   document.getElementById("rcTools").innerHTML = (kind === "desktop" ? `${RC_TOUCH() ? `<button type="button" data-rckbd>Keyboard</button> ` : ""}<button type="button" data-rczoom>Zoom</button> <button type="button" data-rcfull>Full screen</button> <button type="button" data-rcpaste>Type text…</button> ${osOf(RC.h) === "windows" ? `<button type="button" data-rccad title="For the sign-in and lock screens">Ctrl+Alt+Del</button> ` : ""}` : "") + `<button type="button" class="danger" data-rcend>Disconnect</button>`;
   if (kind === "desktop") rcScreensPaint();
+  document.getElementById("rcMin").hidden = false;
   const u = new URL(`api/remote/${encodeURIComponent(j.sid)}/ws`, location.href);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   const ws = RC.ws = new WebSocket(u);
@@ -10062,10 +10073,10 @@ async function rcStart(kind) {
     else if (m.t === "quality") { RC.q = m; rcQualityPaint(); }
     else if (m.t === "screens") { RC.pick = m.pick; RC.screens = m.sizes || []; rcScreensPaint(); }
     else if (m.t === "note") { const n = document.getElementById("rcNote"); if (n) { n.textContent = m.note; n.hidden = !m.note; } }
-    else if (m.t === "end") { rcUnfull(); if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
+    else if (m.t === "end") { rcUnfull(); rcMinGone(`Ended: ${m.why}`); if (st) st.textContent = `Ended: ${m.why}`; const l = document.getElementById("rcLine"); if (l) l.disabled = true; RC.ws = null;
       document.getElementById("rcTools").innerHTML = `<button type="button" data-rcagain>Connect again</button>`; }
   };
-  ws.onclose = () => { const st = document.getElementById("rcState"); if (st && RC.ws === ws && !/^Ended/.test(st.textContent)) st.textContent = "Disconnected."; if (RC.ws === ws) RC.ws = null; };
+  ws.onclose = () => { const st = document.getElementById("rcState"); if (RC.ws === ws) rcMinGone("Disconnected"); if (st && RC.ws === ws && !/^Ended/.test(st.textContent)) st.textContent = "Disconnected."; if (RC.ws === ws) RC.ws = null; };
 }
 // Pictures in the order they came (1.147, owner 29 Dec: "can it go higher than 1fps?"): the first and every full one sets
 // the picture's size; after that only the parts that changed arrive, drawn over it where they belong
@@ -10135,6 +10146,8 @@ function rcEnd(shown) {
   // connection before the word came back, so nothing changed on screen: now it says so at once
   const had = !!RC.ws;
   rcSend({t: "close"}); if (RC.ws) RC.ws.close(); RC.ws = null;
+  document.getElementById("rcMin").hidden = true;
+  if (RC.min) { RC.min = false; document.getElementById("rcMinBar").hidden = true; }
   if (!had || shown === false) return;
   const st = document.getElementById("rcState"); if (st) st.textContent = RC.kind === "desktop" ? "Disconnected. Whoever is signed in has been told." : "Disconnected.";
   const l = document.getElementById("rcLine"); if (l) l.disabled = true;
@@ -10170,7 +10183,33 @@ document.getElementById("rcDlg").addEventListener("click", e => {
 // Full screen ends with the window, and when the session ends (owner, 29 Dec: shut down from full screen, closed the
 // window, and the whole browser stayed full screen)
 function rcUnfull() { const f = document.fullscreenElement; if (f && f.closest && f.closest("#rcDlg") && document.exitFullscreen) document.exitFullscreen().catch(() => {}); }
-document.getElementById("rcDlg").addEventListener("close", () => { rcUnfull(); rcEnd(false); });
+document.getElementById("rcDlg").addEventListener("close", () => { rcUnfull(); if (!RC.min) rcEnd(false); });
+// Minimise: the window goes, the session stays (pictures keep arriving and being drawn), and a bar at the bottom right
+// brings it back or ends it. Leaving the page still ends it.
+function rcMinimise() {
+  if (!RC.ws) return;
+  RC.min = true; rcUnfull();
+  document.getElementById("rcMinTxt").textContent = `${RC.kind === "desktop" ? "Screen" : "Command line"}: ${RC.h.name}`;
+  const bar = document.getElementById("rcMinBar"); bar.classList.remove("ended"); bar.hidden = false;
+  document.getElementById("rcMinEnd").hidden = false;
+  document.getElementById("rcDlg").close();
+}
+function rcRestore() {
+  const dlg = document.getElementById("rcDlg");
+  document.getElementById("rcMinBar").hidden = true;
+  if (!dlg.open) dlg.showModal();
+  RC.min = false;
+  const sc = document.getElementById("rcScreen") || document.getElementById("rcLine"); if (sc) sc.focus();
+}
+function rcMinGone(why) {   // the session ended while minimised: the bar says so, and opens it to show why
+  if (!RC.min) return;
+  const bar = document.getElementById("rcMinBar"); bar.classList.add("ended");
+  document.getElementById("rcMinTxt").textContent = `${RC.h.name}: ${why}`;
+  document.getElementById("rcMinEnd").hidden = true;
+}
+document.getElementById("rcMin").addEventListener("click", rcMinimise);
+document.getElementById("rcRestore").addEventListener("click", () => { document.getElementById("rcMinEnd").hidden = false; if (RC.ws) rcRestore(); else { document.getElementById("rcMinBar").hidden = true; RC.min = false; rcOpen(RC.h); } });
+document.getElementById("rcMinEnd").addEventListener("click", () => { rcEnd(false); });
 document.getElementById("rcDlg").addEventListener("keydown", e => {
   const l = document.getElementById("rcLine");
   if (e.target === l) {
