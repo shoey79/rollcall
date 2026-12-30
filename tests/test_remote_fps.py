@@ -72,7 +72,7 @@ class T {
 
 def test_service_and_page():
     assert 'next = DateTime.UtcNow.AddMilliseconds(66);' in PS and 'r["type"] = "remote_patch"' in PS
-    assert 'Version = "1.9.10"' in PS and "$ServiceVersion = '1.9.10'" in PS
+    assert 'Version = "1.9.11"' in PS and "$ServiceVersion = '1.9.11'" in PS
     assert '<canvas id="rcImg"' in PAGE and 'm.t === "patch"' in PAGE and "function rcDraw(" in PAGE and 'id="rcRate"' in PAGE
 
 
@@ -183,3 +183,10 @@ def test_black_wallpaper_with_icons_isnt_blank(tmp_path):
     c = subprocess.run(["mcs", "-nologo", f"-out:{tmp_path / 't.exe'}", str(tmp_path / "t.cs")], capture_output=True, text=True, timeout=120)
     assert c.returncode == 0, c.stdout[-2000:]
     assert subprocess.run(["mono", str(tmp_path / "t.exe")], capture_output=True, text=True, timeout=60).stdout.split() == ["True", "False"]
+
+
+def test_screen_helper_is_dpi_aware():
+    # 1.9.11 (owner, 30 Dec: a laptop's sign-in screen off centre and cut off): real pixels at 125% scaling and the like
+    i = PS.index("public static void Run(string name, string by)")
+    body = PS[i:i + 1500]
+    assert body.index("SetProcessDpiAwarenessContext(new IntPtr(-4))") < body.index("new NamedPipeClientStream")

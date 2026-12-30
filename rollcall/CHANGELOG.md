@@ -91,6 +91,10 @@
 - **The Edit window fits.** A long choice in Management controller or Checked from (a controller's full name, say) made
   its box wider than the window, with a scroll bar. Each box now keeps to its column.
 
+- **Remote screens with display scaling.** On a PC set to 125% or 150% (as many laptops are), the remote screen showed
+  only its top left part: the sign-in screen was off centre, and its password box cut off. The screen is now captured
+  at its real size (Windows agent 2.1.40, service 1.9.11).
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

@@ -30,7 +30,7 @@ def test_actions():
 
 
 def test_agent_wiring():
-    assert "$AgentVersion = '2.1.39'" in AGENT and AGENT.isascii()
+    assert "$AgentVersion = '2.1.40'" in AGENT and AGENT.isascii()
     assert "tls_harden      = @('now')" in AGENT and "tls_undo        = @('now')" in AGENT
     assert "'tls_harden' { Invoke-ActTlsHarden $next }" in AGENT and "'tls_undo' { Invoke-ActTlsUndo $next }" in AGENT
 

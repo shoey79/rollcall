@@ -155,3 +155,6 @@ agents (staged rollout as usual). So:
 - Edit window fits (owner, 30 Dec: Management controller and Checked from overhung, scroll bar), not yet tested: .fields
   minmax(0,1fr) columns, .field min-width:0, .field select max-width:100%. Looked at in Chrome (demo, wide and phone, long
   choices). tests/test_edit_fields_fit.py.
+- Remote screen with display scaling (owner, 30 Dec: a laptop's sign-in screen off centre, cut off), not yet tested,
+  Windows agent 2.1.40, service 1.9.11: ScreenHelper.Run calls SetProcessDpiAwarenessContext(-4) (else SetProcessDPIAware)
+  before anything else, so GetSystemMetrics/CopyFromScreen/SendInput are in real pixels. test_remote_fps.py.

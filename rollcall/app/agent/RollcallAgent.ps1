@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.39'
+$AgentVersion = '2.1.40'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8568,7 +8568,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.10'
+$ServiceVersion = '1.9.11'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -8764,6 +8764,8 @@ namespace Rollcall
         [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desk);
         [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+        [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
         [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
@@ -8783,6 +8785,11 @@ namespace Rollcall
 
         public static void Run(string name, string by)
         {
+            // In real pixels (1.9.11, owner 30 Dec: on a laptop the sign-in screen was off centre, its right side cut
+            // off): unaware of display scaling (125% on many laptops), Windows gives the screen's size shrunk by it, so
+            // only the top left of the screen was captured. Before any screen or window call.
+            try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); }   // per monitor (v2), else system
+            catch (EntryPointNotFoundException) { try { SetProcessDPIAware(); } catch { } }    // before Windows 10 1703
             // Asynchronous (1.9.9, owner 29 Dec: "if I don't keep moving the mouse, nothing refreshes"): on a plain
             // handle Windows does one thing at a time, so a picture waited behind the read for the next mouse or key
             NamedPipeClientStream pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
@@ -9248,7 +9255,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.10";
+        public const string Version = "1.9.11";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
