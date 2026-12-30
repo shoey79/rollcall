@@ -3474,9 +3474,50 @@ class Monitor:
         h.maint_by = h.maint_reason = ""
         h.maint_ended = now
         self._save_maint()
+        self.set_decom(h, False, by)   # resumed: back in service
         self.pause_note(h, how, by)
 
     OPEN_PAUSE = 10 * 365 * DAY   # "no time limit": far enough off never to end by itself
+
+    # -- Decommissioned (1.149, owner 30 Dec: a server "I thought was powered off ready for decom ... powered itself back
+    # on after a powercut, and sat on Sept 2025 patches"): paused with no time limit, still pinged and still hearing its
+    # agent, and an alert the moment it's back online, once each time it comes back.
+    def decom_of(self, h: Host) -> dict | None:
+        return (self.agent_settings["hosts"].get(h.key) or {}).get("decom")
+
+    def set_decom(self, h: Host, on: bool, by: str = "") -> None:
+        hs = self.agent_settings["hosts"].setdefault(h.key, {})
+        if on:
+            hs["decom"] = {"at": time.time(), "by": str(by or "")[:80], "back": None}
+            log.info("%s: decommissioned%s; Rollcall alerts if it ever comes back online", h.name, f" by {by}" if by else "")
+        elif hs.pop("decom", None) is None:
+            return
+        self._save_agent_settings()
+
+    async def decom_watch(self, h: Host, alive: bool, now: float) -> None:
+        d = self.decom_of(h)
+        if not d:
+            return
+        if not alive:
+            if d.get("back"):
+                d["back"] = None   # gone again: the next time it's back alerts again
+                self._save_agent_settings()
+            return
+        if d.get("back"):
+            return
+        d["back"] = now
+        self._save_agent_settings()
+        when = datetime.fromtimestamp(d.get("at") or now, TZ).strftime("%-d %b %Y")
+        r = h.agent_report or {}
+        lp = str(r.get("last_patch") or "")[:10]
+        extra = f" Its last updates were installed on {lp}, as far as its agent last said." if lp else ""
+        msg = (f"{h.name} ({h.ip or h.host}) was decommissioned on {when}{' by ' + d['by'] if d.get('by') else ''}, "
+               f"but it has just come back online. It may have been powered back on (after a power cut, say) and missed "
+               f"updates since.{extra} Switch it off, or resume it in Rollcall if it's back in service.")
+        log.warning("%s", msg)
+        await self.notify(f"🔴 {h.name}: decommissioned, but back online", msg, f"ping_monitor_{h.key}_decom",
+                          critical=True, cat="security")
+        await self.persist(f"ping_monitor_{h.key}_decom", f"Rollcall: {h.name} is back online", msg)
 
     async def start_maintenance(self, h: Host, minutes: int, hold: bool = False, by: str = "", reason: str = "",
                                 open_ended: bool = False) -> None:
@@ -3916,6 +3957,7 @@ class Monitor:
                     h.maint_seen_down = True
                     self._save_maint()
                     log.info("%s: stopped answering during maintenance", h.name)
+                await self.decom_watch(h, alive, now)
                 if alive and h.maint_seen_down and not h.maint_hold:   # held: stays paused through more restarts
                     new, reason = GREEN, "maint_back"
                 elif now >= h.maint_until:
@@ -15349,11 +15391,13 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
             body = await req.json() if req.can_read_body else {}
         except json.JSONDecodeError:
             body = {}
-        open_ended = body.get("open") is True
+        decom = body.get("decom") is True   # decommissioned (1.149): no time limit, and an alert if it ever comes back
+        open_ended = body.get("open") is True or decom
         minutes = 0 if open_ended else _pause_minutes(body)
         user = await access.who(req)
-        await monitor.start_maintenance(h, minutes, hold=bool(body.get("hold")), by=user["display"] or "",
-                                        reason=str(body.get("reason") or ""), open_ended=open_ended)
+        await monitor.start_maintenance(h, minutes, hold=bool(body.get("hold")) or decom, by=user["display"] or "",
+                                        reason=str(body.get("reason") or "") or ("Decommissioned" if decom else ""), open_ended=open_ended)
+        monitor.set_decom(h, decom, user["display"] or "")
         return web.json_response({"paused": h.key, "until": h.maint_until})
 
     def _pause_minutes(body: dict) -> int:

@@ -1546,6 +1546,7 @@ body.home-on #qf{display:none!important}
       <p id="pauseText" class="hint"></p>
       <label id="pauseMinLbl">Time limit (minutes) <input id="pauseMin" type="number" min="1" max="1440" style="max-width:100px"></label>
       <label class="chk"><input type="checkbox" id="pauseOpen"> No time limit: paused until I resume it</label>
+      <label class="chk" id="pauseDecomLbl"><input type="checkbox" id="pauseDecom"> Decommissioned: alert me if it ever comes back online</label>
       <label class="chk" id="pauseHoldLbl"><input type="checkbox" id="pauseHold"> Stay paused through restarts until I resume it</label>
       <p class="hint" id="pauseHoldHint"></p>
       <label>Reason <input id="pauseWhy" maxlength="120" placeholder="e.g. patching"></label>
@@ -4174,26 +4175,31 @@ document.getElementById("rows").addEventListener("click", async e => {
 function askPause(title, sub) {
   const dlg = document.getElementById("pauseDlg"), $ = id => document.getElementById(id);
   $("pauseTitle").textContent = title; $("pauseSub").textContent = sub || "";
-  $("pauseMin").value = data.maintenance_minutes; $("pauseWhy").value = ""; $("pauseHold").checked = false; $("pauseOpen").checked = false;
+  $("pauseMin").value = data.maintenance_minutes; $("pauseWhy").value = ""; $("pauseHold").checked = false; $("pauseOpen").checked = false; $("pauseDecom").checked = false;
+  $("pauseDecomLbl").hidden = !!(sub && sub.includes(" devices"));   // one device at a time
   $("pauseErr").textContent = "";
   const hint = () => {
+    if ($("pauseDecom").checked) $("pauseOpen").checked = true;
     const open = $("pauseOpen").checked;
     $("pauseMin").disabled = $("pauseHold").disabled = open;
     $("pauseMinLbl").classList.toggle("off", open); $("pauseHoldLbl").classList.toggle("off", open);
     if (open) $("pauseHold").checked = true;
     $("pauseText").textContent = "Still pinged, but no alerts.";
-    $("pauseHoldHint").textContent = open
+    $("pauseHoldHint").textContent = $("pauseDecom").checked
+      ? "Rollcall goes on pinging it and listening for its agent. If it ever comes back online (powered back on after a power cut, say), you get a red alert straight away, with how old its updates are. Resume it if it goes back into service."
+      : open
       ? "No alerts until you press Resume, however long that is. It's listed as Paused until then."
       : $("pauseHold").checked
       ? "Stays paused however many times it restarts, until you press Resume or the time limit. Use this for updates that restart more than once."
       : "Resumes by itself once it has gone down and come back. If it isn't back by the time limit, you'll be alerted.";
   };
   hint(); $("pauseHold").onchange = hint; $("pauseOpen").onchange = hint;
+  $("pauseDecom").onchange = () => { if (!$("pauseDecom").checked) $("pauseOpen").checked = false; hint(); };
   return new Promise(done => {
     $("pauseGo").onclick = () => {
       if ($("pauseOpen").checked) {
         dlg.onclose = null; dlg.close();
-        return done({open: true, reason: $("pauseWhy").value.trim(), hold: true});
+        return done({open: true, reason: $("pauseWhy").value.trim(), hold: true, ...($("pauseDecom").checked && !$("pauseDecomLbl").hidden ? {decom: true} : {})});
       }
       const minutes = parseInt($("pauseMin").value, 10);
       if (!(minutes >= 1 && minutes <= 1440)) { $("pauseErr").textContent = "Enter a number of minutes between 1 and 1440."; return; }

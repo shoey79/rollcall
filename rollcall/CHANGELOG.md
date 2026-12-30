@@ -53,6 +53,12 @@
   monthly report, against last month's. Each part of the Overview now sits in its own box, so it's clear where one ends and the next
   starts.
 
+- **Decommissioned devices.** The Pause dialog has a new box: Decommissioned, alert me if it ever comes back online. The
+  device is paused with no time limit, but Rollcall goes on pinging it and listening for its agent, and if it ever
+  answers again (powered back on after a power cut, say) you get a red alert straight away, with when its updates were
+  last installed. It alerts again each time it comes back after going away. Resume it if it goes back into service, or
+  remove it once it's gone for good.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).
