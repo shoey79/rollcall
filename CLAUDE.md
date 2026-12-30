@@ -169,3 +169,6 @@ agents (staged rollout as usual). So:
   remote_audio (AUDIO_MAX, AUDIO_RATES), log_entry sound; main logs it. Page rcSndWhy/rcSound/rcPlay (0.2 s behind,
   reset when behind or >0.8 s ahead), snd off on (re)join, "with sound" in earlier sessions. Not heard on a real PC yet.
   tests/test_remote_sound.py.
+- Vulnerability acks and updates (owner, 30 Dec: Chrome CVE 9.6 still acknowledged after an update), not yet tested:
+  ack "vers" (_vuln_versions: "<what>=<installed>"), vulns check "vers", _vuln_updated in the ack-drop test (an ack
+  without vers carries on). DOCS note. tests/test_thirdparty.py.

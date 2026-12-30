@@ -232,3 +232,35 @@ def test_leftover_and_stale_entries():
     # Programs that can sit side by side keep each copy
     py = [{"name": "Python 3.8.10 (64-bit)", "version": "3.8.10", "scope": "user"}, {"name": "Python 3.12.1 (64-bit)", "version": "3.12.1", "scope": "machine"}]
     assert len(tp.matches(py)) == 2
+
+
+def test_acknowledgement_lifts_once_a_program_is_updated(tmp_path, monkeypatch):
+    """(1.149, owner 30 Dec) Chrome was acknowledged, then updated, but to a version that still had one of its
+    vulnerabilities: it stayed acknowledged. The acknowledgement now remembers each program's version."""
+    import asyncio as aio
+    monkeypatch.setattr(tp, "SPACING", 0)
+    m_, _ = monitor(tmp_path, monkeypatch, [{"id": "pc", "name": "PC01", "host": "10.0.1.20", "checks": []}])
+    h = m_.hosts["pc"]
+    h.agent_id, h.agent_report = "a1", {"os_family": "windows", "os": "Microsoft Windows 11 Pro"}
+    m_.software = lambda aid: {"hash": "x", "updated": 1, "apps": APPS}
+    m_.vuln_findings = lambda h: []
+    m_.vulnfeeds.kev = set()
+    wanted = {p for _i, _l, cpes, _v in m_._tp_matched(h) for p in cpes}
+    aio.run(m_.tpdata.refresh(NvdSession({}), time.time(), wanted))
+    h.agent_checks = [main.Service(key="agent_vulns", label="Vulnerabilities", kind="agent", port=None, url=None, desc="")]
+    h.agent_checks[0].status = main.AMBER
+    h.agent_checks[0].detail = "2 CVEs"
+
+    async def reevaluate(_h):
+        pass
+    m_.reevaluate = reevaluate
+    aio.run(m_.acknowledge_check(h, "vulns", "admin"))
+    ack = m_.agent_settings["hosts"]["pc"]["check_acks"]["vulns"]
+    vc = m_.vuln_check(h)
+    assert vc["vers"] and set(vc["vers"]) <= set(ack["vers"])
+    assert not main._vuln_updated(ack["vers"], vc["vers"])                       # as it was: stays acknowledged
+    moved = [x.rpartition("=")[0] + "=99.0" if x.startswith(".NET=") else x for x in vc["vers"]]
+    assert main._vuln_updated(ack["vers"], moved)                                # .NET updated, still vulnerable: back
+    assert not main._vuln_updated(None, moved)                                   # an older acknowledgement carries on
+    src = open(main.__file__).read()
+    assert 'or _vuln_updated(ack.get("vers"), c.get("vers"))' in src

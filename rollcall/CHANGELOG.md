@@ -103,6 +103,10 @@
   in your browser (never its microphone), off until you press it. Whoever is signed in is told, and the session's entry
   says it was used. Windows (agent 2.1.42, service 1.9.12) and Linux (agent 2.0.9, with `parec`); not on a Mac.
 
+- **Vulnerabilities come back after an update.** Acknowledging Vulnerabilities remembered which CVEs were listed, so
+  a program updated to a version that still had one of them (one fixed only in a later release) stayed acknowledged.
+  It now remembers each program's version too: once a program is updated, anything it still has alerts again.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

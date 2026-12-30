@@ -155,6 +155,23 @@ SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN")
 LOG_BUFFER = addonlog.Buffer()
 HA_API = os.environ.get("PM_HA_API", "http://supervisor/core/api")
 SUPERVISOR_API = os.environ.get("PM_SUPERVISOR_API", "http://supervisor")
+def _vuln_versions(findings) -> list:
+    """"<program>=<installed version>" for each program with a vulnerability: what an acknowledgement remembers (1.149)."""
+    return sorted({f"{f.get('what') or ''}={f.get('installed') or ''}" for f in findings or [] if f.get("what")})
+
+
+def _vuln_updated(then, now) -> bool:
+    """A program acknowledged at one version and now at another, with a vulnerability still: it was updated, so what
+    it still has alerts again. An acknowledgement from before versions were kept (then is None) carries on as it was."""
+    if then is None or not now:
+        return False
+    was: dict = {}
+    for x in then:
+        w, _, v = str(x).rpartition("=")
+        was.setdefault(w, set()).add(v)
+    return any(str(x).rpartition("=")[0] in was and str(x).rpartition("=")[2] not in was[str(x).rpartition("=")[0]] for x in now)
+
+
 def _ipv4_or_none(text) -> str | None:
     """The address a device was added with, when it's an IPv4 address: for one with no resolved IP (checked only
     through Home Assistant, say), so named IP ranges still place it (1.149)."""
@@ -9520,6 +9537,7 @@ class Monitor:
             detail = f"{detail[:250]} ({held} more not alerted: {'; '.join(why)})"[:300]
         detail = self._with_fixes(detail, self.fixes_off(h))
         return {"key": "vulns", "label": "Vulnerabilities", "detail": detail, "ids": sorted({x["cve"] for x in alerting}),
+                "vers": _vuln_versions(alerting),
                 "level": {"ok": agentlib.OK, "warn": agentlib.WARN, "crit": agentlib.CRIT}[level]}
 
     # -- Scheduled actions (1.147, owner 26 Dec list item 4) --------------------------------------------------------------
@@ -11060,7 +11078,11 @@ class Monitor:
             if check == "vulns":  # a vulnerability that isn't in this list alerts again
                 # everything the check counts: Windows or Linux, other programs and WordPress (it was only the
                 # operating system's, so acknowledging a program's vulnerability never stuck)
-                acks[check]["ids"] = sorted({f["cve"] for f in (self.vuln_findings(h) or []) + self.extra_findings(h)})
+                allf = (self.vuln_findings(h) or []) + self.extra_findings(h)
+                acks[check]["ids"] = sorted({f["cve"] for f in allf})
+                # and each program's version then (1.149, owner 30 Dec: Chrome was updated, a vulnerability it still had
+                # stayed acknowledged): once one's updated, whatever it still has alerts again
+                acks[check]["vers"] = _vuln_versions(allf)
             elif check == "wordpress":  # a new update or closed plugin alerts again, though it's still just amber
                 acks[check]["ids"] = list((self.wordpress_check(h) or {}).get("ids") or [])
             elif check == "softchanges":  # another failed install, uninstall or WordPress update alerts again (1.144)
@@ -11844,7 +11866,8 @@ class Monitor:
             # new since it was acknowledged and it alerts again, though it's no worse (#WordPress ack, 2 Dec). A
             # WordPress acknowledgement from before it remembered them goes too, so it's made again knowing them; so
             # does a compromise check's (owner, 13 Dec: one acknowledged then hid anything found after it).
-            if ack and c.get("ids") is not None and (set(c["ids"]) - set(ack.get("ids") or []) if "ids" in ack else c["key"] in ("wordpress", "compromise")):
+            if ack and c.get("ids") is not None and ((set(c["ids"]) - set(ack.get("ids") or []) if "ids" in ack else c["key"] in ("wordpress", "compromise"))
+                                                      or _vuln_updated(ack.get("vers"), c.get("vers"))):
                 ack = None
                 if not restoring:
                     self.agent_settings["hosts"][h.key]["check_acks"].pop(c["key"], None)
