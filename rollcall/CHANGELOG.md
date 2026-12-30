@@ -50,7 +50,7 @@
   the devices with the most to fix; click an area for its devices and gaps. Only checks a device can do count, so a
   Mac is never marked down for BitLocker. A check acknowledged as not applying, or held back on purpose, counts as
   passed. Also a Security column for any device list, and the score with its areas and the lowest devices in the
-  monthly report, against last month's. Each part of the Overview now sits in its own box, so it's clear where one ends and the next
+  monthly report, against last month's. The ring and bars are green from 90%, amber from 70% and red below. Each part of the Overview now sits in its own box, so it's clear where one ends and the next
   starts.
 
 - **Decommissioned devices.** The Pause dialog has a new box: Decommissioned, alert me if it ever comes back online. The

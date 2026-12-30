@@ -120,7 +120,7 @@ agents (staged rollout as usual). So:
 - Overview boxes (owner, 30 Dec: "put boxes around each section"; the Device/Security/Biggest gaps box "looks off"), not
   yet tested: .ov-sec border/padding/background; sechd/secrow columns minmax(120px,240px) 80px 1fr; no device table when
   every device passes (the line goes under the bars); .secring full width on phones. Looked at in Chrome (demo, wide and
-  phone).
+  phone). Ring and bars coloured by score (owner: "instead of blue ... can that be green?"): >=90 green, >=70 amber, else red.
 - Decommissioned (owner, 30 Dec: a server thought off for decom came back after a power cut, 15 months unpatched; "maybe
   a decom option could exist too"), not yet tested: pause route decom (open-ended, hold, reason "Decommissioned"),
   Monitor.decom_of/set_decom (agent_settings hosts[key]["decom"] {at, by, back}), decom_watch in the paused branch

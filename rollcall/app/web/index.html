@@ -12725,12 +12725,13 @@ function ovSecHtml(hosts) {
   const S = data && data.security;
   if (!S || S.score == null) return "";
   const C = 2 * Math.PI * 52, len = S.score / 100 * C;
+  const tone = p => p >= 90 ? "var(--green)" : p >= 70 ? "var(--amber)" : "var(--red)";   // as the monthly report (owner, 30 Dec)
   const diff = S.last_month == null ? "" : S.score - S.last_month;
   const ring = `<svg viewBox="0 0 132 132" width="132" height="132" role="img" aria-label="Security score ${S.score} percent"><circle cx="66" cy="66" r="52" fill="none" stroke="var(--line)" stroke-width="14"/>
-    <circle cx="66" cy="66" r="52" fill="none" stroke="var(--blue)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${(C - len).toFixed(1)}" transform="rotate(-90 66 66)"/>
+    <circle cx="66" cy="66" r="52" fill="none" stroke="${tone(S.score)}" stroke-width="14" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${(C - len).toFixed(1)}" transform="rotate(-90 66 66)"/>
     <text x="66" y="74" text-anchor="middle" font-size="28" font-weight="700" fill="var(--text)">${S.score}%</text></svg>`;
   const bars = S.areas.map(a => `<button type="button" class="secbar${ovSecArea === a.key ? " on" : ""}" data-secarea="${esc(a.key)}" aria-pressed="${ovSecArea === a.key}" title="${a.passed} of ${a.counted} checks passed: show the devices">
-    <span>${esc(a.label)}</span><span class="track"><span style="width:${a.score}%"></span></span><b>${a.score}%</b></button>`).join("");
+    <span>${esc(a.label)}</span><span class="track"><span style="width:${a.score}%;background:${tone(a.score)}"></span></span><b>${a.score}%</b></button>`).join("");
   const ar = h => (h.security.areas[ovSecArea] || [0, 0]), cut = t => t.length > 110 ? t.slice(0, 108) + "…" : t;
   const list = hosts.filter(h => h.security && (ovSecArea ? ar(h)[1] > ar(h)[0] : h.security.score < 100))
     .sort((a, b) => ovSecArea ? ar(a)[0] / ar(a)[1] - ar(b)[0] / ar(b)[1] || a.security.score - b.security.score : a.security.score - b.security.score).slice(0, 8);
