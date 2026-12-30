@@ -1,5 +1,5 @@
 name: Rollcall
-version: "1.149.0-test.8"
+version: "1.149.0"
 slug: ping_monitor
 description: "Who's up, and how are they doing? Monitoring and alerts for your devices."
 url: https://github.com/shoey79/rollcall

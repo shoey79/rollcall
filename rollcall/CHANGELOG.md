@@ -1,122 +1,63 @@
 # Changelog
 
-## Unreleased
+## 1.149.0 - 2026-12-30
 
-- **Restart and shut down a Mac from Rollcall** (macOS agent 1.3.0). A Mac's Actions menu now offers Restart and Shut
-  down, as for Windows and Linux: when nobody is signed in, or after a warning of 5 to 60 minutes shown as a
-  notification on the Mac. Shutting down asks for the same confirmation code. The agent takes only actions Rollcall
-  signed for that Mac, never the same one twice, and tells Rollcall it's done just before it restarts or shuts down.
-  With the agent service on, it happens within seconds of being due; without it, at the next report.
+- **Restart and shut down a Mac from Rollcall** (macOS agent 1.3.0). A Mac's Actions now offer Restart and Shut down,
+  as for Windows and Linux: when nobody is signed in, or after a warning of 5 to 60 minutes shown as a notification on
+  the Mac. Shutting down asks for the same confirmation code. The agent takes only actions Rollcall signed for that Mac,
+  never the same one twice, and with the agent service on it happens within seconds of being due.
 
-- **Get more from Rollcall lists the newer features too:** the monthly report, scheduled actions, deployment groups,
-  remote control, the API, and the Defender scan before an agent update, each ticking itself once it's set up and
-  opening the right place to set it up. The Actions row now says what actions can do on Windows, Linux and Mac.
+- **Remote control: sound, minimise and rejoin.**
+  - **Sound** (Windows agent 2.1.42 with service 1.9.12, Linux agent 2.0.9 with `parec`): a Sound button plays what's
+    on the computer's speakers in your browser, never its microphone, off until you press it. Whoever is signed in is
+    told, and the session's entry says it was used. Not on a Mac.
+  - **Minimise**: the window goes, the session stays, and a bar at the bottom right brings it back or ends it, so you
+    can look at alerts or other devices in between. If the page goes away (another part of Home Assistant, a reload),
+    a minimised session waits 5 minutes and the device's Remote window offers to rejoin it; only whoever opened a
+    session can.
+  - **Windows**: no message box when IT connects or disconnects (the red bar at the top still shows who's connected),
+    and the screen is captured whole on displays scaled to 125% or 150%, as many laptops are.
 
-- **Home Assistant itself as a device.** Rollcall adds a Home Assistant device by itself, once (remove it and it stays
-  removed), with checks read from Home Assistant and Supervisor, never changing anything there:
-  - **Updates**: Core, OS, Supervisor, add-ons and integrations waiting.
-  - **Supervisor**: healthy and supported, with Supervisor's own reason when not.
-  - **Backups**: automatic, recent (amber after 2 days, red after 7), encrypted in every location, and kept somewhere
-    other than this machine.
-  - **Add-on protection**: add-ons with Protection mode off.
-  - **Logins to Rollcall** and **API keys**: below.
+- **Security additions.**
+  - **Home Assistant itself as a device**, added once by itself, with checks read from Home Assistant and Supervisor
+    (never changing anything there): updates waiting, Supervisor healthy and supported, backups (recent, automatic,
+    encrypted, kept off this machine) and add-ons with Protection mode off.
+  - **Repeated bad logins**: 10 or more wrong agent tokens, enrolment keys or API keys from one address in 10 minutes
+    alert, and the address is refused for a while (off, 15 minutes, 1 hour or 24 hours), the API included, with Let it
+    in again. An approved agent's own address is never refused.
+  - **Lockdown**: Manage, Lockdown turns off remote control, actions and the API for 1, 6 or 24 hours, then puts them
+    back as they were; monitoring and alerts carry on. Starting and ending it are logged and alerted, with who did it.
+  - **Acknowledge with a reason**: Doesn't apply here, Held back on purpose, or Accepted risk or fixing it later, with a
+    note. It still comes back if the check gets worse, clears and comes back, or finds something new; for
+    Vulnerabilities, also once a program has been updated and still has one.
+  - **API keys nobody uses**: unused for 90 days, they're tagged with one button to remove them, and alert.
+  - **Security score**: on the Overview, overall and by area (updates, antivirus, disk encryption, accounts and
+    passwords, network and TLS, backups, compromise check), with the devices with the most to fix. Only checks a
+    device can do count. Also a Security column, and the score in the monthly report. Each part of the Overview now
+    sits in its own box.
 
-  Their alerts say what needs attention ("Home Assistant: Backups needs attention"), not that something isn't
-  responding. Each can be acknowledged with a reason, e.g. Backups as Doesn't apply here when something else
-  (Veeam, say) backs Home Assistant up: it greys out and never alerts. Where Supervisor won't let Rollcall read
-  something (other add-ons' Protection mode needs more access than Rollcall asks for), the check is greyed and says
-  where to look instead, rather than turning amber.
-
-- **Repeated bad logins to Rollcall.** 10 or more wrong agent tokens, enrolment keys or API keys from one address in 10
-  minutes turn the Home Assistant device's Logins to Rollcall check red (amber for API keys alone, often an old key left
-  in a script), so it alerts like any other check. That address is then refused for 1 hour, the API included; Settings,
-  API, sets how long (off, 15 minutes, 1 hour or 24 hours) and lists refused addresses with Let it in again. An approved
-  agent's own address is never refused.
-
-- **Lockdown.** Manage, Lockdown, turns off remote control, actions and the API for 1, 6 or 24 hours, then puts them
-  back as they were set. Open remote sessions end, actions not yet started are withdrawn, and scheduled actions skip
-  their runs; monitoring and alerts carry on. A red chip at the top shows the time left and ends it early. Starting and
-  ending it are logged and sent to your alerts, with who did it.
-
-- **Acknowledge with a reason.** Acknowledging a check now asks why: Doesn't apply here, Held back on purpose, or
-  Accepted risk or fixing it later, with a note if you like. Both show with it. It still comes back by itself if the
-  check gets worse, clears and comes back, or finds something new.
-
-- **API keys nobody uses.** Keys not used for 90 days (or never used, and made that long ago) are tagged in Settings,
-  API, with one button to remove them, and turn the Home Assistant device's API keys check amber.
-
-- **Security score.** A Security section on the Overview: one score for every device's security checks, a bar for each
-  area (updates, antivirus, disk encryption, accounts and passwords, network and TLS, backups, compromise check) and
-  the devices with the most to fix; click an area for its devices and gaps. Only checks a device can do count, so a
-  Mac is never marked down for BitLocker. A check acknowledged as not applying, or held back on purpose, counts as
-  passed. Also a Security column for any device list, and the score with its areas and the lowest devices in the
-  monthly report, against last month's. The ring and bars are green from 90%, amber from 70% and red below. Each part of the Overview now sits in its own box, so it's clear where one ends and the next
-  starts.
-
-- **Decommissioned devices.** The Pause dialog has a new box: Decommissioned, alert me if it ever comes back online. The
-  device is paused with no time limit, but Rollcall goes on pinging it and listening for its agent, and if it ever
-  answers again (powered back on after a power cut, say) you get a red alert straight away, with when its updates were
-  last installed. It alerts again each time it comes back after going away. Resume it if it goes back into service, or
-  remove it once it's gone for good.
-
-- **Remote control on Windows: no message box.** The person at the computer no longer gets a message box when IT
-  connects to the screen or disconnects; the red bar at the top still shows who's connected, for as long as they are
-  (Windows agent 2.1.39, service 1.9.10).
-
-- **Minimise a remote session.** The remote window has a Minimise button while connected: the window goes, the session
-  stays, and a bar at the bottom right (Screen: PC01, Restore, Disconnect) brings it back as it was or ends it, so you
-  can look at alerts or other devices in between. Opening the remote window on the same device restores it; on another
-  device, Rollcall asks before ending the first. If the session ends while minimised, the bar says so.
-
-- **Account unlocks set against the lockout.** When a locked-out account is unlocked (Windows event 4767 on a domain
-  controller), the Failed sign-ins card counts it as unlocked rather than locked out and tags the account "unlocked by"
-  whoever did it, and an alert says so: "jsmith was unlocked by CONTOSO\admin; it was locked out at 08:00 from MAC01".
-  Unlocks alert wherever lockouts do, with nothing to change in Settings.
-
-- **IP range rules find devices that aren't pinged.** A device checked only through Home Assistant (one that doesn't
-  answer ping, say) never has its IP resolved, so a tab's "IP range is in" rule, and named IP ranges, missed it even
-  when it was added by its IP address. They now use that address when there's no resolved IP, and the IP column shows
-  it instead of a dash.
-
-- **Rejoin your own remote session.** If the page went away during a session (a minimised one, left for another part of
-  Home Assistant, say), coming back said "Someone is already on its screen". The device's Remote window now offers to
-  rejoin a session you opened yourself (no one else can), and a minimised session waits 5 minutes for you to come
-  back, instead of 30 seconds.
-
-- **Search finds Windows releases.** Searching for a release such as "25H2" found nothing, as search looked only at the
-  build number it comes from. It now looks at the release too.
-
-- **A shorter description** on the add-on's card in Home Assistant, so it isn't cut off.
-
-- **The Edit window fits.** A long choice in Management controller or Checked from (a controller's full name, say) made
-  its box wider than the window, with a scroll bar. Each box now keeps to its column.
-
-- **Remote screens with display scaling.** On a PC set to 125% or 150% (as many laptops are), the remote screen showed
-  only its top left part: the sign-in screen was off centre, and its password box cut off. The screen is now captured
-  at its real size (Windows agent 2.1.40, service 1.9.11).
-
-- **Installers with codes of their own.** An app whose installer reports success with its own exit code (Veeam Agent's
-  is 1000) showed as failed, though it had updated. When an installer ends with a code other than Windows' usual ones,
-  the agent now checks whether Windows lists the new version, and counts it as done if so (Windows agent 2.1.41).
-
-- **Sound in remote screen sessions.** A **Sound** button in the remote window plays what's on the computer's speakers
-  in your browser (never its microphone), off until you press it. Whoever is signed in is told, and the session's entry
-  says it was used. Windows (agent 2.1.42, service 1.9.12) and Linux (agent 2.0.9, with `parec`); not on a Mac.
-
-- **Vulnerabilities come back after an update.** Acknowledging Vulnerabilities remembered which CVEs were listed, so
-  a program updated to a version that still had one of them (one fixed only in a later release) stayed acknowledged.
-  It now remembers each program's version too: once a program is updated, anything it still has alerts again.
+- **Decommissioned devices.** Pause has a new box: Decommissioned, alert me if it ever comes back online. The device is
+  paused with no time limit, and if it ever answers again (back on after a power cut, say) you get a red alert, with
+  when its updates were last installed.
 
 - **Usual restarts are learnt.** A device that restarts by itself at the same time each day (a DVR at 18:00, say) or
   each week is found from its history. A miss then stays amber instead of alerting, and alerts only if it isn't back
   after its usual length. The device's page shows what was found and when it's next due, with a switch to alert on
   them anyway.
 
-- **Settings open at the heading.** Opening Settings at one setting (Open WireGuard settings, say) now shows its section's
-  heading too, instead of starting just below it.
+- **Account unlocks set against the lockout.** An unlock (Windows event 4767) alerts wherever lockouts do, and the
+  Failed sign-ins card counts the account as unlocked, tagged with who unlocked it.
 
-- **The Actions window's button is on its bottom bar.** The button for the chosen action (Restart, Install updates and
-  so on) is now beside Close, instead of at the end of the form.
+- **Smaller improvements.**
+  - An installer that reports success with its own exit code (Veeam Agent's 1000) no longer shows as failed when
+    Windows lists the new version (Windows agent 2.1.41).
+  - "IP range is in" rules and named IP ranges find devices that aren't pinged, by the address they were added with.
+  - Search finds Windows releases such as 25H2.
+  - Get more from Rollcall lists the newer features (monthly report, scheduled actions, deployment groups, remote
+    control, the API, the Defender scan).
+  - The Actions window's button is on its bottom bar, beside Close; Settings opened at one setting show its section's
+    heading; the Edit window's boxes keep to their columns.
+  - A shorter add-on description, and the documentation and READMEs brought up to date.
 
 ## 1.148.0 - 2026-12-29
 
