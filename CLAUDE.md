@@ -103,8 +103,8 @@ agents (staged rollout as usual). So:
   past a refused address (not enrol, not the API), req.remote only; R149-03 rcsec MAX_ADDRESSES/MAX_ALERTS eviction
   (never a refused one), MANY alert over MANY_LIMIT. Settings text, DOCS. tests/test_rcsec.py, test_av_scan_rollout.py.
 - Second security review (owner, 30 Dec, "Rollcall 1.149: security and code review", S1-S11; owner's choices: S1 require
-  HTTPS, S2 keep and warn, S4 alert + log commands without secrets, S5 HTTPS only + alert on big pauses), not yet
-  tested, Windows agent 2.1.43 / service 1.9.13, Linux agent 2.0.10, macOS agent 1.3.1: S1 live tls recorded
+  HTTPS, S2 keep and warn, S4 alert + log commands without secrets, S5 HTTPS only + alert on big pauses), 1.150.0-test.2
+  (suite + CI incl. real Mac passed 30 Dec), Windows agent 2.1.43 / service 1.9.13, Linux agent 2.0.10, macOS agent 1.3.1: S1 live tls recorded
   (live_open/live_post), remote_why refuses, remote_to_agent/remote_from_agent end on plain HTTP, remote_poll refuses,
   Mac opening only in a TLS reply; agents liveTls / self.tls / live_tls + RC_TLS_ONLY. S2 csp no unsafe-eval, page
   confirm once a session per device (WEB_OK), webproxy docstring. S3 update_host clears SNMP community, iLO password and
