@@ -38,6 +38,13 @@ def fields(h, agent: dict | None, report: dict | None, hw: dict | None, sw: dict
                      ("os_build", "OS build"), ("os_version_id", "OS version"), ("domain", "Domain"), ("hostname", "Computer name")):
         if r.get(k):
             out.append((where, str(r[k])))
+    try:   # the release as shown, e.g. "25H2", worked out from the build (1.149, owner 30 Dec: "25h2" found nothing)
+        import oslife
+        rel = oslife.release(r) if r else None
+    except Exception:  # noqa: BLE001 - search mustn't fail over one odd report
+        rel = None
+    if rel:
+        out.append(("OS release", str(rel)))
     out += [("Role", x) for x in r.get("roles") or [] if isinstance(x, str)]
     out += [("Signed in", x.get("user") or "") for x in r.get("sessions") or [] if isinstance(x, dict)]
     for a in ((r.get("checks") or {}).get("nics") or {}).get("adapters") or []:

@@ -143,3 +143,5 @@ agents (staged rollout as usual). So:
 - Rejoin a remote session (owner, 30 Dec: minimised, left Rollcall, came back, "Someone is already on its screen"),
   not yet tested: /api/remote "open" has mine/via; page rcAttach, data-rcjoin "rejoin" button; page sends {t:"min"} on
   minimise/restore, s["min"] makes remote_tick wait rclib.MIN_GRACE (300 s) not 30. tests/test_remote_rejoin.py.
+- Search by release (owner, 30 Dec: "25h2" found nothing), not yet tested: search.fields "OS release" (oslife.release),
+  page textMatch hay os_build/os_release. tests/test_search_release.py.

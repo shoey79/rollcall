@@ -2055,7 +2055,7 @@ function textMatch(h, q) {
   if (!q) return true;
   const a = h.agent || {};
   const hay = [h.name, h.host, h.ip || "", h.ip_range || "", ...h.services.map(s => s.label), ...(a.roles || []), h.notes || "",
-    a.hw_vendor || "", a.hw_model || "", a.serial || "", a.os || "", ...(a.users || [])].join(" ").toLowerCase();
+    a.hw_vendor || "", a.hw_model || "", a.serial || "", a.os || "", a.os_build || "", a.os_release || "", ...(a.users || [])].join(" ").toLowerCase();
   if (q.split(/\s+/).every(w => hay.includes(w))) return true;
   return deepSearch.q === q && !!deepSearch.hits[h.key];
 }
