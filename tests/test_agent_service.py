@@ -128,7 +128,8 @@ def test_setting_reaches_the_agent(tmp_path):
         st, raw = call(addon.agent_url + "/agent/report", {**base, "agent_version": "1.0.72", "checks": {}}, auth)
         got = json.loads(raw)["service"]
         assert got["on"] is True and got["watch"]["logons"] == 20, got           # and what to listen for
-        assert {"log": "Security", "ids": [4740, 4720, 4726, 4728, 4732, 4756, 1102, 4719]} in got["watch"]["logs"]
+        sec = next(x for x in got["watch"]["logs"] if x["log"] == "Security")   # 4767 (unlocks) with 4740, 1.149
+        assert set(sec["ids"]) == {4740, 4767, 4720, 4726, 4728, 4732, 4756, 1102, 4719}
         det = json.loads(call(addon.ui + f"/api/hosts/{hkey}/details", None, UI)[1])
         assert det["settings"]["service"]["mode"] == "on" and det["settings"]["service"]["default"] == "off"
         assert call(addon.ui + f"/api/hosts/{hkey}/agent/service", {"mode": "sometimes"}, UI)[0] == 400
