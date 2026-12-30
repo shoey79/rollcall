@@ -7340,7 +7340,7 @@ class Monitor:
         if mac:
             return {"on": True}
         # What it listens for in the event logs (agent 1.0.73 on): what Rollcall alerts on
-        return {"on": True, "watch": agentlive.watch(self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS),
+        return {"on": True, "watch": agentlive.watch(sorted(agentlib.security_alert_ids(self.opts)),
                                                       self.opts.get("agent_event_watch", agentlib.DEFAULT_EVENT_WATCH),
                                                       eventlogs.chosen(self.opts), int(self.opts.get("agent_failed_logons", 20)),
                                                       self._watch_display(agent)),
@@ -11703,7 +11703,7 @@ class Monitor:
                 e["alert"] = False
         # Security filters added or removed since an event arrived apply to it too.
         agentlib.apply_sec_filters(h.agent_history.get("security", []), settings["sec_filters"],
-                                   set(int(i) for i in self.opts.get("agent_security_alert_ids", agentlib.DEFAULT_SECURITY_ALERT_IDS)),
+                                   agentlib.security_alert_ids(self.opts),
                                    str(self.opts.get("agent_priv_alert") or "red"))
         for fl in h.agent_history.get("failed_logons", []):
             agentlib.apply_logon_filters(fl, settings["sec_filters"], int(self.opts.get("agent_failed_logons", 20)))
@@ -11919,6 +11919,25 @@ class Monitor:
         self._notice += 1
         return f"ping_monitor_{h.key}__note{self._notice}"
 
+    def lockout_before(self, h: Host, unlock: dict) -> str:
+        """When the account an unlock (4767) is for was last locked out (4740) before it, as HH:MM (from where), or "":
+        any device's security history, since lockouts are on whichever domain controller saw them (1.149)."""
+        who = str(unlock.get("account") or "").split("\\")[-1].lower()
+        at = str(unlock.get("time") or "")
+        best = None
+        for x in self.hosts.values():
+            for s in x.agent_history.get("security", []) if x.agent_history else []:
+                if s.get("id") == 4740 and str(s.get("account") or "").split("\\")[-1].lower() == who and str(s.get("time") or "") <= at:
+                    if best is None or str(s.get("time")) > str(best.get("time")):
+                        best = s
+        if not best:
+            return ""
+        try:
+            t = datetime.fromisoformat(str(best["time"]).replace("Z", "+00:00")).astimezone(TZ).strftime("%H:%M")
+        except ValueError:
+            t = str(best["time"])[11:16]
+        return t + (f" from {best['source']}" if best.get("source") else "")
+
     async def _alert_notables(self, h: Host, notable: dict) -> None:
         if h.maint_until or h.off_schedule:
             return
@@ -11935,6 +11954,10 @@ class Monitor:
                 eid = int(i.get("id") or 0)
                 if eid == 4740:
                     title, msg = "🔒 account locked out", f"{acct} was locked out" + (f" (from {i['source']})" if i.get("source") else "")
+                elif eid == 4767:   # set against the lockout (1.149)
+                    lock = self.lockout_before(h, i)
+                    title = "🔓 account unlocked"
+                    msg = f"{acct} was unlocked by {by}" + (f"; it was locked out at {lock}" if lock else "")
                 elif eid == 1102:
                     title, msg = "🗑️ Security log cleared", f"The Security log was cleared by {by}"
                 elif eid in (4728, 4732, 4756):

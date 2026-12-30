@@ -68,6 +68,11 @@
   can look at alerts or other devices in between. Opening the remote window on the same device restores it; on another
   device, Rollcall asks before ending the first. If the session ends while minimised, the bar says so.
 
+- **Account unlocks set against the lockout.** When a locked-out account is unlocked (Windows event 4767 on a domain
+  controller), the Failed sign-ins card counts it as unlocked rather than locked out and tags the account "unlocked by"
+  whoever did it, and an alert says so: "jsmith was unlocked by CONTOSO\admin; it was locked out at 08:00 from MAC01".
+  Unlocks alert wherever lockouts do, with nothing to change in Settings.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

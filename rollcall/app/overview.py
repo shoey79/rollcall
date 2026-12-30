@@ -199,7 +199,7 @@ def signins(hosts: list, now: float, detail: bool = True) -> dict:
     hours: 24 counts, oldest first, the last being the hour up to now. detail=False leaves out account names and
     addresses (people who can't see security detail get the numbers only)."""
     hours = [0] * 24
-    total, top, locks, devices = 0, {}, {}, 0
+    total, top, locks, devices, unlocks = 0, {}, {}, 0, {}
     for h in hosts:
         n_dev = 0
         for f in h.get("failed_logons") or []:
@@ -221,14 +221,33 @@ def signins(hosts: list, now: float, detail: bool = True) -> dict:
         for s in h.get("security") or []:
             if s.get("id") == 4740 and now - (s.get("_rx") or 0) < DAY:
                 locks.setdefault((str(s.get("account") or "").lower(), str(s.get("time") or "")),
-                                 {"account": str(s.get("account") or ""), "source": str(s.get("source") or ""), "key": h["key"]})
+                                 {"account": str(s.get("account") or ""), "source": str(s.get("source") or ""), "key": h["key"],
+                                  "time": str(s.get("time") or "")})
+            elif s.get("id") == 4767 and now - (s.get("_rx") or 0) < DAY:   # unlocked (1.149): set against the lockout
+                who = str(s.get("account") or "").split("\\")[-1].lower()
+                if str(s.get("time") or "") > (unlocks.get(who) or {}).get("time", ""):
+                    unlocks[who] = {"time": str(s.get("time") or ""), "by": str(s.get("by") or "")}
         total += n_dev
         devices += 1 if n_dev else 0
-    out = {"total": total, "hours": hours, "lockouts": len(locks), "devices": devices}
+    def freed(l):   # unlocked after this lockout
+        u = unlocks.get(l["account"].split("\\")[-1].lower())
+        return u if u and u["time"] >= l["time"] else None
+    still = [l for l in locks.values() if not freed(l)]
+    out = {"total": total, "hours": hours, "lockouts": len(still), "unlocked": len(locks) - len(still), "devices": devices}
     if detail:
-        locked = {l["account"].lower() for l in locks.values()}
-        out["top"] = [{**t, "locked": bool(t["account"]) and t["account"].lower() in locked} for t in sorted(top.values(), key=lambda t: -t["count"])[:3]]
-        out["locked"] = sorted({l["account"] for l in locks.values()})[:5]
+        last = {}
+        for l in locks.values():   # each account's latest lockout, and whether it was unlocked after it
+            k = l["account"].lower()
+            if k not in last or l["time"] > last[k]["time"]:
+                last[k] = l
+        def state(t):
+            l = last.get(t["account"].lower()) if t["account"] else None
+            if not l:
+                return {}
+            u = freed(l)
+            return {"locked": not u, **({"unlocked_by": u["by"] or "someone", "unlocked_at": u["time"]} if u else {})}
+        out["top"] = [{**t, "locked": False, **state(t)} for t in sorted(top.values(), key=lambda t: -t["count"])[:3]]
+        out["locked"] = sorted({l["account"] for l in still})[:5]
     return out
 
 

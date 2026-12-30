@@ -132,3 +132,8 @@ agents (staged rollout as usual). So:
   (Restore, Disconnect), close listener skips rcEnd when minimised, rcOpen restores or asks. A minimised screen keeps
   acking pictures, so the 30-minute idle limit doesn't close it; a minimised command line does after 30 idle minutes.
   Looked at in Chrome (demo, stand-in socket).
+- Unlocks (owner, 30 Dec: locked out by the iMac's Outlook, "unlocks should also flag and be set against this alert"),
+  not yet tested: agentlib.security_alert_ids (4767 alerts wherever 4740 does) in agents and main's two uses;
+  _alert_notables 4767 message with lockout_before (latest 4740 for that account, any device); overview.signins unlocks
+  ("unlocked" count, top rows unlocked_by/unlocked_at; a later lockout counts again); page card tag, SEC_NAMES 4767.
+  tests/test_unlock.py.

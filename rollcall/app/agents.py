@@ -41,6 +41,13 @@ PER_SOURCE_HOUR, PER_SOURCE_PENDING = 10, 20
 DEFAULT_EVENT_WATCH = ["Kernel-Power:41", "EventLog:6008", "BugCheck:1001", "disk:7", "disk:51",
                        "disk:153", "Ntfs:55", "Ntfs:98"]
 DEFAULT_SECURITY_ALERT_IDS = [4740, 4720, 4726, 4728, 4732, 4756, 1102, 4719]
+
+
+def security_alert_ids(opts: dict) -> set:
+    """The Security event IDs that alert. An unlock (4767) alerts wherever a lockout (4740) does (1.149, owner 30 Dec:
+    "unlocks should also flag and be set against this alert"), without changing anyone's saved list."""
+    ids = set(int(i) for i in opts.get("agent_security_alert_ids", DEFAULT_SECURITY_ALERT_IDS))
+    return ids | {4767} if 4740 in ids else ids
 PASSIVE_AV_MODES = {"passive mode", "edr block mode", "sxs passive mode"}
 
 
@@ -3462,7 +3469,7 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
                 e["alert"], e["backup"] = False, why
 
     sec = report.get("security") or {}
-    alert_ids = set(int(i) for i in opts.get("agent_security_alert_ids", DEFAULT_SECURITY_ALERT_IDS))
+    alert_ids = security_alert_ids(opts)
     notable["security"] = [dict(item) for item in sec.get("items") or []]
     apply_sec_filters(notable["security"], settings.get("sec_filters") or [], alert_ids, str(opts.get("agent_priv_alert") or "red"))
     threshold = int(opts.get("agent_failed_logons", 20))

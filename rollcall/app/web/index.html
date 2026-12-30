@@ -976,6 +976,7 @@ body.ui-new #home[hidden]{display:none}
 .ov-meter{display:inline-block;width:70px;height:7px;border-radius:4px;background:color-mix(in srgb,var(--muted) 18%,transparent);vertical-align:middle;margin-right:8px;overflow:hidden}
 .ov-meter i{display:block;height:100%;border-radius:4px}
 .ov-tag{font-size:11px;color:var(--red);border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:4px}
+.ov-tag.ok{color:var(--green)}
 .ov-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 14px;margin-top:2px}
 .ov-group{display:flex;flex-direction:column;gap:2px;min-width:0;border-top:1px solid var(--line);padding-top:8px}
 .ov-group-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:13px}
@@ -12925,11 +12926,11 @@ function ovCardsHtml(c) {
     const hr = i => `${ovTm(nowS - (24 - i) * 3600)} to ${i === 23 ? "now" : ovTm(nowS - (23 - i) * 3600)}`;
     cards.push(["signins", `<div class="ov-card">${head("signins", "Failed sign-ins", "last 24 hours")}
       ${g.total || g.lockouts ? `<div style="display:flex;gap:22px"><div class="ov-big"><b>${g.total}</b><span>failed</span></div>
-        <div class="ov-big"><b style="${g.lockouts ? "color:var(--amber)" : ""}">${g.lockouts}</b><span>locked out</span></div></div>
+        <div class="ov-big"><b style="${g.lockouts ? "color:var(--amber)" : ""}">${g.lockouts}</b><span>locked out</span></div>${g.unlocked ? `<div class="ov-big"><b style="color:var(--green)">${g.unlocked}</b><span>unlocked</span></div>` : ""}</div>
         <div class="ov-bars" style="height:44px">${g.hours.map((n, i) => `<span class="${spike(n) ? "r" : ""}" style="height:${Math.max(4, n / mx * 100)}%" title="${esc(hr(i))}: ${n}"></span>`).join("")}</div>
         <div class="ov-axis"><span>${ovTm(nowS - 86400)}</span><span>Now</span></div>
         ${(g.top || []).length ? `<div class="ov-list">${g.top.map(t => `<button type="button" class="ov-row" data-ovjump="${esc(t.key)}" data-ovpane="security" data-ovsect="Failed logons">
-          <span class="nm">${esc(failedAcct(t))}${t.locked ? `<span class="ov-tag">locked out</span>` : ""} <small>${esc([t.source && `from ${t.source}`, t.source !== t.device && `on ${t.device}`, failedHint(t) && "Exchange, disabled mailbox account"].filter(Boolean).join(" · "))}</small></span>
+          <span class="nm">${esc(failedAcct(t))}${t.locked ? `<span class="ov-tag">locked out</span>` : t.unlocked_by ? `<span class="ov-tag ok" title="Unlocked ${esc(new Date(t.unlocked_at).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}">unlocked by ${esc(t.unlocked_by.split("\\").pop())}</span>` : ""} <small>${esc([t.source && `from ${t.source}`, t.source !== t.device && `on ${t.device}`, failedHint(t) && "Exchange, disabled mailbox account"].filter(Boolean).join(" · "))}</small></span>
           <span class="rt">${t.count}</span></button>`).join("")}</div>` : ""}`
         : `<div class="ov-note">No failed sign-ins in the last 24 hours.</div>`}</div>`]);
   }
