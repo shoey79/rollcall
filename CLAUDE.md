@@ -94,3 +94,6 @@ agents (staged rollout as usual). So:
   touches only config.yaml's version, CHANGELOG.md and CLAUDE.md; config.yaml parses with version `X.Y.0` (no
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
+
+- Browser updates "as of its last report" (owner, 30 Dec: a PC off 8 days showed Chrome up to date), not yet tested:
+  page asOf note when d.received is over a day old. tests/test_browser_as_of.py.

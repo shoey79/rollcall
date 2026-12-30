@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Browser updates say how old they are.** For a device that hasn't reported for over a day, Browser updates says
+  that what's installed is as of its last report (when, and how long ago), while Latest is today's.
+
 ## 1.149.0 - 2026-12-30
 
 - **Restart and shut down a Mac from Rollcall** (macOS agent 1.3.0). A Mac's Actions now offer Restart and Shut down,
