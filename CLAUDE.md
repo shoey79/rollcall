@@ -151,4 +151,4 @@ agents (staged rollout as usual). So:
   (docs only): README.md (macOS agent, remote control, scheduled actions, security score, lockdown, Home Assistant itself,
   decommissioned, monthly report), rollcall/README.md, DOCS intro and contents; DOCS new sections Home Assistant itself,
   Security score, Lockdown; ack reasons, decommissioned, remote minimise/rejoin, unused API keys, repeated bad logins,
-  Supervisor reads. GitHub repo description changed directly (not in the repo).
+  Supervisor reads. GitHub repo description: owner to change (settings writes refused from here).
