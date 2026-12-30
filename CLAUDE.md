@@ -143,25 +143,25 @@ agents (staged rollout as usual). So:
 - Rejoin a remote session (owner, 30 Dec: minimised, left Rollcall, came back, "Someone is already on its screen"),
   1.149.0-test.5 (suite + CI passed 30 Dec): /api/remote "open" has mine/via; page rcAttach, data-rcjoin "rejoin" button; page sends {t:"min"} on
   minimise/restore, s["min"] makes remote_tick wait rclib.MIN_GRACE (300 s) not 30. tests/test_remote_rejoin.py.
-- Search by release (owner, 30 Dec: "25h2" found nothing), not yet tested: search.fields "OS release" (oslife.release),
+- Search by release (owner, 30 Dec: "25h2" found nothing), 1.149.0-test.6 (suite + CI passed 30 Dec): search.fields "OS release" (oslife.release),
   page textMatch hay os_build/os_release. tests/test_search_release.py.
-- Shorter add-on description (owner, 30 Dec: "can the text be shortened" on the add-on card), not yet tested: config.yaml
+- Shorter add-on description (owner, 30 Dec: "can the text be shortened" on the add-on card), 1.149.0-test.6 (suite + CI passed 30 Dec): config.yaml
   description only.
-- Descriptions brought up to date (owner, 30 Dec: "review all text that describes Rollcall on GH"), not yet tested
+- Descriptions brought up to date (owner, 30 Dec: "review all text that describes Rollcall on GH"), 1.149.0-test.6 (suite + CI passed 30 Dec)
   (docs only): README.md (macOS agent, remote control, scheduled actions, security score, lockdown, Home Assistant itself,
   decommissioned, monthly report), rollcall/README.md, DOCS intro and contents; DOCS new sections Home Assistant itself,
   Security score, Lockdown; ack reasons, decommissioned, remote minimise/rejoin, unused API keys, repeated bad logins,
   Supervisor reads. GitHub repo description: owner to change (settings writes refused from here).
-- Edit window fits (owner, 30 Dec: Management controller and Checked from overhung, scroll bar), not yet tested: .fields
+- Edit window fits (owner, 30 Dec: Management controller and Checked from overhung, scroll bar), 1.149.0-test.6 (suite + CI passed 30 Dec): .fields
   minmax(0,1fr) columns, .field min-width:0, .field select max-width:100%. Looked at in Chrome (demo, wide and phone, long
   choices). tests/test_edit_fields_fit.py.
-- Remote screen with display scaling (owner, 30 Dec: a laptop's sign-in screen off centre, cut off), not yet tested,
+- Remote screen with display scaling (owner, 30 Dec: a laptop's sign-in screen off centre, cut off), 1.149.0-test.6 (suite + CI passed 30 Dec),
   Windows agent 2.1.40, service 1.9.11: ScreenHelper.Run calls SetProcessDpiAwarenessContext(-4) (else SetProcessDPIAware)
   before anything else, so GetSystemMetrics/CopyFromScreen/SendInput are in real pixels. test_remote_fps.py.
-- Installers with their own codes (owner, 30 Dec: Veeam Agent "ended with code 1000", Veeam's success), not yet tested,
+- Installers with their own codes (owner, 30 Dec: Veeam Agent "ended with code 1000", Veeam's success), 1.149.0-test.7 (suite + CI passed 30 Dec),
   Windows agent 2.1.41: Invoke-ActAppUpdate, after a code other than 0/3010/1641, Test-AppNowAt (machine-wide Uninstall
   entry by name, Test-SameVersion) counts it done. tests/test_installer_own_codes.py.
-- Remote sound (owner, 30 Dec: "give it a go for Windows and Linux"), not yet tested, Windows agent 2.1.42 / service
+- Remote sound (owner, 30 Dec: "give it a go for Windows and Linux"), 1.149.0-test.7 (suite + CI passed 30 Dec), Windows agent 2.1.42 / service
   1.9.12, Linux agent 2.0.9: ScreenHelper Sound (WASAPI loopback of the default render device, COM interop by hand,
   mixdown + box filter + linear resample to 16 kHz mono s16, "A <b64>" lines per 100 ms), ReadInput "snd", banner ", and
   can hear its sound"; service "A " -> remote_audio. Linux RemoteSession.sound (parec @DEFAULT_MONITOR@ as the user via
