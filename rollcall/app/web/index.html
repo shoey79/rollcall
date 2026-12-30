@@ -3787,7 +3787,14 @@ async function openSettings(jump) {
     const to = typeof jump === "string" && d.fields.find(f => f.key === jump);  // straight to one setting
     if (to) ST.tab = to.group;
     stRender();
-    if (to) { const el = document.querySelector(`#stBody [data-f="${CSS.escape(jump)}"]`); if (el) el.scrollIntoView({block: "start"}); }
+    if (to) {
+      // The first setting of its section shows the section's heading with it (1.149, owner 30 Dec: WireGuard's opened
+      // just below its heading); another shows the one before it, so it isn't hidden under the tabs
+      const el = document.querySelector(`#stBody [data-f="${CSS.escape(jump)}"]`), sec = el && el.closest(".st-sec");
+      const first = sec && sec.querySelector("[data-f]") === el;
+      if (first) sec.scrollIntoView({block: "start"});
+      else if (el) { el.scrollIntoView({block: "start"}); const sc = el.closest(".dlg-body") || el.parentElement; if (sc) sc.scrollTop = Math.max(0, sc.scrollTop - 60); }
+    }
   } catch (err) { document.getElementById("stBody").innerHTML = `<p class="failtxt">Couldn't load the settings (${esc(err.message)}).</p>`; }
 }
 async function saveSettings() {

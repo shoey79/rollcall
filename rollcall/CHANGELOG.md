@@ -112,6 +112,9 @@
   after its usual length. The device's page shows what was found and when it's next due, with a switch to alert on
   them anyway.
 
+- **Settings open at the heading.** Opening Settings at one setting (Open WireGuard settings, say) now shows its section's
+  heading too, instead of starting just below it.
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).

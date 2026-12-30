@@ -178,3 +178,6 @@ agents (staged rollout as usual). So:
   next_at). main routines_of (hourly cache, store.rows over history_days), routine_due (ping/auto only, routine_off),
   hold in the backup_note block, routine_view in details, set_routine_off, POST /api/hosts/{key}/routine (editor).
   Page "Usual restarts" section, data-routine button, row wording. DOCS section. tests/test_routine.py.
+- Settings jump shows the heading (owner, 30 Dec: WireGuard settings opened below its heading), not yet tested:
+  openSettings scrolls the .st-sec when the setting is its first, else the setting less 60 px. Looked at in Chrome
+  (demo). tests/test_settings_jump.py.
