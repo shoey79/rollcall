@@ -4101,7 +4101,7 @@ class Monitor:
             if s.kind == "hadev":
                 return await self.hadev_check(h, now)
             if s.kind == "hasys":
-                return await self.hasys_check(s.desc.split()[-1], now)
+                return await self.hasys_check(s.desc.split()[-1], now, h, s)
             if s.kind == "ilo":
                 return await self.ilo_check(h, now)
             if s.kind == "jellyfin":
@@ -4242,8 +4242,31 @@ class Monitor:
     # -- Home Assistant itself as a device (1.149, owner 29 Dec: from security-check-ha) -------------------------------
     HA_SELF_CHECKS = ["hasys:updates", "hasys:health", "hasys:backups", "hasys:addons", "hasys:logins", "hasys:apikeys"]
 
-    async def hasys_check(self, part: str, now: float) -> tuple:
-        """One of Home Assistant's own checks, read from Home Assistant and Supervisor and never changed (rcsec.py)."""
+    async def hasys_check(self, part: str, now: float, h: Host | None = None, s: Service | None = None) -> tuple:
+        """One of Home Assistant's own checks, read from Home Assistant and Supervisor and never changed (rcsec.py).
+        Acknowledged (1.149, owner 30 Dec: "I use Veeam to backup, I don't use HA's own"): Doesn't apply here greys it;
+        held back or accepted risk counts it as OK. Either goes if it gets worse (amber to red), or clears."""
+        level, detail = await self._hasys_read(part, now)
+        ack = ((self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}).get(f"svc:{s.key}") if h and s else None
+        if s is not None:
+            s.acked = False
+        if ack and (level == "ok" or (level == "crit" and ack.get("level") == "warn")):
+            self.agent_settings["hosts"][h.key]["check_acks"].pop(f"svc:{s.key}", None)   # cleared, or worse: alerts again
+            self._save_agent_settings()
+            ack = None
+        if ack:
+            s.acked = True
+            why = rcsec.ACK_REASONS.get(ack.get("reason") or "", "Acknowledged") + (f": {ack['note']}" if ack.get("note") else "")
+            if ack.get("reason") == "na":
+                return False, None, f"{why} ({detail})"[:300], "info"
+            return True, None, f"{why} ({detail})"[:300]
+        if level == "unread":   # Supervisor wouldn't say: greyed, not a problem with Home Assistant
+            return False, None, detail[:300], "info"
+        if level == "ok":
+            return True, None, detail
+        return (False, None, detail[:300]) + (("warn",) if level == "warn" else ())
+
+    async def _hasys_read(self, part: str, now: float) -> tuple:
         if part == "logins":
             level, detail = rcsec.logins_check(self.bad_logins.current(now), now, TZ)
         elif part == "apikeys":
@@ -4267,10 +4290,8 @@ class Monitor:
                     infos.append({"slug": a.get("slug"), "name": a.get("name"), "protected": (i or {}).get("protected")})
             level, detail = rcsec.ha_addons(infos, (me or {}).get("slug") or "")
         else:
-            return False, None, "not a check Rollcall knows", "warn"
-        if level == "ok":
-            return True, None, detail
-        return (False, None, detail[:300]) + (("warn",) if level == "warn" else ())
+            return "warn", "not a check Rollcall knows"
+        return level, detail
 
     BLOCK_MIN = {"off": 0, "15 minutes": 15, "1 hour": 60, "24 hours": 1440}
 
@@ -10925,8 +10946,8 @@ class Monitor:
         acks = (self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}
         rows = [{"key": s.key.removeprefix("agent_"), "status": s.status, "acked": s.acked, "label": s.label, "detail": s.detail,
                  "reason": (acks.get(s.key.removeprefix("agent_")) or {}).get("reason", "")} for s in h.agent_checks]
-        rows += [{"key": "ha_" + s.desc.split()[-1], "status": s.status, "acked": False, "label": s.label, "detail": s.detail}
-                 for s in h.services if s.kind == "hasys"]
+        rows += [{"key": "ha_" + s.desc.split()[-1], "status": s.status, "acked": s.acked, "label": s.label, "detail": s.detail,
+                  "reason": (acks.get(f"svc:{s.key}") or {}).get("reason", "")} for s in h.services if s.kind == "hasys"]
         return rcsec.device_score(rows)
 
     def security_overall(self) -> dict:
@@ -10948,7 +10969,8 @@ class Monitor:
 
     def ack_reason(self, h: Host, key: str) -> dict:
         """An acknowledgement's reason and note (1.149), for the page: {} when it has neither."""
-        a = ((self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}).get(key.removeprefix("agent_")) or {}
+        acks = (self.agent_settings["hosts"].get(h.key) or {}).get("check_acks") or {}
+        a = acks.get(key.removeprefix("agent_")) or acks.get(f"svc:{key}") or {}
         return {k: a[k] for k in ("reason", "note") if a.get(k)}
 
     async def acknowledge_check(self, h: Host, check: str, who: str | None, undo: bool = False, reason: str = "", note: str = "") -> None:
@@ -10957,6 +10979,20 @@ class Monitor:
         clears and comes back. Event-type checks use acknowledge() instead (everything up to now)."""
         hs = self.agent_settings["hosts"].setdefault(h.key, {})
         acks = hs.setdefault("check_acks", {})
+        hsv = next((x for x in h.services if x.key == check and x.kind == "hasys"), None)   # Home Assistant itself (1.149)
+        if hsv is not None:
+            if undo:
+                acks.pop(f"svc:{check}", None)
+            elif hsv.status not in (AMBER, RED):
+                raise ValueError("that check has nothing to acknowledge")
+            else:
+                acks[f"svc:{check}"] = {"level": "crit" if hsv.status == RED else "warn", "at": time.time(), "by": who or "", "detail": hsv.detail[:300],
+                                        **({"reason": reason} if reason in rcsec.ACK_REASONS else {}),
+                                        **({"note": " ".join(str(note).split())[:200]} if str(note or "").strip() else {})}
+            self._save_agent_settings()
+            h.next_due = min(h.next_due, time.time())   # shown at once
+            log.info("%s %s %s on %s", who or "Someone", "un-acknowledged" if undo else "acknowledged", hsv.label, h.name)
+            return
         if undo:
             acks.pop(check, None)
         else:

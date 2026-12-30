@@ -112,3 +112,8 @@ agents (staged rollout as usual). So:
   /api/lockdown, /api/bad-logins/let-in; ack reason+note (acknowledge_check, ack_reason); security_of/security_overall
   (security_months), snap security, report "Security" sections; page ldBtn/ldChip/ldDlg, ackDlg/ackAsk, API stale/refused,
   ovSecHtml, Security column. Looked at in Chrome (demo). tests/test_rcsec.py. tools/docs_screenshots.py installer fix.
+- Home Assistant checks, owner's first look (30 Dec: alert said "is down ... not responding"; "I use Veeam ... I need an
+  acknowledge button"; "RC cannot read HA fully"), not yet tested: on_service_change hasys branch ("needs attention");
+  ha_backups wording (_where); hasys_check(part, now, h, s) + _hasys_read, acks "svc:<key>" (na -> info/grey, else OK;
+  goes when worse or clear), acknowledge_check hasys branch; "unread" -> info for add-on protection; page att ackcheck,
+  Undo in Checks, no "hasys …" target.

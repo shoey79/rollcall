@@ -7823,7 +7823,7 @@ function renderOverview(h, sn, lg, ha, kb) {
   const att = [];
   for (const s of h.services) {
     if (s.status === "green" || s.status === "unknown" || s.kind === "snmp" || s.kind === "syslog") continue;
-    att.push({lvl: s.status === "red" ? "red" : "amber", what: s.label, detail: s.detail || "", jump: ""});
+    att.push({lvl: s.status === "red" ? "red" : "amber", what: s.label, detail: s.detail || "", jump: "", ackcheck: s.kind === "hasys" && s.status !== "maintenance" ? s.key : ""});
   }
   for (const i of ((sn && sn.items) || []).filter(i => !i.acked && !i.ignored)) att.push({lvl: i.level === "crit" ? "red" : "amber", what: i.what, detail: i.detail, jump: "snmp", ack: i.ack});
   const snmpSvc = h.services.find(s => s.kind === "snmp");
@@ -7844,13 +7844,13 @@ function renderOverview(h, sn, lg, ha, kb) {
       <button type="button" class="mini" data-mergeopen="${esc(h.same_as.key)}">Open ${esc(h.same_as.name)}</button></div></div>` : "");
   html += `<div class="tiles" style="margin-bottom:14px">${tiles.join("")}</div>` + notesBox(h) + wifiBox((data && data.hosts.find(x => x.key === h.key)) || h) + blipBox((data && data.hosts.find(x => x.key === h.key)) || h);
   html += sect(att.length ? `Needs attention (${att.length})` : "Needs attention", att.length
-    ? `<div class="checklist">${att.map(a => `<div${a.jump ? ` data-ovjump="${a.jump}" role="button" tabindex="0" style="cursor:pointer"` : ""}><span class="dot ${a.lvl}" style="margin-top:4px"></span><span><b>${esc(a.what)}</b><small>${esc(a.detail.slice(0, 200))}${a.ts ? " · " + ago(a.ts, now) : ""}${a.jump ? ` · <a>${a.jump === "snmp" ? "SNMP" : a.jump === "ha" ? "Home Assistant" : "Logs"} ›</a>` : ""}</small>${a.ack === "restart" && data && data.can_edit === true ? `<button type="button" class="mini" data-snmpack="1" style="margin-top:4px" title="Planned or expected: stop flagging this restart">Acknowledge</button>` : ""}</span></div>`).join("")}</div>`
+    ? `<div class="checklist">${att.map(a => `<div${a.jump ? ` data-ovjump="${a.jump}" role="button" tabindex="0" style="cursor:pointer"` : ""}><span class="dot ${a.lvl}" style="margin-top:4px"></span><span><b>${esc(a.what)}</b><small>${esc(a.detail.slice(0, a.ackcheck ? 400 : 200))}${a.ts ? " · " + ago(a.ts, now) : ""}${a.jump ? ` · <a>${a.jump === "snmp" ? "SNMP" : a.jump === "ha" ? "Home Assistant" : "Logs"} ›</a>` : ""}</small>${a.ack === "restart" && data && data.can_edit === true ? `<button type="button" class="mini" data-snmpack="1" style="margin-top:4px" title="Planned or expected: stop flagging this restart">Acknowledge</button>` : ""}${a.ackcheck ? `<button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(a.ackcheck)}" style="margin-top:4px" title="Doesn't apply here, held back on purpose, or an accepted risk: it stops alerting">Acknowledge</button>` : ""}</span></div>`).join("")}</div>`
     : `<p class="empty-note">✓ Nothing needs attention.</p>`);
   html += knownBadBox(kb);
   const svcs = h.services.filter(s => !s.agent);
   if (svcs.length) html += sect("Checks", tbl(["Check", "Status", "Uptime (24 h)", "Last change"], svcs.map(s =>
-    `<tr${s.kind === "snmp" || s.kind === "syslog" ? ` data-ovjump="${s.kind === "snmp" ? "snmp" : "logs"}" style="cursor:pointer"` : ""}><td><b>${esc(s.label)}</b><br><small class="muted">${esc(s.target || "")}</small></td>
-     <td><span class="dot ${s.status}"></span> ${esc(s.detail || LABEL[s.status] || s.status)}</td>
+    `<tr${s.kind === "snmp" || s.kind === "syslog" ? ` data-ovjump="${s.kind === "snmp" ? "snmp" : "logs"}" style="cursor:pointer"` : ""}><td><b>${esc(s.label)}</b><br><small class="muted">${esc(s.kind === "hasys" ? "" : s.target || "")}</small></td>
+     <td><span class="dot ${s.status}"></span> ${esc(s.detail || LABEL[s.status] || s.status)}${s.acked ? ` <button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(s.key)}" data-undo="1" title="Alert about it again">Undo</button>` : ""}</td>
      <td class="num">${s.uptime_24h == null ? "—" : s.uptime_24h.toFixed(s.uptime_24h === 100 ? 0 : 1) + "%"}</td><td>${s.last_change ? ago(s.last_change, now) : "—"}</td></tr>`)));
   if (rd && ((rd.status || []).length || (rd.sensors || []).length > 4)) html += logReadings(rd, now);
   const jf = h.jellyfin, jkv = (k, v) => v ? `<div><span>${k}</span>${v}</div>` : "";

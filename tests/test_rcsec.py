@@ -177,7 +177,7 @@ def test_ha_addons():
     level, detail = R.ha_addons(ads, "rollcall")
     assert level == "warn" and "Advanced SSH" in detail and "Rollcall" not in detail
     assert R.ha_addons(ads[2:], "") == ("ok", "Protection mode on for all 1 add-on")
-    assert R.ha_addons(None)[0] == "warn"
+    assert R.ha_addons(None)[0] == "unread"
 
 
 def test_ha_device_checks_parse_and_are_added_once():
@@ -212,3 +212,31 @@ def test_ha_alert_wording():
     lvl, detail = R.ha_backups({"backups": [{"date": iso(NOW - 63 * DAY), "agents": {"hassio.local": {"protected": False}}}]}, {"config": {}}, NOW)
     assert lvl == "crit" and detail == ("The newest backup is from 63 days ago; automatic backups aren't set up; backups are kept only on this "
                                         "machine (add a location elsewhere: a NAS, cloud storage or Home Assistant Cloud); not encrypted on this machine")
+
+
+def test_ha_checks_can_be_acknowledged():
+    """Owner, 30 Dec: "As I use Veeam to backup, I don't use HA's own, I need an acknowledge button"."""
+    h = types.SimpleNamespace(key="ha", name="Home Assistant", next_due=NOW + 999,
+                              services=[types.SimpleNamespace(key="backups", kind="hasys", label="Backups", status="red",
+                                                              detail="The newest backup is from 63 days ago", desc="hasys backups", acked=False)])
+    m = types.SimpleNamespace(agent_settings={"hosts": {}}, hosts={"ha": h}, _save_agent_settings=lambda: None)
+    read = ["crit", "The newest backup is from 63 days ago"]
+
+    async def fake_read(part, now):
+        return tuple(read)
+    m._hasys_read = fake_read
+    for n in ("hasys_check", "acknowledge_check"):
+        setattr(m, n, types.MethodType(getattr(main.Monitor, n), m))
+    s = h.services[0]
+    asyncio.run(m.acknowledge_check(h, "backups", "admin", False, "na", "Veeam backs it up"))
+    got = asyncio.run(m.hasys_check("backups", NOW, h, s))
+    assert got[3] == "info" and got[2].startswith("Doesn't apply here: Veeam backs it up") and s.acked   # greyed, never alerts
+    s.status = "amber"
+    asyncio.run(m.acknowledge_check(h, "backups", "admin", False, "held", ""))
+    read[0] = "warn"
+    assert asyncio.run(m.hasys_check("backups", NOW, h, s))[0] is True
+    read[0] = "crit"                                         # worse than when acknowledged: alerts again
+    assert asyncio.run(m.hasys_check("backups", NOW, h, s))[0] is False and not s.acked
+    assert "svc:backups" not in m.agent_settings["hosts"]["ha"]["check_acks"]
+    assert R.ha_addons([{"slug": "a", "name": "A"}])[0] == "unread"   # Supervisor wouldn't say: greyed, not amber
+    assert 'data-ackcheck="${esc(a.ackcheck)}"' in PAGE and 's.kind === "hasys" ? "" : s.target' in PAGE

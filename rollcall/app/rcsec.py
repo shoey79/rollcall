@@ -287,8 +287,11 @@ def ha_backups(info: dict | None, config: dict | None, now: float) -> tuple:
 
 def ha_addons(addons: list | None, self_slug: str = "") -> tuple:
     """Add-ons with Protection mode off (they can reach the whole machine)."""
-    if addons is None:
-        return "warn", "Couldn't read the add-ons from Supervisor"
+    if addons is None or (addons and all(a.get("protected") is None for a in addons)):
+        # Supervisor only lets an add-on with more access than Rollcall asks for read other add-ons' settings: greyed,
+        # never counted against Home Assistant (owner, 30 Dec: "it seems RC cannot read HA fully")
+        return "unread", ("Supervisor doesn't let Rollcall read other add-ons' Protection mode (it would need more access "
+                          "to Home Assistant than Rollcall asks for). Check it under Settings, Add-ons, each add-on's Info tab")
     off = sorted(a.get("name") or a.get("slug") for a in addons if a.get("protected") is False and a.get("slug") != self_slug)
     if not off:
         return "ok", f"Protection mode on for all {len(addons)} add-on{'s' if len(addons) != 1 else ''}"

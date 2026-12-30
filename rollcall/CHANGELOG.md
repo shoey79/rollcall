@@ -22,7 +22,10 @@
   - **Logins to Rollcall** and **API keys**: below.
 
   Their alerts say what needs attention ("Home Assistant: Backups needs attention"), not that something isn't
-  responding.
+  responding. Each can be acknowledged with a reason, e.g. Backups as Doesn't apply here when something else
+  (Veeam, say) backs Home Assistant up: it greys out and never alerts. Where Supervisor won't let Rollcall read
+  something (other add-ons' Protection mode needs more access than Rollcall asks for), the check is greyed and says
+  where to look instead, rather than turning amber.
 
 - **Repeated bad logins to Rollcall.** 10 or more wrong agent tokens, enrolment keys or API keys from one address in 10
   minutes turn the Home Assistant device's Logins to Rollcall check red (amber for API keys alone, often an old key left
