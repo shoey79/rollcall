@@ -125,3 +125,6 @@ agents (staged rollout as usual). So:
   a decom option could exist too"), not yet tested: pause route decom (open-ended, hold, reason "Decommissioned"),
   Monitor.decom_of/set_decom (agent_settings hosts[key]["decom"] {at, by, back}), decom_watch in the paused branch
   (red critical alert once per return, last_patch), cleared by _end_pause; page pauseDecom box. tests/test_decom.py.
+- No remote message box (owner, 30 Dec: "the popup box is rather annoying ... the red banner ... stays"), not yet tested,
+  Windows agent 2.1.39, service 1.9.10: TellUsers calls on desktop connect and disconnect removed (BannerForm stays;
+  Mac and Linux notifications unchanged). test_agent_service reads the service version from the script.

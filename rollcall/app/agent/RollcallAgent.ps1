@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.38'
+$AgentVersion = '2.1.39'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8568,7 +8568,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.9'
+$ServiceVersion = '1.9.10'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -9248,7 +9248,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.9";
+        public const string Version = "1.9.10";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -10148,7 +10148,7 @@ namespace Rollcall
             srv.EndWaitForConnection(ar);
             rs.PipeOut = new StreamWriter(srv, new UTF8Encoding(false));
             rs.PipeOut.AutoFlush = true;
-            TellUsers(rs.By + " (IT) has connected to this computer's screen through Rollcall, and can use the mouse and keyboard. A red bar shows at the top while they're connected.");
+            // No message box (owner, 30 Dec: "the popup box is rather annoying"): the red bar at the top says who's connected, for as long as they are
             RemoteSend(rs.Sid, "remote_ready", "note", rdp ? "the Remote Desktop session (" + session + ") someone is signed in to" : "the computer's own screen (console session " + session + ")");
             StreamReader rd = new StreamReader(srv, Encoding.ASCII, false, 1 << 16);
             string line;
@@ -10249,7 +10249,7 @@ namespace Rollcall
             }
             // Only a screen session is told about (1.9.4, owner 29 Dec: "if connecting via Powershell etc, don't notify users,
             // only if their visible session is seen"); a command line is in Rollcall's log and the device's list
-            if (rs.Kind == "desktop") TellUsers(rs.By + " (IT) has disconnected from this computer's screen.");
+            // and it goes when they disconnect: no message box for that either
         }
 
         void RemoteEndAll()

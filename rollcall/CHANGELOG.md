@@ -59,6 +59,10 @@
   last installed. It alerts again each time it comes back after going away. Resume it if it goes back into service, or
   remove it once it's gone for good.
 
+- **Remote control on Windows: no message box.** The person at the computer no longer gets a message box when IT
+  connects to the screen or disconnects; the red bar at the top still shows who's connected, for as long as they are
+  (Windows agent 2.1.39, service 1.9.10).
+
 ## 1.148.0 - 2026-12-29
 
 - **Remote control: faster, sharper and easier to use** (Windows agent 2.1.37, service 1.9.9; macOS agent 1.2.9).
