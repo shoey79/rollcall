@@ -4,6 +4,7 @@ acknowledging with a reason and the security score (rcsec.py), and how main.py u
 Run from the repository root:  python3 -m pytest tests/test_rcsec.py
 """
 import asyncio
+import pytest
 import sys
 import types
 from pathlib import Path
@@ -270,3 +271,28 @@ def test_tracking_is_bounded_and_spread_attempts_alert(monkeypatch):
     assert [a["ip"] for a in got] == [R.MANY]                          # one alert for the spread-out attempt
     level, detail = R.logins_check([b.alerts[R.MANY]], NOW + 300)
     assert level == "crit" and "from many addresses" in detail and not b.refused(R.MANY, NOW + 300)
+
+
+def test_a_check_rollcall_cant_read_can_be_acknowledged():
+    """(1.150, owner 31 Dec) Add-on protection greyed because Supervisor won't say: not under Needs attention, and an
+    Acknowledge button in Checks to say it's been checked by hand."""
+    h = types.SimpleNamespace(key="ha", name="Home Assistant", next_due=NOW + 999,
+                              services=[types.SimpleNamespace(key="addons", kind="hasys", label="Add-on protection", status=main.MAINT,
+                                                              detail="Supervisor doesn't let Rollcall read...", desc="hasys addons", acked=False)])
+    m = types.SimpleNamespace(agent_settings={"hosts": {}}, hosts={"ha": h}, _save_agent_settings=lambda: None)
+
+    async def fake_read(part, now):
+        return "unread", "Supervisor doesn't let Rollcall read other add-ons' Protection mode"
+    m._hasys_read = fake_read
+    for n in ("hasys_check", "acknowledge_check"):
+        setattr(m, n, types.MethodType(getattr(main.Monitor, n), m))
+    s = h.services[0]
+    assert asyncio.run(m.hasys_check("addons", NOW, h, s))[3] == "info"                 # grey before
+    asyncio.run(m.acknowledge_check(h, "addons", "admin", False, "risk", "checked each add-on by hand"))
+    got = asyncio.run(m.hasys_check("addons", NOW, h, s))
+    assert got[0] is True and got[2].startswith("Accepted risk or fixing it later: checked each add-on by hand") and s.acked
+    s.status = main.GREEN
+    with pytest.raises(ValueError):
+        asyncio.run(m.acknowledge_check(h, "addons", "admin", False, "risk", ""))       # nothing to acknowledge when green
+    assert 's.status === "maintenance" || s.kind === "snmp"' in PAGE                     # grey isn't listed as needing attention
+    assert 'title="Say why it\'s fine: you\'ve checked it yourself, or it doesn\'t apply">Acknowledge…</button>' in PAGE

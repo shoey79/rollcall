@@ -11145,7 +11145,9 @@ class Monitor:
         if hsv is not None:
             if undo:
                 acks.pop(f"svc:{check}", None)
-            elif hsv.status not in (AMBER, RED):
+            elif hsv.status not in (AMBER, RED, MAINT):
+                # (1.150, owner 31 Dec: "This needs an acknowledgement button. Especially if Rollcall can't do anything
+                # itself") greyed because Supervisor won't say counts too: you've checked it yourself
                 raise ValueError("that check has nothing to acknowledge")
             else:
                 acks[f"svc:{check}"] = {"level": "crit" if hsv.status == RED else "warn", "at": time.time(), "by": who or "", "detail": hsv.detail[:300],

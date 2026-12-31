@@ -7877,8 +7877,9 @@ function renderOverview(h, sn, lg, ha, kb) {
   // Everything that needs attention, each linked to where its detail is.
   const att = [];
   for (const s of h.services) {
-    if (s.status === "green" || s.status === "unknown" || s.kind === "snmp" || s.kind === "syslog") continue;
-    att.push({lvl: s.status === "red" ? "red" : "amber", what: s.label, detail: s.detail || "", jump: "", ackcheck: s.kind === "hasys" && s.status !== "maintenance" ? s.key : ""});
+    // Grey (paused, off schedule, or a Home Assistant check it can't read) isn't a problem: not listed here (1.150)
+    if (s.status === "green" || s.status === "unknown" || s.status === "maintenance" || s.kind === "snmp" || s.kind === "syslog") continue;
+    att.push({lvl: s.status === "red" ? "red" : "amber", what: s.label, detail: s.detail || "", jump: "", ackcheck: s.kind === "hasys" && !s.acked ? s.key : ""});
   }
   for (const i of ((sn && sn.items) || []).filter(i => !i.acked && !i.ignored)) att.push({lvl: i.level === "crit" ? "red" : "amber", what: i.what, detail: i.detail, jump: "snmp", ack: i.ack});
   const snmpSvc = h.services.find(s => s.kind === "snmp");
@@ -7905,7 +7906,8 @@ function renderOverview(h, sn, lg, ha, kb) {
   const svcs = h.services.filter(s => !s.agent);
   if (svcs.length) html += sect("Checks", tbl(["Check", "Status", "Uptime (24 h)", "Last change"], svcs.map(s =>
     `<tr${s.kind === "snmp" || s.kind === "syslog" ? ` data-ovjump="${s.kind === "snmp" ? "snmp" : "logs"}" style="cursor:pointer"` : ""}><td><b>${esc(s.label)}</b><br><small class="muted">${esc(s.kind === "hasys" ? "" : s.target || "")}</small></td>
-     <td><span class="dot ${s.status}"></span> ${esc(s.detail || LABEL[s.status] || s.status)}${s.acked ? ` <button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(s.key)}" data-undo="1" title="Alert about it again">Undo</button>` : ""}</td>
+     <td><span class="dot ${s.status}"></span> ${esc(s.detail || LABEL[s.status] || s.status)}${s.acked ? ` <button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(s.key)}" data-undo="1" title="Alert about it again">Undo</button>`
+       : s.kind === "hasys" && s.status !== "green" && s.status !== "unknown" ? ` <button type="button" class="mini edit-only ackbtn" data-ackcheck="${esc(s.key)}" title="Say why it's fine: you've checked it yourself, or it doesn't apply">Acknowledge…</button>` : ""}</td>
      <td class="num">${s.uptime_24h == null ? "—" : s.uptime_24h.toFixed(s.uptime_24h === 100 ? 0 : 1) + "%"}</td><td>${s.last_change ? ago(s.last_change, now) : "—"}</td></tr>`)));
   if (rd && ((rd.status || []).length || (rd.sensors || []).length > 4)) html += logReadings(rd, now);
   const jf = h.jellyfin, jkv = (k, v) => v ? `<div><span>${k}</span>${v}</div>` : "";
@@ -8832,7 +8834,8 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (ac) {
     e.stopPropagation();
     if (ac.dataset.undo) { ac.disabled = true; return detPost("/agent/ack", {kind: "check", check: ac.dataset.ackcheck, undo: true}); }
-    return ackAsk(ac.dataset.ackcheck, ac.closest("div") && ac.closest("div").querySelector("b") ? ac.closest("div").querySelector("b").textContent : "");
+    const row = ac.closest("tr") || ac.closest("div"), name = row && row.querySelector("b");   // its row in Checks, or its card
+    return ackAsk(ac.dataset.ackcheck, name ? name.textContent : "");
   }
   const j = !inItemControl(e) && e.target.closest("[data-jump]");
   if (j) return showDetTab(...JUMP[j.dataset.jump]);

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Grey checks aren't "needing attention".** A check that's greyed (one Rollcall can't read, such as Home Assistant's
+  Add-on protection when Supervisor won't say) was listed under Needs attention in amber. It no longer is, and Home
+  Assistant's own checks have an Acknowledge button in Checks, for one you've checked yourself.
+
 - **Browser updates say how old they are.** For a device that hasn't reported for over a day, Browser updates says
   that what's installed is as of its last report (when, and how long ago), while Latest is today's.
 
