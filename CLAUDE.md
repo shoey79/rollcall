@@ -114,6 +114,6 @@ agents (staged rollout as usual). So:
   import, X-Bundle-Code. S7 wgremote private folder. S10 DOCS antivirus section. Tests moved to the HTTPS port (call()
   takes https URLs). tests/test_remote_audit.py, test_webproxy_warn.py, test_offline.py, test_wgremote.py, others.
 - Grey checks and acknowledging them (owner, 31 Dec: Add-on protection amber in Needs attention, "This needs an
-  acknowledgement button"), not yet tested: page att skips status maintenance, ackcheck when not acked; Checks row
+  acknowledgement button"), 1.150.0-test.3 (suite + CI passed 31 Dec): page att skips status maintenance, ackcheck when not acked; Checks row
   Acknowledge… for hasys not green; ack label from the row; acknowledge_check accepts MAINT for hasys.
   tests/test_rcsec.py.
