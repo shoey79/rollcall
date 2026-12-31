@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **"Configuring updates" doesn't alert.** While Windows installs updates after a restart, before anyone can sign in,
+  the agent's runs don't happen, so it alerted that the agent had stopped reporting. The agent service (Windows agent
+  2.1.44, service 1.9.14) now tells Rollcall when Windows is installing updates, and the report check stays amber
+  saying so, for up to 2 hours.
+
 - **Grey checks aren't "needing attention".** A check that's greyed (one Rollcall can't read, such as Home Assistant's
   Add-on protection when Supervisor won't say) was listed under Needs attention in amber. It no longer is, and Home
   Assistant's own checks have an Acknowledge button in Checks, for one you've checked yourself.

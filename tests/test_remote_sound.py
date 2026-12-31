@@ -43,7 +43,7 @@ def test_rollcall_passes_only_sound_it_expects():
 
 
 def test_windows_helper_and_service():
-    assert "$ServiceVersion = '1.9.13'" in PS and 'Version = "1.9.13"' in PS
+    assert "$ServiceVersion = '1.9.14'" in PS and 'Version = "1.9.14"' in PS
     i = PS.index("static void Sound(StreamWriter w)")
     body = PS[i:PS.index("static void Banner(string by)", i)]
     assert "0x00020000" in body                       # loopback: what's playing, from the speakers' output

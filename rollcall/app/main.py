@@ -7487,6 +7487,8 @@ class Monitor:
         kind = msg.get("type")
         if kind in ("hello", "status"):
             rec["status"] = agentlive.clean_status(msg)
+            # since when Windows has been installing updates, as the service says (1.150)
+            rec["updating_since"] = (rec.get("updating_since") or now) if rec["status"].get("updating") else None
             rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
             rec["recent"] = agentlive.add_recent(rec.get("recent"), rec["status"], now)
         elif kind == "bye":
@@ -7543,6 +7545,8 @@ class Monitor:
             self._live_bye(agent, rec, msg, now)
         else:
             rec["status"] = agentlive.clean_status(msg)
+            # since when Windows has been installing updates, as the service says (1.150)
+            rec["updating_since"] = (rec.get("updating_since") or now) if rec["status"].get("updating") else None
             rec["acc"] = agentlive.add_sample(rec.get("acc"), rec["status"])
             rec["recent"] = agentlive.add_recent(rec.get("recent"), rec["status"], now)
         asked = self.live_run_asked.pop(agent["id"], 0)
@@ -12137,9 +12141,22 @@ class Monitor:
             # A fresh stale period after an add-on restart or the end of a pause, so a
             # rebooted server's agent has time to run again before it's flagged.
             age = now - max(h.agent_seen, self.started, h.maint_ended or 0, h.sched_started or 0)
+            # (1.150, owner 31 Dec: a customer's PC "configuring updates" alerted) Windows installing updates with
+            # nobody signed in: its runs don't happen then. Amber, saying so, for up to UPDATING_MAX; then as usual.
+            upd = agentlive.updating_since(self.live.get(h.agent_id or ""), now)
+            if age > limit and upd is not None and now - upd < agentlive.UPDATING_MAX:
+                detail = f"Windows is installing updates (since {datetime.fromtimestamp(upd, TZ).strftime('%H:%M')}): no report until it's done"
+                if chip.status != AMBER or chip.detail != detail:
+                    if chip.status != AMBER:
+                        chip.last_change = now
+                    chip.status, chip.detail = AMBER, detail
+                    await self._recompute(h)
+                    self.publish_soon(h)
+                continue
             if age > limit and chip.status != RED:
                 old, chip.status, chip.last_change = chip.status, RED, now
-                chip.detail = f"No report for {fmt_duration(now - h.agent_seen)}"
+                chip.detail = f"No report for {fmt_duration(now - h.agent_seen)}" + (
+                    f"; Windows has been installing updates since {datetime.fromtimestamp(upd, TZ).strftime('%H:%M')}" if upd else "")
                 log.info("%s: agent stopped reporting (%s)", h.name, chip.detail)
                 await self.on_agent_check_change(h, chip, old, RED)
                 await self._recompute(h)

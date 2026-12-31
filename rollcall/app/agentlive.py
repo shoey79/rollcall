@@ -81,7 +81,22 @@ def clean_status(msg: dict) -> dict:
     nudge = clean_nudge(msg)
     if nudge:
         out["last_run"] = nudge
+    if msg.get("updating") is True:   # Windows installing updates, nobody signed in (service 1.9.14)
+        out["updating"] = True
     return out
+
+
+UPDATING_MAX = 2 * 3600   # held this long at most: still installing after that, the report alert goes as usual
+
+
+def updating_since(rec: dict | None, now: float) -> float | None:
+    """When the connected service began saying Windows is installing updates, if it still is."""
+    if not rec or not rec.get("connected") and rec.get("via") != "post":
+        return None
+    st, _ = state(rec, now)
+    if st != "live" or not (rec.get("status") or {}).get("updating"):
+        return None
+    return float(rec.get("updating_since") or now)
 
 
 def bye_reason(msg: dict) -> str:

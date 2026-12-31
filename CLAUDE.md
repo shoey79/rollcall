@@ -117,3 +117,7 @@ agents (staged rollout as usual). So:
   acknowledgement button"), 1.150.0-test.3 (suite + CI passed 31 Dec): page att skips status maintenance, ackcheck when not acked; Checks row
   Acknowledge… for hasys not green; ack label from the row; acknowledge_check accepts MAINT for hasys.
   tests/test_rcsec.py.
+- Installing updates (owner, 31 Dec: a customer PC "configuring updates" alerted "down"; "Could be useful"), not yet
+  tested, Windows agent 2.1.44 / service 1.9.14: Status "updating" (TiWorker running, no explorer); agentlive clean_status
+  updating, updating_since, UPDATING_MAX 2 h; main rec updating_since (both status paths), check_stale_agents holds the
+  report chip amber while updating. DOCS. tests/test_installing_updates.py.

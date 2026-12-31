@@ -86,7 +86,7 @@ param(
     [string]$SecretTest = ''
 )
 
-$AgentVersion = '2.1.43'
+$AgentVersion = '2.1.44'
 # The public half of Rollcall's own signing key, built in when the script is downloaded. Agent updates and the
 # addresses Rollcall tells this agent to use must be signed with it. Not a parameter: it can't be swapped at run time.
 $UpdateKey = '__PM_UPDATE_KEY__'
@@ -8595,7 +8595,7 @@ function Stop-StuckRun([int]$Minutes = $StuckMinutes) {
 # ---------------------------------------------------------------------------
 $ServiceName = 'RollcallAgent'
 $ServiceExe = 'RollcallService.exe'
-$ServiceVersion = '1.9.13'
+$ServiceVersion = '1.9.14'
 
 function Get-ServiceSource { return @'
 // The Rollcall agent service (agentlive.py in the add-on). The agent builds it from this source on this computer,
@@ -9425,7 +9425,7 @@ namespace Rollcall
 
     public class AgentService : ServiceBase
     {
-        public const string Version = "1.9.13";
+        public const string Version = "1.9.14";
         const int StatusEvery = 30, PostEvery = 60;
 
         readonly string cfgPath, logPath;
@@ -10700,6 +10700,9 @@ namespace Rollcall
                 m["last_run"] = lr;
             }
             try { double cpu = Cpu(); if (cpu >= 0) m["cpu"] = Math.Round(cpu, 1); } catch { }
+            // Windows working on updates with nobody able to sign in yet ("Configuring updates" after a restart): the
+            // agent's runs don't happen then, so Rollcall holds its report alert (1.9.14, owner 31 Dec)
+            try { if (InstallingUpdates()) m["updating"] = true; } catch { }
             try
             {
                 MemoryStatus ms = new MemoryStatus(); ms.Length = (uint)Marshal.SizeOf(typeof(MemoryStatus));
@@ -10707,6 +10710,15 @@ namespace Rollcall
             }
             catch { }
             return m;
+        }
+
+        static bool InstallingUpdates()
+        {
+            // Windows' update installer at work, and no desktop (Explorer) for anyone: the updating screen, not a PC in use
+            System.Diagnostics.Process[] ti = System.Diagnostics.Process.GetProcessesByName("TiWorker");
+            if (ti.Length == 0) return false;
+            System.Diagnostics.Process[] ex = System.Diagnostics.Process.GetProcessesByName("explorer");
+            return ex.Length == 0;
         }
 
         static Dictionary<string, object> Bye(string reason)

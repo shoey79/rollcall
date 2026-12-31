@@ -72,7 +72,7 @@ class T {
 
 def test_service_and_page():
     assert 'next = DateTime.UtcNow.AddMilliseconds(66);' in PS and 'r["type"] = "remote_patch"' in PS
-    assert 'Version = "1.9.13"' in PS and "$ServiceVersion = '1.9.13'" in PS
+    assert 'Version = "1.9.14"' in PS and "$ServiceVersion = '1.9.14'" in PS
     assert '<canvas id="rcImg"' in PAGE and 'm.t === "patch"' in PAGE and "function rcDraw(" in PAGE and 'id="rcRate"' in PAGE
 
 

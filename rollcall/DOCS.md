@@ -1026,6 +1026,14 @@ When installed by double-clicking, it ends on a **Rollcall agent installed** scr
 
 The installer isn't code-signed, so Windows SmartScreen may say "Windows protected your PC" (choose **More info → Run anyway**). You can sign it yourself after downloading, with `signtool`. Many email systems block .msi attachments, so share it with a link instead.
 
+### While Windows installs updates
+
+After a restart for updates, Windows can spend a long time "Configuring updates" before anyone can sign in. The agent
+service is running by then, but the agent's own runs (and so its reports) don't happen. With service 1.9.14 or later,
+the service tells Rollcall when Windows' update installer is at work and nobody's desktop is open, and the agent's
+report check stays amber, "Windows is installing updates (since HH:MM)", instead of alerting that the agent has stopped
+reporting (1.150). Still installing after 2 hours, it alerts as usual, saying since when.
+
 ### Antivirus and endpoint security
 
 The Windows agent captures the screen for remote control, sends keys and mouse moves, and builds its service and the
