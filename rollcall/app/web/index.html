@@ -174,6 +174,13 @@ body.view-only.loaded .viewonly{display:inline-block}
 /* Add/Edit dialog */
 dialog{border:1px solid var(--line);border-radius:12px;padding:0;background:var(--card);color:var(--text);width:min(680px,calc(100vw - 24px));max-height:calc(100vh - 24px)}
 dialog::backdrop{background:rgba(10,14,20,.45)}
+/* Rollcall's own questions and messages, instead of the browser's (1.150, owner 31 Dec: "Can any prompts be "proper"
+   rollcall ones not browser") */
+#rcAskDlg{width:min(460px,calc(100vw - 24px))}
+#rcAskDlg .ask-msg{white-space:pre-line;margin:6px 0 4px;line-height:1.45;overflow-wrap:anywhere}
+#rcAskDlg input{width:100%;margin:8px 0 2px}
+#rcAskDlg .dlg-foot{justify-content:flex-end}
+#rcAskDlg button.primary.danger{background:var(--red);border-color:var(--red);color:#fff}
 dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 26px)}
 .dlg-head{padding:16px 20px 4px}
 .dlg-head h2{margin:0;font-size:17px}
@@ -2479,7 +2486,7 @@ document.getElementById("iconGrid").addEventListener("click", async e => {
   const del = e.target.closest("[data-delicon]");
   if (del) {
     e.stopPropagation();
-    if (!confirm("Delete this image? Devices using it go back to an automatic icon.")) return;
+    if (!await rcConfirm("Delete this image? Devices using it go back to an automatic icon.")) return;
     await fetch("api/icons/" + encodeURIComponent(del.dataset.delicon), {method: "DELETE"});
     if (pickIcon === "u:" + del.dataset.delicon) pickIcon = "";
     await loadIcons(); renderIconGrid(); showPicked(editing); return;
@@ -2491,10 +2498,10 @@ document.getElementById("iconGrid").addEventListener("click", async e => {
 document.getElementById("iconGrid").addEventListener("change", async e => {
   if (e.target.id !== "iconFile" || !e.target.files[0]) return;
   const f = e.target.files[0];
-  if (f.size > 300 * 1024) return alert("Images must be under 300 KB.");
+  if (f.size > 300 * 1024) return await rcAlert("Images must be under 300 KB.");
   const r = await fetch("api/icons", {method: "POST", headers: {"Content-Type": f.type || "application/octet-stream", "X-Icon-Name": f.name.replace(/\.[^.]+$/, "").slice(0, 40)}, body: f});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) return alert(j.error || "Upload failed (" + r.status + ")");
+  if (!r.ok) return await rcAlert(j.error || "Upload failed (" + r.status + ")");
   await loadIcons(); pickIcon = j.id; renderIconGrid(); showPicked(editing);
 });
 for (const id of ["fName", "fModel"]) document.getElementById(id).addEventListener("input", () => { if (!pickIcon) showPicked(editing); });
@@ -2646,7 +2653,7 @@ function ackedList() {
 }
 async function ackHide(items, undo) {
   const r = await fetch("api/acks/dismiss", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({items, undo})});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || "That didn't work (" + r.status + ")"); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || "That didn't work (" + r.status + ")"); }
   load();
 }
 document.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("ackd")) ackedOpen = e.target.open; }, true);
@@ -2670,7 +2677,7 @@ function ackFor(a) {
 }
 async function ackPost(hostKey, act) {
   const r = await fetch("api/hosts/" + encodeURIComponent(hostKey) + act.url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(act.body)});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || "That didn't work (" + r.status + ")"); return false; }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || "That didn't work (" + r.status + ")"); return false; }
   return true;
 }
 function openAlertsOf(key) {
@@ -2836,16 +2843,16 @@ document.getElementById("pauseTab").addEventListener("click", async e => {
   e.target.disabled = true;
   try {
     const r = await fetch("api/maintenance-bulk", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({keys: list.map(h => h.key), ...p})});
-    if (!r.ok) alert("Pause failed (" + r.status + ")");
+    if (!r.ok) await rcAlert("Pause failed (" + r.status + ")");
   } finally { e.target.disabled = false; load(); }
 });
 document.getElementById("resumeTab").addEventListener("click", async e => {
   const list = shownHosts.filter(h => h.maint_until); if (!list.length) return;
-  if (!confirm(`Resume monitoring and alerts for ${list.length} paused device${list.length === 1 ? "" : "s"} now?`)) return;
+  if (!await rcConfirm(`Resume monitoring and alerts for ${list.length} paused device${list.length === 1 ? "" : "s"} now?`)) return;
   e.target.disabled = true;
   try {
     const r = await fetch("api/resume-bulk", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({keys: list.map(h => h.key)})});
-    if (!r.ok) alert("Resume failed (" + r.status + ")");
+    if (!r.ok) await rcAlert("Resume failed (" + r.status + ")");
   } finally { e.target.disabled = false; setTimeout(load, 1500); setTimeout(load, 6000); load(); }
 });
 function showInList(key) {
@@ -2883,7 +2890,7 @@ document.getElementById("home").addEventListener("click", async e => {
   if (sk) {
     sk.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(sk.dataset.sysack) + "/syslog/ack", {method: "POST"});
-    if (!r.ok) { alert("That didn't work (" + r.status + ")"); sk.disabled = false; }
+    if (!r.ok) { await rcAlert("That didn't work (" + r.status + ")"); sk.disabled = false; }
     setTimeout(load, 1500); return;
   }
   const aa = e.target.closest("[data-ackalert]");
@@ -3004,7 +3011,7 @@ document.getElementById("detBody").addEventListener("change", async e => {
   b.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/watch", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({name: b.dataset.svcwatch, watch: b.checked})});
-  if (!r.ok) { b.checked = !b.checked; b.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  if (!r.ok) { b.checked = !b.checked; b.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   const j = await r.json();
   if (lastDetails && lastDetails.service_list) lastDetails.service_list.here = j.watch;
   // Judged again already (an unticked service stops alerting now): fetch the details afresh
@@ -3034,8 +3041,8 @@ async function immichKeySend(body) {
 document.getElementById("detBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-imkey]"); if (!b) return;
   if (b.dataset.imkey === "remove") {
-    if (!confirm("Remove the Immich API key? The agent stops using it with its next report, and job queues and library statistics stop showing.")) return;
-    const err = await immichKeySend({remove: true}); if (err) alert(err);
+    if (!await rcConfirm("Remove the Immich API key? The agent stops using it with its next report, and job queues and library statistics stop showing.")) return;
+    const err = await immichKeySend({remove: true}); if (err) await rcAlert(err);
     return;
   }
   const dlg = document.getElementById("imKeyDlg");
@@ -3219,7 +3226,7 @@ function describe(t) {
 // A device's own end-of-life exclusion (Vulnerabilities tab): its operating system, and optionally its programs too
 async function vulnPost(path, body, undo) {
   const r = await fetch(`api/hosts/${encodeURIComponent(detKey)}/agent/${path}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `That didn't work (${r.status})`); if (undo) undo(); return; }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || `That didn't work (${r.status})`); if (undo) undo(); return; }
   await load();
   openDetails(detKey);
 }
@@ -3386,7 +3393,7 @@ document.getElementById("tabForm").addEventListener("submit", async e => {
   }
 });
 document.getElementById("tDelete").addEventListener("click", async () => {
-  if (!editingTab || !confirm(`Delete the "${editingTab.name}" tab? The devices in it aren't affected.`)) return;
+  if (!editingTab || !await rcConfirm(`Delete the "${editingTab.name}" tab? The devices in it aren't affected.`)) return;
   if (await saveViews(views.filter(v => v.id !== editingTab.id), "all")) tabDlg.close();
 });
 async function moveTab(d) {
@@ -3825,8 +3832,8 @@ async function saveSettings() {
     load();
   } catch (err) { st.className = "st-status bad"; st.textContent = "Not saved: " + err.message; stTotals(); }
 }
-function closeSettings() {
-  if (stChanged().length && !confirm("Close without saving your changes?")) return;
+async function closeSettings() {
+  if (stChanged().length && !await rcConfirm("Close without saving your changes?")) return;
   stDlg.close();
 }
 document.getElementById("settingsBtn").addEventListener("click", openSettings);
@@ -4027,7 +4034,7 @@ document.getElementById("bkExport").addEventListener("click", async e => {
 document.getElementById("bkFile").addEventListener("change", e => { document.getElementById("bkImport").disabled = !e.target.files.length; });
 document.getElementById("bkImport").addEventListener("click", async e => {
   const f = document.getElementById("bkFile").files[0], st = document.getElementById("bkStatus");
-  if (!f || !confirm(`Replace everything on this install with ${f.name}? The add-on restarts afterwards.`)) return;
+  if (!f || !await rcConfirm(`Replace everything on this install with ${f.name}? The add-on restarts afterwards.`)) return;
   e.target.disabled = true;
   try {
     // Upload in 1 MB pieces: Home Assistant's ingress proxy rejects large requests (HTTP 413).
@@ -4140,15 +4147,15 @@ function applyStatus(fresh) {
 
 async function resetUptime(key, name) {
   if (key) {
-    if (!confirm(`Clear uptime history for ${name}? This can't be undone.`)) return;
+    if (!await rcConfirm(`Clear uptime history for ${name}? This can't be undone.`)) return;
   } else {
     const code = String(1000 + Math.floor(Math.random() * 9000));  // a new 4-digit code each time
-    const typed = prompt(`This clears the uptime history of all ${data ? data.hosts.length : ""} devices, and can't be undone.\n\nTo confirm, type this number: ${code}`);
+    const typed = await rcPrompt(`This clears the uptime history of all ${data ? data.hosts.length : ""} devices, and can't be undone.\n\nTo confirm, type this number: ${code}`);
     if (typed === null) return;
-    if (typed.trim() !== code) return alert("That number didn't match, so nothing was reset.");
+    if (typed.trim() !== code) return await rcAlert("That number didn't match, so nothing was reset.");
   }
   const r = await fetch(key ? "api/reset/" + encodeURIComponent(key) : "api/reset", {method: "POST"});
-  if (!r.ok) alert("Reset failed (" + r.status + ")");
+  if (!r.ok) await rcAlert("Reset failed (" + r.status + ")");
   load();
 }
 document.getElementById("resetAll").addEventListener("click", () => resetUptime(null));
@@ -4239,7 +4246,7 @@ async function pauseHost(key, name) {
   if (!p) return;
   const r = await fetch("api/maintenance/" + encodeURIComponent(key),
     {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(p)});
-  if (!r.ok) alert("Pause failed (" + r.status + ")");
+  if (!r.ok) await rcAlert("Pause failed (" + r.status + ")");
   await load();
 }
 async function resumeHost(key) {
@@ -4334,7 +4341,7 @@ async function vmWatch(hostKey, vm) {
     const it = j && (j.items || []).find(x => x.id === VMS[k].id);
     if (!it) continue;
     if (it.state === "done") { VMS[k] = {...VMS[k], state: "done", detail: it.detail}; }
-    else if (["failed", "expired", "cancelled", "refused"].includes(it.state)) { VMS[k] = {...VMS[k], state: "failed", detail: it.detail || it.state}; alert(`${vm} wasn't started: ${it.detail || it.state}`); }
+    else if (["failed", "expired", "cancelled", "refused"].includes(it.state)) { VMS[k] = {...VMS[k], state: "failed", detail: it.detail || it.state}; await rcAlert(`${vm} wasn't started: ${it.detail || it.state}`); }
     vmPaint(hostKey, vm);
   }
   if (VMS[k] && VMS[k].state === "sent") { VMS[k] = {...VMS[k], state: "failed", detail: "its host's agent hasn't answered yet: see the host's Actions"}; vmPaint(hostKey, vm); }
@@ -4342,11 +4349,11 @@ async function vmWatch(hostKey, vm) {
 }
 async function vmStart(hostKey, vm, b) {
   const host = data.hosts.find(x => x.key === hostKey);
-  if (!confirm(`Start ${vm} on ${host ? host.name : "its host"}?`)) return;
+  if (!await rcConfirm(`Start ${vm} on ${host ? host.name : "its host"}?`)) return;
   if (b) { b.disabled = true; b.textContent = "Sending…"; }
   const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key: hostKey, action: "vm_start", mode: "now", hours: 1, vm})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { alert(j.error || noAnswer(r)); if (b) { b.disabled = false; b.textContent = b.dataset.vmlabel || "Start"; } return; }
+  if (!r.ok) { await rcAlert(j.error || noAnswer(r)); if (b) { b.disabled = false; b.textContent = b.dataset.vmlabel || "Start"; } return; }
   VMS[hostKey + "|" + vm] = {id: j.id, state: "sent", at: Date.now()};
   vmPaint(hostKey, vm);
   vmWatch(hostKey, vm);
@@ -4380,24 +4387,24 @@ document.addEventListener("click", async e => {
   if (e.target.id === "apiKeyAdd") {
     const r = await fetch("api/api-keys", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: document.getElementById("apiKeyName").value, can: document.getElementById("apiKeyCan").value})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+    if (!r.ok) return await rcAlert(j.error || `That didn't work (${r.status})`);
     return loadApiKeys(j.key);
   }
   const st = e.target.closest("[data-apistale]");
   if (st) {
     const ids = st.dataset.apistale.split(",").filter(Boolean);
-    if (!confirm(`Remove ${ids.length === 1 ? "this key" : `these ${ids.length} keys`}? Anything still using ${ids.length === 1 ? "it" : "them"} stops working straight away.`)) return;
+    if (!await rcConfirm(`Remove ${ids.length === 1 ? "this key" : `these ${ids.length} keys`}? Anything still using ${ids.length === 1 ? "it" : "them"} stops working straight away.`)) return;
     for (const id of ids) await fetch("api/api-keys/" + encodeURIComponent(id), {method: "DELETE"});
     return loadApiKeys();
   }
   const li = e.target.closest("[data-letin]");
   if (li) {
     const r = await fetch("api/bad-logins/let-in", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ip: li.dataset.letin})});
-    if (!r.ok) alert(`That didn't work (${r.status})`);
+    if (!r.ok) await rcAlert(`That didn't work (${r.status})`);
     return loadApiKeys();
   }
   const d = e.target.closest("[data-apidel]");
-  if (d && confirm("Remove this API key? Programs using it stop working straight away.")) {
+  if (d && await rcConfirm("Remove this API key? Programs using it stop working straight away.")) {
     await fetch("api/api-keys/" + encodeURIComponent(d.dataset.apidel), {method: "DELETE"});
     loadApiKeys();
   }
@@ -4406,15 +4413,15 @@ document.addEventListener("click", async e => {
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-appupd]");
   if (!b || !detKey) return;
-  const now = confirm(`Update ${b.dataset.appname} on this device?\n\nOK: straight away (it's closed if open).\nCancel: choose to wait until it isn't open.`);
-  const mode = now ? "now" : (confirm(`Update ${b.dataset.appname} once nobody has it open?`) ? "idle" : "");
+  const now = await rcConfirm(`Update ${b.dataset.appname} on this device?\n\nOK: straight away (it's closed if open).\nCancel: choose to wait until it isn't open.`);
+  const mode = now ? "now" : (await rcConfirm(`Update ${b.dataset.appname} once nobody has it open?`) ? "idle" : "");
   if (!mode) return;
   b.disabled = true; b.textContent = "Sending…";
   const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({key: detKey, action: "app_update", app: b.dataset.appupd, arch: b.dataset.apparch || "x64", have: b.dataset.apphave || "", mode, hours: 24})});
   const j = await r.json().catch(() => ({}));
   b.textContent = r.ok ? "Sent" : "Update"; b.disabled = r.ok;
-  if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
+  if (!r.ok) await rcAlert(j.error || `That didn't work (${r.status})`);
 });
 // Update a WordPress plugin, theme or WordPress itself (1.144, owner 26 Dec), one or all of a site's
 function wpUpdateAsk(items, label) {
@@ -4545,13 +4552,13 @@ document.addEventListener("click", async e => {
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-lapsrot]");
   if (!b || !detKey) return;
-  if (!confirm("Rotate this device's LAPS password now?\n\nWindows LAPS makes a new password and backs it up to where its policy says. Anyone using the old password will need the new one.")) return;
+  if (!await rcConfirm("Rotate this device's LAPS password now?\n\nWindows LAPS makes a new password and backs it up to where its policy says. Anyone using the old password will need the new one.")) return;
   b.disabled = true; b.textContent = "Sending…";
   const r = await fetch("api/actions", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({key: detKey, action: "laps_rotate", mode: "now", hours: 24})});
   const j = await r.json().catch(() => ({}));
   b.textContent = r.ok ? "Sent: at its next report" : "Rotate now"; b.disabled = r.ok;
-  if (!r.ok) alert(j.error || `That didn't work (${r.status})`);
+  if (!r.ok) await rcAlert(j.error || `That didn't work (${r.status})`);
 });
 // Remote PCs over WireGuard (#24, 1.135): an installer zip per PC; its keys are shown and downloaded once only
 async function loadWg(made) {
@@ -4578,7 +4585,7 @@ document.addEventListener("click", async e => {
     const r = await fetch("api/wg", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: document.getElementById("wgName").value.replace(/'/g, "")})});
     const j = await r.json().catch(() => ({}));
     e.target.disabled = false;
-    if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+    if (!r.ok) return await rcAlert(j.error || `That didn't work (${r.status})`);
     const bin = Uint8Array.from(atob(j.zip), c => c.charCodeAt(0)), a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([bin], {type: "application/zip"})); a.download = j.file;
     document.body.appendChild(a); a.click(); a.remove();
@@ -4586,7 +4593,7 @@ document.addEventListener("click", async e => {
   }
   if (e.target.closest("#wgSettings")) { openSettings("wg_endpoint"); return; }
   const d = e.target.closest("[data-wgdel]");
-  if (d && confirm("Remove this PC? Also remove its peer from your WireGuard server to cut it off.")) {
+  if (d && await rcConfirm("Remove this PC? Also remove its peer from your WireGuard server to cut it off.")) {
     await fetch("api/wg/" + encodeURIComponent(d.dataset.wgdel), {method: "DELETE"});
     loadWg();
   }
@@ -4819,12 +4826,12 @@ function webBtns(h) {
     return `<button type="button" data-web="api/hosts/${esc(encodeURIComponent(h.key))}/web/${s}${esc(p)}/" title="Opens its page in a new tab, fetched by its agent">Web page${h.web_ports.includes(",") ? " (" + esc(p) + ")" : ""}</button>`;
   }).join("");
 }
-document.getElementById("detActions").addEventListener("click", e => {
+document.getElementById("detActions").addEventListener("click", async e => {
   const w = e.target.closest("[data-web]");
   if (w) {
     // (1.150, review S2) the device's own page runs at Home Assistant's address: asked once a session for each device
     const k = "rollcall.webok." + w.dataset.web, seen = (() => { try { return sessionStorage.getItem(k); } catch (er) { return WEB_OK.has(k) ? "1" : null; } })();
-    if (!seen && !confirm("This page comes from the device itself, and runs at Home Assistant's address in your browser.\n\nOpen it only for a device you trust: a compromised or hostile device's page could read your Home Assistant sign-in.\n\nOpen it?")) return;
+    if (!seen && !await rcConfirm("This page comes from the device itself, and runs at Home Assistant's address in your browser.\n\nOpen it only for a device you trust: a compromised or hostile device's page could read your Home Assistant sign-in.\n\nOpen it?")) return;
     try { sessionStorage.setItem(k, "1"); } catch (er) { WEB_OK.add(k); }
     window.open(w.dataset.web, "_blank", "noopener"); return;
   }
@@ -6784,7 +6791,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
     b.closest("[data-lgform]").remove();
   } else if (d.lgfltSave) {
     const {filter, scope} = logonFormValue(b.closest("[data-lgform]"));
-    if (scope === "all" && !confirm("Apply this filter to every server?")) return;
+    if (scope === "all" && !await rcConfirm("Apply this filter to every server?")) return;
     b.disabled = true;
     if (!await detPost("/agent/sec-filter", {action: "add", filter, scope})) b.disabled = false;
   }
@@ -6826,13 +6833,13 @@ document.getElementById("detBody").addEventListener("click", async e => {
     b.closest("[data-secform]").remove();
   } else if (d.secfltSave !== undefined) {
     const {filter, scope} = secFormValue(b.closest("[data-secform]"));
-    if (scope === "all" && !confirm("Apply this filter to every server?")) return;
+    if (scope === "all" && !await rcConfirm("Apply this filter to every server?")) return;
     b.disabled = true;
     if (!await detPost("/agent/sec-filter", {action: "add", filter, scope})) b.disabled = false;
   } else if (d.secfltRm) {
     await detPost("/agent/sec-filter", {action: "remove", id: d.secfltRm, scope: d.scope});
   } else if (d.secfltAll) {
-    if (confirm("Apply this filter to every server?")) await detPost("/agent/sec-filter", {action: "promote", id: d.secfltAll});
+    if (await rcConfirm("Apply this filter to every server?")) await detPost("/agent/sec-filter", {action: "promote", id: d.secfltAll});
   }
 }, true);
 // Who is in the Administrators group (Windows), or can act as root (Linux).
@@ -6943,12 +6950,12 @@ function bootBox(h) {
 }
 // A suggestion (#29 stage 3), on a device's page or the Overview: combine the two, or never suggest them again
 async function bootPair(key, other, notSame) {
-  if (notSame ? !confirm(`${hostName(key)} and ${hostName(other)} aren't the same PC?\n\nRollcall won't suggest them together again.`)
-      : !confirm(`Combine ${hostName(key)} and ${hostName(other)} into one PC?\n\n${hostName(other)} becomes the main entry. Each keeps its own agent, checks and history; whichever is running is monitored, and the others never alert for being off. You can separate them again.`)) return;
+  if (notSame ? !await rcConfirm(`${hostName(key)} and ${hostName(other)} aren't the same PC?\n\nRollcall won't suggest them together again.`)
+      : !await rcConfirm(`Combine ${hostName(key)} and ${hostName(other)} into one PC?\n\n${hostName(other)} becomes the main entry. Each keeps its own agent, checks and history; whichever is running is monitored, and the others never alert for being off. You can separate them again.`)) return;
   const r = await fetch(`api/hosts/${encodeURIComponent(key)}/multiboot`, {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify(notSame ? {not_same: other} : {with: other})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+  if (!r.ok) return await rcAlert(j.error || `That didn't work (${r.status})`);
   await load();
   if (detKey && detDlg.open) openDetails(detKey);
 }
@@ -6992,11 +6999,11 @@ document.addEventListener("click", async e => {
   const hide = e.target.closest("[data-boothide]");
   if (!hide) return;
   const all = hide.dataset.boothide === "*";
-  if (all && !confirm('Hide "Same PC as another device?" on every device?\n\nTo bring it back: Manage, Settings, Dashboard and access, Display: Offer "Same PC as another device?".')) return;
+  if (all && !await rcConfirm('Hide "Same PC as another device?" on every device?\n\nTo bring it back: Manage, Settings, Dashboard and access, Display: Offer "Same PC as another device?".')) return;
   const key = all ? detKey : hide.dataset.boothide;
   const r = await fetch(`api/hosts/${encodeURIComponent(key)}/multiboot`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(all ? {hide_all: true} : {hide: true})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+  if (!r.ok) return await rcAlert(j.error || `That didn't work (${r.status})`);
   await load();
   if (detKey) openDetails(detKey);
 });
@@ -7008,15 +7015,15 @@ document.addEventListener("click", async e => {
     key = go.dataset.bootgo;
     const sel = document.querySelector(`select[data-bootwith="${CSS.escape(key)}"]`);
     other = sel && sel.value;
-    if (!other) return alert("Choose the PC's other operating system first.");
-    if (!confirm(`Combine ${hostName(key)} and ${hostName(other)} into one PC?\n\n${hostName(other)} stays the main entry. Each keeps its own agent, checks and history; whichever is running is monitored, and the others never alert for being off. You can separate them again at any time.`)) return;
+    if (!other) return await rcAlert("Choose the PC's other operating system first.");
+    if (!await rcConfirm(`Combine ${hostName(key)} and ${hostName(other)} into one PC?\n\n${hostName(other)} stays the main entry. Each keeps its own agent, checks and history; whichever is running is monitored, and the others never alert for being off. You can separate them again at any time.`)) return;
   } else {
     key = sep.dataset.bootsep;
-    if (!confirm(`Separate ${hostName(key)} from its PC? It's listed and alerted on by itself again.`)) return;
+    if (!await rcConfirm(`Separate ${hostName(key)} from its PC? It's listed and alerted on by itself again.`)) return;
   }
   const r = await fetch(`api/hosts/${encodeURIComponent(key)}/multiboot`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({with: other})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+  if (!r.ok) return await rcAlert(j.error || `That didn't work (${r.status})`);
   await load();
   if (detKey) openDetails(detKey);
 });
@@ -7047,7 +7054,7 @@ document.addEventListener("click", async e => {
     const r = await fetch(`api/hosts/${encodeURIComponent(h.key)}/notes`, {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({notes: box.querySelector("textarea").value})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { b.disabled = false; return alert(j.error || `That didn't save (${r.status})`); }
+    if (!r.ok) { b.disabled = false; return await rcAlert(j.error || `That didn't save (${r.status})`); }
     Object.assign(h, {notes: j.notes, notes_by: j.notes_by, notes_at: j.notes_at});
     box.outerHTML = notesBox(h);
     load();
@@ -7070,7 +7077,7 @@ document.addEventListener("click", async e => {
   b.closest(".actions").querySelectorAll("button").forEach(x => x.disabled = true);
   const r = await fetch(`api/hosts/${encodeURIComponent(key)}/ip-change`, {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({action: act, address: b.dataset.addr})});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `That didn't work (${r.status})`); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || `That didn't work (${r.status})`); }
   b.closest(".mergebox").remove();
   await load();
 }, true);
@@ -7127,15 +7134,15 @@ document.getElementById("detBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-haact]");
   if (!b || !detKey) return;
   const what = {press: "Press", turn_on: "Turn on", turn_off: "Turn off"}[b.dataset.haact];
-  if (!confirm(`${what} "${b.dataset.haname}"?`)) return;
+  if (!await rcConfirm(`${what} "${b.dataset.haname}"?`)) return;
   b.disabled = true; const was = b.textContent; b.textContent = "…";
   try {
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/ha/action", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({entity_id: b.dataset.haent, action: b.dataset.haact})});
-    if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = was; return; }
+    if (!r.ok) { const d = await r.json().catch(() => ({})); await rcAlert(d.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = was; return; }
     b.textContent = "Done";
     setTimeout(() => detMode === "ha" ? openHa(detKey) : detMode === "overview" ? openOverview(detKey) : null, 4000);
-  } catch (err) { alert("Couldn't reach the add-on."); b.disabled = false; b.textContent = was; }
+  } catch (err) { await rcAlert("Couldn't reach the add-on."); b.disabled = false; b.textContent = was; }
 });
 // Acknowledge an SNMP device's restart (SNMP tab or Overview)
 document.getElementById("detBody").addEventListener("click", async e => {
@@ -7143,7 +7150,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (!b || !detKey) return;
   e.stopPropagation(); b.disabled = true; b.textContent = "…";
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/ack-restart", {method: "POST"});
-  if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = "Acknowledge"; return; }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); await rcAlert(d.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = "Acknowledge"; return; }
   setTimeout(load, 2500);
   setTimeout(() => detMode === "snmp" ? openSnmp(detKey) : detMode === "overview" ? openOverview(detKey) : null, 2500);
 }, true);
@@ -7154,7 +7161,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   e.stopPropagation(); b.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/routine", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({off: !!b.dataset.off})});
-  if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); await rcAlert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }
   openDetails(detKey);
 }, true);
 // Ignore an SNMP problem on this device for good (e.g. a server that's often off), or stop ignoring it
@@ -7163,11 +7170,11 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (!b || !detKey) return;
   e.stopPropagation();
   const what = b.dataset.snmpignore, undo = !!b.dataset.undo;
-  if (!undo && !confirm(`Never alert on "${what}" for this device? It stays listed, greyed out, and you can stop ignoring it here.`)) return;
+  if (!undo && !await rcConfirm(`Never alert on "${what}" for this device? It stays listed, greyed out, and you can stop ignoring it here.`)) return;
   b.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/ignore", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({what, ignore: !undo})});
-  if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); await rcAlert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }
   setTimeout(load, 2500);
   if (detMode === "snmp") openSnmp(detKey); else if (detMode === "overview") openOverview(detKey);
 }, true);
@@ -7178,7 +7185,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   e.stopPropagation(); b.disabled = true; const was = b.textContent; b.textContent = "…";
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/ack", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({what: b.dataset.snmpackitem, undo: !!b.dataset.undo})});
-  if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = was; return; }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); await rcAlert(d.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = was; return; }
   setTimeout(load, 2500);
   setTimeout(() => detMode === "snmp" ? openSnmp(detKey) : detMode === "overview" ? openOverview(detKey) : null, 2500);
 }, true);
@@ -7293,7 +7300,7 @@ document.addEventListener("click", async e => {
   b.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/vmware/ignore", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({what: b.dataset.vmign, ignore: !b.dataset.undo})});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `That didn't work (${r.status})`); b.disabled = false; return; }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || `That didn't work (${r.status})`); b.disabled = false; return; }
   await load();
   if (detMode === "vmware") openVmware(detKey);
 }, true);
@@ -7751,11 +7758,11 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (!b || !detKey) return;
   e.stopPropagation();
   const ign = b.dataset.iloignore != null, what = ign ? b.dataset.iloignore : b.dataset.iloackitem, undo = !!b.dataset.undo;
-  if (ign && !undo && !confirm(`Never alert on "${what}" for this server? It stays listed, greyed out, and you can stop ignoring it here.`)) return;
+  if (ign && !undo && !await rcConfirm(`Never alert on "${what}" for this server? It stays listed, greyed out, and you can stop ignoring it here.`)) return;
   b.disabled = true; const was = b.textContent; b.textContent = "…";
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + (ign ? "/ilo/ignore" : "/ilo/ack"), {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify(ign ? {what, ignore: !undo} : {what, undo})});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = was; return; }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || `That didn't work (${r.status})`); b.disabled = false; b.textContent = was; return; }
   setTimeout(load, 2500);
   if (detMode === "ilo") openIlo(detKey);
 }, true);
@@ -7820,7 +7827,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (b.dataset.kblog) { const key = detKey; await openLogs(key); logQ = b.dataset.kblog; logSev = 7; return openLogs(key); }
   b.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/known-bad/ack", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: b.dataset.kback})});
-  if (!r.ok) { b.disabled = false; return alert((await r.json().catch(() => ({}))).error || `That didn't work (${r.status})`); }
+  if (!r.ok) { b.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || `That didn't work (${r.status})`); }
   openOverview(detKey); setTimeout(load, 1500);
 });
 function renderOverview(h, sn, lg, ha, kb) {
@@ -8001,7 +8008,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   const body = t.dataset.nvReset ? {mem_warn: "", cpu_warn: ""} : {mem_warn: v("nvMem"), cpu_warn: v("nvCpu")};
   t.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/ups-limits", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-  if (!r.ok) { t.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  if (!r.ok) { t.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   nvEditing = false; await openSnmp(detKey); setTimeout(load, 1500);
 });
 function upsLimitsHtml(x) {
@@ -8027,7 +8034,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   const body = t.dataset.upsReset ? {runtime_warn: "", runtime_crit: "", load_warn: ""} : {runtime_warn: v("uWarn"), runtime_crit: v("uCrit"), load_warn: v("uLoad")};
   t.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/ups-limits", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-  if (!r.ok) { t.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  if (!r.ok) { t.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   upsEditing = false; await openSnmp(detKey); setTimeout(load, 1500);
 });
 function renderSnmp(x) {
@@ -8278,7 +8285,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
     k.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/backup-ack", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({id: k.dataset.bkack, undo: k.dataset.undo === "1", what: k.dataset.what || "warning"})});
-    if (!r.ok) { k.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+    if (!r.ok) { k.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
     await openDetails(detKey, ["backups"]); setTimeout(load, 1500);
     return;
   }
@@ -8287,17 +8294,17 @@ document.getElementById("detBody").addEventListener("click", async e => {
     mb.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/backup-manual", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({id: mb.dataset.bkmanual, on: mb.dataset.on === "1"})});
-    if (!r.ok) { mb.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+    if (!r.ok) { mb.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
     await openDetails(detKey, ["backups"]); setTimeout(load, 1500);
     return;
   }
   const f = e.target.closest("[data-bkforget], [data-bkback]"); if (!f || detMode === "snmp") return;
   const forget = !!f.dataset.bkforget;
-  if (forget && !confirm(`Forget "${f.dataset.bkname}"?\n\nIt disappears from the list and stops alerting. If a job with this ID runs again later, it comes back on its own.`)) return;
+  if (forget && !await rcConfirm(`Forget "${f.dataset.bkname}"?\n\nIt disappears from the list and stops alerting. If a job with this ID runs again later, it comes back on its own.`)) return;
   f.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/backup-forget", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({id: forget ? f.dataset.bkforget : f.dataset.bkback, forget})});
-  if (!r.ok) { f.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  if (!r.ok) { f.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   await openDetails(detKey, ["backups"]); setTimeout(load, 1500);
 });
 document.getElementById("detBody").addEventListener("click", async e => {
@@ -8307,7 +8314,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/secret-scan", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({mode: s.querySelector(".secmode").value, hours: +s.querySelector(".sechours").value,
       paths: s.querySelector(".secpaths").value.split("\n").map(x => x.trim()).filter(Boolean)})});
-  if (!r.ok) { b.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  if (!r.ok) { b.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   await openDetails(detKey, ["security", "Passwords left in files"]);
 });
 // pfSense / OPNsense (the FreeBSD agent): gateways, CARP, IPsec, OpenVPN, pf states, temperatures and updates
@@ -8496,7 +8503,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
     sv.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/service", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({mode: sv.closest(".svcset").querySelector(".svcmode").value})});
-    if (!r.ok) { sv.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+    if (!r.ok) { sv.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
     return openDetails(detKey, ["agent", "Agent service"]);
   }
   const g = e.target.closest("[data-sfcign], [data-sfcunign]");
@@ -8504,17 +8511,17 @@ document.getElementById("detBody").addEventListener("click", async e => {
     g.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/sfc", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify(g.dataset.sfcign !== undefined ? {ignore: g.dataset.sfcign} : {unignore: g.dataset.sfcunign})});
-    if (!r.ok) { g.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+    if (!r.ok) { g.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
     return openDetails(detKey, ["security", "System files"]);
   }
   const b = e.target.closest("[data-sfcsave], [data-sfcrun], [data-sfcfix]"); if (!b || detMode === "snmp") return;
   const fix = b.dataset.sfcfix !== undefined, s = b.closest(".sfcset");
-  if (fix && !confirm("Repair this device's system files?\n\nIts agent runs DISM /Online /Cleanup-Image /RestoreHealth (which may download files from Windows Update), then sfc /scannow, as SYSTEM in the background. It takes 20 minutes to an hour or more and replaces damaged Windows files.\n\nRollcall won't restart the device: restart it yourself afterwards to finish the repair.")) return;
+  if (fix && !await rcConfirm("Repair this device's system files?\n\nIts agent runs DISM /Online /Cleanup-Image /RestoreHealth (which may download files from Windows Update), then sfc /scannow, as SYSTEM in the background. It takes 20 minutes to an hour or more and replaces damaged Windows files.\n\nRollcall won't restart the device: restart it yourself afterwards to finish the repair.")) return;
   b.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/sfc", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify(fix ? {repair: true} : b.dataset.sfcrun !== undefined ? {run_now: true, dism: s.querySelector(".sfcdism").checked}
       : {mode: s.querySelector(".sfcmode").value, dism: s.querySelector(".sfcdism").checked})});
-  if (!r.ok) { b.disabled = false; return alert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
+  if (!r.ok) { b.disabled = false; return await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work (" + r.status + ")"); }
   await openDetails(detKey, ["security", "System files"]);
 });
 // The 24-hour uptime strip: each segment is a half hour on the clock (16:00-16:30 ...), the last one
@@ -8583,7 +8590,7 @@ document.getElementById("detBody").addEventListener("change", async e => {
     n.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/agent/nic", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({name: n.dataset.nicwatch, watch: n.checked})});
-    if (!r.ok) alert("That didn't work (" + r.status + ")");
+    if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
     await openDetails(detKey, ["network"]); setTimeout(load, 1500);
     return;
   }
@@ -8592,7 +8599,7 @@ document.getElementById("detBody").addEventListener("change", async e => {
     vc.disabled = true;
     const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/vpn-ignore", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({name: vc.dataset.vpn, ignore: !vc.checked})});
-    if (!r.ok) alert("That didn't work (" + r.status + ")");
+    if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
     await openSnmp(detKey); setTimeout(load, 2500);
     return;
   }
@@ -8601,7 +8608,7 @@ document.getElementById("detBody").addEventListener("change", async e => {
   c.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/snmp/watch", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({index: +c.dataset.watch, watch: c.checked})});
-  if (!r.ok) alert("That didn't work (" + r.status + ")");
+  if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
   await openSnmp(detKey); setTimeout(load, 2500);
 });
 
@@ -8650,7 +8657,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   sv.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/readings", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({key: k, name: v("name"), warn: v("warn"), crit: v("crit")})});
-  if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.error || `That didn't work (${r.status})`); sv.disabled = false; return; }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); await rcAlert(d.error || `That didn't work (${r.status})`); sv.disabled = false; return; }
   detMode === "overview" ? openOverview(detKey) : openLogs(detKey);
   setTimeout(load, 2500);
 }, true);
@@ -8762,7 +8769,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (e.target.id !== "logAck") return;
   e.target.disabled = true;
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + "/syslog/ack", {method: "POST"});
-  if (!r.ok) alert("That didn't work (" + r.status + ")");
+  if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
   await openLogs(detKey); setTimeout(load, 2000);
 });
 
@@ -8793,17 +8800,17 @@ document.getElementById("detBody").addEventListener("click", async e => {
   if (!b) return;
   const d = b.dataset;
   if (d.mergeopen) return openDetails(d.mergeopen);
-  if (!confirm(`Move the agent from ${d.mergename} onto this entry and remove ${d.mergename}?`)) return;
+  if (!await rcConfirm(`Move the agent from ${d.mergename} onto this entry and remove ${d.mergename}?`)) return;
   b.disabled = true;
   const key = detKey;
   const r = await fetch("api/hosts/" + encodeURIComponent(key) + "/merge", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({from: d.merge})});
-  if (!r.ok) { let m = "That didn't work (" + r.status + ")"; try { m = (await r.json()).error || m; } catch (x) {} alert(m); b.disabled = false; return; }
+  if (!r.ok) { let m = "That didn't work (" + r.status + ")"; try { m = (await r.json()).error || m; } catch (x) {} await rcAlert(m); b.disabled = false; return; }
   await load(); openDetails(key);
 });
 async function detPost(path, payload) {
   const r = await fetch("api/hosts/" + encodeURIComponent(detKey) + path, {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
-  if (!r.ok) { let m = "That didn't work (" + r.status + ")"; try { m = (await r.json()).error || m; } catch (e) {} alert(m); return false; }
+  if (!r.ok) { let m = "That didn't work (" + r.status + ")"; try { m = (await r.json()).error || m; } catch (e) {} await rcAlert(m); return false; }
   await openDetails(detKey); load();
   return true;
 }
@@ -8847,7 +8854,7 @@ document.getElementById("detBody").addEventListener("click", async e => {
     await detPost("/agent/ignore", {kind: b.dataset.ignKind, value: b.dataset.ignValue, scope: "host"});
   } else if (b.dataset.ignAll) {
     const [kind, value] = splitEntry(b.dataset.ignAll);
-    if (confirm(`Ignore ${value} on every server?`)) await detPost("/agent/ignore", {kind, value, scope: "all"});
+    if (await rcConfirm(`Ignore ${value} on every server?`)) await detPost("/agent/ignore", {kind, value, scope: "all"});
   } else if (b.dataset.unign) {
     const [kind, value] = splitEntry(b.dataset.unign);
     await detPost("/agent/ignore", {kind, value, scope: b.dataset.scope, remove: true});
@@ -9046,11 +9053,11 @@ async function plainOff(confirmText) {
   let r = await fetch("api/agents/tls", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({plain_http: false})});
   let d = await r.json().catch(() => ({}));
   if (r.status === 409) {
-    if (!confirm(`${tlsNotReady(d.readiness)}\n\nThose agents will stop reporting until they reach Rollcall's own HTTPS port. Turn off plain HTTP anyway?`)) return null;
+    if (!await rcConfirm(`${tlsNotReady(d.readiness)}\n\nThose agents will stop reporting until they reach Rollcall's own HTTPS port. Turn off plain HTTP anyway?`)) return null;
     r = await fetch("api/agents/tls", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({plain_http: false, force: true})});
     d = await r.json().catch(() => ({}));
   } else if (!r.ok) { /* fall through to the error */ }
-  if (!r.ok) { alert(d.error || `That didn't work (${r.status})`); return null; }
+  if (!r.ok) { await rcAlert(d.error || `That didn't work (${r.status})`); return null; }
   return d;
 }
 // An "i" button holding more about something (1.134, owner 14 Dec: the Agents page said too much at once)
@@ -9090,20 +9097,20 @@ function caHtml(t, admin) {
 document.getElementById("agBody") && document.getElementById("agBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-tls]"); if (!b) return;
   const act = b.dataset.tls;
-  if (act === "ca-switch" && !confirm(`Move to the new authority now?\n\nThese agents will stop reporting until they're downloaded again: ${b.dataset.waiting}.`)) return;
+  if (act === "ca-switch" && !await rcConfirm(`Move to the new authority now?\n\nThese agents will stop reporting until they're downloaded again: ${b.dataset.waiting}.`)) return;
   if (act === "plain-off") {
-    if (!b.dataset.left && !confirm("Turn off plain HTTP on the agent port?\n\nA reverse proxy that forwards to it over plain HTTP (e.g. a firewall's web server protection) will stop working too.")) return;
+    if (!b.dataset.left && !await rcConfirm("Turn off plain HTTP on the agent port?\n\nA reverse proxy that forwards to it over plain HTTP (e.g. a firewall's web server protection) will stop working too.")) return;
     b.disabled = true;
     const d = await plainOff();
     if (!d) { b.disabled = false; return; }
     agInfo.tls = d.tls; document.getElementById("agTls").innerHTML = tlsHtml(d.tls); load(); return;
   }
-  if (act === "off" && !confirm("Turn HTTPS off? Agents go back to plain HTTP (it's turned back on).")) return;
+  if (act === "off" && !await rcConfirm("Turn HTTPS off? Agents go back to plain HTTP (it's turned back on).")) return;
   b.disabled = true;
   const body = act === "ca-switch" ? {ca_switch: true} : act === "on" ? {https: true} : act === "off" ? {https: false} : {plain_http: act === "plain-on"};
   const r = await fetch("api/agents/tls", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) { alert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }
+  if (!r.ok) { await rcAlert(d.error || `That didn't work (${r.status})`); b.disabled = false; return; }
   agInfo.tls = d.tls; document.getElementById("agTls").innerHTML = tlsHtml(d.tls); load();
 });
 function renderAgents() {
@@ -9267,7 +9274,7 @@ document.addEventListener("change", async e => {
   const devices = [...document.querySelectorAll("select[data-avscan]")].sort((x, y) => x.dataset.avscan - y.dataset.avscan).map(x => x.value).filter(Boolean);
   const m = document.querySelector("select[data-avmust]");
   const r = await fetch("api/agents/av-scan", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({devices, ...(m ? {must: m.value === "1"} : {})})});
-  if (!r.ok) alert("That didn't work (" + r.status + ")");
+  if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
 });
 function rolloutHtml(os, r) {
   if (!r) return "";
@@ -9290,11 +9297,11 @@ function rolloutHtml(os, r) {
 }
 document.getElementById("agBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-rollout]"); if (!b) return;
-  if (b.dataset.act === "go" && !confirm(b.textContent === "Send it anyway" ? "Send this version to every agent without a Defender scan?" : "Send this version to every agent, even though the first device hasn't reported on it?")) return;
+  if (b.dataset.act === "go" && !await rcConfirm(b.textContent === "Send it anyway" ? "Send this version to every agent without a Defender scan?" : "Send this version to every agent, even though the first device hasn't reported on it?")) return;
   b.disabled = true;
   const r = await fetch("api/agents/rollout", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({os: b.dataset.rollout, action: b.dataset.act})});
-  if (!r.ok) alert("That didn't work (" + r.status + ")");
+  if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
   await loadAgents();
 });
 document.getElementById("agBody").addEventListener("change", async e => {
@@ -9303,7 +9310,7 @@ document.getElementById("agBody").addEventListener("change", async e => {
   c.disabled = true;
   const r = await fetch("api/agents/auto-update", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({os: c.dataset.autoupdate, enabled: c.checked})});
-  if (!r.ok) { alert("That didn't work (" + r.status + ")"); }
+  if (!r.ok) { await rcAlert("That didn't work (" + r.status + ")"); }
   await loadAgents();
 });
 document.getElementById("agBody").addEventListener("click", async e => {
@@ -9311,15 +9318,15 @@ document.getElementById("agBody").addEventListener("click", async e => {
   if (!t) return;
   const post = async (url, method = "POST") => {
     const r = await fetch(url, {method});
-    if (!r.ok) alert("That didn't work (" + r.status + ")");
+    if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
     await loadAgents(); load();
   };
   if (t.id === "agDownload" || t.id === "agDownloadLinux" || t.id === "agDownloadMsi" || t.id === "agDownloadSh" || t.id === "agDownloadBsd" || t.id === "agDownloadMac") {
     const linuxDl = t.id === "agDownloadLinux", msiDl = t.id === "agDownloadMsi", shDl = t.id === "agDownloadSh", bsdDl = t.id === "agDownloadBsd", macDl = t.id === "agDownloadMac";
     const inside = document.getElementById("agServer").value.trim().replace(/\/+$/, "");
     const outside = document.getElementById("agServerExt").value.trim().replace(/\/+$/, "");
-    for (const v of [inside, outside].filter(Boolean)) if (!/^https?:\/\/[^\s'",;]+$/.test(v)) return alert(`Enter each address as http://host:port ("${v}" isn't)`);
-    if (!inside && !outside) return alert("Enter the address the servers use to reach Home Assistant");
+    for (const v of [inside, outside].filter(Boolean)) if (!/^https?:\/\/[^\s'",;]+$/.test(v)) return await rcAlert(`Enter each address as http://host:port ("${v}" isn't)`);
+    if (!inside && !outside) return await rcAlert("Enter the address the servers use to reach Home Assistant");
     const server = [inside, outside].filter(Boolean).join(",");
     try { localStorage.setItem("pm_agent_server", inside); localStorage.setItem("pm_agent_server_ext", outside); } catch (err) {}
     await saveServers();
@@ -9336,7 +9343,7 @@ document.getElementById("agBody").addEventListener("click", async e => {
           const plain = txt.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
           if (plain) m += ". What answered wasn't Rollcall: something in between (a web filter or proxy, say) may have blocked the file. It said: " + plain;
         }
-        return alert(m);
+        return await rcAlert(m);
       }
       const blob = await r.blob();
       const link = document.createElement("a");
@@ -9350,20 +9357,20 @@ document.getElementById("agBody").addEventListener("click", async e => {
   } else if (t.dataset.approve) {
     await post("api/agents/approve/" + encodeURIComponent(t.dataset.approve));
   } else if (t.dataset.reject) {
-    if (confirm("Reject this request? That copy of the agent won't be able to ask again unless it's reinstalled.")) await post("api/agents/reject/" + encodeURIComponent(t.dataset.reject));
+    if (await rcConfirm("Reject this request? That copy of the agent won't be able to ask again unless it's reinstalled.")) await post("api/agents/reject/" + encodeURIComponent(t.dataset.reject));
   } else if (t.id === "agApproveAll") {
     // Only the new servers shown here; replacements, and anything that arrived since, need their own Approve
     const ids = agInfo.pending.filter(p => !p.replaces).map(p => p.id);
-    if (confirm(`Approve these ${ids.length} new servers?\n\n${agInfo.pending.filter(p => !p.replaces).map(p => `${p.hostname} (from ${p.source_ip || "?"})`).join("\n")}`)) {
+    if (await rcConfirm(`Approve these ${ids.length} new servers?\n\n${agInfo.pending.filter(p => !p.replaces).map(p => `${p.hostname} (from ${p.source_ip || "?"})`).join("\n")}`)) {
       const r = await fetch("api/agents/approve-all", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ids})});
-      if (!r.ok) alert("That didn't work (" + r.status + ")");
+      if (!r.ok) await rcAlert("That didn't work (" + r.status + ")");
       await loadAgents(); load();
     }
   } else if (t.dataset.revoke) {
-    if (confirm(`Revoke the agent on ${t.dataset.name}? Its agent checks disappear from the dashboard. To add it back later, uninstall and reinstall the agent on that server.`))
+    if (await rcConfirm(`Revoke the agent on ${t.dataset.name}? Its agent checks disappear from the dashboard. To add it back later, uninstall and reinstall the agent on that server.`))
       await post("api/agents/" + encodeURIComponent(t.dataset.revoke), "DELETE");
   } else if (t.id === "agRotate") {
-    if (confirm("Rotate the enrolment key? Approved servers keep working. Scripts you've already downloaded won't be able to add new servers.")) await post("api/agents/rotate-key");
+    if (await rcConfirm("Rotate the enrolment key? Approved servers keep working. Scripts you've already downloaded won't be able to add new servers.")) await post("api/agents/rotate-key");
   }
 });
 document.getElementById("agentsBtn").addEventListener("click", openAgents);
@@ -9407,14 +9414,14 @@ document.getElementById("ldDlg").addEventListener("click", async e => {
   e.target.disabled = true;
   const r = await fetch("api/lockdown", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({hours: ldHours})});
   e.target.disabled = false;
-  if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `That didn't work (${r.status})`);
+  if (!r.ok) return await rcAlert((await r.json().catch(() => ({}))).error || `That didn't work (${r.status})`);
   document.getElementById("ldDlg").close();
   load();
 });
 document.getElementById("ldChip").addEventListener("click", async () => {
-  if (!data || !data.can_admin || !confirm("End the lockdown now? Remote control, actions and the API go back to how they're set.")) return;
+  if (!data || !data.can_admin || !await rcConfirm("End the lockdown now? Remote control, actions and the API go back to how they're set.")) return;
   const r = await fetch("api/lockdown", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({end: true})});
-  if (!r.ok) return alert(`That didn't work (${r.status})`);
+  if (!r.ok) return await rcAlert(`That didn't work (${r.status})`);
   load();
 });
 setInterval(() => { if (data && data.lockdown) ldPaint(); }, 30000);
@@ -9497,14 +9504,14 @@ document.getElementById("tlsPlainLater").addEventListener("click", () => {
   document.getElementById("tlsPlain").hidden = true;
 });
 document.getElementById("tlsPlainOff").addEventListener("click", async () => {
-  if (!confirm("Turn off plain HTTP on the agent port?\n\nEvery agent that reported in the last 2 days did so over Rollcall's own HTTPS. One switched off for longer moves over the next time it reports, as long as it can reach Rollcall's HTTPS port. If any stop reporting, Rollcall says so here, and you can turn plain HTTP back on.")) return;
+  if (!await rcConfirm("Turn off plain HTTP on the agent port?\n\nEvery agent that reported in the last 2 days did so over Rollcall's own HTTPS. One switched off for longer moves over the next time it reports, as long as it can reach Rollcall's HTTPS port. If any stop reporting, Rollcall says so here, and you can turn plain HTTP back on.")) return;
   if (!await plainOff()) return;
   document.getElementById("tlsPlain").hidden = true;
   load();
 });
 document.getElementById("tlsLostOn").addEventListener("click", async () => {
   const r = await fetch("api/agents/tls", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({plain_http: true})});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || "That didn't work (" + r.status + ")"); return; }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || "That didn't work (" + r.status + ")"); return; }
   document.getElementById("tlsLost").hidden = true;
   load();
 });
@@ -9645,7 +9652,7 @@ async function dbLoad(url, method) {
     dbInfo = j; dbRender(j);
     return j;
   } catch (e) {
-    if (dbInfo) { dbRender(dbInfo); alert(e.message); }
+    if (dbInfo) { dbRender(dbInfo); await rcAlert(e.message); }
     else document.getElementById("dbBody").innerHTML = `<p class="empty-note">${esc("Couldn't read the database details: " + e.message)}</p>`;
   } finally { btns.forEach(b => b.disabled = false); }
 }
@@ -9655,11 +9662,11 @@ document.getElementById("dbCheck").addEventListener("click", () => {
 });
 document.getElementById("dbCompact").addEventListener("click", async () => {
   const i = dbInfo || {};
-  if (!confirm(`Compact the database now?\n\nIt rewrites the database without the free space old history left behind${i.reclaimable ? ` (about ${fmtBytes(i.reclaimable)})` : ""}. ` +
+  if (!await rcConfirm(`Compact the database now?\n\nIt rewrites the database without the free space old history left behind${i.reclaimable ? ` (about ${fmtBytes(i.reclaimable)})` : ""}. ` +
     `Rollcall holds its writes until it's finished, which can take a minute for a big database. Nothing is deleted.`)) return;
   document.getElementById("dbHealthLine") && (document.getElementById("dbHealthLine").textContent = "Compacting…");
   const j = await dbLoad("api/database/compact", "POST");
-  if (j && j.before != null) alert(`Compacted: ${fmtBytes(j.before)} → ${fmtBytes(j.after)} in ${j.took.toFixed(1)} s.`);
+  if (j && j.before != null) await rcAlert(`Compacted: ${fmtBytes(j.before)} → ${fmtBytes(j.after)} in ${j.took.toFixed(1)} s.`);
 });
 function dbRender(j) {
   const now = Date.now() / 1000, s = j.summary || {}, st = j.state || {}, d = s.disk || {};
@@ -9895,20 +9902,20 @@ async function dpSave() {
     when: e.when, window: {from: e.from, to: e.to}, open: e.open, pilot: e.pilot, alert: e.alert};
   const r = await fetch("api/deploy", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { alert(j.error || "Couldn't save it"); if (b) b.disabled = false; return; }
+  if (!r.ok) { await rcAlert(j.error || "Couldn't save it"); if (b) b.disabled = false; return; }
   DP.view = "group"; DP.gid = j.id; DP.ed = null; await dpLoad();
 }
 async function dpDo(what, key) {
   const g = dpG();
-  if (what === "delete" && !confirm(`Delete the group ${g.name}?\n\nNothing is uninstalled: its devices keep their software, and nothing more is sent.`)) return;
+  if (what === "delete" && !await rcConfirm(`Delete the group ${g.name}?\n\nNothing is uninstalled: its devices keep their software, and nothing more is sent.`)) return;
   const r = await fetch("api/deploy/" + encodeURIComponent(g.id), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({do: what, ...(key ? {key} : {})})});
-  if (!r.ok) { const j = await r.json().catch(() => ({})); return alert(j.error || "Couldn't do that"); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); return await rcAlert(j.error || "Couldn't do that"); }
   if (what === "delete") DP.view = "list";
   await dpLoad();
   if (["run", "retry", "resume"].includes(what)) setTimeout(() => { if (DP.view === "group") dpLoad(); }, 5000);
 }
 document.getElementById("dpBtn").addEventListener("click", dpOpen);
-document.getElementById("dpDlg").addEventListener("click", ev => {
+document.getElementById("dpDlg").addEventListener("click", async ev => {
   const t = ev.target, e = DP.ed;
   if (t.closest("[data-dpnew]")) { ev.preventDefault(); return dpEdit(null); }
   const tb = t.closest("[data-dptab]"); if (tb) { ev.preventDefault(); DP.view = tb.dataset.dptab === "pkgs" ? "pkgs" : "list"; return dpRender(); }
@@ -9916,7 +9923,7 @@ document.getElementById("dpDlg").addEventListener("click", ev => {
   const pe = t.closest("[data-pkgedit]"); if (pe) { ev.preventDefault(); return dpPkgOpen((DP.info.packages || []).find(p => p.id === pe.dataset.pkgedit)); }
   if (t.closest("[data-pkgcancel]")) { ev.preventDefault(); DP.view = "pkgs"; return dpRender(); }
   if (t.closest("[data-pkgsave]")) { ev.preventDefault(); return dpPkgSave(); }
-  if (t.closest("[data-pkgdel]")) { ev.preventDefault(); if (!confirm(`Delete ${DP.pf.name}?\n\nNothing is uninstalled from the devices that have it.`)) return;
+  if (t.closest("[data-pkgdel]")) { ev.preventDefault(); if (!await rcConfirm(`Delete ${DP.pf.name}?\n\nNothing is uninstalled from the devices that have it.`)) return;
     return fetch("api/deploy/packages/" + encodeURIComponent(DP.pf.id), {method: "DELETE"}).then(async r => { const j = await r.json().catch(() => ({}));
       if (!r.ok) return dpRenderPkg(j.error || "Couldn't delete it"); DP.view = "pkgs"; await dpLoad(); }); }
   const gb = t.closest("[data-dpg]"); if (gb) { ev.preventDefault(); DP.view = "group"; DP.gid = gb.dataset.dpg; return dpRender(); }
@@ -10031,12 +10038,12 @@ async function manySend() {
   const list = `${names.slice(0, 15).join(", ")}${names.length > 15 ? ` and ${names.length - 15} more` : ""}`;
   let conf = {};
   if (act === "shutdown") { conf = await actCode("shutdown", keys, `This shuts down ${keys.length} device${keys.length === 1 ? "" : "s"}: ${list}. They stay off until someone starts them (or Wake-on-LAN does).`); if (!conf) return; }
-  else if (!confirm(`${label} on ${keys.length} device${keys.length === 1 ? "" : "s"}?\n\n${list}` + (act === "restart" ? "\n\nThey will restart." : ""))) return;
+  else if (!await rcConfirm(`${label} on ${keys.length} device${keys.length === 1 ? "" : "s"}?\n\n${list}` + (act === "restart" ? "\n\nThey will restart." : ""))) return;
   const btn = document.getElementById("manySend"); btn.disabled = true;
   const r = await fetch("api/actions/many", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({keys, action: act, mode,
     warn: +((document.getElementById("manyWarn") || {}).value || 0), hours: +document.getElementById("manyHours").value, source: MANY.source, ...conf})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { btn.disabled = false; return alert(j.error || noAnswer(r)); }
+  if (!r.ok) { btn.disabled = false; return await rcAlert(j.error || noAnswer(r)); }
   MANY.sel.clear(); manyShow(j.batch);
 }
 function manyShow(b) {
@@ -10073,12 +10080,51 @@ async function manyHistory() {
 // ---- Remote control (1.147, owner 28 Dec) ----
 // A command line, or the screen with the mouse and keyboard, through the agent's connection to Rollcall. The page talks
 // to Rollcall over a WebSocket; Rollcall passes it on to the agent's own, for the one session it signed.
+// Rollcall's own confirm, alert and prompt (1.150): the same look as its other windows, Enter for OK, Esc to cancel.
+// One at a time: a second waits for the first. Each returns a promise (true/false, or the text/null).
+const ASK_VERBS = /^(Turn (on|off)|Shut down|Let it in|Send it|Start|Stop|Delete|Remove|Restart|Reset|Clear|Forget|Close|Merge|Revoke|End|Pause|Resume|Disconnect|Discard|Replace|Import|Export|Move|Run|Scan|Apply|Approve|Reject|Install|Uninstall|Update|Undo|Leave|Lock|Unlock|Ignore|Acknowledge|Retry|Rename|Split|Open|Wake|Sign out|Make|Use|Switch|Change|Drop|Copy)\b/;
+const ASK_DANGER = /^(Turn off|Shut down|Delete|Remove|Restart|Reset|Clear|Forget|Revoke|End|Disconnect|Discard|Uninstall|Drop|Replace)\b/;
+let askChain = Promise.resolve();
+function rcAsk(msg, {ok = null, cancel = "Cancel", input = null, title = ""} = {}) {
+  const run = () => new Promise(done => {
+    let dlg = document.getElementById("rcAskDlg");
+    if (!dlg) {
+      dlg = document.createElement("dialog"); dlg.id = "rcAskDlg";
+      dlg.innerHTML = `<form method="dialog" novalidate><div class="dlg-head"><h2 hidden></h2></div><div class="dlg-body"><p class="ask-msg"></p><input type="text" hidden></div>
+        <div class="dlg-foot"><button type="button" data-ask="no">Cancel</button><button type="submit" class="primary" data-ask="yes">OK</button></div></form>`;
+      document.body.appendChild(dlg);
+    }
+    const text = String(msg == null ? "" : msg), m = text.match(ASK_VERBS);
+    const h2 = dlg.querySelector("h2"), inp = dlg.querySelector("input"), yes = dlg.querySelector('[data-ask="yes"]'), no = dlg.querySelector('[data-ask="no"]');
+    h2.textContent = title; h2.hidden = !title;
+    dlg.querySelector(".ask-msg").textContent = text;
+    inp.hidden = input == null; inp.value = input == null ? "" : String(input);
+    yes.textContent = ok || (cancel && m ? m[0] : "OK");
+    yes.classList.toggle("danger", !!cancel && ASK_DANGER.test(yes.textContent));
+    no.hidden = !cancel; no.textContent = cancel || "Cancel";
+    const finish = v => { dlg.onclose = null; if (dlg.open) dlg.close(); done(v); };
+    yes.onclick = e => { e.preventDefault(); finish(input != null ? inp.value : true); };
+    no.onclick = e => { e.preventDefault(); finish(input != null ? null : false); };
+    dlg.oncancel = e => { e.preventDefault(); finish(input != null ? null : cancel ? false : true); };
+    // the last one's close event can arrive after this one has opened: only a close that leaves it shut counts
+    dlg.onclose = () => { if (!dlg.open) finish(input != null ? null : false); };
+    dlg.showModal();
+    (input != null ? inp : yes).focus();
+    if (input != null) inp.select();
+  });
+  const p = askChain.then(run, run);
+  askChain = p.catch(() => {});
+  return p;
+}
+const rcConfirm = (msg, o) => rcAsk(msg, o);
+const rcAlert = (msg, o) => rcAsk(msg, {cancel: null, ...(o || {})});
+const rcPrompt = (msg, def, o) => rcAsk(msg, {input: def == null ? "" : def, ...(o || {})});
 const WEB_OK = new Set();   // device pages already agreed to open, where the browser keeps no session storage
 const RC = {h: null, ws: null, kind: "", sid: "", hist: [], hi: 0, last: 0, w: 0, hgt: 0};
 async function rcOpen(h) {
   if (RC.min && RC.ws) {   // one session at a time: the minimised one comes back, or ends first for another device
     if (RC.h && RC.h.key === h.key) return rcRestore();
-    if (!confirm(`End the remote session on ${RC.h.name} first?`)) return;
+    if (!await rcConfirm(`End the remote session on ${RC.h.name} first?`)) return;
     rcEnd(false);
   }
   RC.h = h;
@@ -10101,7 +10147,7 @@ function rcSend(m) { if (RC.ws && RC.ws.readyState === 1) RC.ws.send(JSON.string
 async function rcStart(kind) {
   const r = await fetch("api/remote", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key: RC.h.key, kind})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) return alert(j.error || noAnswer(r));
+  if (!r.ok) return await rcAlert(j.error || noAnswer(r));
   rcAttach(kind, j);
 }
 function rcAttach(kind, j) {
@@ -10158,7 +10204,7 @@ function rcSndPaint() {
 function rcSound(on) {
   if (on) {
     try { RC.actx = RC.actx || new (window.AudioContext || window.webkitAudioContext)(); RC.actx.resume(); }
-    catch (e) { return alert("This browser can't play sound here"); }
+    catch (e) { return rcAlert("This browser can't play sound here"); }
     RC.sndAt = 0; RC.snd = true;
     const n = document.getElementById("rcNote"); if (n && /^No sound/.test(n.textContent)) n.hidden = true;
   } else { RC.snd = false; if (RC.actx) { RC.actx.close().catch(() => {}); RC.actx = null; } }
@@ -10261,7 +10307,7 @@ function rcPos(e) {
   return {x: Math.min(1, Math.max(0, (e.clientX - ox) / dw)), y: Math.min(1, Math.max(0, (e.clientY - oy) / dh))};
 }
 const RC_BTN = {0: 0, 1: 2, 2: 1};   // browser buttons (left, middle, right) to the agent's (left, right, middle)
-document.getElementById("rcDlg").addEventListener("click", e => {
+document.getElementById("rcDlg").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.rcgo) rcStart(b.dataset.rcgo);
   else if (b.dataset.rcjoin) rcAttach(b.dataset.rckind, {sid: b.dataset.rcjoin, via: b.dataset.rcvia});
@@ -10278,7 +10324,7 @@ document.getElementById("rcDlg").addEventListener("click", e => {
   }
   else if (b.dataset.rcscr !== undefined) { rcSend({t: "scr", n: +b.dataset.rcscr}); RC.pick = +b.dataset.rcscr; rcScreensPaint(); }
   else if (b.hasAttribute("data-rcsnd")) rcSound(!RC.snd);
-  else if (b.hasAttribute("data-rcpaste")) { const t = prompt("Text to type on the remote computer:"); if (t) rcSend({t: "text", s: t.slice(0, 2000)}); }
+  else if (b.hasAttribute("data-rcpaste")) { const t = await rcPrompt("Text to type on the remote computer:"); if (t) rcSend({t: "text", s: t.slice(0, 2000)}); }
   else if (b.id === "rcClose") { rcUnfull(); rcEnd(false); document.getElementById("rcDlg").close(); }
 });
 // Full screen ends with the window, and when the session ends (owner, 29 Dec: shut down from full screen, closed the
@@ -10435,13 +10481,13 @@ document.getElementById("repDlg").addEventListener("click", async e => {
     else if (b.id === "repSend") {
       b.disabled = true;
       await schPost(`api/report/email?month=${encodeURIComponent(month)}`, {}).finally(() => { b.disabled = false; });
-      alert("Sent.");
+      await rcAlert("Sent.");
     } else if (b.id === "repSave") {
       REP = await schPost("api/report/settings", {on: document.getElementById("repOn").checked, time: document.getElementById("repTime").value,
         to: document.getElementById("repTo").value.split(/[,;\s]+/).filter(Boolean)});
       repRender();
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { await rcAlert(err.message); }
 });
 
 // ---- Scheduled actions (1.147) ----
@@ -10559,20 +10605,20 @@ document.getElementById("schDlg").addEventListener("click", async e => {
     else if (b.dataset.schset !== undefined) { SCH.sel = new Set([...(b.dataset.schset ? SCH.sel : []), ...b.dataset.schset.split(",").filter(Boolean)]); schRead(); schFormRender(); }
     else if (b.dataset.schedit) schForm(JSON.parse(JSON.stringify(find(b.dataset.schedit))));
     else if (b.dataset.schpause) { const x = JSON.parse(JSON.stringify(find(b.dataset.schpause))); x.on = !x.on; await schPost("api/schedules", x); await schLoad(); schList(); }
-    else if (b.dataset.schdel) { const x = find(b.dataset.schdel); if (!confirm(`Remove the schedule “${x.name}”? Runs already sent carry on.`)) return; await schPost(`api/schedules/${encodeURIComponent(x.id)}`, null, "DELETE"); await schLoad(); schList(); }
+    else if (b.dataset.schdel) { const x = find(b.dataset.schdel); if (!await rcConfirm(`Remove the schedule “${x.name}”? Runs already sent carry on.`)) return; await schPost(`api/schedules/${encodeURIComponent(x.id)}`, null, "DELETE"); await schLoad(); schList(); }
     else if (b.dataset.schrun) {
       const x = find(b.dataset.schrun);
-      if (!confirm(`Run “${x.name}” now: ${x.label} on the ${x.devices} device${x.devices === 1 ? "" : "s"} it's for?${x.action === "restart" ? "\n\nThey will restart." : ""}`)) return;
+      if (!await rcConfirm(`Run “${x.name}” now: ${x.label} on the ${x.devices} device${x.devices === 1 ? "" : "s"} it's for?${x.action === "restart" ? "\n\nThey will restart." : ""}`)) return;
       const j = await schPost(`api/schedules/${encodeURIComponent(x.id)}/run`, {});
       document.getElementById("schDlg").close();
-      if (j.batch) { await manyOpen(); manyShow(j.batch); } else { alert(j.schedule && j.schedule.last ? j.schedule.last.why : "Nothing was sent."); }
+      if (j.batch) { await manyOpen(); manyShow(j.batch); } else { await rcAlert(j.schedule && j.schedule.last ? j.schedule.last.why : "Nothing was sent."); }
     }
     else if (b.dataset.schbatch) {
       const r = await fetch(`api/actions/batches/${encodeURIComponent(b.dataset.schbatch)}`, {cache: "no-store"});
-      if (!r.ok) return alert("That run isn't kept any more.");
+      if (!r.ok) return await rcAlert("That run isn't kept any more.");
       const j = await r.json(); document.getElementById("schDlg").close(); await manyOpen(); manyShow(j);
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { await rcAlert(err.message); }
 });
 document.getElementById("manyBtn").addEventListener("click", manyOpen);
 document.getElementById("manyHist").addEventListener("click", manyHistory);
@@ -10589,9 +10635,9 @@ document.getElementById("manyDlg").addEventListener("click", async e => {
   if (e.target.closest("#manySend")) return manySend();
   const c = e.target.closest("[data-manycancel]");
   if (c) {
-    if (!confirm("Withdraw it from every device that hasn't started it? Any already running carry on.")) return;
+    if (!await rcConfirm("Withdraw it from every device that hasn't started it? Any already running carry on.")) return;
     const r = await fetch(`api/actions/batches/${encodeURIComponent(c.dataset.manycancel)}/cancel`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-    const j = await r.json().catch(() => ({})); if (r.ok) manyShow(j.batch); else alert(j.error || noAnswer(r)); return;
+    const j = await r.json().catch(() => ({})); if (r.ok) manyShow(j.batch); else await rcAlert(j.error || noAnswer(r)); return;
   }
   const bb = e.target.closest("[data-manybatch]");
   if (bb) { const r = await fetch(`api/actions/batches/${encodeURIComponent(bb.dataset.manybatch)}`, {cache: "no-store"}); if (r.ok) manyShow(await r.json()); return; }
@@ -10804,19 +10850,19 @@ document.getElementById("msgBody").addEventListener("click", async e => {
   const post = async (url, body) => {
     const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { alert(d.error || `That didn't work (${r.status})`); return null; }
+    if (!r.ok) { await rcAlert(d.error || `That didn't work (${r.status})`); return null; }
     return d;
   };
   if (b.id === "msgIncEdit") { msgIncEdit = new Set(msgInfo.devices.filter(d => d.included).map(d => d.key)); msgRender(); }
   else if (b.id === "msgIncCancel") { msgIncEdit = null; msgRender(); }
   else if (b.id === "msgIncAll") { document.querySelectorAll("#msgIncList .downrow:not([hidden]) input").forEach(i => { i.checked = true; msgIncEdit.add(i.value); }); }
   else if (b.id === "msgIncSave") { if (await post("api/messages/included", {keys: [...msgIncEdit]})) { msgIncEdit = null; msgLoad(); } }
-  else if (b.dataset.msgcancel) { if (confirm("Withdraw this message? Devices that haven't shown it yet won't.") && await post(`api/messages/${encodeURIComponent(b.dataset.msgcancel)}/cancel`)) msgLoad(); }
+  else if (b.dataset.msgcancel) { if (await rcConfirm("Withdraw this message? Devices that haven't shown it yet won't.") && await post(`api/messages/${encodeURIComponent(b.dataset.msgcancel)}/cancel`)) msgLoad(); }
   else if (b.id === "msgSend") {
     const text = document.getElementById("msgText").value.trim(), t = msgTargets().find(x => x.id === document.getElementById("msgTo").value);
-    if (!text) { alert("Write a message first."); return; }
-    if (!t || !t.keys.length) { alert("None of those devices can receive messages."); return; }
-    if (!confirm(`Send this message to ${t.keys.length} device${t.keys.length === 1 ? "" : "s"} (${t.label})?\n\nMessage from the Rollcall Administrator\n\n${text}`)) return;
+    if (!text) { await rcAlert("Write a message first."); return; }
+    if (!t || !t.keys.length) { await rcAlert("None of those devices can receive messages."); return; }
+    if (!await rcConfirm(`Send this message to ${t.keys.length} device${t.keys.length === 1 ? "" : "s"} (${t.label})?\n\nMessage from the Rollcall Administrator\n\n${text}`)) return;
     b.disabled = true;
     const d = await post("api/messages", {text, keys: t.keys, hours: +document.getElementById("msgHours").value, label: t.id === "all" ? "every included device" : t.label});
     b.disabled = false;
@@ -10921,8 +10967,8 @@ async function mlUpload(file, token) {
     const r = await fetch("api/media", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({upload: token})});
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `That didn't work (${r.status})`);
-    if (j.same_as) alert(`That's the same ISO as ${j.same_as}, already in the library.`);
-  } catch (err) { if (ML.up && !ML.up.stop) alert(`${file.name}: ${err.message}`); }
+    if (j.same_as) await rcAlert(`That's the same ISO as ${j.same_as}, already in the library.`);
+  } catch (err) { if (ML.up && !ML.up.stop) await rcAlert(`${file.name}: ${err.message}`); }
   finally {
     ML.up = null; mlBar();
     await mlLoad(); mlRender();
@@ -10936,18 +10982,18 @@ function mlPick(then) {
 }
 document.getElementById("mlBtn").addEventListener("click", mlOpen);
 document.getElementById("mlAdd").addEventListener("click", () => {
-  if (ML.up) return alert("An upload is already going: one at a time.");
+  if (ML.up) return rcAlert("An upload is already going: one at a time.");
   mlPick(async f => {
     const r = await fetch("api/media/uploads", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: f.name, size: f.size})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return alert(j.error || `That didn't work (${r.status})`);
+    if (!r.ok) return await rcAlert(j.error || `That didn't work (${r.status})`);
     mlUpload(f, j.upload);
   });
 });
 document.addEventListener("click", async e => {
   const t = e.target;
   if (t.closest("[data-mlcancel]")) {
-    if (!ML.up || !confirm(`Cancel uploading ${ML.up.file.name}? What's uploaded so far is discarded.`)) return;
+    if (!ML.up || !await rcConfirm(`Cancel uploading ${ML.up.file.name}? What's uploaded so far is discarded.`)) return;
     // At once (owner, 28 Dec: "clicking cancel doesn't work"): the pieces in flight are stopped, not waited for
     const up = ML.up, tok = up.token; up.stop = true;
     for (const ac of up.acs || []) ac.abort();
@@ -10958,22 +11004,22 @@ document.addEventListener("click", async e => {
   }
   const res = t.closest("[data-mlresume]");
   if (res) {
-    if (ML.up) return alert("An upload is already going: one at a time.");
+    if (ML.up) return await rcAlert("An upload is already going: one at a time.");
     const u = (ML.uploads || []).find(x => x.token === res.dataset.mlresume); if (!u) return;
     return mlPick(f => {
       const nm = f.name.replace(/[^A-Za-z0-9._ ()+-]/g, "_"), short = nm.length <= 80 ? nm : nm.slice(0, 76) + nm.slice(-4);   // as Rollcall shortens it
-      if (short !== u.name || f.size !== u.size) return alert(`That isn't the same file: ${u.name}, ${u.size.toLocaleString()} bytes, was being uploaded.`);
+      if (short !== u.name || f.size !== u.size) return rcAlert(`That isn't the same file: ${u.name}, ${u.size.toLocaleString()} bytes, was being uploaded.`);
       mlUpload(f, u.token);
     });
   }
   const gone = t.closest("[data-mlgone]");
-  if (gone && confirm("Discard this unfinished upload?")) { await fetch(`api/media/uploads/${encodeURIComponent(gone.dataset.mlgone)}`, {method: "DELETE"}); await mlLoad(); mlRender(); return; }
+  if (gone && await rcConfirm("Discard this unfinished upload?")) { await fetch(`api/media/uploads/${encodeURIComponent(gone.dataset.mlgone)}`, {method: "DELETE"}); await mlLoad(); mlRender(); return; }
   const del = t.closest("[data-mldel]");
   if (del) {
     const it = (ML.items || []).find(x => x.id === del.dataset.mldel);
-    if (!it || !confirm(`Remove ${it.name} from the media library? An upgrade already on its way from it won't be able to fetch it.`)) return;
+    if (!it || !await rcConfirm(`Remove ${it.name} from the media library? An upgrade already on its way from it won't be able to fetch it.`)) return;
     const r = await fetch(`api/media/${encodeURIComponent(it.id)}`, {method: "DELETE"});
-    if (!r.ok) alert(`That didn't work (${r.status})`);
+    if (!r.ok) await rcAlert(`That didn't work (${r.status})`);
     await mlLoad(); mlRender();
     const el = document.getElementById("fuIso"); if (el) el.innerHTML = fuIsoHtml();
   }
@@ -11105,10 +11151,10 @@ document.getElementById("actBody").addEventListener("change", e => {
 async function actCode(action, keys, what) {
   const r = await fetch("api/actions/confirm", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, keys})});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { alert(j.error || noAnswer(r)); return null; }
-  const typed = prompt(`${what}\n\nTo confirm, type this number: ${j.code}`);
+  if (!r.ok) { await rcAlert(j.error || noAnswer(r)); return null; }
+  const typed = await rcPrompt(`${what}\n\nTo confirm, type this number: ${j.code}`);
   if (typed === null) return null;
-  if (typed.trim() !== j.code) { alert("That number didn't match, so nothing was sent."); return null; }
+  if (typed.trim() !== j.code) { await rcAlert("That number didn't match, so nothing was sent."); return null; }
   return {ticket: j.ticket, code: typed.trim()};
 }
 document.getElementById("actDlg").addEventListener("click", async e => {   // the body, and the button on the bar
@@ -11116,21 +11162,21 @@ document.getElementById("actDlg").addEventListener("click", async e => {   // th
   const post = async (url, body) => {
     const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { alert(d.error || `That didn't work (${r.status})`); return null; }
+    if (!r.ok) { await rcAlert(d.error || `That didn't work (${r.status})`); return null; }
     return d;
   };
   if (b.dataset.actpick) {
     actPick = b.dataset.actpick; actLast = ""; actRender();
     if (actPick === "fu_iso" && !(ML.items || []).length) mlLoad().then(() => { if (actPick === "fu_iso") actRender(); });   // the library's ISOs
   }
-  else if (b.dataset.actcancel) { if (confirm("Withdraw this? If the device has already started it, it carries on.") && await post(`api/actions/${encodeURIComponent(b.dataset.actcancel)}/cancel`)) actLoad(); }
+  else if (b.dataset.actcancel) { if (await rcConfirm("Withdraw this? If the device has already started it, it carries on.") && await post(`api/actions/${encodeURIComponent(b.dataset.actcancel)}/cancel`)) actLoad(); }
   else if (b.id === "actSend") {
     const mode = (document.querySelector("#actBody input[name=actMode]:checked") || {}).value || "now", w = document.getElementById("actWarn");
     const warn = mode === "warn" && w ? +w.value : 0, it = actInfo.list.find(x => x.action === actPick);
     const how = mode === "warn" ? `, warning whoever is signed in ${warn ? warn + " minutes" : "a minute"} first` : mode === "idle" ? ", when nobody's using it" : mode === "later" ? ", finishing the next time it's closed" : "";
     let conf = {};
     if (actPick === "shutdown") { conf = await actCode("shutdown", [actHost.key], `This shuts ${actHost.name} down${how}. It stays off until someone starts it (or Wake-on-LAN does).`); if (!conf) return; }
-    else if (!confirm(`${it.label} on ${actHost.name}${how}?`)) return;
+    else if (!await rcConfirm(`${it.label} on ${actHost.name}${how}?`)) return;
     b.disabled = true;
     const d = await post("api/actions", {key: actHost.key, action: actPick, mode, warn, hours: +document.getElementById("actHours").value, ...conf,
       ...(actPick === "fu_iso" ? {media: (document.getElementById("actMedia") || {}).value || fuIsoPick || ""} : {})});
@@ -11183,17 +11229,17 @@ document.getElementById("detBody").addEventListener("click", async e => {
   const h = detKey && data.hosts.find(x => x.key === detKey); if (!h) return;
   e.preventDefault();
   const post = async (url, body) => { const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `That didn't work (${r.status})`); return false; } return true; };
+    if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || `That didn't work (${r.status})`); return false; } return true; };
   let ok = false;
   if (b.hasAttribute("data-cpreset")) {
-    if (!confirm(`Start ${h.name}'s normal again? Whatever its agent lists next becomes the normal, including anything listed here now.`)) return;
+    if (!await rcConfirm(`Start ${h.name}'s normal again? Whatever its agent lists next becomes the normal, including anything listed here now.`)) return;
     ok = await post(`api/hosts/${encodeURIComponent(h.key)}/agent/compromise`, {reset: true});
   } else if (b.dataset.cpunall) {
     ok = await post("api/compromise/everywhere", {remove: b.dataset.cpunall});
   } else {
     const all = b.dataset.cpexpect === "*", keys = all ? ((lastDetails.compromise || {}).findings || []).map(x => x.key) : [b.dataset.cpexpect];
-    if (all && !confirm(`Mark all ${keys.length} as expected on ${h.name}? Only do this once you know what each one is.`)) return;
-    if (b.dataset.cpall && !confirm("Expected on every device? Anything with this kind and name won't be listed anywhere.")) return;
+    if (all && !await rcConfirm(`Mark all ${keys.length} as expected on ${h.name}? Only do this once you know what each one is.`)) return;
+    if (b.dataset.cpall && !await rcConfirm("Expected on every device? Anything with this kind and name won't be listed anywhere.")) return;
     ok = await post(`api/hosts/${encodeURIComponent(h.key)}/agent/compromise`, {keys, everywhere: !!b.dataset.cpall});
   }
   if (ok) openDetails(h.key, ["security", "Compromise check"]);
@@ -11419,19 +11465,19 @@ document.getElementById("alDlg").addEventListener("click", async e => {
   const a = e.target.closest("[data-tlallow]");
   if (a) {
     const key = document.getElementById("tlFrom").value, on = a.dataset.tlallow === "1";
-    if (on && !confirm("Let Rollcall's admins run tools (ping, traceroute, ports, web pages, SNMP, Wake-on-LAN) from this device, on its network? Only what Rollcall asks, over the connection its agent service already has.")) return;
+    if (on && !await rcConfirm("Let Rollcall's admins run tools (ping, traceroute, ports, web pages, SNMP, Wake-on-LAN) from this device, on its network? Only what Rollcall asks, over the connection its agent service already has.")) return;
     const r = await fetch("api/tools/allow", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key, on})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return alert(j.error || noAnswer(r));
+    if (!r.ok) return await rcAlert(j.error || noAnswer(r));
     TL.info.sources = j.sources; tlFromRender(); return;
   }
   const ms = e.target.closest("[data-tlmacset]");
   if (ms) {
-    const key = tlVal("tlWakeDev"), v = ms.dataset.tlmacset === "1" ? prompt("MAC address to wake it with (e.g. 00:11:22:33:44:55):", tlVal("tlMac")) : "";
+    const key = tlVal("tlWakeDev"), v = ms.dataset.tlmacset === "1" ? await rcPrompt("MAC address to wake it with (e.g. 00:11:22:33:44:55):", tlVal("tlMac")) : "";
     if (v === null) return;
     const r = await fetch(`api/hosts/${encodeURIComponent(key)}/wake-mac`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({mac: v})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return alert(j.error || noAnswer(r));
+    if (!r.ok) return await rcAlert(j.error || noAnswer(r));
     const dev = TL.info.wake.find(x => x.key === key); if (dev) { dev.macs = j.macs; dev.set = !!v; }
     tlMacSetRender();
   }
@@ -11798,13 +11844,13 @@ async function exRemove(rows) {
   rows = rows.filter(r => r.undo);
   if (!rows.length) return;
   const one = rows.length === 1 ? `"${rows[0].what}"${rows[0].scope === "all" ? " (every device)" : " on " + rows[0].scope}` : `${rows.length} items`;
-  if (!confirm(`Remove ${one}? ${rows.length === 1 ? "It" : "They"} go${rows.length === 1 ? "es" : ""} back to being checked and alerting as normal.`)) return;
+  if (!await rcConfirm(`Remove ${one}? ${rows.length === 1 ? "It" : "They"} go${rows.length === 1 ? "es" : ""} back to being checked and alerting as normal.`)) return;
   try {
     const r = await fetch("api/exceptions/remove", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({undo: rows.map(x => x.undo)})});
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || noAnswer(r));
-    if ((j.failed || []).length) alert(`${j.done} removed. Not removed:\n` + j.failed.map(f => "• " + (EX.rows.find(x => JSON.stringify(x.undo) === JSON.stringify(f.undo)) || {what: f.undo.join(" ")}).what + ": " + f.why).join("\n"));
-  } catch (err) { alert("Couldn't remove: " + err.message); }
+    if ((j.failed || []).length) await rcAlert(`${j.done} removed. Not removed:\n` + j.failed.map(f => "• " + (EX.rows.find(x => JSON.stringify(x.undo) === JSON.stringify(f.undo)) || {what: f.undo.join(" ")}).what + ": " + f.why).join("\n"));
+  } catch (err) { await rcAlert("Couldn't remove: " + err.message); }
   EX.sel.clear();
   await exLoad();
   load();
@@ -11884,7 +11930,7 @@ document.getElementById("exCsv").addEventListener("click", () => {
 });
 document.getElementById("exPrint").addEventListener("click", () => {
   const w = window.open("", "_blank");
-  if (!w) return alert("Your browser blocked the print window: allow pop-ups for Rollcall, or use Export CSV.");
+  if (!w) return rcAlert("Your browser blocked the print window: allow pop-ups for Rollcall, or use Export CSV.");
   const rows = exShown();
   w.document.write(`<!doctype html><meta charset="utf-8"><title>Rollcall: ignores and exceptions</title><style>body{font:12px system-ui,sans-serif;margin:16px}h1{font-size:16px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f2f2f2}</style>
     <h1>Rollcall: ignores and exceptions</h1><p>${esc(new Date().toLocaleString())} · ${rows.length} item${rows.length === 1 ? "" : "s"}${EX.kind || EX.q ? " (filtered)" : ""}</p>
@@ -11934,7 +11980,7 @@ document.getElementById("discBody").addEventListener("click", async e => {
     const r = await fetch("api/discovery/scan", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ranges: document.getElementById("discRanges").value, community: document.getElementById("discComm").value})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return alert(j.error || "Couldn't start the scan.");
+    if (!r.ok) return await rcAlert(j.error || "Couldn't start the scan.");
     return loadDiscovery(false);
   }
   if (e.target.closest("#discCancel")) { await fetch("api/discovery/cancel", {method: "POST"}); return loadDiscovery(false); }
@@ -11961,9 +12007,9 @@ document.getElementById("discBody").addEventListener("change", e => {
   if (e.target.id === "discHidden") { discShowHidden = e.target.checked; renderDiscovery(false); }
   if (e.target.dataset.discnet !== undefined) {
     const picked = [...document.querySelectorAll("[data-discnet]")].filter(x => x.checked).map(x => x.dataset.discnet);
-    if (!picked.length) { e.target.checked = true; return alert("Pick at least one network."); }
+    if (!picked.length) { e.target.checked = true; return rcAlert("Pick at least one network."); }
     fetch("api/discovery/networks", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({networks: picked})})
-      .then(async r => { if (!r.ok) alert((await r.json().catch(() => ({}))).error || "That didn't work"); await loadDiscovery(true); load(); });
+      .then(async r => { if (!r.ok) await rcAlert((await r.json().catch(() => ({}))).error || "That didn't work"); await loadDiscovery(true); load(); });
   }
 });
 document.getElementById("dlg").addEventListener("close", () => { if (discDlg.open) loadDiscovery(false); });  // after adding a device, show it as in Rollcall
@@ -12381,7 +12427,7 @@ document.addEventListener("scroll", hideTip, true);
 document.querySelectorAll("dialog .dlg-head .sub").forEach(el => tipify(el));
 document.querySelectorAll("dialog p.hint, dialog .st-note").forEach(el => tipify(el, 200));  // plain ones; set-up steps with links and bold stay as they are
 async function openDialog(h) {
-  try { await loadPresets(); } catch (e) { return alert("Couldn't load the list of checks. Is the add-on running?"); }
+  try { await loadPresets(); } catch (e) { return await rcAlert("Couldn't load the list of checks. Is the add-on running?"); }
   editing = h || null;
   document.getElementById("dlgTitle").textContent = h ? `Edit ${h.name}` : "Add device";
   fName.value = h ? h.name : "";
@@ -12508,7 +12554,7 @@ form.addEventListener("submit", async e => {
   e.preventDefault();
   const err = document.getElementById("formErr");
   let addrChecks;
-  try { addrChecks = readAddrChecks(); } catch (err) { return alert(err.message); }
+  try { addrChecks = readAddrChecks(); } catch (err) { return await rcAlert(err.message); }
   const checks = [...form.querySelectorAll(".preset input:checked")].map(cb => cb.value)
     .concat([...form.querySelectorAll(".custom input")].map(i => i.value.trim()).filter(Boolean), addrChecks);
   const body = {name: fName.value.trim(), host: fHost.value.trim(), checks, schedule: readSchedule(),
@@ -12637,9 +12683,9 @@ form.addEventListener("submit", async e => {
 
 document.getElementById("delHost").addEventListener("click", async () => {
   if (!editing) return;
-  if (!confirm(`Delete ${editing.name}? Its history and sensors are removed too. This can't be undone.`)) return;
+  if (!await rcConfirm(`Delete ${editing.name}? Its history and sensors are removed too. This can't be undone.`)) return;
   const r = await fetch("api/hosts/" + encodeURIComponent(editing.key), {method: "DELETE"});
-  if (!r.ok) return alert("Delete failed (" + r.status + ")");
+  if (!r.ok) return await rcAlert("Delete failed (" + r.status + ")");
   dlg.close(); load();
 });
 document.getElementById("resetHost").addEventListener("click", async () => {
@@ -12749,7 +12795,7 @@ async function setUi(changes, quiet) {
   uiSaving++;
   try {
     const r = await fetch("api/ui", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(changes)});
-    if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || `Couldn't save that (${r.status})`); }
+    if (!r.ok) { const j = await r.json().catch(() => ({})); await rcAlert(j.error || `Couldn't save that (${r.status})`); }
   } catch (e) { /* kept in this browser; saved for the person next time it reaches Rollcall */ }
   finally { uiSaving--; }
 }

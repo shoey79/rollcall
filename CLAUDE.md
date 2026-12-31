@@ -121,3 +121,7 @@ agents (staged rollout as usual). So:
   tested, Windows agent 2.1.44 / service 1.9.14: Status "updating" (TiWorker running, no explorer); agentlive clean_status
   updating, updating_since, UPDATING_MAX 2 h; main rec updating_since (both status paths), check_stale_agents holds the
   report chip amber while updating. DOCS. tests/test_installing_updates.py.
+- Own dialogs (owner, 31 Dec: "Can any prompts be "proper" rollcall ones not browser"), not yet tested: page rcAsk
+  (#rcAskDlg, one at a time via askChain, ASK_VERBS names the button, ASK_DANGER red, late close ignored), rcConfirm,
+  rcAlert, rcPrompt; all 62 confirm, 103 alert, 4 prompt calls swapped by an acorn script (awaited where they're asked,
+  4 handlers made async). Looked at in Chrome (demo). tests/test_own_dialogs.py.

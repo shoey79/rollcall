@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Rollcall's own questions and messages.** Every confirmation, message and question (turn off old TLS, delete a
+  device, type the code to confirm, and the rest) is now a Rollcall window, styled like the others, instead of the
+  browser's own box. Its button says what it does (Turn off, Delete), in red for those you can't easily undo; Enter is
+  OK and Esc cancels.
+
 - **"Configuring updates" doesn't alert.** While Windows installs updates after a restart, before anyone can sign in,
   the agent's runs don't happen, so it alerted that the agent had stopped reporting. The agent service (Windows agent
   2.1.44, service 1.9.14) now tells Rollcall when Windows is installing updates, and the report check stays amber

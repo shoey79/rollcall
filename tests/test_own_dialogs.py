@@ -1,0 +1,25 @@
+"""Rollcall's own questions and messages, not the browser's (1.150, owner 31 Dec: "Can any prompts be "proper" rollcall
+ones not browser"): no confirm(), alert() or prompt() calls left in the page, and each question is waited for.
+
+Run from the repository root:  python3 -m pytest tests/test_own_dialogs.py
+"""
+import re
+from pathlib import Path
+
+PAGE = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "web" / "index.html").read_text(encoding="utf-8")
+
+
+def test_no_browser_dialogs_left():
+    code = "\n".join(re.findall(r"<script(?![^>]*src)[^>]*>([\s\S]*?)</script>", PAGE))
+    code = re.sub(r"`[^`]*`|\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'", '""', code)   # not words inside text
+    for name in ("confirm", "alert", "prompt"):
+        assert not re.search(r"(?<![\w.$])%s\s*\(" % name, code), name
+    assert "function rcAsk(msg" in PAGE and '<form method="dialog" novalidate><div class="dlg-head">' in PAGE
+
+
+def test_questions_are_waited_for():
+    asks = re.findall(r"(.{0,12})\brc(?:Confirm|Prompt)\(", PAGE)
+    assert len(asks) >= 60
+    bad = [a for a in asks if "await " not in a and "const rc" not in a and "=>" not in a]
+    assert not bad, bad[:5]
+    assert "dlg.onclose = () => { if (!dlg.open) finish(" in PAGE   # a late close event from the last one is ignored
