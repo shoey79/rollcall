@@ -1,32 +1,8 @@
 # Changelog
 
-## Unreleased
-
-- **Rollcall's own questions and messages.** Every confirmation, message and question (turn off old TLS, delete a
-  device, type the code to confirm, and the rest) is now a Rollcall window, styled like the others, instead of the
-  browser's own box. Its button says what it does (Turn off, Delete), in red for those you can't easily undo; Enter is
-  OK and Esc cancels.
-
-- **"Configuring updates" doesn't alert.** While Windows installs updates after a restart, before anyone can sign in,
-  the agent's runs don't happen, so it alerted that the agent had stopped reporting. The agent service (Windows agent
-  2.1.44, service 1.9.14) now tells Rollcall when Windows is installing updates, and the report check stays amber
-  saying so, for up to 2 hours.
-
-- **Grey checks aren't "needing attention".** A check that's greyed (one Rollcall can't read, such as Home Assistant's
-  Add-on protection when Supervisor won't say) was listed under Needs attention in amber. It no longer is, and Home
-  Assistant's own checks have an Acknowledge button in Checks, for one you've checked yourself.
-
-- **Browser updates say how old they are.** For a device that hasn't reported for over a day, Browser updates says
-  that what's installed is as of its last report (when, and how long ago), while Latest is today's.
+## 1.150.0 - 2026-12-31
 
 - **Security review follow-ups.**
-  - New agents scanned by Defender first can be held when neither device can scan them: If neither can scan it, hold
-    it until it's scanned, or I let it go. Held, nobody gets it, admins are told, and Agents offers Scan again or Send
-    it anyway (the default still sends it, saying it wasn't scanned).
-  - An address with an approved agent behind it is no longer exempt from being refused after repeated bad logins: it's
-    refused like any other, and its approved agents still get in with their own tokens.
-  - Bad-login tracking is bounded (at most 5,000 addresses, never dropping one it's refusing), and wrong logins spread
-    over many addresses alert as one.
   - **Remote control only over HTTPS.** Rollcall and the agents (Windows service 1.9.13, Linux agent 2.0.10, macOS
     agent 1.3.1) open a remote session only when the agent service is connected over Rollcall's HTTPS, and a session
     ends if it reconnects over plain HTTP: on plain HTTP, what's typed and shown could be read, or a session taken over.
@@ -35,6 +11,12 @@
     a password prompt is kept, and passwords, keys and tokens in a command are replaced with ***. A screen session's keys
     are never recorded.
   - **The API only over HTTPS**, and a pause with no time limit, of a group or all, or of 5 devices or more, alerts.
+  - **New agents scanned first can be held.** A setting holds a new agent when neither scanning device can scan it:
+    nobody gets it, admins are told, and Agents offers Scan again or Send it anyway (the default still sends it, saying
+    it wasn't scanned).
+  - **Bad logins.** An address with an approved agent behind it is no longer exempt from being refused after repeated
+    bad logins (its approved agents still get in with their own tokens); tracking is bounded at 5,000 addresses, never
+    dropping one it's refusing; and wrong logins spread over many addresses alert as one.
   - **Device web pages**: no eval, and a warning before a device's own page is first opened, as it runs at Home
     Assistant's address.
   - **Offline data bundles** list every file's SHA-256, checked on import, with a code shown on both Rollcalls to
@@ -42,6 +24,23 @@
   - The WireGuard kit downloads WireGuard's installer into a folder only administrators can change, and checks and runs
     it from there. A device's SNMP v3 passwords, like its community and iLO password, aren't kept for a new address.
   - Documentation: what to allow in antivirus and endpoint security for the Windows agent.
+
+- **"Configuring updates" doesn't alert.** While Windows installs updates after a restart, before anyone can sign in,
+  the agent's runs don't happen, so it alerted that the agent had stopped reporting. The agent service (Windows agent
+  2.1.44, service 1.9.14) now tells Rollcall when Windows is installing updates, and the report check stays amber
+  saying so, for up to 2 hours.
+
+- **Rollcall's own questions and messages.** Every confirmation, message and question (turn off old TLS, delete a
+  device, type the code to confirm, and the rest) is now a Rollcall window, styled like the others, instead of the
+  browser's own box. Its button says what it does (Turn off, Delete), in red for those you can't easily undo; Enter is
+  OK and Esc cancels.
+
+- **Grey checks aren't "needing attention".** A check that's greyed (one Rollcall can't read, such as Home Assistant's
+  Add-on protection when Supervisor won't say) is no longer listed under Needs attention, and Home Assistant's own
+  checks have an Acknowledge button in Checks, for one you've checked yourself.
+
+- **Browser updates say how old they are.** For a device that hasn't reported for over a day, Browser updates says
+  that what's installed is as of its last report (when, and how long ago), while Latest is today's.
 
 ## 1.149.0 - 2026-12-30
 

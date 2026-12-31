@@ -95,33 +95,4 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-- Browser updates "as of its last report" (owner, 30 Dec: a PC off 8 days showed Chrome up to date), 1.150.0-test.1 (suite + CI passed 30 Dec):
-  page asOf note when d.received is over a day old. tests/test_browser_as_of.py.
-- Security review R149 (owner, 30 Dec, report "Rollcall 1.149.0 Security Review"), 1.150.0-test.1 (suite + CI passed 30 Dec): R149-01 av_scan
-  "must" (page data-avmust), av_scan_tick state "held" + notify, _rollout_allows refuses held, agents_rollout retry from
-  held rescans; R149-02 no trusted-address exemption (bad_login), guard token_ok lets an approved agent's bearer token
-  past a refused address (not enrol, not the API), req.remote only; R149-03 rcsec MAX_ADDRESSES/MAX_ALERTS eviction
-  (never a refused one), MANY alert over MANY_LIMIT. Settings text, DOCS. tests/test_rcsec.py, test_av_scan_rollout.py.
-- Second security review (owner, 30 Dec, "Rollcall 1.149: security and code review", S1-S11; owner's choices: S1 require
-  HTTPS, S2 keep and warn, S4 alert + log commands without secrets, S5 HTTPS only + alert on big pauses), 1.150.0-test.2
-  (suite + CI incl. real Mac passed 30 Dec), Windows agent 2.1.43 / service 1.9.13, Linux agent 2.0.10, macOS agent 1.3.1: S1 live tls recorded
-  (live_open/live_post), remote_why refuses, remote_to_agent/remote_from_agent end on plain HTTP, remote_poll refuses,
-  Mac opening only in a TLS reply; agents liveTls / self.tls / live_tls + RC_TLS_ONLY. S2 csp no unsafe-eval, page
-  confirm once a session per device (WEB_OK), webproxy docstring. S3 update_host clears SNMP community, iLO password and
-  v3 passwords when moved (the edit route already refused). S4 notify on remote_start (level event, cat security),
-  rclib.redact/record_input/at_password_prompt/_ASKS, cmds in log_entry (CMD_KEEP 50), Earlier sessions details. S5
-  guard 403 for /api/v1 over plain HTTP, apiv1 BIG_PAUSE alert, docstring. S6 offline sha256 + code_of, checked on
-  import, X-Bundle-Code. S7 wgremote private folder. S10 DOCS antivirus section. Tests moved to the HTTPS port (call()
-  takes https URLs). tests/test_remote_audit.py, test_webproxy_warn.py, test_offline.py, test_wgremote.py, others.
-- Grey checks and acknowledging them (owner, 31 Dec: Add-on protection amber in Needs attention, "This needs an
-  acknowledgement button"), 1.150.0-test.3 (suite + CI passed 31 Dec): page att skips status maintenance, ackcheck when not acked; Checks row
-  Acknowledge… for hasys not green; ack label from the row; acknowledge_check accepts MAINT for hasys.
-  tests/test_rcsec.py.
-- Installing updates (owner, 31 Dec: a customer PC "configuring updates" alerted "down"; "Could be useful"), not yet
-  1.150.0-test.4 (suite + CI passed 31 Dec), Windows agent 2.1.44 / service 1.9.14: Status "updating" (TiWorker running, no explorer); agentlive clean_status
-  updating, updating_since, UPDATING_MAX 2 h; main rec updating_since (both status paths), check_stale_agents holds the
-  report chip amber while updating. DOCS. tests/test_installing_updates.py.
-- Own dialogs (owner, 31 Dec: "Can any prompts be "proper" rollcall ones not browser"), 1.150.0-test.4 (suite + CI passed 31 Dec): page rcAsk
-  (#rcAskDlg, one at a time via askChain, ASK_VERBS names the button, ASK_DANGER red, late close ignored), rcConfirm,
-  rcAlert, rcPrompt; all 62 confirm, 103 alert, 4 prompt calls swapped by an acorn script (awaited where they're asked,
-  4 handlers made async). Looked at in Chrome (demo). tests/test_own_dialogs.py.
+(none)
