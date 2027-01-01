@@ -37,3 +37,11 @@ def test_many_devices_button_beside_close():
     assert "manyGo(`<span class=\"muted\" id=\"manyN\">" in PAGE and 'justify-content:flex-end;align-items:center;gap:10px"><span class="muted" id="manyN">' not in PAGE
     for fn in ("function manyShow(b) {\n  MANY.batch = b; manyGo(\"\");", "clearInterval(MANY.timer); manyGo(\"\");"):
         assert fn in PAGE
+
+
+def test_backup_bands_are_named():
+    """The shaded bands on a device's charts are backups: a legend key and a line in the hover (owner, 1 Jan: "What do
+    these vertical lines indicate?"); their own <title> is under the hover layer."""
+    assert '<span><i class="bk"></i>Backing up</span>' in PAGE
+    assert "Backing up: <b>${esc(job || \"Backup\")}</b>" in PAGE and "${rows}${bks}" in PAGE
+    assert ".mlegend i.bk,.mtip i.bk{" in PAGE

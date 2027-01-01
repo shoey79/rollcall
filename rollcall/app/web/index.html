@@ -386,6 +386,7 @@ dialog.lgdlg{width:calc(100vw - 24px);max-width:none}
 #lgOut{container:lgout/inline-size}
 .bwtag{display:inline-block;font-size:11px;padding:0 6px;border-radius:9px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--text);margin-left:4px;white-space:nowrap}
 .mchart rect.mbk{fill:color-mix(in srgb,var(--accent) 13%,transparent);stroke:none}
+.mlegend i.bk,.mtip i.bk{background:color-mix(in srgb,var(--accent) 30%,transparent);height:10px;border-radius:2px}
 /* A device's logs (syslog) use the whole window too. The firewall's Email and Attacks tables keep whole addresses
    and subjects readable; when the window is narrow (a phone), each row becomes a block, nothing cut off */
 dialog#detDlg.logwide{width:calc(100vw - 24px);max-width:none;height:calc(100vh - 24px)}
@@ -6562,7 +6563,9 @@ function mRender(el, id, cfg, st, resp) {
   for (let i = 1; i < ends.length; i++) if (ends[i - 1].y - ends[i].y < 13) ends[i].y = ends[i - 1].y - 13;
   for (const e of ends) svg += `<text x="${e.x}" y="${e.y}" class="mend">${esc(e.text)}</text>`;
   svg += `<line class="mcross" x1="0" x2="0" y1="${T}" y2="${T + ph}" hidden/><rect class="mhit" x="${L}" y="${T}" width="${pw}" height="${ph}"/></svg>`;
-  const legend = lines.length > 1 || cfg.series.some(s => s.ref) ? `<div class="mlegend">${cfg.series.map((s, i) => `<span><i class="${s.ref ? "ref" : "c" + (i + 1)}"></i>${esc(s.name)}</span>`).join("")}</div>` : "";
+  // The shaded bands are backups: said in the legend, as the hover layer covers their own labels (owner, 1 Jan)
+  const bk = (resp.backups || []).some(([bs, be]) => be > resp.start && bs < resp.end) ? `<span><i class="bk"></i>Backing up</span>` : "";
+  const legend = lines.length > 1 || cfg.series.some(s => s.ref) || bk ? `<div class="mlegend">${cfg.series.map((s, i) => `<span><i class="${s.ref ? "ref" : "c" + (i + 1)}"></i>${esc(s.name)}</span>`).join("")}${bk}</div>` : "";
   let foot = "";
   if (cfg.summary) foot = cfg.summary(resp, st);
   el.innerHTML = ranges + legend + `<div class="mchart">${svg}<div class="mtip" hidden></div></div>` + (foot ? `<p class="hint mfoot">${foot}</p>` : "");
@@ -6585,7 +6588,10 @@ function mHover(e) {
     const v = s.ref ? cfg.fmt(p[1]) : cfg.kind === "nic" ? `${cfg.fmt(p[1])} <small>avg</small> · ${cfg.fmt(p[3])} <small>peak</small>` : cfg.fmt(p[1]) + (resp.step > 300 && Math.abs(p[3] - p[2]) > 0.05 ? ` <small>(${cfg.fmt(p[2])}–${cfg.fmt(p[3])})</small>` : "");
     return `<div><i class="${s.ref ? "ref" : "c" + (i + 1)}"></i>${esc(s.name)}: <b>${v}</b></div>`; }).join("");
   const span = resp.step > 300 ? `${mWhen(best, st.range, true)} – ${mWhen(best + resp.step, st.range, true)}` : mWhen(best, st.range, true);
-  tip.innerHTML = `<div class="mtipwhen">${esc(span)}</div>${rows}`;
+  const hm = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const bks = (resp.backups || []).filter(([bs, be]) => best + resp.step > bs && best < be)
+    .map(([bs, be, job]) => `<div><i class="bk"></i>Backing up: <b>${esc(job || "Backup")}</b> <small>${hm(bs)}–${hm(be)}</small></div>`).join("");
+  tip.innerHTML = `<div class="mtipwhen">${esc(span)}</div>${rows}${bks}`;
   tip.hidden = false;
   const tw = tip.offsetWidth, left = cx + 12 + tw > rc.width ? cx - 12 - tw : cx + 12;
   tip.style.left = Math.max(0, left) + "px";

@@ -106,3 +106,5 @@ agents (staged rollout as usual). So:
 - App update x86 MSI (owner, 1 Jan: Epic Games Launcher refused "no 32-bit installer"; its winget MSI is labelled x64,
   DefaultInstallLocation %ProgramFiles(x86)%), not yet tested: appupdate.choose into_x86 (x86 copy, msi/wix, install
   location Program Files (x86)). tests/test_appupdate_msi_x86.py.
+- Backup bands named (owner, 1 Jan: "What do these vertical lines indicate?"), not yet tested: page chart legend
+  "Backing up" key (i.bk) when resp.backups fall in range; mHover adds the job and times. tests/test_own_dialogs.py.

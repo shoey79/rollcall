@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Device charts say what the shaded bands are.** They're backups: the legend now has a "Backing up" key, and
+  hovering over one names the backup job and when it ran.
+
 - **App updates: a 64-bit-labelled MSI that installs into Program Files (x86)** now updates a 32-bit copy, instead of
   being refused as "It has no 32-bit installer" (as with the Epic Games Launcher). An MSI upgrades its own product in
   place, and that's where the 32-bit copy is. A lone 64-bit installer of any other kind is still refused for a 32-bit
