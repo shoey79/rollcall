@@ -7533,6 +7533,14 @@ function openStarlink(key) {
   const alOff = slAlignOff(sl.alignment);
   if (alOff && !sl.stowed) probs.push({what: "Out of alignment", level: "warn", detail: alOff + ". Usually it's been knocked or the mount has moved."});
   if (sl.stowed) probs.push({what: "Stowed", level: "warn"});
+  const cfg = sl.config || null, winter = [11, 12, 1, 2, 3].includes(new Date().getMonth() + 1);
+  if (cfg && cfg.snow_melt === "off" && winter) probs.push({what: "Snow Melt is off", level: "warn",
+    detail: "The dish won't heat itself to melt snow or ice. Set it to Automatic in the Starlink app (Settings, Starlink, Snow Melt)."});
+  // Its settings, read only: the dish doesn't take changes from the local network, so they're set in the Starlink app
+  const hm = m => { const d = new Date(); d.setUTCHours(Math.floor(m / 60), m % 60, 0, 0); return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); };
+  const snowTxt = !cfg ? "" : cfg.snow_melt === "auto" ? "Automatic" : cfg.snow_melt === "preheat" ? "Pre-heat (always on)"
+    : cfg.snow_melt === "off" ? (winter ? `<b class="old">Off</b>` : "Off") : esc(cfg.snow_melt);
+  const sleepTxt = !cfg ? "" : cfg.sleep ? `${hm(cfg.sleep.start)} to ${hm(cfg.sleep.start + cfg.sleep.minutes)} <small class="muted">each day; it doesn't melt snow while asleep</small>` : "Off";
   const lvl = a => a.level === "crit" ? "red" : "amber";
   let html = `<div class="tiles" style="margin-bottom:14px">${tiles}</div>`;
   html += sect("Checks", sl.outage || sl.disabled || probs.length
@@ -7545,6 +7553,7 @@ function openStarlink(key) {
     kv("Up since", sl.since ? esc(new Date(sl.since * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) + (sl.reboot_reason ? ` <small class="muted">${esc(sl.reboot_reason)}</small>` : "") : ""),
     kv("Ethernet", sl.eth_mbps ? sl.eth_mbps + " Mb/s" : ""), kv("Signal", sl.snr_ok === false || sl.snr_low ? `<b class="old">weak</b>` : sl.snr_ok ? "above the noise" : ""),
     kv("Sky blocked", sl.obstructed_fraction != null ? (sl.obstructed_fraction * 100).toFixed(2) + "% of the sky blocked" + (sl.obstruction_window_s ? ` <small class="muted">over ${esc(fmtUp(sl.obstruction_window_s))}</small>` : "") : ""),
+    kv("Snow melt", snowTxt), kv("Sleep schedule", sleepTxt),
     kv("Also", esc(notes.join(", "))), kv("Country", esc(sl.country || "")),
     kv("Read", esc(via) + (sl.read_at ? ` <small class="muted">${ago(sl.read_at, now)}${sl.ms != null ? ", answered in " + sl.ms + " ms" : ""}</small>` : ""))].join("")}</div>`);
   if (sl.alignment) html += sect("Alignment", slAlignHtml(sl.alignment));

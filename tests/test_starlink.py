@@ -54,7 +54,9 @@ def test_reads_a_healthy_dish_and_only_ever_asks_for_its_status(dish):
     ok, ms, text, level = sl.evaluate(d)
     assert ok and ms == 31.5 and level is None
     assert text == "Starlink online, 31.5 ms, 0.2% drops, ↓ 48.2 Mb/s ↑ 5.1 Mb/s"
-    assert len(dish.requests) == 1 and dish.requests[0].HasField("get_status") and not dish.requests[0].HasField("reboot")
+    # its status, then its settings (read only); never anything that changes it
+    assert len(dish.requests) == 2 and dish.requests[0].HasField("get_status") and dish.requests[1].HasField("dish_get_config")
+    assert d["config"] == {"snow_melt": "auto", "sleep": None}
 
 
 @pytest.mark.parametrize("change, ok, level, words", [
@@ -376,3 +378,28 @@ def test_a_garbled_map_is_an_error_not_a_crash():
     for junk in (b"<html>", b"\x0a\x05hello", fk.response_bytes(None, obstruction_map=None) + b"\xff\xff\xff"):
         with pytest.raises(sl.StarlinkError):
             sl.parse_map(junk)
+
+
+# ---- its settings: Snow Melt and the sleep schedule (read only) --------------------------------------------------
+def test_reads_snow_melt_and_sleep(dish):
+    dish.config = {"snow_melt_mode": 1, "power_save_mode": True, "power_save_start_minutes": 120, "power_save_duration_minutes": 240}
+    assert read(dish.addr)["config"] == {"snow_melt": "preheat", "sleep": {"start": 120, "minutes": 240}}
+    dish.config = None                   # a dish that won't say: its status still comes through
+    d = read(dish.addr)
+    assert d["config"] is None and d["software"]
+
+
+def test_snow_melt_off_is_amber_in_winter_only(dish, monkeypatch):
+    dish.config = {"snow_melt_mode": 2}
+    d = read(dish.addr)
+    assert d["config"]["snow_melt"] == "off"
+    monkeypatch.setattr(sl.time, "localtime", lambda *a: time.struct_time((2027, 1, 15, 12, 0, 0, 4, 15, 0)))
+    ok, _, text, level = sl.evaluate(d)
+    assert not ok and level == "warn" and "Snow Melt is off" in text
+    monkeypatch.setattr(sl.time, "localtime", lambda *a: time.struct_time((2027, 7, 15, 12, 0, 0, 3, 196, 0)))
+    assert sl.evaluate(d)[0]
+
+
+def test_never_builds_a_settings_change():
+    src = Path(sl.__file__).read_text(encoding="utf-8")
+    assert "_field(2010" not in src and "_field(2011" in src

@@ -108,3 +108,8 @@ agents (staged rollout as usual). So:
   location Program Files (x86)). tests/test_appupdate_msi_x86.py.
 - Backup bands named (owner, 1 Jan: "What do these vertical lines indicate?"), not yet tested: page chart legend
   "Backing up" key (i.bk) when resp.backups fall in range; mHover adds the job and times. tests/test_own_dialogs.py.
+- Starlink Snow Melt and sleep (owner, 1 Jan: local dish_set_config refused PermissionDenied; "May as well" show the
+  settings), not yet tested: starlink config_request (Request 2011), parse_config (snow_melt_mode 1, power_save 4/5/6),
+  read_local and Account.config best effort (d["config"], None if it won't say); evaluate warn "Snow Melt is off" in
+  SNOW_MONTHS; page Dish card Snow melt / Sleep schedule (UTC minutes shown local), Checks entry. Fake dish answers
+  dish_get_config, fails on dish_set_config. DOCS. tests/test_starlink.py.

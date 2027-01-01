@@ -13,7 +13,7 @@ browser after signing in, reads the same status through starlink.com's gRPC-web 
 integration ha-starlink-remote does. It's an unofficial API and may change. The cookie is only ever sent to
 starlink.com hosts (redirects aren't followed), is kept with the device and never shown again; it expires when the
 account signs in again in the same browser, so a private window is best. Read only: nothing here can reboot or
-stow the dish, or clear its obstruction map (only get_status and get_obstruction_map are ever built).
+stow the dish, or clear its obstruction map (only get_status, get_obstruction_map and get_config are ever built).
 
 The status message (DishGetStatusResponse, field numbers from SpaceX's protobuf definitions):
   device_info 1 {id 1, hardware_version 2, software_version 3, country_code 4, bootcount 8}
@@ -28,6 +28,11 @@ The status message (DishGetStatusResponse, field numbers from SpaceX's protobuf 
 The obstruction map (Request.dish_get_obstruction_map 2008, Response.dish_get_obstruction_map 2008): num_rows 1,
 num_cols 2, snr 3 (packed floats: -1 no data yet, 0 blocked to 1 clear), max_theta_deg 5, map_reference_frame 6
 (1 earth: north up; 2 the dish's own frame). It's read when someone opens the Starlink tab, not at each check.
+
+Its settings (Request.dish_get_config 2011, Response.dish_get_config 2011 {dish_config 1}): snow_melt_mode 1 (0 auto,
+1 always on = pre-heat, 2 always off), power_save_start_minutes 4 (past midnight UTC), power_save_duration_minutes 5,
+power_save_mode 6. Read only: the dish refuses dish_set_config from the local network (PermissionDenied), and
+Rollcall never builds one. Read with each check; a dish that won't say leaves them out.
 """
 from __future__ import annotations
 
@@ -122,6 +127,33 @@ def map_request(target_id: str = "") -> bytes:
     module ever builds: both only read."""
     out = _field(13, 2, target_id.encode()) if target_id else b""
     return out + _field(2008, 2, b"")
+
+
+def config_request(target_id: str = "") -> bytes:
+    """Request{target_id 13, dish_get_config 2011 = {}}: the dish's settings, read only."""
+    out = _field(13, 2, target_id.encode()) if target_id else b""
+    return out + _field(2011, 2, b"")
+
+
+SNOW_MELT = {0: "auto", 1: "preheat", 2: "off"}
+SNOW_MONTHS = (11, 12, 1, 2, 3)   # when Snow Melt set to Off is worth a warning
+
+
+def parse_config(buf: bytes) -> dict:
+    """A Response holding dish_get_config -> {snow_melt: auto|preheat|off, sleep: None or {start, minutes}}, start in
+    minutes past midnight UTC. Raises StarlinkError if it holds none."""
+    try:
+        resp = decode(buf)
+        if 2011 not in resp:
+            raise StarlinkError("the dish answered without its settings")
+        c = _sub(_sub(resp, 2011), 1)
+    except ValueError as err:
+        raise StarlinkError(f"couldn't read the dish's settings ({err})") from None
+    mode = _int(c, 1) or 0                        # proto3: auto (0) is left out
+    sleep = None
+    if _int(c, 6):
+        sleep = {"start": (_int(c, 4) or 0) % 1440, "minutes": _int(c, 5) or 0}
+    return {"snow_melt": SNOW_MELT.get(mode, f"mode {mode}"), "sleep": sleep}
 
 
 def decode(buf: bytes) -> dict[int, list]:
@@ -447,6 +479,10 @@ async def read_local(addr: str, timeout: float = 10) -> dict:
     raw = await grpc_call(host, port, GRPC_PATH, status_request(), timeout)
     d = parse_response(raw)
     d["ms"] = round((time.monotonic() - t0) * 1000)
+    try:   # its settings too; a dish that won't say still has its status
+        d["config"] = parse_config(await grpc_call(host, port, GRPC_PATH, config_request(), timeout))
+    except (StarlinkError, OSError, asyncio.TimeoutError):
+        d["config"] = None
     return d
 
 
@@ -671,6 +707,9 @@ class Account:
         d["ms"] = round((time.monotonic() - t0) * 1000)
         return d
 
+    async def config(self, session, target: str) -> dict:
+        return await self._handle(session, config_request(target), parse_config, "the dish's settings")
+
     async def obstruction_map(self, session, target: str) -> dict:
         return await self._handle(session, map_request(target), parse_map, "the dish's obstruction map")
 
@@ -725,6 +764,9 @@ def evaluate(d: dict) -> tuple[bool, float | None, str, str | None]:
     warn = [a["what"] for a in d.get("alerts") or [] if a["level"] == "warn"]
     if (d.get("obstructed_time") or 0) > OBSTRUCTED_WARN:
         warn.append(f"obstructed {d['obstructed_time'] * 100:.1f}% of the time")
+    cfg = d.get("config") or {}
+    if cfg.get("snow_melt") == "off" and time.localtime().tm_mon in SNOW_MONTHS:
+        warn.append("Snow Melt is off")
     if d.get("stowed"):
         warn.append("stowed")
     elif alignment_off(d.get("alignment")):

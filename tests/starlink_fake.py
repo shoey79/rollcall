@@ -29,11 +29,19 @@ def _messages():
     msg("RebootRequest", [])
     msg("DishGetObstructionMapRequest", [])
     msg("DishClearObstructionMapRequest", [])
+    msg("DishGetConfigRequest", [])
+    msg("DishConfig", [("snow_melt_mode", 1, F.TYPE_INT32), ("power_save_start_minutes", 4, F.TYPE_UINT32),
+                       ("power_save_duration_minutes", 5, F.TYPE_UINT32), ("power_save_mode", 6, F.TYPE_BOOL),
+                       ("apply_snow_melt_mode", 1001, F.TYPE_BOOL)])
+    msg("DishSetConfigRequest", [("dish_config", 1, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishConfig")])
+    msg("DishGetConfigResponse", [("dish_config", 1, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishConfig")])
     msg("Request", [("id", 1, F.TYPE_UINT64), ("target_id", 13, F.TYPE_STRING),
                     ("get_status", 1004, F.TYPE_MESSAGE, ".SpaceX.API.Device.GetStatusRequest"),
                     ("reboot", 1001, F.TYPE_MESSAGE, ".SpaceX.API.Device.RebootRequest"),
                     ("dish_get_obstruction_map", 2008, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishGetObstructionMapRequest"),
-                    ("dish_clear_obstruction_map", 2017, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishClearObstructionMapRequest")])
+                    ("dish_clear_obstruction_map", 2017, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishClearObstructionMapRequest"),
+                    ("dish_set_config", 2010, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishSetConfigRequest"),
+                    ("dish_get_config", 2011, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishGetConfigRequest")])
     msg("AlignmentStats", [("tilt_angle_deg", 3, F.TYPE_FLOAT), ("boresight_azimuth_deg", 4, F.TYPE_FLOAT),
                            ("boresight_elevation_deg", 5, F.TYPE_FLOAT), ("desired_boresight_azimuth_deg", 8, F.TYPE_FLOAT),
                            ("desired_boresight_elevation_deg", 9, F.TYPE_FLOAT)])
@@ -66,7 +74,8 @@ def _messages():
     msg("Response", [("id", 1, F.TYPE_UINT64), ("status", 2, F.TYPE_MESSAGE, ".SpaceX.API.Device.Status"),
                      ("api_version", 3, F.TYPE_UINT64),
                      ("dish_get_status", 2004, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishGetStatusResponse"),
-                     ("dish_get_obstruction_map", 2008, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishGetObstructionMapResponse")])
+                     ("dish_get_obstruction_map", 2008, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishGetObstructionMapResponse"),
+                     ("dish_get_config", 2011, F.TYPE_MESSAGE, ".SpaceX.API.Device.DishGetConfigResponse")])
     pool = descriptor_pool.DescriptorPool()
     pool.Add(fd)
     get = lambda n: message_factory.GetMessageClass(pool.FindMessageTypeByName("SpaceX.API.Device." + n))  # noqa: E731
@@ -111,9 +120,11 @@ def sky(rows: int = 123, cols: int = 123, max_theta: float = 80.0, frame: int = 
     return {"num_rows": rows, "num_cols": cols, "snr": snr, "max_theta_deg": max_theta, "map_reference_frame": frame}
 
 
-def response_bytes(status: dict | None, error: str = "", obstruction_map: dict | None = None) -> bytes:
+def response_bytes(status: dict | None, error: str = "", obstruction_map: dict | None = None, config: dict | None = None) -> bytes:
     r = Response(api_version=30)
-    if obstruction_map is not None:
+    if config is not None:
+        r.dish_get_config.CopyFrom(_fill(Response.DESCRIPTOR.fields_by_name["dish_get_config"].message_type, {"dish_config": config}))
+    elif obstruction_map is not None:
         r.dish_get_obstruction_map.CopyFrom(_fill(Response.DESCRIPTOR.fields_by_name["dish_get_obstruction_map"].message_type, obstruction_map))
     elif status is not None:
         r.dish_get_status.CopyFrom(_fill(Response.DESCRIPTOR.fields_by_name["dish_get_status"].message_type, status))
@@ -143,6 +154,7 @@ class FakeDish:
         import grpc
         self.status: dict | None = healthy()
         self.map: dict | None = sky()
+        self.config: dict | None = {}          # the dish's settings: {} is Snow Melt automatic, no sleep schedule
         self.error = ""
         self.requests: list = []
         self.server = grpc.server(__import__("concurrent.futures").futures.ThreadPoolExecutor(4))
@@ -155,8 +167,10 @@ class FakeDish:
 
     def _handle(self, req, _ctx):
         self.requests.append(req)
-        if req.HasField("reboot") or req.HasField("dish_clear_obstruction_map"):
+        if req.HasField("reboot") or req.HasField("dish_clear_obstruction_map") or req.HasField("dish_set_config"):
             raise AssertionError("Rollcall asked the dish to change something")
+        if req.HasField("dish_get_config"):
+            return response_bytes(None, "" if self.config is not None else "PermissionDenied", config=self.config)
         if req.HasField("dish_get_obstruction_map"):
             return response_bytes(None, "" if self.map else "unimplemented", self.map)
         return response_bytes(self.status, self.error)
@@ -179,6 +193,7 @@ class FakeStarlinkCom:
     def __init__(self):
         self.status: dict | None = healthy()
         self.map: dict | None = sky()
+        self.config: dict | None = {}          # the dish's settings: {} is Snow Melt automatic, no sleep schedule
         self.expired = False
         self.clock = 0.0                                  # the stand-in's own time: tests move it on
         self.sessions = {self.SSO: self.IDLE}             # session cookie value -> when it lapses
@@ -234,8 +249,8 @@ class FakeStarlinkCom:
                 body = await req.read()
                 n = int.from_bytes(body[1:5], "big")
                 r = Request.FromString(body[5:5 + n])
-                assert (r.HasField("get_status") or r.HasField("dish_get_obstruction_map")) and not r.HasField("reboot") \
-                    and not r.HasField("dish_clear_obstruction_map")
+                assert (r.HasField("get_status") or r.HasField("dish_get_obstruction_map") or r.HasField("dish_get_config")) \
+                    and not r.HasField("reboot") and not r.HasField("dish_clear_obstruction_map") and not r.HasField("dish_set_config")
                 if r.target_id != "ut00000000-11111111-22222222":
                     trailer = b"grpc-status: 5\r\ngrpc-message: device not found\r\n"
                     return web.Response(body=b"\x80" + len(trailer).to_bytes(4, "big") + trailer,
@@ -244,7 +259,8 @@ class FakeStarlinkCom:
                     trailer = b"grpc-status: 14\r\ngrpc-message: device offline\r\n"
                     return web.Response(body=b"\x80" + len(trailer).to_bytes(4, "big") + trailer,
                                         content_type="application/grpc-web+proto")
-                msg = response_bytes(self.status, "", self.map if r.HasField("dish_get_obstruction_map") else None)
+                msg = response_bytes(self.status, "", self.map if r.HasField("dish_get_obstruction_map") else None,
+                                     self.config if r.HasField("dish_get_config") else None)
                 trailer = b"grpc-status: 0\r\n"
                 return web.Response(body=b"\x00" + len(msg).to_bytes(4, "big") + msg + b"\x80" + len(trailer).to_bytes(4, "big") + trailer,
                                     content_type="application/grpc-web+proto")

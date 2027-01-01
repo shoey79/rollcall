@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Starlink: Snow Melt and the sleep schedule.** The Dish card shows the dish's Snow Melt setting (Automatic,
+  Pre-heat or Off) and its sleep schedule, read from the dish with its status (or through the account). Snow Melt set
+  to Off between November and March is amber, with where to change it in the Starlink app. Still read only: the dish
+  doesn't take settings changes from the local network, and Rollcall never asks it to.
+
 - **Device charts say what the shaded bands are.** They're backups: the legend now has a "Backing up" key, and
   hovering over one names the backup job and when it ran.
 
