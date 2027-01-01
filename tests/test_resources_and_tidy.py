@@ -105,11 +105,11 @@ def test_defender_definitions_wording():
         r = A.normalize_report({"os_family": "windows", "checks": {"defender": {"mode": "Normal", "realtime": True, **df}}})
         assert r["checks"]["defender"]["signature_age_days"] == df.get("signature_age_days")
         return next(c for c in A.evaluate(r, {})["checks"] if c["key"] == "defender")
-    assert detail({"signature_age_days": 0})["detail"] == "Protected, definitions updated today"
+    assert detail({"signature_age_days": 0})["detail"] == "Protected, definitions updated " + A._day(time.time())
     assert detail({})["detail"] == "Protected"
     c = detail({"signature_age_days": 65535})
     assert c["level"] == A.WARN and c["detail"] == "Virus definitions never updated"
-    assert detail({"signature_age_days": 9})["detail"] == "Virus definitions 9 days old"
+    assert detail({"signature_age_days": 9})["detail"] == "Virus definitions from " + A._day(time.time() - 9 * 86400)
 
 
 def test_nobody_signed_in_while_off_or_silent():

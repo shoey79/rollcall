@@ -5925,10 +5925,25 @@ class Monitor:
             rows, has = self._check_rows({"defender": "Defender"}, now)
             if has:
                 # A ring like the other cards, and what's true of every device underneath (owner, 24 Dec: "prettier")
+                # Definitions measured from now, not from the last report: a PC off for 9 days whose definitions were
+                # "updated today" when it reported has 9-day-old ones (owner, 1 Jan). Its row says so, as its page does.
+                defs, ages = [], []
+                for r in rows:
+                    h = self.hosts.get(r["key"])
+                    if not h:
+                        continue
+                    rep = h.agent_report or {}
+                    d = (rep.get("checks") or {}).get("defender") or {}
+                    defs.append(d)
+                    age, upd = agentlib.defender_age(d, rep.get("collected"), now)
+                    if isinstance(age, int):
+                        ages.append(age)
+                    if r["tone"] == "green" and upd and 7 < age < 65535:
+                        r.update(tag="warning", tone="amber", state=AMBER,
+                                 small=f"Defender: definitions from {agentlib._day(upd)}, as of its last report "
+                                       f"{agentlib._day(rt) if (rt := agentlib._ts(rep.get('collected'))) else ''}".rstrip()[:160])
+                rows = ovlib.worst_first(rows)
                 items = [{"state": {"red": "crit", "amber": "warn"}.get(r["tone"], "ok")} for r in rows]
-                defs = [((self.hosts.get(r["key"]).agent_report or {}).get("checks") or {}).get("defender") or {}
-                        for r in rows if self.hosts.get(r["key"])]
-                ages = [d.get("signature_age_days") for d in defs if isinstance(d.get("signature_age_days"), int)]
 
                 def scanned(d):
                     try:

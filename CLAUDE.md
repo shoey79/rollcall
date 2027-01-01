@@ -95,4 +95,6 @@ agents (staged rollout as usual). So:
   `-test`); CHANGELOG.md has "## X.Y.0 - date" and no "## Unreleased". If anything else is in the commit, run the full
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
-(none)
+- Defender age from now (owner, 1 Jan: an off PC listed "definitions updated today" on the Overview, 9 days old on its
+  page), not yet tested: agents.defender_age(d, collected, now) (signature_updated, else collected less the age), the
+  check's level and wording by date; main Defender card rows amber over 7 days and counts from now. tests/test_defender_age_now.py.

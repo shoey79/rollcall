@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Defender's definitions are measured from now.** A PC that had been off for 9 days was listed on the Overview as
+  "Protected, definitions updated today", because that's what they were when it last reported, while its own page said
+  9 days old. The Defender card's rows and counts now go by when the definitions were updated, so that PC shows amber
+  with their date, and the Defender check says the date ("definitions updated 22 Dec") rather than "today", which went
+  stale while the PC was off.
+
 ## 1.150.0 - 2026-12-31
 
 - **Security review follow-ups.**
