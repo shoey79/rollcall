@@ -96,20 +96,20 @@ agents (staged rollout as usual). So:
   suite and CI as for a test build. Then push pending and push pending:main (a fast-forward).
 
 - Defender age from now (owner, 1 Jan: an off PC listed "definitions updated today" on the Overview, 9 days old on its
-  page), not yet tested: agents.defender_age(d, collected, now) (signature_updated, else collected less the age), the
+  page), 1.151.0-test.1 (suite + CI passed 1 Jan): agents.defender_age(d, collected, now) (signature_updated, else collected less the age), the
   check's level and wording by date; main Defender card rows amber over 7 days and counts from now. tests/test_defender_age_now.py.
-- Security score change wording (owner, 1 Jan: "Down 1 what"), not yet tested: page ovSecHtml "Down N percentage
+- Security score change wording (owner, 1 Jan: "Down 1 what"), 1.151.0-test.1 (suite + CI passed 1 Jan): page ovSecHtml "Down N percentage
   point(s) from last month's X%", "Same as last month (X%)". tests/test_own_dialogs.py.
-- Many-devices action button in the footer (owner, 1 Jan: "like the single device actions page"), not yet tested: page
+- Many-devices action button in the footer (owner, 1 Jan: "like the single device actions page"), 1.151.0-test.1 (suite + CI passed 1 Jan): page
   manyGoSlot beside manyClose, manyGo(html) (Close primary when empty), cleared in manyShow/manyHistory/errors. Looked at
   in Chrome (demo). tests/test_own_dialogs.py.
 - App update x86 MSI (owner, 1 Jan: Epic Games Launcher refused "no 32-bit installer"; its winget MSI is labelled x64,
-  DefaultInstallLocation %ProgramFiles(x86)%), not yet tested: appupdate.choose into_x86 (x86 copy, msi/wix, install
+  DefaultInstallLocation %ProgramFiles(x86)%), 1.151.0-test.1 (suite + CI passed 1 Jan): appupdate.choose into_x86 (x86 copy, msi/wix, install
   location Program Files (x86)). tests/test_appupdate_msi_x86.py.
-- Backup bands named (owner, 1 Jan: "What do these vertical lines indicate?"), not yet tested: page chart legend
+- Backup bands named (owner, 1 Jan: "What do these vertical lines indicate?"), 1.151.0-test.1 (suite + CI passed 1 Jan): page chart legend
   "Backing up" key (i.bk) when resp.backups fall in range; mHover adds the job and times. tests/test_own_dialogs.py.
 - Starlink Snow Melt and sleep (owner, 1 Jan: local dish_set_config refused PermissionDenied; "May as well" show the
-  settings), not yet tested: starlink config_request (Request 2011), parse_config (snow_melt_mode 1, power_save 4/5/6),
+  settings), 1.151.0-test.1 (suite + CI passed 1 Jan): starlink config_request (Request 2011), parse_config (snow_melt_mode 1, power_save 4/5/6),
   read_local and Account.config best effort (d["config"], None if it won't say); evaluate warn "Snow Melt is off" in
   SNOW_MONTHS; page Dish card Snow melt / Sleep schedule (UTC minutes shown local), Checks entry. Fake dish answers
   dish_get_config, fails on dish_set_config. DOCS. tests/test_starlink.py.
@@ -118,6 +118,6 @@ agents (staged rollout as usual). So:
   major.minor, >= the update); page other_copy starting with a digit words it "X is also installed".
   tests/test_app_update.py.
 - Agent version alert section (owner, 1 Jan: the link landed on Agent service with nothing about the version; the PC
-  was off since before 2.1.44), not yet tested: page JUMP version -> "Agent version" section (detail, running, Open
+  was off since before 2.1.44), 1.151.0-test.1 (suite + CI passed 1 Jan): page JUMP version -> "Agent version" section (detail, running, Open
   Agents, data-open-agents); agent_version_check unseen (agent_seen + 60 < behind_since) = waiting, "it goes to this one
   at its next report". tests/test_own_dialogs.py.
