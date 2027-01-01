@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **App updates: a 64-bit-labelled MSI that installs into Program Files (x86)** now updates a 32-bit copy, instead of
+  being refused as "It has no 32-bit installer" (as with the Epic Games Launcher). An MSI upgrades its own product in
+  place, and that's where the 32-bit copy is. A lone 64-bit installer of any other kind is still refused for a 32-bit
+  copy, as it would add a second one.
+
 - **Actions on many devices: the button is at the bottom**, beside Close, with how many are chosen, as on one device's
   Actions.
 

@@ -77,6 +77,15 @@ def choose(text: str, arch: str = "x64", package_id: str = "") -> dict:
     kinds = {str(i.get("Architecture") or "").lower() for i in m["Installers"] if isinstance(i, dict)} - {"neutral", ""}
     fits = (arch, "neutral") + (("x86",) if arch == "x64" and kinds == {"x86"} else ())
 
+    def into_x86(i):
+        # Another exception (owner, 1 Jan: Epic Games Launcher): a 32-bit copy, and the maker's only installer is
+        # labelled 64-bit but is an MSI that says it installs into Program Files (x86). That's where the 32-bit copy
+        # is, and an MSI upgrades its own product in place, so it's the one that put it there, not a second copy.
+        t = str(i.get("InstallerType") or top_type).lower()
+        loc = " ".join(str(((x.get("InstallationMetadata") or {}) if isinstance(x, dict) else {}).get("DefaultInstallLocation") or "")
+                       for x in (m, i)).lower().replace(" ", "")
+        return arch == "x86" and t in ("msi", "wix") and ("programfiles(x86)" in loc)
+
     def score(i):
         a = str(i.get("Architecture") or "").lower()
         scope = str(i.get("Scope") or top_scope).lower()
@@ -89,7 +98,7 @@ def choose(text: str, arch: str = "x64", package_id: str = "") -> dict:
         url = str(i.get("InstallerUrl") or "")
         if t not in TYPES or not url.startswith("https://") or not re.fullmatch(r"[0-9A-Fa-f]{64}", str(i.get("InstallerSha256") or "")):
             continue
-        if str(i.get("Architecture") or "").lower() not in fits:
+        if str(i.get("Architecture") or "").lower() not in fits and not into_x86(i):
             other = True
             continue
         usable.append(i)

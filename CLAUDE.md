@@ -103,3 +103,6 @@ agents (staged rollout as usual). So:
 - Many-devices action button in the footer (owner, 1 Jan: "like the single device actions page"), not yet tested: page
   manyGoSlot beside manyClose, manyGo(html) (Close primary when empty), cleared in manyShow/manyHistory/errors. Looked at
   in Chrome (demo). tests/test_own_dialogs.py.
+- App update x86 MSI (owner, 1 Jan: Epic Games Launcher refused "no 32-bit installer"; its winget MSI is labelled x64,
+  DefaultInstallLocation %ProgramFiles(x86)%), not yet tested: appupdate.choose into_x86 (x86 copy, msi/wix, install
+  location Program Files (x86)). tests/test_appupdate_msi_x86.py.
