@@ -98,3 +98,5 @@ agents (staged rollout as usual). So:
 - Defender age from now (owner, 1 Jan: an off PC listed "definitions updated today" on the Overview, 9 days old on its
   page), not yet tested: agents.defender_age(d, collected, now) (signature_updated, else collected less the age), the
   check's level and wording by date; main Defender card rows amber over 7 days and counts from now. tests/test_defender_age_now.py.
+- Security score change wording (owner, 1 Jan: "Down 1 what"), not yet tested: page ovSecHtml "Down N percentage
+  point(s) from last month's X%", "Same as last month (X%)". tests/test_own_dialogs.py.

@@ -23,3 +23,9 @@ def test_questions_are_waited_for():
     bad = [a for a in asks if "await " not in a and "const rc" not in a and "=>" not in a]
     assert not bad, bad[:5]
     assert "dlg.onclose = () => { if (!dlg.open) finish(" in PAGE   # a late close event from the last one is ignored
+
+
+def test_security_score_change_says_what():
+    """'Down 1 since last month' didn't say 1 what (owner, 1 Jan): percentage points, from last month's score."""
+    assert "percentage point${Math.abs(diff) === 1 ? \"\" : \"s\"} from last month's ${S.last_month}%" in PAGE
+    assert "since last month" not in PAGE

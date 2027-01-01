@@ -12932,7 +12932,7 @@ function ovSecHtml(hosts) {
   const rows = list.map(h => `<button type="button" class="secrow" data-device="${esc(h.key)}"><b>${esc(h.name)}</b><span>${ovSecArea ? `${ar(h)[0]} of ${ar(h)[1]}` : `${h.security.score}%`}</span><small>${esc(gapsOf(h))}</small></button>`).join("");
   const none = ovSecArea ? "Every device passes this area." : "Every device passes every security check.";
   return `<section class="ov-sec"><div class="hd"><h2>Security</h2><span>Every security check on ${S.devices} device${S.devices === 1 ? "" : "s"}: passed, or acknowledged as not applying or held back on purpose</span></div>
-    <div class="secgrid"><div class="secring">${ring}${diff === "" ? "" : `<small class="${diff >= 0 ? "up" : "down"}">${diff === 0 ? "Same as last month" : `${diff > 0 ? "Up" : "Down"} ${Math.abs(diff)} since last month`}</small>`}</div>
+    <div class="secgrid"><div class="secring">${ring}${diff === "" ? "" : `<small class="${diff >= 0 ? "up" : "down"}">${diff === 0 ? `Same as last month (${S.last_month}%)` : `${diff > 0 ? "Up" : "Down"} ${Math.abs(diff)} percentage point${Math.abs(diff) === 1 ? "" : "s"} from last month's ${S.last_month}%`}</small>`}</div>
       <div class="secbars">${bars}<small class="muted">${rows ? "Click an area for its devices." : none}</small></div></div>
     ${rows ? `<div class="secrows"><div class="sechd"><span>Device</span><span>${ovSecArea ? "Passed" : "Security"}</span><span>Biggest gaps${ovSecArea ? ` · ${esc((S.areas.find(a => a.key === ovSecArea) || {}).label || "")}` : ""}</span></div>${rows}</div>` : ""}</section>`;
 }
