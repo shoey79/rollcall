@@ -45,3 +45,15 @@ def test_backup_bands_are_named():
     assert '<span><i class="bk"></i>Backing up</span>' in PAGE
     assert "Backing up: <b>${esc(job || \"Backup\")}</b>" in PAGE and "${rows}${bks}" in PAGE
     assert ".mlegend i.bk,.mtip i.bk{" in PAGE
+
+
+def test_agent_version_alert_lands_on_its_own_section():
+    """An Agent version alert's link opened the Agent tab with nothing about the version (owner, 1 Jan): it has its own
+    section, saying what's wrong, with Open Agents; and a device that hasn't reported since Rollcall got the newer agent
+    (off) is "Updating", not stuck."""
+    assert 'version: ["agent", "Agent version"]' in PAGE
+    assert 'html += sect("Agent version", ' in PAGE and "data-open-agents" in PAGE
+    assert 'if (e.target.closest("[data-open-agents]")) return openAgents();' in PAGE
+    main = (Path(__file__).resolve().parent.parent / "rollcall" / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'unseen = auto and behind and float(getattr(h, "agent_seen", 0) or 0) + 60 < float(since)   # not the report being read now' in main
+    assert "(svc_wait or unseen or auto and behind" in main

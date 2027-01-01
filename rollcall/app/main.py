@@ -9541,8 +9541,12 @@ class Monitor:
             return {"key": "version", "label": "Agent version", "level": agentlib.OK,
                     "detail": f"Up to date ({running or '?'})" + (f", service {svc['version']}" if svc.get("on") and svc.get("version") else "")}
         since = agent.setdefault("behind_since", now) if agent else now
-        # Updates on: a day for its staged update first. Off (or never on): amber straight away
-        waiting = len(problems) == 1 and (svc_wait or auto and behind and now - float(since) < self.AGENT_BEHIND_GRACE)
+        # Updates on: a day for its staged update first. Off (or never on): amber straight away. A device that hasn't
+        # reported since Rollcall got the newer agent (off, owner 1 Jan) hasn't had the chance: it's updating, not stuck
+        unseen = auto and behind and float(getattr(h, "agent_seen", 0) or 0) + 60 < float(since)   # not the report being read now
+        if unseen and len(problems) == 1:
+            problems = [f"agent {running}; Rollcall has {latest}, and it goes to this one at its next report (it hasn't reported since)"]
+        waiting = len(problems) == 1 and (svc_wait or unseen or auto and behind and now - float(since) < self.AGENT_BEHIND_GRACE)
         detail = "; ".join(problems)
         return {"key": "version", "label": "Agent version", "level": agentlib.OK if waiting else agentlib.WARN,
                 "detail": ("Updating: " + detail) if waiting else detail[:1].upper() + detail[1:]}

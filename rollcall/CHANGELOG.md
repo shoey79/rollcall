@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Agent version alerts explain themselves.** Opening one now lands on an Agent version section on the device's Agent
+  tab, saying what's wrong and which version it's running, with Open Agents to see or send its update. And a device that
+  hasn't reported since Rollcall got the newer agent (because it's been off) is shown as updating, as it gets the new
+  agent at its next report, instead of "it hasn't updated itself".
+
 - **Software: an older patch beside a newer one.** When a newer patch of the same program is installed beside an older
   one (such as .NET Runtime 8.0.21 and 8.0.34), the older copy's entry says the newer one is also installed and this
   one can be removed, instead of offering to update it. Programs use the newest patch, so the old one is only a

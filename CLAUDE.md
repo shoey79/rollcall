@@ -117,3 +117,7 @@ agents (staged rollout as usual). So:
   appupdate.newer_copy also returns the newer sibling's version (_family name without versions, same arch, publisher,
   major.minor, >= the update); page other_copy starting with a digit words it "X is also installed".
   tests/test_app_update.py.
+- Agent version alert section (owner, 1 Jan: the link landed on Agent service with nothing about the version; the PC
+  was off since before 2.1.44), not yet tested: page JUMP version -> "Agent version" section (detail, running, Open
+  Agents, data-open-agents); agent_version_check unseen (agent_seen + 60 < behind_since) = waiting, "it goes to this one
+  at its next report". tests/test_own_dialogs.py.
