@@ -130,3 +130,15 @@ def test_mecm_cycles_on_check_and_install():
     assert "Invoke-MecmCycles @('policy', 'evaluate') $A" in scan and "Invoke-MecmCycles @('inventory')" in scan
     assert inst.index("Invoke-MecmCycles @('policy', 'evaluate') $A") < inst.index("InstallUpdates")
     assert "Invoke-MecmCycles @('evaluate', 'inventory')" in inst
+
+
+def test_a_newer_patch_of_the_same_thing_beside_it():
+    """.NET Runtime 8.0.21 beside 8.0.34 (owner, 1 Jan): the older patch can go; other major/minor versions are their own."""
+    pub = "Microsoft Corporation"
+    net = lambda v, arch="x86": {"name": f"Microsoft .NET Runtime - {v} (x64)", "version": v + ".35325", "arch": arch, "publisher": pub}
+    apps = [net("8.0.21"), net("8.0.34")]
+    assert U.newer_copy(apps, 0, "8.0.34") == "8.0.34.35325"
+    assert U.newer_copy(apps, 1, "8.0.35") == ""                          # the newest one updates as usual
+    assert U.newer_copy([net("6.0.36"), net("8.0.34")], 0, "6.0.36") == ""  # .NET 6 and 8 are separate
+    assert U.newer_copy([net("8.0.21"), net("8.0.30")], 0, "8.0.34") == ""  # both behind: an ordinary update
+    assert U.newer_copy([net("8.0.21"), {**net("8.0.34"), "publisher": "Someone else"}], 0, "8.0.34") == ""

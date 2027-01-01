@@ -113,3 +113,7 @@ agents (staged rollout as usual). So:
   read_local and Account.config best effort (d["config"], None if it won't say); evaluate warn "Snow Melt is off" in
   SNOW_MONTHS; page Dish card Snow melt / Sleep schedule (UTC minutes shown local), Checks entry. Fake dish answers
   dish_get_config, fails on dish_set_config. DOCS. tests/test_starlink.py.
+- Older patch beside a newer one (owner, 1 Jan: .NET Runtime 8.0.21 and 8.0.34, "Sure"), not yet tested:
+  appupdate.newer_copy also returns the newer sibling's version (_family name without versions, same arch, publisher,
+  major.minor, >= the update); page other_copy starting with a digit words it "X is also installed".
+  tests/test_app_update.py.

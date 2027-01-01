@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Software: an older patch beside a newer one.** When a newer patch of the same program is installed beside an older
+  one (such as .NET Runtime 8.0.21 and 8.0.34), the older copy's entry says the newer one is also installed and this
+  one can be removed, instead of offering to update it. Programs use the newest patch, so the old one is only a
+  leftover, usually still carrying vulnerabilities. Self Service says the same. Different major or minor versions
+  (.NET 6 and 8) are still treated as programs of their own.
+
 - **Starlink: Snow Melt and the sleep schedule.** The Dish card shows the dish's Snow Melt setting (Automatic,
   Pre-heat or Off) and its sleep schedule, read from the dish with its status (or through the account). Snow Melt set
   to Off between November and March is amber, with where to change it in the Starlink app. Still read only: the dish

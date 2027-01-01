@@ -134,7 +134,28 @@ def newer_copy(apps: list, i: int, to: str) -> str:
         if j != i and str(a.get("name") or "").casefold() == name and str(a.get("arch") or "") not in ("", arch) \
                 and a.get("scope") != "user" and _ver(a.get("version")) >= _ver(to):
             return "32-bit" if a.get("arch") == "x86" else "64-bit"
+    # A newer patch of the same thing beside it, same architecture (owner, 1 Jan: .NET Runtime 8.0.21 beside 8.0.34,
+    # each named with its version). Programs use the newest patch of that major.minor, so this copy can go: its
+    # version, e.g. "8.0.34". A different major or minor (.NET 6 and 8, Python 3.11 and 3.12) is a copy of its own.
+    fam, mm = _family(me.get("name")), _minor(me.get("version"))
+    if not fam or not mm:
+        return ""
+    for j, a in enumerate(apps):
+        if j != i and _family(a.get("name")) == fam and str(a.get("arch") or "") == arch and a.get("scope") != "user" \
+                and _minor(a.get("version")) == mm and _ver(a.get("version")) > _ver(me.get("version")) \
+                and _ver(a.get("version")) >= _ver(to) and str(a.get("publisher") or "").casefold() == str(me.get("publisher") or "").casefold():
+            return str(a.get("version"))[:30]
     return ""
+
+
+def _family(name) -> str:
+    """A program's name without its version numbers: 'Microsoft .NET Runtime - 8.0.21 (x64)' -> 'microsoft .net runtime - # (x64)'."""
+    return re.sub(r"\d+(?:\.\d+)+", "#", str(name or "")).casefold().strip()
+
+
+def _minor(v) -> str:
+    m = re.match(r"\s*(\d+)\.(\d+)", str(v or ""))
+    return f"{m.group(1)}.{m.group(2)}" if m else ""
 
 
 async def resolve(session, package_id: str, version: str, arch: str = "x64") -> dict:
