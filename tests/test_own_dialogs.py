@@ -29,3 +29,11 @@ def test_security_score_change_says_what():
     """'Down 1 since last month' didn't say 1 what (owner, 1 Jan): percentage points, from last month's score."""
     assert "percentage point${Math.abs(diff) === 1 ? \"\" : \"s\"} from last month's ${S.last_month}%" in PAGE
     assert "since last month" not in PAGE
+
+
+def test_many_devices_button_beside_close():
+    """Actions on many devices: the action's button on the bar at the bottom beside Close, as on one device's (owner, 1 Jan)."""
+    assert '<button id="manyClose" class="primary">Close</button><span id="manyGoSlot" class="gospot"></span>' in PAGE
+    assert "manyGo(`<span class=\"muted\" id=\"manyN\">" in PAGE and 'justify-content:flex-end;align-items:center;gap:10px"><span class="muted" id="manyN">' not in PAGE
+    for fn in ("function manyShow(b) {\n  MANY.batch = b; manyGo(\"\");", "clearInterval(MANY.timer); manyGo(\"\");"):
+        assert fn in PAGE

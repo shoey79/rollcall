@@ -281,6 +281,7 @@ details.pgroup[open]>.presets{margin-bottom:10px}
 .dlg-foot{display:flex;justify-content:space-between;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line);margin-top:8px;flex-wrap:wrap}
 .dlg-foot div{display:flex;gap:6px}
 .dlg-foot button{font-size:13px;padding:7px 14px}
+.dlg-foot .gospot{display:contents}.dlg-foot #manyN{align-self:center;margin:0 4px 0 6px;font-size:13px}
 .empty,.err{padding:28px;text-align:center;color:var(--muted)}
 .err{color:var(--red)}
 @media (max-width:760px){
@@ -1383,7 +1384,7 @@ body.home-on #qf{display:none!important}
   <form method="dialog" novalidate>
     <div class="dlg-head"><h2 id="manyTitle">Actions on many devices</h2><div class="sub">One action for many Windows and Linux agent devices at once. Each device is sent its own, signed for it alone, as when you ask one device; then follow how far each has got.</div></div>
     <div class="dlg-body" id="manyBody"><p class="empty-note">Loading…</p></div>
-    <div class="dlg-foot"><div><button type="button" id="manyHist">Earlier requests</button></div><div><button class="primary">Close</button></div></div>
+    <div class="dlg-foot"><div><button type="button" id="manyHist">Earlier requests</button></div><div><button id="manyClose" class="primary">Close</button><span id="manyGoSlot" class="gospot"></span></div></div>
   </form>
 </dialog>
 <dialog id="lgDlg" class="wide lgdlg">
@@ -9993,11 +9994,17 @@ async function manyOpen() {
   const dlg = document.getElementById("manyDlg"); if (!dlg.open) dlg.showModal();
   clearInterval(MANY.timer); MANY.batch = null;
   try { const r = await fetch("api/actions/devices", {cache: "no-store"}); MANY.info = await r.json(); if (!r.ok) throw new Error(MANY.info.error || r.status); }
-  catch (e) { document.getElementById("manyBody").innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
+  catch (e) { manyGo(""); document.getElementById("manyBody").innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
   manyRender();
+}
+// The action's button is on the bar at the bottom, beside Close, as on one device's Actions (owner, 1 Jan)
+function manyGo(html) {
+  document.getElementById("manyGoSlot").innerHTML = html || "";
+  document.getElementById("manyClose").classList.toggle("primary", !html);
 }
 function manyRender() {
   const box = document.getElementById("manyBody"), a = MANY.info;
+  manyGo("");
   document.getElementById("manyTitle").textContent = "Actions on many devices";
   if (!a.enabled) { box.innerHTML = `<p class="empty-note">Actions are turned off. An admin can turn them on under <b>Manage → Settings → Agents → Actions from Rollcall</b>.</p>`; return; }
   const hosts = new Map((data ? data.hosts : []).map(h => [h.key, h]));
@@ -10021,8 +10028,8 @@ function manyRender() {
     const prevHost = actHost; actHost = fake; const {M} = actModes(act); actHost = prevHost;
     html += (it.modes.length > 1 || it.modes[0] !== "now" ? `<h4 style="margin:12px 0 4px">When</h4>` + it.modes.map((m, i) => `<label class="actmode"><input type="radio" name="manyMode" value="${m}"${i === 0 ? " checked" : ""}> <b>${esc(M[m][0].replace(/telling .*? first/, "telling whoever is using it first"))}</b><small>${esc(M[m][1])}</small>
         ${m === "warn" ? `<div style="margin:8px 0 0 24px">Warn them <select id="manyWarn">${a.warn.map(w => `<option value="${w}"${w === 10 ? " selected" : ""}>${w ? `${w} minutes` : "a minute"} before</option>`).join("")}</select></div>` : ""}</label>`).join("") : "") +
-      `<div class="fields"><label class="field">If one can't do it by then, give up after<select id="manyHours">${a.hours.map(x => `<option value="${x}"${x === 24 ? " selected" : ""}>${x < 24 ? `${x} hours` : `${x / 24} day${x === 24 ? "" : "s"}`}</option>`).join("")}</select></label></div>
-      <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px"><span class="muted" id="manyN">${MANY.sel.size} chosen</span><button type="button" class="primary" id="manySend"${MANY.sel.size ? "" : " disabled"}>${esc(it.label)} on ${MANY.sel.size} device${MANY.sel.size === 1 ? "" : "s"}</button></div>`;
+      `<div class="fields"><label class="field">If one can't do it by then, give up after<select id="manyHours">${a.hours.map(x => `<option value="${x}"${x === 24 ? " selected" : ""}>${x < 24 ? `${x} hours` : `${x / 24} day${x === 24 ? "" : "s"}`}</option>`).join("")}</select></label></div>`;
+    manyGo(`<span class="muted" id="manyN">${MANY.sel.size} chosen</span><button type="button" class="primary" id="manySend"${MANY.sel.size ? "" : " disabled"}>${esc(it.label)} on ${MANY.sel.size} device${MANY.sel.size === 1 ? "" : "s"}</button>`);
   } else html += `<p class="hint" style="margin-top:10px">Choose what they should do.</p>`;
   box.innerHTML = html;
 }
@@ -10047,7 +10054,7 @@ async function manySend() {
   MANY.sel.clear(); manyShow(j.batch);
 }
 function manyShow(b) {
-  MANY.batch = b;
+  MANY.batch = b; manyGo("");
   document.getElementById("manyTitle").textContent = `${b.label}: ${b.devices} device${b.devices === 1 ? "" : "s"}`;
   const c = b.counts || {}, n = b.devices || 1, col = {done: "var(--green, #3ba55c)", running: "var(--accent)", waiting: "var(--muted)", sent: "var(--line2, #555)", failed: "var(--red, #d64545)", expired: "var(--amber, #d9a400)", cancelled: "var(--muted)"};
   const bar = ["done", "running", "waiting", "sent", "failed", "expired", "cancelled"].filter(k => c[k]).map(k => `<span style="width:${100 * c[k] / n}%;background:${col[k]}" title="${c[k]} ${ACT_STATE[k][0].toLowerCase()}"></span>`).join("");
@@ -10068,7 +10075,7 @@ function manyShow(b) {
   }, 10000);
 }
 async function manyHistory() {
-  clearInterval(MANY.timer);
+  clearInterval(MANY.timer); manyGo("");
   const r = await fetch("api/actions/batches", {cache: "no-store"}); const j = await r.json().catch(() => ({batches: []}));
   document.getElementById("manyTitle").textContent = "Earlier requests on many devices";
   document.getElementById("manyBody").innerHTML = (j.batches || []).length ? tbl(["When", "Action", "Devices", "By", "How far"], j.batches.map(b => {

@@ -100,3 +100,6 @@ agents (staged rollout as usual). So:
   check's level and wording by date; main Defender card rows amber over 7 days and counts from now. tests/test_defender_age_now.py.
 - Security score change wording (owner, 1 Jan: "Down 1 what"), not yet tested: page ovSecHtml "Down N percentage
   point(s) from last month's X%", "Same as last month (X%)". tests/test_own_dialogs.py.
+- Many-devices action button in the footer (owner, 1 Jan: "like the single device actions page"), not yet tested: page
+  manyGoSlot beside manyClose, manyGo(html) (Close primary when empty), cleared in manyShow/manyHistory/errors. Looked at
+  in Chrome (demo). tests/test_own_dialogs.py.

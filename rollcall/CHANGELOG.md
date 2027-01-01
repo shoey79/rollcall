@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Actions on many devices: the button is at the bottom**, beside Close, with how many are chosen, as on one device's
+  Actions.
+
 - **The security score's change says what it is.** Under the Overview's score, "Down 1 since last month" now reads
   "Down 1 percentage point from last month's 100%".
 
