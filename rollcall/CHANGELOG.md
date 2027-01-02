@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A restart from Rollcall doesn't alert.** When Rollcall restarts a device through its agent, the device is paused
+  ("Restarted from Rollcall") until it's gone down and come back, as a shutdown from Rollcall already was. Then its
+  services and agent checks have 10 minutes to start (or the device's own start-up allowance, if longer) before they
+  alert, so containers and web services still starting don't show as stopped or refusing connections. Amber agent
+  checks now wait during a start-up allowance too, as red ones did.
+
 - **DFS-R: a partner's backup doesn't alert.** While a server's replication partner is being backed up, the partner
   stops answering for a while, and DFS-R logs that it can't reach it (events 5002, 5008, 5014) or failed to talk to
   it (5012). Those are now left out of the DFS Replication and SYSVOL checks when they happened in the partner's

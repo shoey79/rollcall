@@ -76,6 +76,7 @@ def test_the_monitor_holds_a_miss_at_its_usual_time(tmp_path, monkeypatch):
     assert r and r["every"] == "day" and r["at"] == 18 * 60
     assert m_.routine_due(h, at(0, 18, 0, 5), at(0, 18, 9)) is None             # well past its usual length: alerts
     assert m_.routine_due(h, at(0, 13, 0), at(0, 13, 1)) is None                 # another time of day: alerts as usual
+    monkeypatch.setattr(main.time, "time", lambda: now)   # the view reads the clock: the test's, not today's
     view = m_.routine_view(h)
     assert view["off"] is False and view["items"][0]["words"] == "every day at about 18:00, for up to 90 seconds"
     m_._save_agent_settings = lambda: None

@@ -128,3 +128,7 @@ agents (staged rollout as usual). So:
 - Printer supply ack (owner, 2 Jan: acked at 2%, no alert at 0%), not yet tested: main snmp_low, snmp_ack_level
   ("warn-low" for "N% left"/"nearly full"), snmp_eval matches warn-low only while still low; loaded and listed
   ("until it runs out"). tests/test_dfsr_partner_backup.py.
+- Restart from Rollcall (owner, 2 Jan: restarted an Immich server from Rollcall, then down, containers stopped, web
+  refused), not yet tested: main RESTART_REASON/RESTART_SETTLE, restart action done -> start_maintenance(warn + 30 min,
+  until back); maint_back with that reason sets h.restart_back; startup_until covers restart_back + 10 min (or
+  startup_grace if expect_off and longer); amber agent checks MAINT while starting. tests/test_restart_from_rollcall.py.

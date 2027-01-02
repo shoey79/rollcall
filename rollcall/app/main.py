@@ -925,10 +925,19 @@ def _grace_minutes(value, default: int = 15) -> int:
     return v if 0 <= v <= 240 else default
 
 
+RESTART_REASON = "Restarted from Rollcall"
+RESTART_SETTLE = 10 * 60   # after a restart Rollcall sent, how long its services have to start before they alert
+
+
 def startup_until(h, now: float) -> float | None:
-    """While a scheduled or "whenever it's on" device is starting up, the time its start-up
-    allowance ends (services and agent checks don't alert until then); otherwise None."""
-    if h.maint_until or h.off_schedule or not h.sched_started:
+    """While a scheduled or "whenever it's on" device is starting up, or one is back from a restart Rollcall sent, the
+    time its start-up allowance ends (services and agent checks don't alert until then); otherwise None."""
+    if h.maint_until or h.off_schedule:
+        return None
+    back = getattr(h, "restart_back", 0) or 0
+    if back and now < back + max(RESTART_SETTLE, (h.startup_grace or 0) * 60 if h.expect_off else 0):
+        return back + max(RESTART_SETTLE, (h.startup_grace or 0) * 60 if h.expect_off else 0)
+    if not h.sched_started:
         return None
     minutes = h.startup_grace if h.expect_off else (h.schedule or {}).get("grace", 15) if h.schedule else 0
     end = h.sched_started + minutes * 60
@@ -2364,6 +2373,7 @@ class Host:
     syslog_ignore: list[str] = field(default_factory=list)    # never alert
     syslog_ack: float = 0              # alerts before this are acknowledged
     sched_started: float | None = None # when the current on-period began (start-up allowance, agent grace)
+    restart_back: float = 0            # back from a restart Rollcall sent: its services get a start-up allowance too
     checks: list[str] = field(default_factory=list)   # as configured
     services: list[Service] = field(default_factory=list)
     removed: bool = False              # deleted while a check was in flight
@@ -4005,6 +4015,8 @@ class Monitor:
                 await self.decom_watch(h, alive, now)
                 if alive and h.maint_seen_down and not h.maint_hold:   # held: stays paused through more restarts
                     new, reason = GREEN, "maint_back"
+                    if h.maint_reason == RESTART_REASON:
+                        h.restart_back = now   # its services and agent checks get their start-up allowance now
                 elif now >= h.maint_until:
                     new = GREEN if ok else RED
                     reason = "maint_quiet" if ok else "maint_timeout"
@@ -7029,6 +7041,11 @@ class Monitor:
             for a in self.actions.record(agent["host_key"], done, now):
                 log.info("%s: %s (asked by %s) %s%s", agent.get("hostname"), actlib.ACTIONS[a["action"]][0], a.get("by") or "an admin",
                          a["state"], f": {a['detail']}" if a.get("detail") else "")
+                if a["action"] == "restart" and a["state"] == "done":
+                    h = self.hosts.get(agent["host_key"])
+                    if h and not h.maint_until:   # restarting on purpose (owner, 2 Jan): paused until it's back, then its
+                        # services have RESTART_SETTLE to start before they alert
+                        await self.start_maintenance(h, int(a.get("warn") or 1) + 30, False, a.get("by") or "an admin", RESTART_REASON)
                 if a["action"] == "shutdown" and a["state"] == "done":
                     h = self.hosts.get(agent["host_key"])
                     if h and not h.maint_until:   # shut down on purpose: paused until it's back, so it doesn't alert as down
@@ -12002,6 +12019,9 @@ class Monitor:
             else:
                 sv.failures = 0
                 status = self.LEVEL_STATUS[level]
+                if level == agentlib.WARN and startup_until(h, time.time()) and not restoring and sv.status not in (AMBER, RED):
+                    # Starting up (owner, 2 Jan: Docker containers "stopped" just after a restart): amber waits too
+                    status, detail = MAINT, f"starting up: {detail}"
             # Acknowledged (Overview or details): OK while it stays as it is or better. Worse, or cleared,
             # and the acknowledgement goes, so it alerts again (now, or when it comes back).
             ack = (self.agent_settings["hosts"].get(h.key) or {}).get("check_acks", {}).get(c["key"])
