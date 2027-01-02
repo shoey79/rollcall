@@ -121,3 +121,10 @@ agents (staged rollout as usual). So:
   was off since before 2.1.44), 1.151.0-test.1 (suite + CI passed 1 Jan): page JUMP version -> "Agent version" section (detail, running, Open
   Agents, data-open-agents); agent_version_check unseen (agent_seen + 60 < behind_since) = waiting, "it goes to this one
   at its next report". tests/test_own_dialogs.py.
+- DFS-R partner backups (owner, 2 Jan: 5014/5012 while the partner was backed up), not yet tested: agents
+  dfsr_partner_of (partner field, else "partner X" in the message), dfsr_partners, dfsr_quiet(settings) (own window or
+  settings.backup.partners[short]); dfsr_state/sysvol_state skip 5002/5008/5014 and partner errors in one; main
+  bw_settings adds partners' windows. tests/test_dfsr_partner_backup.py.
+- Printer supply ack (owner, 2 Jan: acked at 2%, no alert at 0%), not yet tested: main snmp_low, snmp_ack_level
+  ("warn-low" for "N% left"/"nearly full"), snmp_eval matches warn-low only while still low; loaded and listed
+  ("until it runs out"). tests/test_dfsr_partner_backup.py.

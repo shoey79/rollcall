@@ -2403,6 +2403,17 @@ def fu_setup_started(a: dict) -> bool:
     return act in ("fu_iso", "fu_disc") or (act == "fu_install" and d.startswith("Started the Windows 11 Installation Assistant"))
 
 
+def snmp_low(item: dict) -> bool:
+    """A printer supply that's low but not yet out ("2% left", a waste box "nearly full")."""
+    return bool(re.fullmatch(r"\d+% left|nearly full", str(item.get("detail") or "")))
+
+
+def snmp_ack_level(item: dict) -> str:
+    """What an SNMP acknowledgement is of: its level, or "warn-low" for a supply acknowledged while low, so it alerts
+    again when the supply runs out (owner, 2 Jan: acknowledged at 2%, nothing at 0%)."""
+    return "warn-low" if item.get("level") == "warn" and snmp_low(item) else item["level"]
+
+
 class Monitor:
     def __init__(self, opts: dict, store: Store, ha: HomeAssistant):
         self._day_cache: dict = {}  # key -> (worked out at, strip start, (uptime %, strip)); see _day
@@ -2744,7 +2755,7 @@ class Monitor:
         h.sl_dish, h.sl_dish_name = str(entry.get("starlink_dish") or "")[:100], str(entry.get("starlink_dish_name") or "")[:100]
         try:
             h.snmp_restart_ack = float(entry.get("snmp_restart_ack") or 0)
-            h.snmp_acks = ({str(k)[:200]: v for k, v in entry["snmp_acks"].items() if v in ("warn", "crit")}
+            h.snmp_acks = ({str(k)[:200]: v for k, v in entry["snmp_acks"].items() if v in ("warn", "crit", "warn-low")}
                            if isinstance(entry.get("snmp_acks"), dict) else {})
         except (TypeError, ValueError):
             h.snmp_restart_ack = 0
@@ -4556,8 +4567,9 @@ class Monitor:
         for i in items:
             if i["what"] != "SNMP" and i["what"].lower() in ignore:
                 i["ignored"] = True  # never alerts here, e.g. a server that's often meant to be off
-            elif i.get("ack") != "restart" and (acks.get(i["what"]) == i["level"] or acks.get(i["what"]) == "crit"):
-                i["acked"] = True
+            elif i.get("ack") != "restart" and (acks.get(i["what"]) == i["level"] or acks.get(i["what"]) == "crit"
+                                                or acks.get(i["what"]) == "warn-low" and i["level"] == "warn" and snmp_low(i)):
+                i["acked"] = True   # a supply acknowledged while low isn't acknowledged once it's empty (owner, 2 Jan)
         if prune:
             # Forgotten only once the problem's been gone for ACK_GONE readings in a row, not after one: a reading
             # that came back incomplete (a slow first one after a restart) made acknowledged problems alert again
@@ -8207,6 +8219,15 @@ class Monitor:
         """For evaluate(): the device's backup windows, and (a Hyper-V host) each VM's."""
         wins, u = self.bw_windows(h, now)
         out = {"windows": wins, "usual": u, "now": now} if wins else {"now": now}
+        # its DFS-R partners' too: their backups interrupt replication with this one (owner, 2 Jan)
+        parts = agentlib.dfsr_partners(report or h.agent_report) if self.bw["vms"] else set()
+        if parts:
+            idx = self._bwi if self._bwi is not None else bwlib.index(self.bw)
+            for p in parts:
+                k = idx.get(bwlib.short(p))
+                if k:
+                    w = bwlib.windows(self.bw, k, now)
+                    out.setdefault("partners", {})[bwlib.short(p)] = {"windows": w, "usual": bwlib.usual(w, now)}
         vms = (((report or h.agent_report) or {}).get("checks") or {}).get("hyperv")
         if isinstance(vms, list) and self.bw["vms"]:
             idx = self._bwi if self._bwi is not None else bwlib.index(self.bw)
@@ -11437,7 +11458,7 @@ class Monitor:
                     add("Ignored check", n, f"{kind}: {x}", "", m.get("by"), m.get("at"), key=k, where=kind, undo=["hlist", k, kind.lower() + "_ignore", x])
             for kind, acks in (("SNMP", h.snmp_acks), ("iLO", h.ilo_acks)):
                 for x, lvl in (acks or {}).items():
-                    add("Acknowledged", n, f"{kind}: {x}", f"while it stays {'amber' if lvl == 'warn' else 'red'} or better", key=k, where=kind, undo=["hlist", k, kind.lower() + "_acks", x])
+                    add("Acknowledged", n, f"{kind}: {x}", ("until it runs out" if lvl == "warn-low" else f"while it stays {'amber' if lvl == 'warn' else 'red'} or better"), key=k, where=kind, undo=["hlist", k, kind.lower() + "_acks", x])
             for x in h.snmp_vpn_ignore or []:
                 add("Ignored check", n, f"VPN {x}", "never alerts", key=k, where="SNMP", undo=["hlist", k, "snmp_vpn_ignore", x])
             for x in h.syslog_ignore or []:
@@ -15962,7 +15983,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
                 if i.get("ack") == "restart":
                     h.snmp_restart_ack = snmplib.boot_time(h.snmp_data, h.snmp_polled) or h.snmp_restart_ack
                 elif i["what"] != "SNMP" and not i.get("acked") and not i.get("ignored"):
-                    acks[i["what"]] = i["level"]
+                    acks[i["what"]] = snmp_ack_level(i)
             log.info("%s: all SNMP problems acknowledged by %s", h.name, user["display"] or "someone")
         elif body.get("undo"):
             acks.pop(what, None)
@@ -15970,7 +15991,7 @@ def build_app(monitor: Monitor, access: Access, live: "LiveSettings | None" = No
         else:
             if not item:
                 return web.json_response({"error": "That problem has cleared"}, status=400)
-            acks[what] = item["level"]
+            acks[what] = snmp_ack_level(item)
             log.info("%s: %s (%s) acknowledged by %s", h.name, what, item["detail"], user["display"] or "someone")
         h.snmp_acks = acks
         monitor._save_hosts()

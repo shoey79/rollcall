@@ -1183,6 +1183,54 @@ def backup_label(settings: dict, t) -> str | None:
     return backupwin.label_at(b["windows"], b.get("usual"), tt, b.get("now") or _now())
 
 
+def dfsr_partner_of(e: dict) -> str:
+    """The partner a DFS-R event or error is about: its partner field, else named in its message ("...communicate with
+    partner SRV02 for replication group...")."""
+    p = str(e.get("partner") or "").strip()
+    if not p:
+        m = re.search(r"(?i)\bpartner\s+([A-Za-z0-9][\w.-]*?)[.,]?(?:\s|$)", str(e.get("message") or ""))
+        p = m.group(1) if m else ""
+    return p
+
+
+def dfsr_partners(report: dict) -> set[str]:
+    """Every partner the DFS-R and SYSVOL checks name, for their backup windows."""
+    out = set()
+    for k in ("dfsr", "sysvol"):
+        v = ((report or {}).get("checks") or {}).get(k)
+        if isinstance(v, dict):
+            for e in list(v.get("events") or []) + list(v.get("errors") or []):
+                p = dfsr_partner_of(e) if isinstance(e, dict) else ""
+                if p:
+                    out.add(p)
+    return out
+
+
+def dfsr_quiet(settings: dict | None):
+    """quiet(e) -> why a DFS-R partner event or error is expected, or None: it happened while this server or the partner it
+    names was being backed up (owner, 2 Jan: "the partner is being backed up"). From evaluate()'s settings."""
+    import backupwin
+    b = (settings or {}).get("backup") or {}
+    parts = b.get("partners") or {}
+    if not b.get("windows") and not parts:
+        return None
+    now = b.get("now") or _now()
+
+    def quiet(e):
+        t = _ts(e.get("time"))
+        if not t:
+            return None
+        own = backupwin.label_at(b["windows"], b.get("usual"), t, now) if b.get("windows") else None
+        if own:
+            return own
+        pw = parts.get(backupwin.short(dfsr_partner_of(e)))
+        if pw and pw.get("windows"):
+            lab = backupwin.label_at(pw["windows"], pw.get("usual"), t, now)
+            return f"{dfsr_partner_of(e)} being backed up ({lab})" if lab else None
+        return None
+    return quiet
+
+
 def backup_checkpoints_left(vms: list, settings: dict, now: float) -> list[str]:
     """Hyper-V VMs with a backup's checkpoint (a "Recovery" one, or named after Veeam or a backup) still there after
     the backup finished: it should have been merged away, and left alone it grows until the disk fills. Only for VMs
@@ -2090,8 +2138,10 @@ def gpo_changes_state(audit, changes: list, now: float, ack_at: float = 0, alert
     return OK, f"{len(month)} change{'s' if len(month) != 1 else ''} in 30 days" if month else "No changes in 30 days"
 
 
-def sysvol_state(v: dict, now: float) -> tuple[str, str]:
+def sysvol_state(v: dict, now: float, quiet=None) -> tuple[str, str]:
     ev = sorted(v.get("events") or [], key=lambda e: _ts(e.get("time")) or 0)
+    if quiet:   # a partner lost while it (or this DC) was being backed up: expected
+        ev = [e for e in ev if not (e.get("id") in (5002, 5008, 5014) and quiet(e))]
     latest = lambda ids: max((e for e in ev if e["id"] in ids), key=lambda e: _ts(e.get("time")) or 0, default=None)  # noqa: E731
     t = lambda e: (_ts(e.get("time")) or 0) if e else 0  # noqa: E731
     if v.get("frs_migration") is not None and v["frs_migration"] < 3 or (v.get("frs_migration") is None and v.get("state") is None and v.get("frs_running")):
@@ -2263,12 +2313,15 @@ def dfsr_errors(v: dict, now: float, ign: "Ignore | None" = None) -> list[dict]:
     return out
 
 
-def dfsr_state(v: dict, now: float, ign: "Ignore | None" = None) -> tuple[str, str]:
+def dfsr_state(v: dict, now: float, ign: "Ignore | None" = None, quiet=None) -> tuple[str, str]:
     """DFS Replication on a file server: red when replication has stopped (after an unclean shutdown,
     or offline too long) or a folder is in error; amber while a folder is syncing or recovering (e.g. its
     volume being scanned after an unclean shutdown, when files may be unavailable), or a partner has
-    been unreachable for over an hour."""
+    been unreachable for over an hour. quiet(e) (dfsr_quiet): a partner lost, or an error talking to it, while it or this
+    server was being backed up is expected and left out."""
     ev = sorted(v.get("events") or [], key=lambda e: _ts(e.get("time")) or 0)
+    if quiet:
+        ev = [e for e in ev if not (e.get("id") in (5002, 5008, 5014) and quiet(e))]
     latest = lambda ids: max((e for e in ev if e["id"] in ids), key=lambda e: _ts(e.get("time")) or 0, default=None)  # noqa: E731
     t = lambda e: (_ts(e.get("time")) or 0) if e else 0  # noqa: E731
     vol = lambda e: f" on {e['volume']}" if e and e.get("volume") else ""  # noqa: E731
@@ -2298,6 +2351,8 @@ def dfsr_state(v: dict, now: float, ign: "Ignore | None" = None) -> tuple[str, s
         who = f" {down['partner']}" if down.get("partner") else " a partner"
         warn.append(f"can't reach{who} (event {down['id']})")
     for e in dfsr_errors(v, now, ign):
+        if quiet and dfsr_partner_of(e) and quiet(e):
+            continue
         what = DFSR_EVENT_NAMES.get(e["id"]) or e.get("message") or "error"
         where = f" ({e['folder']})" if e.get("folder") else ""
         times = f", {e['count']} times in 24 h" if e.get("count", 1) > 1 else ""
@@ -3390,12 +3445,12 @@ def evaluate(report: dict, opts: dict, now: float | None = None, settings: dict 
 
     dr = rc.get("dfsr")
     if dr and not ign.has("dfsr", "dfsr"):
-        res = dfsr_state(dr, now, ign)
+        res = dfsr_state(dr, now, ign, dfsr_quiet(settings))
         checks.append(_check("dfsr", "DFS Replication", res[0], res[1], confirm=res[0] == CRIT))
 
     sv = rc.get("sysvol")
     if sv and not ign.has("sysvol", "sysvol"):
-        res = sysvol_state(sv, now)
+        res = sysvol_state(sv, now, dfsr_quiet(settings))
         checks.append(_check("sysvol", "SYSVOL replication", res[0], res[1], confirm=res[0] == CRIT))
 
     sq = rc.get("sql")

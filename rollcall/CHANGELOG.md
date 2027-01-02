@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **DFS-R: a partner's backup doesn't alert.** While a server's replication partner is being backed up, the partner
+  stops answering for a while, and DFS-R logs that it can't reach it (events 5002, 5008, 5014) or failed to talk to
+  it (5012). Those are now left out of the DFS Replication and SYSVOL checks when they happened in the partner's
+  backup window (or the server's own), from the Veeam server's job times, as Rollcall already did for the server's own
+  events. Outside a backup window they alert as before.
+
+- **Printer supplies acknowledged while low alert again when they run out.** Acknowledging "2% left" now covers it
+  only until it's empty (or a waste box until it's full), instead of for as long as it stays amber.
+
 - **Agent version alerts explain themselves.** Opening one now lands on an Agent version section on the device's Agent
   tab, saying what's wrong and which version it's running, with Open Agents to see or send its update. And a device that
   hasn't reported since Rollcall got the newer agent (because it's been off) is shown as updating, as it gets the new
